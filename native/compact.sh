@@ -77,8 +77,11 @@ for name in sheet style draw ink filter marker text picture svg; do
     emcc "${mode[@]}" ${COLD:--Oz} -DNDEBUG "${simd[@]}" "${names[@]}" -I"$build/font" -c "$here/svg/$name.c" -o "$tmp/$name.o"
     cold+=("$tmp/$name.o")
 done
+# Its loops are short: with -O3 it would be twice as large.
+emcc "${mode[@]}" ${COLD:--Os} -DNDEBUG "${simd[@]}" "${names[@]}" -c "$here/look.c" -o "$tmp/look.o"
+cold+=("$tmp/look.o")
 emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" "${names[@]}" --no-entry \
-    "$here"/{alpha-mask,alpha-reader,apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,deflate-parts,deflate-paths,exif,gif,gif-planes,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,look,marks,memory,output,planes,png-chunks,png-reader,png-writer,profile,resize,shrink,strips,tiff-fax,tiff-jpeg,tiff-log,tiff-lzw,tiff-pixels,tiff-reader,tiff-rows,tiff-samples,tiff-tags,unseen,vp8l,vp8l-any,vp8l-codes,vp8l-colors,vp8l-picture,vp8l-predict,vp8l-reader,vp8l-symbols,vp8l-writer,webp,webp-animation,webp-choice,webp-file,webp-near,webp-reader,zlib-reader}.c \
+    "$here"/{alpha-mask,alpha-reader,apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,deflate-parts,deflate-paths,exif,gif,gif-planes,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,marks,memory,output,planes,png-chunks,png-reader,png-writer,profile,resize,shrink,strips,tiff-fax,tiff-jpeg,tiff-log,tiff-lzw,tiff-pixels,tiff-reader,tiff-rows,tiff-samples,tiff-tags,unseen,vp8l,vp8l-any,vp8l-codes,vp8l-colors,vp8l-picture,vp8l-predict,vp8l-reader,vp8l-symbols,vp8l-writer,webp,webp-animation,webp-choice,webp-file,webp-near,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/codec.c "${memory[@]}" \
     -Wl,--wrap=emscripten_resize_heap \
     -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign "${output[@]}"

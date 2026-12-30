@@ -11,7 +11,7 @@ typedef v128_t vec;
 enum {
 	SAMPLE = 100,                /* Look at so many macroblocks, or up to twice as many, */
 	SMALLEST = 16,               /* and if there are fewer than this, the guess would be bad. */
-	STEPS = 4,                   /* These numbers are for steps of 3, 6, 12 and 24. Others are between them. */
+	STEPS = LOOK_STEPS,          /* These numbers are for steps of 3, 6, 12 and 24. Others are between them. */
 };
 /* A squared error hides next to this much variance, 16 times: SSIM has (0.03 * 255)^2. */
 #define SEEN 936
@@ -105,14 +105,14 @@ bytes_at(vec x, int shift)
 
 /* White shows through transparent pixels, as it did when the weights were found. */
 static void
-load_pixels(Square *q, const uint32_t *p, int stride)
+load_pixels(Square *q, const uint8_t *p, size_t stride, int red_first)
 {
-	const vec white = all_of(255);
+	const vec white = all_of(255), blue_first = red_first ? wasm_u8x16_make(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15) : wasm_u8x16_make(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
 	vec colors[2][16][2];
 	for (int y = 0; y < 16; y++) {
 		vec blue[4], red[4];
 		for (int i = 0; i < 4; i++) {
-			const vec x = wasm_v128_load(p + (size_t) y * stride + 4 * i), share = wasm_f32x4_mul(bytes_at(x, 24), all_of(1 / 255.f)), under = wasm_f32x4_sub(white, wasm_f32x4_mul(white, share));
+			const vec x = wasm_i8x16_swizzle(wasm_v128_load(p + y * stride + 16 * i), blue_first), share = wasm_f32x4_mul(bytes_at(x, 24), all_of(1 / 255.f)), under = wasm_f32x4_sub(white, wasm_f32x4_mul(white, share));
 			const vec b = wasm_f32x4_add(wasm_f32x4_mul(bytes_at(x, 0), share), under), g = wasm_f32x4_add(wasm_f32x4_mul(bytes_at(x, 8), share), under);
 			const vec r = wasm_f32x4_add(wasm_f32x4_mul(bytes_at(x, 16), share), under);
 			const vec light = wasm_f32x4_add(wasm_f32x4_mul(g, all_of(0.587f)), wasm_f32x4_add(wasm_f32x4_mul(b, all_of(0.114f)), wasm_f32x4_mul(r, all_of(0.299f))));
@@ -133,20 +133,42 @@ load_pixels(Square *q, const uint32_t *p, int stride)
 				q->colors[c][y][i] = wasm_f32x4_mul(wasm_f32x4_add(colors[c][2 * y][i], colors[c][2 * y + 1][i]), all_of(0.25f));
 }
 
+/* Part of a plane. `low` becomes 0. */
+static void
+load_plane(vec *to, const uint8_t *p, int stride, int side, float low, float scale)
+{
+	for (int y = 0; y < side; y++)
+		for (int i = 0; i < side / 4; i++) {
+			const vec x = wasm_v128_load32_zero(p + (size_t) y * stride + 4 * i), wide = wasm_u32x4_extend_low_u16x8(wasm_u16x8_extend_low_u8x16(x));
+			*to++ = wasm_f32x4_mul(wasm_f32x4_sub(wasm_f32x4_convert_i32x4(wide), all_of(low)), all_of(scale));
+		}
+}
+
+/* The means of 2 x 2 values */
+static void
+halve(vec to[8][2], const vec from[16][4])
+{
+	for (int y = 0; y < 8; y++)
+		for (int i = 0; i < 2; i++) {
+			const vec left = wasm_f32x4_add(from[2 * y][2 * i], from[2 * y + 1][2 * i]), right = wasm_f32x4_add(from[2 * y][2 * i + 1], from[2 * y + 1][2 * i + 1]);
+			to[y][i] = wasm_f32x4_mul(wasm_f32x4_add(wasm_i32x4_shuffle(left, right, 0, 2, 4, 6), wasm_i32x4_shuffle(left, right, 1, 3, 5, 7)), all_of(0.25f));
+		}
+}
+
 /* Planes for WebP files have brightness from 16 to 235, and colors from 16 to 240. */
 static void
-load_planes(Square *q, const uint8_t *y, const uint8_t *u, const uint8_t *v, int stride)
+load_planes(Square *q, const Looks *l, int column, int row)
 {
-#define FOUR(at, low, scale) wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_sub(wasm_u32x4_extend_low_u16x8(wasm_u16x8_extend_low_u8x16(wasm_v128_load32_zero(at))), wasm_i32x4_splat(low))), all_of(scale))
-	for (int row = 0; row < 16; row++)
-		for (int i = 0; i < 4; i++)
-			q->light[row][i] = FOUR(y + (size_t) row * stride + 4 * i, 16, 255 / 219.f);
-	for (int row = 0; row < 8; row++)
-		for (int i = 0; i < 2; i++) {
-			q->colors[0][row][i] = FOUR(u + (size_t) row * (stride / 2) + 4 * i, 128, 255 / 224.f);
-			q->colors[1][row][i] = FOUR(v + (size_t) row * (stride / 2) + 4 * i, 128, 255 / 224.f);
-		}
-#undef FOUR
+	const int stride = (l->width + 15) & ~15, narrow = l->input == LOOK_WEBP_PLANES, side = l->input == LOOK_WHOLE ? 16 : 8;
+	const size_t all = LOOKS_BLOCKS(l);
+	load_plane(q->light[0], l->data + (size_t) row * 16 * stride + 16 * column, stride, 16, narrow ? 16 : 0, narrow ? 255 / 219.f : 1);
+	const uint8_t *p = l->data + all + (size_t) row * side * (stride / 16 * side) + side * column;
+	for (int c = 0; c < 2; c++, p += all / 256 * side * side) {
+		vec whole[16][4];
+		load_plane(side == 16 ? whole[0] : q->colors[c][0], p, stride / 16 * side, side, 128, narrow ? 255 / 224.f : 1);
+		if (side == 16)
+			halve(q->colors[c], whole);
+	}
 }
 
 /* The sum of the squares that a mean of 2 x 2 colors would lose */
@@ -209,17 +231,16 @@ static void
 look_around(const Looks *l, Sums *s)
 {
 	const int across = l->width / 16, down = l->height / 16, all = across * down, apart = all < 2 * SAMPLE ? 1 : all / SAMPLE;
-	const int moved = apart < 3 ? 1 : (382 * apart + 500) / 1000, stride = l->pixels ? l->width : (l->width + 15) & ~15;
-	const uint8_t *const u = l->pixels ? NULL : l->planes + (size_t) stride * ((l->height + 15) & ~15), *const v = l->pixels ? NULL : u + (size_t) stride / 2 * (((l->height + 15) & ~15) / 2);
+	const int moved = apart < 3 ? 1 : (382 * apart + 500) / 1000;
 	float mean[4][4][4] = { 0 };
 	*s = (Sums) { 0 };
 	for (int row = 0; row < down; row++) {
 		for (int column = (int) ((int64_t) (apart - moved % apart) * row % apart); column < across; column += apart) {
 			Square q;
-			if (l->pixels)
-				load_pixels(&q, l->pixels + (size_t) row * 16 * stride + 16 * column, stride);
+			if (l->input <= LOOK_RGBA)
+				load_pixels(&q, l->data + 4 * ((size_t) row * 16 * l->width + 16 * column), 4 * l->width, l->input == LOOK_RGBA);
 			else
-				load_planes(&q, l->planes + (size_t) row * 16 * stride + 16 * column, u + (size_t) row * 8 * (stride / 2) + 8 * column, v + (size_t) row * 8 * (stride / 2) + 8 * column, stride);
+				load_planes(&q, l, column, row);
 			add_square(s, &q, mean[s->count % 4]);
 			if (++s->count % 4 == 0)
 				add_means(s, mean, 4);
@@ -231,34 +252,58 @@ look_around(const Looks *l, Sums *s)
 
 /* Between the numbers for two steps, on a line over the logarithm of the step */
 static float
-loss_at(const vec sums[STEPS], float count, float step)
+loss_at(const float losses[STEPS], float step)
 {
 	const float place = log2f(step / 3), x = place < 0 ? 0 : place > STEPS - 1 ? STEPS - 1 : place;
 	const int i = x < STEPS - 2 ? (int) x : STEPS - 2;
-	const float a = sum_of(sums[i]) / count, b = sum_of(sums[i + 1]) / count;
-	return a + (b - a) * (x - i);
+	return losses[i] + (losses[i + 1] - losses[i]) * (x - i);
+}
+
+void
+find_look(Look *to, const Looks *l)
+{
+	*to = (Look) { 0 };
+	if (l->width / 16 * (l->height / 16) < SMALLEST)
+		return;
+	Sums s;
+	look_around(l, &s);
+	const float blocks = 16.f * s.count, share = blocks / 6000, colors = 64.f * s.count, area = 256.f * (l->width / 16) * (l->height / 16);
+	*to = (Look) { 1, { sum_of(s.flat) / blocks, sum_of(s.busy) / blocks, logf((sum_of(s.fine) + 100 * share) / (sum_of(s.all) + 1000 * share)),
+		sum_of(s.dark) / blocks, logf(s.rough[0] / colors + 0.3f), logf(s.rough[1] / colors + 0.3f), l->compressed != 0, logf(area / 1e5f) }, { 0 }, { 0 } };
+	for (int i = 0; i < STEPS; i++) {
+		to->waves[i] = sum_of(s.waves[i]) / blocks;
+		to->means[i] = sum_of(s.means[i]) / s.count;
+	}
+}
+
+float
+look_points(const Look *l, const LookWeights *w, int quality, float step)
+{
+	const float q = (quality - 72) / 20.f;
+	float sum = w->first + (w->quality + w->busy * l->facts[1] + w->square * q) * q;
+	for (int i = 0; i < LOOK_FACTS; i++)
+		sum += w->facts[i] * l->facts[i];
+	/* SSIMULACRA2 has this exponent, too. */
+	return sum + w->waves * powf(loss_at(l->waves, step), 0.6276f) + w->means * powf(loss_at(l->means, step), 0.6276f);
+}
+
+static float
+webp_points(const Look *l, int quality)
+{
+	static const LookWeights weights = { 91.98f, { -3.3518f, -0.26014f, -0.43496f, -4.8805f, -0.20502f, -1.1137f, -2.7344f, -0.97015f }, -50.237f, -151.09f, 2.9578f, 1.3679f, 0.092231f };
+	/* A wave of the format is twice as long as here. */
+	return look_points(l, &weights, quality, vp8_step(quality) / 2.f);
 }
 
 int
 webp_quality(const Looks *l, int most)
 {
-	Sums s;
-	if (l->width / 16 * (l->height / 16) < SMALLEST || most <= LEAST_QUALITY)
+	Look look;
+	if (most <= LEAST_WEBP)
 		return most;
-	look_around(l, &s);
-	const float blocks = 16.f * s.count, share = blocks / 6000, busy = sum_of(s.busy) / blocks, area = 256.f * (l->width / 16) * (l->height / 16);
-	/* What doesn't depend on the quality: flat and busy blocks, how much of the waves is fine, dark blocks, rough colors, the size */
-	const float same = 91.98f - 3.3518f * sum_of(s.flat) / blocks - 0.26014f * busy - 0.43496f * logf((sum_of(s.fine) + 100 * share) / (sum_of(s.all) + 1000 * share))
-		- 4.8805f * sum_of(s.dark) / blocks - 0.20502f * logf(s.rough[0] / (64.f * s.count) + 0.3f) - 1.1137f * logf(s.rough[1] / (64.f * s.count) + 0.3f)
-		- (l->compressed ? 2.7344f : 0) - 0.97015f * logf(area / 1e5f);
-	int quality = LEAST_QUALITY;
-	for (; quality < most; quality++) {
-		/* A wave of the format is twice as long as here. SSIMULACRA2 has this exponent, too. */
-		const float q = (quality - 72) / 20.f, step = vp8_step(quality) / 2.f;
-		const float points = same + (2.9578f + 0.092231f * busy) * q + 1.3679f * q * q - 50.237f * powf(loss_at(s.waves, blocks, step), 0.6276f)
-			- 151.09f * powf(loss_at(s.means, (float) s.count, step), 0.6276f);
-		if (points >= LOOK_TARGET)
-			break;
-	}
-	return quality;
+	find_look(&look, l);
+	int quality = LEAST_WEBP;
+	while (look.known && quality < most && webp_points(&look, quality) < LOOK_TARGET)
+		quality++;
+	return look.known ? quality : most;
 }

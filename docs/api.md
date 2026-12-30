@@ -227,10 +227,10 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/read/svg` | 114 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
 | `kotsubu/read/heic` | 291 KB | |
-| `kotsubu/write/webp` | 115 KB | |
+| `kotsubu/write/webp` | 119 KB | |
 | `kotsubu/write/jpeg` | 29 KB | |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 77 KB | |
+| `kotsubu/write/avif` | 81 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
@@ -370,21 +370,22 @@ The last two don't happen with `lossless: false`.
 
 The same number means something else for each picture: at Q80, a blue sky looks perfect, and a photo of grass has
 lost details that one sees. With `quality: "auto"`, no picture should look bad. Kotsubu looks at about 100 to 200 squares of
-16 × 16 pixels, and guesses how well the picture hides losses. That only happens for still WebP files, which get between Q50 and Q80.
-All others get a quality that is enough for nearly all pictures: Q75 for JPEG, Q69 for AVIF, and Q80 for WebP animations and
-for pictures with less than 16 of these squares.
+16 × 16 pixels, and guesses how well the picture hides losses. That happens for still WebP files, which get between Q50 and Q80,
+and for still AVIF files, which get between Q55 and Q69. All others get a quality that is enough for nearly all pictures: Q75
+for JPEG, and Q80 or Q69 for WebP and AVIF animations, and for pictures with less than 16 of these squares.
 
-The goal is 75 points of [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2), and the guess is about 3 points off. For 263 public
-pictures, WebP files had these sizes compared with Q80, and so many had less than 71 points:
+The goal is 75 points of [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2). The guess is about 3 points off, so
+some files look worse than that. For public pictures, the files had these sizes compared with Q80 for WebP and Q69 for AVIF.
+Behind them is how many had less than 71 points, and how many would have at Q80 or Q69:
 
-| Pictures | Bytes | Below 71 points | At Q80 |
-| --- | ---: | ---: | ---: |
-| 51 photos, 360 pixels | -13 % | 3.9 % | 2.0 % |
-| 125 others, 360 pixels | -19 % | 3.2 % | 0 % |
-| 35 photos, 1000 pixels | -11 % | 11.4 % | 8.6 % |
-| 52 others, 1000 pixels | -15 % | 1.9 % | 0 % |
+| Pictures | WebP | Below 71 points | AVIF | Below 71 points |
+| --- | ---: | ---: | ---: | ---: |
+| 51 photos, 360 pixels | -13 % | 3.9 % (2.0 %) | -10 % | 0 % (0 %) |
+| 125 others, 360 pixels | -19 % | 3.2 % (0 %) | -18 % | 2.4 % (0 %) |
+| 34 photos, 1000 pixels | -11 % | 11.4 % (8.6 %) | -11 % | 5.9 % (5.9 %) |
+| 35 to 52 others, 1000 pixels | -15 % | 1.9 % (0 %) | -17 % | 2.9 % (0 %) |
 
-The pictures of 360 pixels weren't used to find the formula, those of 1000 pixels were.
+The pictures of 360 pixels weren't used to find the formulas, those of 1000 pixels were. Looking at a picture takes about 0.1 ms.
 
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.

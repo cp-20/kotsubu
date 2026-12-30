@@ -12,7 +12,7 @@ const exact = { webp: choices.lossless, png: ["auto", true] };
 export const fits = (format, lossless = "auto") => (exact[format] ?? ["auto"]).includes(lossless);
 
 /** For quality "auto": nearly all pictures of any kind look good with these qualities, which is 71 points of SSIMULACRA2 or more. A still
-    WebP file gets a lower one if it doesn't need as much. This bit tells the C functions so. native/look.h has the goal. */
+    WebP or AVIF file gets a lower one if it doesn't need as much. This bit tells the C functions so. native/look.h has the goal. */
 export const enough = { webp: 80, jpeg: 75, "baseline-jpeg": 75, avif: 69 }, look = 1 << 10;
 
 // One number for all of them, which the C functions take together with the format. It's 0 without any options.

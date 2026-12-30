@@ -14,6 +14,6 @@ enum Exactness { LOSSLESS_AUTO, LOSSLESS_ALWAYS, LOSSLESS_NEVER };
 #define EFFORT_IN(ways) ((enum Effort) ((ways) >> 4 & 3))
 #define COLORS_IN(ways) ((enum Fineness) ((ways) >> 6 & 3))
 #define LOSSLESS_IN(ways) ((enum Exactness) ((ways) >> 8 & 3))
-/* The quality only is the most for a still WebP picture: see look.h. */
+/* The quality only is the most for a still picture: see look.h. Only WebP and AVIF files know this. */
 #define LOOK_IN(ways) ((ways) >> 10 & 1)
 #define WAYS_KNOWN(ways) (!((ways) >> 11) && EFFORT_IN(ways) <= EFFORT_SMALL && COLORS_IN(ways) <= COLORS_FINE && LOSSLESS_IN(ways) <= LOSSLESS_NEVER)

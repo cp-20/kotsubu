@@ -39,14 +39,20 @@ lose(double sum[STEPS], const double x[16], double all, double first)
 static double
 value(const Looks *l, int kind, int x, int y)
 {
-	if (l->planes) {
-		const int stride = (l->width + 15) & ~15, rows = (l->height + 15) & ~15;
-		return !kind ? (l->planes[y * stride + x] - 16) * 255 / 219. : (l->planes[stride * rows + (kind - 1) * (stride / 2) * (rows / 2) + y * (stride / 2) + x] - 128) * 255 / 224.;
+	const int stride = (l->width + 15) & ~15, rows = (l->height + 15) & ~15;
+	if (l->input == LOOK_WEBP_PLANES || l->input == LOOK_HALVED) {
+		const int narrow = l->input == LOOK_WEBP_PLANES;
+		return !kind ? (l->data[y * stride + x] - (narrow ? 16 : 0)) * (narrow ? 255 / 219. : 1) : (l->data[stride * rows + (kind - 1) * (stride / 2) * (rows / 2) + y * (stride / 2) + x] - 128) * (narrow ? 255 / 224. : 1);
 	}
+	if (l->input == LOOK_WHOLE) {
+		const uint8_t *const p = l->data + kind * stride * rows;
+		return !kind ? p[y * stride + x] : (p[2 * y * stride + 2 * x] + p[2 * y * stride + 2 * x + 1] + p[(2 * y + 1) * stride + 2 * x] + p[(2 * y + 1) * stride + 2 * x + 1]) / 4. - 128;
+	}
+	const int blue = l->input == LOOK_RGBA ? 16 : 0;
 	double sum = 0;
 	for (int i = 0; i < (kind ? 4 : 1); i++) {
-		const uint32_t p = l->pixels[(kind ? 2 * y + i / 2 : y) * l->width + (kind ? 2 * x + i % 2 : x)];
-		const double a = (p >> 24) / 255., b = (p & 255) * a + 255 * (1 - a), g = (p >> 8 & 255) * a + 255 * (1 - a), r = (p >> 16 & 255) * a + 255 * (1 - a), light = 0.299 * r + 0.587 * g + 0.114 * b;
+		const uint32_t p = ((const uint32_t *) l->data)[(kind ? 2 * y + i / 2 : y) * l->width + (kind ? 2 * x + i % 2 : x)];
+		const double a = (p >> 24) / 255., b = (p >> blue & 255) * a + 255 * (1 - a), g = (p >> 8 & 255) * a + 255 * (1 - a), r = (p >> (16 - blue) & 255) * a + 255 * (1 - a), light = 0.299 * r + 0.587 * g + 0.114 * b;
 		sum += !kind ? light : kind == 1 ? (b - light) * 0.5643 / 4 : (r - light) * 0.7133 / 4;
 	}
 	return sum;
@@ -56,7 +62,7 @@ static void
 near(const char *what, double got, double right, double most, const Looks *l)
 {
 	if (!(fabs(got - right) <= most))
-		fail("%s: %.6f instead of %.6f for %d x %d %s", what, got, right, l->width, l->height, l->planes ? "planes" : "pixels");
+		fail("%s: %.6f instead of %.6f for %d x %d, input %d", what, got, right, l->width, l->height, l->input);
 }
 
 static void
@@ -133,18 +139,20 @@ main(int argc, char **argv)
 		const int stride = (w + 15) & ~15, rows = (h + 15) & ~15;
 		/* The blocks are exactly as large as they have to be, so the sanitizer sees each access behind them. */
 		pixels = malloc(4 * w * h);
-		planes = malloc(stride * rows / 2 * 3);
+		const int size = round & 1 ? stride * rows * 3 : stride * rows / 2 * 3;
+		planes = malloc(size);
 		for (int y = 0; y < h; y++)
 			for (int x = 0; x < w; x++)
 				pixels[y * w + x] = (uint32_t) (clear ? draw(some(8) ? 3 : 1, x, y, 0, 60) : 255) << 24 | draw(kind, x, y, 0, strength) << 16 | draw(kind, x, y, 1, strength) << 8 | draw(kind, x, y, 2, strength);
-		for (int i = 0; i < stride * rows / 2 * 3; i++)
+		for (int i = 0; i < size; i++)
 			planes[i] = some(9) ? 16 + draw(kind, i % stride, i / stride, 0, strength) * 219 / 255 : some(256);
-		const Looks both[] = { { .pixels = pixels, .width = w, .height = h }, { .planes = planes, .width = w, .height = h, .compressed = some(2) } };
+		const Looks both[] = { { .data = (const uint8_t *) pixels, .input = some(2) ? LOOK_BGRA : LOOK_RGBA, .width = w, .height = h },
+			{ .data = planes, .input = round & 1 ? LOOK_WHOLE : some(2) ? LOOK_WEBP_PLANES : LOOK_HALVED, .width = w, .height = h, .compressed = some(2) } };
 		for (int k = 0; k < 2; k++) {
 			if (w >= 16 && h >= 16)
 				compare(&both[k]);
 			const int most = 1 + some(100), quality = webp_quality(&both[k], most), best = webp_quality(&both[k], 100);
-			if (quality < 1 || quality > most || (most > LEAST_QUALITY && quality < LEAST_QUALITY) || (w >= 64 && h >= 64 && most > LEAST_QUALITY && quality != smaller(best, most)))
+			if (quality < 1 || quality > most || (most > LEAST_WEBP && quality < LEAST_WEBP) || (w >= 64 && h >= 64 && most > LEAST_WEBP && quality != smaller(best, most)))
 				fail("quality %d of at most %d (%d without that) for %d x %d", quality, most, best, w, h);
 			below += best < 60;
 			more += best > 80 && best < 100;

@@ -19,17 +19,18 @@ function pixels(width, height, noise, flat) {
 }
 const same = (a, b) => Buffer.compare(Buffer.from(a.data), Buffer.from(b.data)) === 0;
 
-test("quality auto gives a still WebP picture one of the qualities from 50 to the usual one", async () => {
-    const found = new Set();
+for (const [format, least] of [["webp", 50], ["avif", 55]]) test(`quality auto gives a still ${format} picture one of the qualities from ${least} to the usual one`, async () => {
+    // AVIF files never are lossless below Q100.
+    const found = new Set(), exactness = format === "webp" ? { lossless: false } : {};
     for (const [noise, flat] of [[0, true], [12, false], [60, false]]) {
         const picture = pixels(400, 300, noise, flat);
         for (const file of [await picture.clone().png().toBuffer(), await picture.clone().jpeg({ quality: 95 }).toBuffer()]) {
-            const auto = await convert(file, { quality: "auto", lossless: false });
-            let quality = 50;
-            while (quality <= enough.webp && !same(auto, await convert(file, { quality, lossless: false }))) quality++;
-            assert(quality <= enough.webp, "no quality gives this file");
+            const auto = await convert(file, { format, quality: "auto", ...exactness });
+            let quality = least;
+            while (quality <= enough[format] && !same(auto, await convert(file, { format, quality, ...exactness }))) quality++;
+            assert(quality <= enough[format], "no quality gives this file");
             found.add(quality);
-            assert(same(auto, await convert(file, { quality: "auto", lossless: false })), "the same call gives the same file");
+            assert(same(auto, await convert(file, { format, quality: "auto", ...exactness })), "the same call gives the same file");
         }
     }
     assert(found.size > 1, "different pictures need different qualities");
@@ -37,12 +38,13 @@ test("quality auto gives a still WebP picture one of the qualities from 50 to th
 
 test("everything else gets a quality that is enough for nearly all pictures", async () => {
     const file = await pixels(200, 150, 20).png().toBuffer();
-    for (const format of ["jpeg", "baseline-jpeg", "avif"])
+    for (const format of ["jpeg", "baseline-jpeg"])
         assert(same(await convert(file, { format, quality: "auto" }), await convert(file, { format, quality: enough[format] })), format);
     assert(same(await convert(file, { format: "png", quality: "auto" }), await convert(file, { format: "png" })));
     assert(same(await convert(movie(), { quality: "auto" }), await convert(movie(), { quality: enough.webp })));
     const small = await pixels(40, 40, 20).png().toBuffer();
-    assert(same(await convert(small, { quality: "auto" }), await convert(small, { quality: enough.webp })), "a small picture says too little");
+    for (const format of ["webp", "avif"])
+        assert(same(await convert(small, { format, quality: "auto" }), await convert(small, { format, quality: enough[format] })), "a small picture says too little");
 });
 
 test("quality auto goes with the other options", async () => {

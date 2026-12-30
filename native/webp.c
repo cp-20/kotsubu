@@ -860,7 +860,7 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 	const Settings *const config = &own;
 	/* A file from a JPEG picture starts with this byte. */
 	if (own.look && !own.lossless && !img->careful)
-		own.quality = webp_quality(&(Looks) { img->planes ? NULL : (const uint32_t *) img->frame, img->planes, img->width, img->height, img->type == 0xff }, own.quality);
+		own.quality = webp_quality(&(Looks) { img->planes ? img->planes : img->frame, img->planes ? LOOK_WEBP_PLANES : LOOK_BGRA, img->width, img->height, img->type == 0xff }, own.quality);
 	img->effort = config->effort;
 	img->smooth = 0;
 	if (!img->careful) {

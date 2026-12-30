@@ -51,7 +51,7 @@ const tested = {
     'webp-near.c': 'edges_of count_row sums_of keep_shade nearest merge_shades square_of drifts change_row edges_at',
   }],
   look: ['Plain code with the definition of the cosine transform, for each number that the guess of a quality is made of', {
-    'look.c': 'all_of sum_of turn squares_of_waves add_losses logarithm bytes_at load_pixels load_planes roughness add_square add_means loss_at',
+    'look.c': 'all_of sum_of turn squares_of_waves add_losses logarithm bytes_at load_pixels load_plane load_planes halve roughness add_square add_means',
   }],
   unseen: ['Plain code for each square, and the alpha that the decoder of libwebp reads', {
     'unseen.c': 'values_from seen_bits unseen_row',

@@ -1,0 +1,50 @@
+/* The quality for an AVIF picture has to be the lowest one with which the guess is good enough. look.c in this folder checks what the guess is made of. */
+#include <math.h>
+#include "check.h"
+#include "../avif-look.c"
+
+/* How often each way was taken */
+static int least, between, highest;
+
+static void
+check(void)
+{
+	const int width = 1 + some(300), height = 1 + some(300), halved = some(2), most = some(4) ? 56 + some(44) : 1 + some(99);
+	const enum LookInput input = some(2) ? LOOK_RGBA : halved ? LOOK_HALVED : LOOK_WHOLE;
+	const size_t blocks = (size_t) ((width + 15) & ~15) * ((height + 15) & ~15), size = input == LOOK_RGBA ? 4 * (size_t) width * height : halved ? blocks / 2 * 3 : 3 * blocks;
+	uint8_t *const data = malloc(size);
+	const int noise = 1 << some(8), busy = 1 + some(100);
+	for (size_t i = 0; i < size; i++)
+		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
+	const Looks l = { data, input, width, height, input != LOOK_RGBA };
+	const int quality = avif_quality(&l, halved, most);
+	Look look;
+	find_look(&look, &l);
+	const float target = LOOK_TARGET + (halved ? 0 : 3);
+	if (most <= LEAST_AVIF || !look.known) {
+		if (quality != most)
+			fail("%d x %d: quality %d instead of %d", width, height, quality, most);
+	}
+	else {
+		if (quality < LEAST_AVIF || quality > most)
+			fail("%d x %d: quality %d of at most %d", width, height, quality, most);
+		else if (quality < most && avif_points(&look, halved, quality) < target)
+			fail("%d x %d, halved %d: quality %d of at most %d is too low", width, height, halved, quality, most);
+		else if (quality > LEAST_AVIF && avif_points(&look, halved, quality - 1) >= target)
+			fail("%d x %d, halved %d: quality %d is too high", width, height, halved, quality);
+		quality == LEAST_AVIF ? least++ : quality < most ? between++ : highest++;
+	}
+	free(data);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 300);
+	for (int i = 0; i < 4 * n; i++)
+		check();
+	if (n >= 20 && (least < n / 10 || between < n / 10 || highest < n / 10))
+		fail("some ways are too rare: %d, %d, %d", least, between, highest);
+	printf("the look of AVIF: %d pictures\n", 4 * n);
+	return finish();
+}
