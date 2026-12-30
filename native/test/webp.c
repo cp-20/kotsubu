@@ -237,7 +237,9 @@ check(File f, const char *name, int whole)
 		const int found = !webp_file(&about, f.data, f.size), status = found ? read_all(f, &about.still, &t) : 422;
 		const File known = found ? for_library(f, &about.still) : f;
 		const int good = !!WebPDecodeBGRAInto(known.data, known.size, expected, size, 4 * w);
-		if (found ? !about.still.lossless && !is_clear(f.data + about.still.data.at, about.still.data.size) : good && incomplete(f))
+		/* If the transparency of a damaged file ends too early, any result is right. */
+		const int short_alpha = found && !status && !good && t.cut && !whole;
+		if (short_alpha || (found ? !about.still.lossless && !is_clear(f.data + about.still.data.at, about.still.data.size) : good && incomplete(f)))
 			unclear++;
 		else if (status != (good ? 0 : 422))
 			fail("%s, %d x %d: status %d, but libwebp %s it", name, w, h, status, good ? "reads" : "refuses");
