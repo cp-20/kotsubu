@@ -612,7 +612,7 @@ mask_of(const Av1 *a)
 STEP uint64_t
 find_moved(const Av1 *a, const Av1Picture *p, int width, int height, uint32_t mask)
 {
-	const Shift shift = a->later->shift;
+	const Shift shift = { a->later->shift.x / 4, a->later->shift.y / 4 };
 	const int least_x = a->x + shift.x, least_y = a->y + shift.y;
 	/* Whole squares that are inside there */
 	const int left = least_x < 0 ? (7 - least_x) & ~7 : 0, top = least_y < 0 ? (7 - least_y) & ~7 : 0;
@@ -636,17 +636,22 @@ load_moved(Av1 *a, const Av1Picture *p, int width, int height, uint32_t mask)
 	Later *const l = a->later;
 	const int halved = a->scene.halved;
 	for (int k = 0; k < a->planes; k++) {
-		const int half = k ? halved : 0, w = (a->settings.width + half) >> half, h = (a->settings.height + half) >> half;
-		const int x = (a->x + l->shift.x) >> half, y = (a->y + l->shift.y) >> half, side = SIDE >> half;
-		if (!half || !l->between) {
+		const int half = k ? halved : 0, w = (a->settings.width + half) >> half, h = (a->settings.height + half) >> half, side = SIDE >> half;
+		const int x = (a->x >> half) + (l->shift.x >> (2 + half)), y = (a->y >> half) + (l->shift.y >> (2 + half));
+		/* How far it's from there to the next one, in steps of 1 / 8 */
+		const int part = half ? (l->shift.x | l->shift.y) & 7 : 2 * ((l->shift.x | l->shift.y) & 3);
+		if (!part) {
 			load_square(l->moved[k] + CORNER, l->planes[k], l->strides[k], w, h, x, y, side);
+			if (half && l->between)
+				load_square(l->moved[k + 2] + CORNER, l->planes[k], l->strides[k], w, h, x, y, side);
 			continue;
 		}
-		uint8_t around[(SIDE / 2 + 5) * PITCH];
-		load_square(around, l->planes[k], l->strides[k], w, h, x - 2, y - 2, SIDE / 2 + 5);
-		load_between(l->moved[k + 2] + CORNER, l->moved[k] + CORNER, around + 2 * PITCH + 2, l->shift.x ? 1 : PITCH, side);
+		/* A row has room for these. */
+		uint8_t around[(SIDE + 5) * PITCH];
+		load_square(around, l->planes[k], l->strides[k], w, h, x - 2, y - 2, side + 5);
+		load_between(half ? l->moved[k + 2] + CORNER : NULL, l->moved[k] + CORNER, around + 2 * PITCH + 2, l->shift.x ? 1 : PITCH, part, side);
 	}
-	l->moved_same = l->between ? 0 : find_moved(a, p, width, height, mask);
+	l->moved_same = l->between || (l->shift.x | l->shift.y) & 3 ? 0 : find_moved(a, p, width, height, mask);
 }
 
 /* What an earlier frame has for a superblock */
@@ -1080,12 +1085,12 @@ find_moves(Av1 *a, const Av1Picture *p, Area area)
 	l->shift_before = l->shift;
 	l->shift = (Shift) { 0, 0 };
 	if (l->changed >= LEAST_CHANGED && tile_side(a->width) == a->width)
-		l->shift = SHIFT(find_shift(p->rgba, p->before, p->stride, a->settings.width, a->settings.height, area, a->settings.alpha ? 0xff000000 : 0xffffff));
+		l->shift = SHIFT(find_shift(p->rgba, p->before, p->stride, a->settings.width, a->settings.height, area, a->settings.alpha ? 0xff000000 : 0xffffff, a->lossless));
 	/* Only one row of superblocks waits. This one needs pixels before it for the ones between two others. */
-	if (a->scene.halved && l->shift.y & 1 && l->shift.y < 4 - SIDE)
-		l->shift.y--;
+	if (l->shift.y < 4 * (4 - SIDE))
+		l->shift.y &= ~7;
 	l->moves = l->shift.x || l->shift.y;
-	l->between = a->scene.halved && ((l->shift.x | l->shift.y) & 1);
+	l->between = a->scene.halved && (l->shift.x | l->shift.y) & 7;
 	const int needed = l->earlier.used >= 0 ? BACK + 1 : l->moves ? MOVED + 1 : SAME + 1;
 	l->kinds_used = !a->number ? 0 : kinds > needed ? kinds : needed;
 	const Earlier *const e = &l->earlier;

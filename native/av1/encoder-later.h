@@ -42,8 +42,8 @@ typedef struct {
 	/* The same squares for all superblocks, and how many others there are */
 	uint64_t *all_same;
 	int changed;
-	/* The same for pixels that move, if there is a shift. Halved colors are between two others if it's odd. Then blocks of
-	 * 4 x 4 of them have others than larger ones, and those are in the last two planes. */
+	/* The same for pixels that move, if there is a shift. If halved colors are between two others, blocks of 4 x 4 of them have
+	 * others than larger ones, and those are in the last two planes. */
 	Shift shift, shift_before;
 	int kinds_used, moves, between;
 	uint8_t moved[PLANES + 2][PLANE_BYTES] __attribute__((aligned(16)));

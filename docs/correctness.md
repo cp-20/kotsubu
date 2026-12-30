@@ -435,7 +435,7 @@ of the common one. These tests run for each change, with sanitizers:
   turns, animations, any size and any meaning of the colors. A level can be off by one. Then the files get damaged.
 - Random pictures of up to 20,000 pixels and with every quality go through [the encoder](../native/test/av1-encoder.c). libaom has to
   decode each file, and get exactly the pixels that the encoder expected. Some have settings
-  that no conversion uses. In animations, parts of the picture move, come back, change completely, a little or not at all.
+  that no conversion uses. In animations, parts of the picture move, also by quarters of a pixel, come back, change completely, a little or not at all.
   The encoder knows what comes back unchanged by a number with 64 bits for each 8 × 8 pixels. Others could have the same number and
   then look wrong, but that is as unlikely as one in 2^64 for two random squares.
 - [Whole files](../native/test/avif-writer.c) go through libavif with its strict rules. The result can't be too far from the

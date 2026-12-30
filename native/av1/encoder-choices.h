@@ -64,9 +64,12 @@
 
 /* A shift of the last frame has to save this much of what the changes cost, in the numbers of encoder-moves.h, and at most this
  * part may stay. Only frames where so many squares of 8 x 8 pixels changed are searched for one. */
-#define LEAST_SAVED 500
+#define LEAST_SAVED 100
 #define MOST_LEFT 0.875f
 #define LEAST_CHANGED 8
+/* The search goes on if a quick one saves more than one of so many parts, and then with quarters of a pixel for the same with whole ones. */
+#define FIRST_FOUND 20
+#define PART_FOUND 12
 
 /* When it's the turn of a block, some ways to code it are compared by their bits and errors. An error of 1 / 8 step is worth this
  * many 1 / 8 bits: together, both cost least then for the same score. Its square counts. */

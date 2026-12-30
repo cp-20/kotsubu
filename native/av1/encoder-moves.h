@@ -7,7 +7,7 @@
 #include "encoder-pixels.h"
 #include "encoder-quantizer.h"
 
-/* How far the pixels of the last frame are from the ones that they predict. One of both is zero. */
+/* How far the pixels of the last frame are from the ones that they predict, in quarters of a pixel. One of both is zero. */
 typedef struct {
 	int x, y;
 } Shift;
@@ -18,11 +18,20 @@ typedef struct {
 } Area;
 
 enum {
-	MOST_SHIFT = 64,             /* what a header can have */
+	MOST_SHIFT = 64,             /* what a header can have, in pixels */
 	/* The search compares sums of this many pixels, and all sums of so many lines at once. At first, it only looks at some lines. */
 	PIXELS_OF_SUM = 32, LINES_OF_SUMS = 16, LINES_AT_FIRST = 4,
 	SHIFTS = 2 * MOST_SHIFT + 1,
 	SHIFTS_TO_TRY = 8,
+};
+
+/* Filters for places between pixels in steps of 1 / 8, section 7.11.3.4: the usual ones, and those for blocks with sides of 4 pixels. They
+ * begin two pixels before the place. The numbers are halves of those in the specification. */
+static const int8_t filters[2][8][6] = {
+	{ { 0, 0, 64 }, { 1, -5, 61, 9, -2 }, { 1, -7, 55, 19, -5, 1 }, { 1, -8, 47, 29, -6, 1 }, { 1, -7, 38, 38, -7, 1 }, { 1, -6, 29, 47, -8, 1 },
+		{ 1, -5, 19, 55, -7, 1 }, { 0, -2, 9, 61, -5, 1 } },
+	{ { 0, 0, 64 }, { 0, -4, 61, 9, -2 }, { 0, -6, 55, 19, -4 }, { 0, -7, 47, 29, -5 }, { 0, -6, 38, 38, -6 }, { 0, -5, 29, 47, -7 },
+		{ 0, -4, 19, 55, -6 }, { 0, -2, 9, 61, -4 } },
 };
 
 /* ---- The search ---- */
@@ -107,13 +116,45 @@ compare_shifts(const uint16_t *now, const uint16_t *before, int lines, int above
 	return all;
 }
 
-/* Find how far the lines moved. `left` is how much of the cost stays with that shift. */
+/* The sums of lines between two others, in quarters of the way */
+STEP void
+sum_between(uint16_t *to, const uint16_t *from, int lines, int count, int quarters)
+{
+	const int8_t *const f = filters[0][2 * quarters];
+	const vec factors[3] = { wasm_i16x8_make(f[0], f[1], f[0], f[1], f[0], f[1], f[0], f[1]), wasm_i16x8_make(f[2], f[3], f[2], f[3], f[2], f[3], f[2], f[3]),
+		wasm_i16x8_make(f[4], f[5], f[4], f[5], f[4], f[5], f[4], f[5]) };
+	for (int y = 0; y < lines; y++) {
+		const uint16_t *rows[6];
+		for (int k = 0; k < 6; k++)
+			rows[k] = from + (y + k < 2 ? 0 : at_most(y + k - 2, lines - 1)) * count;
+		for (int i = 0; i < count; i += 8, to += 8) {
+			vec low = wasm_i32x4_const_splat(32), high = low;
+#pragma clang loop unroll(full)
+			for (int k = 0; k < 3; k++) {
+				const vec a = wasm_v128_load(rows[2 * k] + i), b = wasm_v128_load(rows[2 * k + 1] + i);
+				low = wasm_i32x4_add(low, wasm_i32x4_dot_i16x8(wasm_i16x8_shuffle(a, b, 0, 8, 1, 9, 2, 10, 3, 11), factors[k]));
+				high = wasm_i32x4_add(high, wasm_i32x4_dot_i16x8(wasm_i16x8_shuffle(a, b, 4, 12, 5, 13, 6, 14, 7, 15), factors[k]));
+			}
+			wasm_v128_store(to, wasm_u16x8_narrow_i32x4(wasm_i32x4_shr(low, 6), wasm_i32x4_shr(high, 6)));
+		}
+	}
+}
+
+/* Find how far the lines moved, in quarters of their distance. `left` is how much of the cost stays with that shift. There is room for the
+ * sums of all lines before in `between`, or it's NULL, and only whole lines count. */
 STEP int
-find_distance(const uint16_t *now, const uint16_t *before, int lines, int above, int below, int count, float *left)
+find_distance(const uint16_t *now, const uint16_t *before, uint16_t *between, int lines, int above, int below, int count, float *left)
 {
 	uint32_t costs[SHIFTS], least = UINT32_MAX, all = 0;
 	int best = 0;
-	compare_shifts(now, before, lines, above, below, count, LINES_OF_SUMS / LINES_AT_FIRST, -MOST_SHIFT, MOST_SHIFT, costs);
+	const uint32_t some = compare_shifts(now, before, lines, above, below, count, LINES_OF_SUMS / LINES_AT_FIRST, -MOST_SHIFT, MOST_SHIFT, costs);
+	uint32_t closest = UINT32_MAX;
+	for (int i = 0; i < SHIFTS; i++)
+		closest = costs[i] < closest ? costs[i] : closest;
+	*left = 1;
+	/* In most frames, nothing moves. */
+	if (some - closest <= some / FIRST_FOUND)
+		return 0;
 	/* Look at all lines for those that seem good. */
 	for (int i = 0; i < SHIFTS_TO_TRY; i++) {
 		int k = 0;
@@ -127,28 +168,45 @@ find_distance(const uint16_t *now, const uint16_t *before, int lines, int above,
 		}
 		costs[k] = UINT32_MAX;
 	}
+	int distance = 4 * best;
+	if (between && all - least <= all / PART_FOUND)
+		between = NULL;
+	for (int quarters = 1; quarters < 4 && between; quarters++) {
+		sum_between(between, before, above + lines + below, count, quarters);
+		const int first = best > -MOST_SHIFT ? best - 1 : best, last = best < MOST_SHIFT ? best : best - 1;
+		uint32_t cost[SHIFTS];
+		compare_shifts(now, between, lines, above, below, count, 1, first, last, cost);
+		for (int k = first; k <= last; k++) {
+			if (cost[k + MOST_SHIFT] < least) {
+				least = cost[k + MOST_SHIFT];
+				distance = 4 * k + quarters;
+			}
+		}
+	}
 	*left = all > least && all - least > LEAST_SAVED ? (float) least / (float) all : 1;
-	return best;
+	return distance;
 }
 
-/* The shift that explains most of what changed in an area, or none. Only the bits in `mask` count. */
+/* The shift that explains most of what changed in an area, or none. Only the bits in `mask` count. If `whole` is set, the shift is in whole
+ * pixels. */
 STEP Shift
-find_shift(const uint8_t *now, const uint8_t *before, size_t stride, int width, int height, Area area, uint32_t mask)
+find_shift(const uint8_t *now, const uint8_t *before, size_t stride, int width, int height, Area area, uint32_t mask, int whole)
 {
 	/* The lines that can move there */
 	const int above = at_most(area.top, MOST_SHIFT), below = at_most(height - area.bottom, MOST_SHIFT);
 	const int ahead = at_most(area.left, MOST_SHIFT), behind = at_most(width - area.right, MOST_SHIFT);
 	const int w = area.right - area.left, h = area.bottom - area.top, across = (w / PIXELS_OF_SUM + 7) & ~7, down = (h / PIXELS_OF_SUM + 7) & ~7;
 	const size_t rows = (size_t) across * h, columns = (size_t) down * w, all_rows = rows + across * (above + below), all_columns = columns + down * (ahead + behind);
-	const size_t most = rows + all_rows > columns + all_columns ? rows + all_rows : columns + all_columns;
+	const size_t lines = all_rows > all_columns ? all_rows : all_columns, most = rows + all_rows > columns + all_columns ? rows + all_rows : columns + all_columns;
 	Shift best = { 0, 0 };
-	uint16_t *const sums = most ? calloc(most, sizeof(*sums)) : NULL;
+	uint16_t *const sums = most ? calloc(most + (whole ? 0 : lines), sizeof(*sums)) : NULL;
 	if (!sums)
 		return best;
+	uint16_t *const between = whole ? NULL : sums + most;
 	float least = MOST_LEFT, left;
 	sum_rows(now, stride, area, mask, sums, across);
 	sum_rows(before, stride, (Area) { area.left, area.top - above, area.right, area.bottom + below }, mask, sums + rows, across);
-	const int y = find_distance(sums, sums + rows, h, above, below, across, &left);
+	const int y = find_distance(sums, sums + rows, between, h, above, below, across, &left);
 	if (left < least) {
 		best.y = y;
 		least = left;
@@ -156,7 +214,7 @@ find_shift(const uint8_t *now, const uint8_t *before, size_t stride, int width, 
 	memset(sums, 0, most * sizeof(*sums));
 	sum_columns(now, stride, area, mask, sums, down);
 	sum_columns(before, stride, (Area) { area.left - ahead, area.top, area.right + behind, area.bottom }, mask, sums + columns, down);
-	const int x = find_distance(sums, sums + columns, w, ahead, behind, down, &left);
+	const int x = find_distance(sums, sums + columns, between, w, ahead, behind, down, &left);
 	if (left < least)
 		best = (Shift) { x, 0 };
 	free(sums);
@@ -201,26 +259,29 @@ load_square(uint8_t *to, const uint8_t *plane, size_t stride, int width, int hei
 	}
 }
 
-/* Pixels in the middle of two others, section 7.11.3.4: in blocks with sides of 4 pixels, and in larger ones. `next` is
- * where the next one is. */
+/* Pixels between two others, in steps of 1 / 8: in blocks with sides of 4 pixels, if there is a place for them, and in larger ones. `next` is
+ * where the next one is. No sum of products needs more than 16 bits: the positive factors add up to at most 78, and the others to 14. */
 STEP void
-load_between(uint8_t *small, uint8_t *large, const uint8_t *from, int next, int side)
+load_between(uint8_t *small, uint8_t *large, const uint8_t *from, int next, int part, int side)
 {
-	for (int y = 0; y < side; y++, from += PITCH, small += PITCH, large += PITCH) {
-		for (int x = 0; x < side; x += 8) {
-#define PAIR(a, b) wasm_i16x8_add(load_low16(from + x + (a) * next), load_low16(from + x + (b) * next))
-			const vec near = wasm_i16x8_mul(PAIR(0, 1), SPLAT16(38)), far = PAIR(-1, 2), farthest = PAIR(-2, 3);
-#undef PAIR
-			const vec all[2] = {
-				wasm_i16x8_sub(near, wasm_i16x8_mul(far, SPLAT16(6))),
-				wasm_i16x8_add(wasm_i16x8_sub(near, wasm_i16x8_mul(far, SPLAT16(7))), farthest),
-			};
+	const vec round = next == 1 ? SPLAT16(2) : SPLAT16(32);
+	for (int kind = !small; kind < 2; kind++) {
+		const int8_t *const f = filters[!kind][part];
+		uint8_t *const out = kind ? large : small;
+		vec factors[6];
 #pragma clang loop unroll(full)
-			for (int i = 0; i < 2; i++) {
+		for (int k = 0; k < 6; k++)
+			factors[k] = wasm_i16x8_splat(f[k]);
+		for (int y = 0; y < side; y++) {
+			for (int x = 0; x < side; x += 8) {
+				const uint8_t *const at = from + y * PITCH + x;
+				vec sum = round;
+#pragma clang loop unroll(full)
+				for (int k = 0; k < 6; k++)
+					sum = wasm_i16x8_add(sum, wasm_i16x8_mul(load_low16(at + (k - 2) * next), factors[k]));
 				/* Decoders round after the rows, and once more after the columns. */
-				const vec value = next == 1 ? wasm_i16x8_shr(wasm_i16x8_add(wasm_i16x8_shr(wasm_i16x8_add(all[i], SPLAT16(2)), 2), SPLAT16(8)), 4) :
-					wasm_i16x8_shr(wasm_i16x8_add(all[i], SPLAT16(32)), 6);
-				store_low((i ? large : small) + x, wasm_u8x16_narrow_i16x8(value, value));
+				sum = next == 1 ? wasm_i16x8_shr(wasm_i16x8_add(wasm_i16x8_shr(sum, 2), SPLAT16(8)), 4) : wasm_i16x8_shr(sum, 6);
+				store_low(out + y * PITCH + x, wasm_u8x16_narrow_i16x8(sum, sum));
 			}
 		}
 	}

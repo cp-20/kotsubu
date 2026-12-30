@@ -58,7 +58,7 @@ static int filtered;
 static Shift
 any_shift(void)
 {
-	const int distance = (int) some(SHIFTS) - MOST_SHIFT;
+	const int distance = some(3) ? (int) some(8 * MOST_SHIFT + 1) - 4 * MOST_SHIFT : 4 * ((int) some(SHIFTS) - MOST_SHIFT);
 	return some(2) ? (Shift) { distance, 0 } : (Shift) { 0, distance };
 }
 
@@ -190,7 +190,7 @@ change(uint8_t *rgba, const uint8_t *before, int width, int height, int kind)
 		rgba[i] = 255 - rgba[i];
 	/* A part or all of it moves. New pixels come from the other side. */
 	if (!turn && !small && some(2)) {
-		const Shift shift = any_shift();
+		const Shift quarters = any_shift(), shift = { quarters.x / 4, quarters.y / 4 };
 		const int left = some(3) ? 0 : some(width), top = some(3) ? 0 : some(height);
 		for (int y = top; y < height; y++)
 			for (int x = left; x < width; x++)
@@ -413,7 +413,7 @@ static void
 check_search(void)
 {
 	const int width = 100 + some(300), height = 100 + some(300), across = some(2), room = at_most(((across ? width : height) - 17) / 2, MOST_SHIFT);
-	const int distance = (int) some(2 * room + 1) - room, alpha = some(2);
+	const int distance = (int) some(2 * room + 1) - room, alpha = some(2), whole = some(2);
 	uint8_t *const before = malloc((size_t) 4 * width * height), *const now = malloc((size_t) 4 * width * height);
 	for (int i = 0; i < 4 * width * height; i++)
 		before[i] = some(256);
@@ -423,11 +423,41 @@ check_search(void)
 			memcpy(now + 4 * (y * width + x), before + 4 * (from_y * width + from_x), 4);
 		}
 	}
-	const Shift found = find_shift(now, before, 4 * width, width, height, (Area) { 0, 0, width, height }, alpha ? 0xff000000 : 0xffffff);
-	/* What leaves on one side comes back on the other one, so the way round is right, too. */
-	const int sides = across ? width : height, off = (across ? found.x : found.y) - distance;
-	if (off % sides || (across ? found.y : found.x))
-		fail("%d x %d pixels moved by %d, across %d, alpha %d, but the search says %d, %d", width, height, distance, across, alpha, found.x, found.y);
+	const Shift found = find_shift(now, before, 4 * width, width, height, (Area) { 0, 0, width, height }, alpha ? 0xff000000 : 0xffffff, whole);
+	/* What leaves on one side comes back on the other one, so the way round is right, too. A quarter of a pixel next to it makes the noise
+	 * weaker, so that can be closer where nothing is right. */
+	const int around = 4 * (across ? width : height), off = abs((across ? found.x : found.y) - 4 * distance) % around;
+	if ((off > !whole && off < around - !whole) || (across ? found.y : found.x))
+		fail("%d x %d pixels moved by %d, across %d, alpha %d, but the search says %d, %d quarters", width, height, distance, across, alpha, found.x, found.y);
+	free(before);
+	free(now);
+}
+
+/* and how far lines moved by quarters of a pixel, up to one of them. If that's less than a pixel, the lines next to them can be as good. */
+static void
+check_quarters(void)
+{
+	enum { MOST = 400 };
+	const int width = 64 + some(MOST - 64), height = 64 + some(MOST - 64), across = some(2), size = 4 + some(4 * 23), distance = some(2) ? size : -size;
+	/* A line in quarters, which only has slow waves */
+	uint8_t line[4 * MOST + 8 * 24 + 16];
+	uint32_t noise = some(256);
+	for (unsigned i = 0; i < sizeof(line); i++) {
+		if (i % 8 == 0)
+			noise = some(256);
+		line[i] = i ? (3 * line[i - 1] + noise + 2) / 4 : noise;
+	}
+	uint8_t *const before = malloc((size_t) 4 * width * height), *const now = malloc((size_t) 4 * width * height);
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			const int at = 4 * 24 + 4 * (across ? x : y);
+			memset(before + 4 * (y * width + x), line[at], 4);
+			memset(now + 4 * (y * width + x), line[at + distance], 4);
+		}
+	}
+	const Shift found = find_shift(now, before, 4 * width, width, height, (Area) { 0, 0, width, height }, 0xffffff, 0);
+	if (abs((across ? found.x : found.y) - distance) > 1 || (across ? found.y : found.x))
+		fail("%d x %d pixels moved by %d quarters, across %d, but the search says %d, %d", width, height, distance, across, found.x, found.y);
 	free(before);
 	free(now);
 }
@@ -476,7 +506,7 @@ main(int argc, char **argv)
 		if (i % 10 == 0)
 			check_colors();
 		if (i % 100 == 0)
-			check_search();
+			check_search(), check_quarters();
 	}
 	/* The largest changes that there can be */
 	for (int i = 0; i < PATTERNS; i++) {

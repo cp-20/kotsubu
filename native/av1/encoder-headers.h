@@ -261,7 +261,7 @@ add_near(Bits *b, int x, int near)
 	}
 }
 
-/* How each reference moves as a whole: only the second one does, and only by whole pixels. Section 5.9.24 */
+/* How each reference moves as a whole: only the second one does. Section 5.9.24 */
 static void
 add_shift(Bits *b, const Moves *m)
 {
@@ -270,8 +270,8 @@ add_shift(Bits *b, const Moves *m)
 	add_bits(b, moves, 1);
 	if (moves) {
 		add_bits(b, 1, 2);           /* It isn't turned. */
-		add_near(b, 4 * m->shift.y, 4 * m->before.y);
-		add_near(b, 4 * m->shift.x, 4 * m->before.x);
+		add_near(b, m->shift.y, m->before.y);
+		add_near(b, m->shift.x, m->before.x);
 	}
 	add_bits(b, 0, 5);
 }
@@ -286,7 +286,9 @@ add_place(Bits *b, int number, const Moves *m)
 	if (number)
 		add_bits(b, 0, 1);   /* and needs others. */
 	add_bits(b, 0, 1);           /* Probabilities adapt. */
-	add_bits(b, 3, 2);           /* with palettes and only whole vectors */
+	/* With palettes, and only with whole vectors if nothing moves by a part of a pixel */
+	const int parts = number && (m->shift.x | m->shift.y) & 3;
+	add_bits(b, 2 + !parts, 2);
 	add_bits(b, 0, 1);           /* in the size of the sequence */
 	if (!number) {
 		add_bits(b, 0, 2);   /* The same when it is shown. No copies of other blocks */
@@ -297,7 +299,9 @@ add_place(Bits *b, int number, const Moves *m)
 	for (int i = 0; i < 7; i++)
 		add_bits(b, i == 2 ? m->earlier : m->last, 3);
 	add_bits(b, 0, 1);           /* the same size when it is shown */
-	add_bits(b, 0, 1 + 2 + 1);   /* no filters for vectors */
+	if (parts)
+		add_bits(b, 0, 1);   /* no steps of 1 / 8, */
+	add_bits(b, 0, 1 + 2 + 1);   /* and always the usual filter for them */
 }
 
 /* `number` is 0 for a still picture and the first one of an animation, where nothing moves. */
