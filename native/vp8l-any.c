@@ -423,7 +423,7 @@ typedef struct {
 	Tile *tiles;
 	int careful;               /* the whole picture has not more than CAREFUL pixels */
 	int moves;                 /* it is a frame of an animation */
-	int few;                   /* small, and with few new colors: don't write it as a photo */
+	int few;                   /* 1: small, and with few new colors, so not written as a photo. 2: with transparent pixels, so copies are looked for behind a prediction */
 	int related;               /* does each tile have factors between its colors? */
 	int single;                /* the first tile gives the prediction for all */
 	int opaque;                /* are the pixels opaque, as far as we know? */
@@ -4560,7 +4560,7 @@ PROMISE(
 {
 	survey(s, 0);
 	s->calm = 0;
-	if (s->careful && !s->few)
+	if (s->careful && s->few != 1)
 		relate_all(s);
 	return write_drawing(v, s, n, cache_bits, 1, out);
 }
@@ -4795,7 +4795,9 @@ PROMISE(
 	/* In a small picture, the codes of a photo take much space. With few colors
 	 * or few new pixels, what is left of a prediction repeats often, unless
 	 * factors between the colors change it. */
-	const int few = n <= SMALL && (l.known * 10 >= l.fresh * 3 || l.fresh * 4 < l.all);
+	const int few = n <= SMALL && (l.known * 10 >= l.fresh * 3 || l.fresh * 4 < l.all) ? 1
+		/* Next to transparent areas, it does in a picture of any size. */
+		: s->opaque ? 0 : 2;
 	/* Where the errors of a prediction repeat, they can take nearly nothing, or
 	 * as much as in a photo. No estimate here knows, so try it. With few colors
 	 * there are also few differences between them. That's no sign. */
@@ -4814,7 +4816,7 @@ PROMISE(
 			return (Choice) { CACHE_BITS, ROW_GRADIENT, few, 0 };
 		/* A strip of new colors on an otherwise quiet background
 		 * can take most of the file even when it covers little area. */
-		if ((!noisy || drawing > 4 * photo) && l.fresh * 16 > l.all && l.known * 3 < l.fresh)
+		if ((!noisy || drawing > 4 * photo) && l.fresh * 8 > l.all && l.known * 3 < l.fresh)
 			return (Choice) { CACHE_BITS, l.fresh == l.all ? ROW_GRADIENT : GRADIENT, few, 0 };
 	}
 	const int cache_bits = cache_for(l.fresh * (s->h / LOOKS + 1));

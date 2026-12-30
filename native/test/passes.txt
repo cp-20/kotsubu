@@ -1771,7 +1771,7 @@ vp8l-colors.c
     look_up_levels 2: 8 bytes + 65536
     many_colors 1: 65536
     many_colors 2: 0.25 pixels + 65536
-    subtract_colors 1: 65536
+    subtract_colors 1: 0.25 pixels + 65536
     subtract_colors 2: 2 pixels + 65536
     take_green 1: 0.125 pixels + 65536
     take_green 2: 2 pixels + 65536

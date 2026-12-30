@@ -454,7 +454,7 @@ export const exact = [
     ["png", 3000, 2000, { width: 2000 }, 11.1, 26.2],
     ["gray", 3000, 2000, { width: 1000 }, 2.9, 7.4],
     ["noise", 1200, 1200, {}, 11.6, 16],
-    ["noise", 1200, 1200, { quality: 100 }, 11.6, 26.1],
+    ["noise", 1200, 1200, { quality: 100 }, 11.6, 25.2],
     ["noise", 1200, 1200, { width: 1000, quality: 70 }, 9.9, 12.2],
     ["noise", 700, 700, { format: "png" }, 4.5, 4.5],
     ["noise", 700, 700, { format: "jpeg", quality: 100 }, 4, 6.4],

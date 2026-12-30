@@ -52,7 +52,11 @@ JPEG files, that saves about 20 % up to 110 KB, and 9 % above. [When it does tha
 - **Such results have the new `action: "repacked"`**, with `width`, `height` and `frames`. If your code handles each `action`, add this one.
 - `kotsubu/write/jpeg` has 35 KB after gzip instead of 29, and `kotsubu/read/jpeg` 53 instead of 50.
 
-Without `quality: "auto"` and `format: "auto"`, all other files that `convert()` makes stay as they were, except for WebP files below Q80.
+**Lossless WebP files of icons are 3 to 5 % smaller.** Next to transparent areas, the encoder now looks for copies in what is left of a
+prediction. For public icons with 360 pixels, that takes 0.1 ms more. Photos and SVG drawings stay as they were, and a few files get larger:
+5 of 371 grew by more than 2 %, the most by 10 %.
+
+Without `quality: "auto"` and `format: "auto"`, all other files that `convert()` makes stay as they were.
 
 ## 0.9.0
 

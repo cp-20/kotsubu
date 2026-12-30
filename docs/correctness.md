@@ -69,7 +69,8 @@ libjpeg has to find the same pixels as in the source. Only a damaged file with s
 [gif-reader.c](../native/gif-reader.c), which know the order of the colors, `profile_is_srgb` in
 [profile.c](../native/profile.c), and what passes on color profiles in [codec.c](../native/complete/codec.c):
 `free_output`, `encode_still`, `finish`, `read_pixels`, `all_frames`, `movie_open`, `sequence_new`, `sequence_output`
-and `sequence_free`. `encode_webp` in [webp.c](../native/webp.c) and `configuration` in codec.c know `quality: "auto"`. The
+and `sequence_free`. `encode_webp` in [webp.c](../native/webp.c) and `configuration` in codec.c know `quality: "auto"`. `choose_way` and `write_gradient` in
+[vp8l-any.c](../native/vp8l-any.c) choose another way for some lossless WebP files. The
 code that chooses the quality, [look.c](../native/look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c).
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
