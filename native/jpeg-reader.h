@@ -297,14 +297,15 @@ typedef struct JpegReader {
 #ifndef HEADER_STATE
 #define HEADER_STATE(r) 1
 #define NEW_SCAN(r) 1
+#define NO_CODES(r) 1
 #endif
 /* What the functions below need, change and give */
-#define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && !r->scans && READER_INPUT(r) && READER_EMPTY(r) && HEADER_STATE(r) && NEW_SCAN(r))
+#define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && !r->scans && READER_INPUT(r) && READER_EMPTY(r) && HEADER_STATE(r) && NEW_SCAN(r) && NO_CODES(r))
 #define ANY_READER(r) (object(r, sizeof(JpegReader)) && OWNED(r->scan) && OWNED(r->codes) && OWNED(r->input) && READER_OWNED(r))
 #define READER_BLOCKS(r) r != NULL: r, r->scan, r->codes, r->input, r->coefficients, r->samples, r->kept, r->kept_codes, r->kept_input, \
 	r->lane_memory[0], r->lane_memory[1], r->lane_memory[2], r->wide, r->sums, r->pixels; \
 	r != NULL && PLANE_MEMORY(r->plane[0]); r != NULL && PLANE_MEMORY(r->plane[1]); r != NULL && PLANE_MEMORY(r->plane[2])
-#define READER_NEEDS(r) object(r, sizeof(JpegReader)) && NOTHING_READ(r) && READER_INPUT(r) && READER_EMPTY(r) && HEADER_STATE(r) && NEW_SCAN(r)
+#define READER_NEEDS(r) object(r, sizeof(JpegReader)) && NOTHING_READ(r) && READER_INPUT(r) && READER_EMPTY(r) && HEADER_STATE(r) && NEW_SCAN(r) && NO_CODES(r)
 #define READER_CHANGES(r, img) READER_BEGINS(r, img), FIELDS(r, row, first_row), whole(r->input)
 #define READER_GIVES(r, img) gives(COMPONENTS(r) && (HAS_RESULT(img) ? READER_STARTED(r, img) : returned && READER_EMPTY(r) && RESULT_EMPTY(img)))
 
@@ -376,7 +377,7 @@ PROMISE(
  * are a file without a picture. */
 int jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
 PROMISE(
-	needs(object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && object(r->codes, MOST_CODES * sizeof(Codes)) && HEADER_STATE(r))
+	needs(object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && object(r->codes, MOST_CODES * sizeof(Codes)) && HEADER_STATE(r) && NO_CODES(r))
 	needs(object(file, size))
 	writes(JPEG_TABLES)
 	writes(r->plain, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component))

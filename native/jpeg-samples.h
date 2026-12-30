@@ -19,9 +19,9 @@ jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
 	int status = 0;
 	while (!status)
 	LOOP(
-		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), said_dqt)
+		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), TABLES_SAY)
 		keeps(COMPONENTS(r) && r->pos <= size && (status > 0 || HEADER_STATE(r)))
-		keeps(QUANT_SAID(r) && QUANT_WRONG(entered) && NOT_BEGUN(r))
+		keeps(FILE_SAID(r) && FILE_WRONG(entered) && NOT_BEGUN(r))
 		lessens(!status, size - r->pos)
 	)
 		status = read_segment(r, &tables only_proof(, &(size_t) { 0 }));
@@ -83,11 +83,11 @@ PROMISE(
 static int
 first_samples(JpegReader *r, const Image *img)
 PROMISE(
-	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r)) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r)) needs(HEADER_STATE(r)) needs(FILE_SAID(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
-	writes(FIELDS(r, component, filled), FIELDS(r, coefficients, kept_input), whole(r->codes), whole(r->scan), r->deep, r->memory, numbers.last, said_dqt, heap ALSO(begun_says) ALSO(coded_say) ALSO(whole(known_say)))
+	writes(FIELDS(r, component, filled), FIELDS(r, coefficients, kept_input), whole(r->codes), whole(r->scan), r->deep, r->memory, numbers.last, TABLES_SAY, heap ALSO(begun_says) ALSO(coded_say) ALSO(whole(known_say)))
 	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r) && r->pos <= img->len && HEADER_STATE(r))
-	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(FILE_SAID(r) && FILE_WRONG(before))
 	gives(returned || PAST_SOS(r, img))
 )
 {
@@ -119,18 +119,18 @@ PROMISE(
 static int
 read_samples(JpegReader *r, const Image *img)
 PROMISE(
-	needs(object(r, sizeof(*r)) && READER_INPUT(r) && SAMPLES_READY(r)) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
+	needs(object(r, sizeof(*r)) && READER_INPUT(r) && SAMPLES_READY(r)) needs(HEADER_STATE(r)) needs(FILE_SAID(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len)
-	writes(TABLE_CHANGES, numbers.last, said_dqt, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
-	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	writes(TABLE_CHANGES, numbers.last, TABLES_SAY, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
+	gives(FILE_SAID(r) && FILE_WRONG(before))
 )
 {
 	int status = read_one_of_scans(r, img);
 	while (!status)
 	LOOP(
-		writes(status, TABLE_CHANGES, numbers.last, said_dqt, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
+		writes(status, TABLE_CHANGES, numbers.last, TABLES_SAY, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
 		keeps((status || r->pos <= img->len) && COMPONENTS(r) && (status > 0 || HEADER_STATE(r)))
-		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
+		keeps(FILE_SAID(r) && FILE_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
 		if ((status = read_segment(r, img only_proof(, &(size_t) { 0 }))) == SCAN_STARTS && !(status = next_scan(r, img)))
@@ -144,13 +144,14 @@ jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 {
 	const Image img = { .src = (uint8_t *) file, .len = size };
 	jpeg_says_again(QUANT_NOW(r));
+	jpeg_says_again_codes(r);
 	r->plain = 1;
 	int status = 0;
 	while (!status)
 	LOOP(
-		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), said_dqt)
+		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), TABLES_SAY)
 		keeps(COMPONENTS(r) && r->pos <= size && (status > 0 || HEADER_STATE(r)))
-		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
+		keeps(FILE_SAID(r) && FILE_WRONG(entered))
 		lessens(!status, size - r->pos)
 	)
 		status = read_segment(r, &img only_proof(, &(size_t) { 0 }));

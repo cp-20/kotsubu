@@ -101,6 +101,24 @@ export default [
 
     // The counts and values of Huffman tables
     ["a valid code table gets a flag other than one", "jpeg-bits.h", "codes_ready", "return c->known = k <= 256;", "return c->known = k <= 256 ? 2 : 0;", gives],
+    ["the values of a table with codes are one byte off", "jpeg-reader.c", "read_table", "\t\tc->symbols[i] = data[17 + i];\n", "\t\tc->symbols[i] = data[16 + i];\n", value],
+    ["a table with 256 codes is refused", "jpeg-reader.c", "read_table", "\tif (count > 256 || n - 17 < count)\n", "\tif (count > 255 || n - 17 < count)\n"],
+    ["codes for first levels can't have a value above 14", "jpeg-reader.c", "read_table", "\tif (!others && most > 15)\n", "\tif (!others && most > 14)\n"],
+    ["codes for other levels replace those for first ones", "jpeg-reader.c", "read_code_table", "read_table(&codes[others * AC + (*data & 3)], data, n, others)", "read_table(&codes[*data & 3], data, n, others)"],
+    ["a second code table starts back at the first count", "jpeg-reader.c", "next_codes", "read_code_table(codes, data + at, n - at)", "read_code_table(codes, data, n - at)", calls("jpeg_says_codes_read")],
+    ["the first table with codes of a segment is the only one", "jpeg-reader.c", "read_code_tables", "\t\t\treturn 422;\n\treturn 0;\n", "\t\t\treturn 422;\n\t\telse\n\t\t\treturn 0;\n\treturn 0;\n", gives],
+    ["typical codes replace those of the file", "jpeg-reader.c", "add_typical_codes", "\t\tif (!codes[i].known) {\n", "\t\tif (1) {\n"],
+    ["TIFF data doesn't get the codes of the file", "jpeg-samples.h", "jpeg_samples_tables", "\tr->pos = 0;\n", "\tr->pos = 0;\n\tr->codes[7].known = 0;\n"],
+
+    // The payload of DHT and the interval of DRI
+    ["a Huffman table starts at the length byte", "jpeg-reader.c", "read_contents", "read_code_tables(r->codes, data, n only_proof(", "read_code_tables(r->codes, data - 1, n only_proof(", calls("read_code_tables")],
+    ["a scan reads a shortened Huffman segment", "jpeg-reader.c", "read_contents", "read_code_tables(r->codes, data, n only_proof(", "read_code_tables(r->codes, data, n ? n - 1 : 0 only_proof(", calls("read_code_tables")],
+    ["the reader treats a Huffman table as a comment", "jpeg-reader.c", "read_segment", "if (marker == 0xda)\n\t\treturn SCAN_STARTS;", "if (marker == 0xda)\n\t\treturn SCAN_STARTS;\n\tif (marker == 0xc4) {\n\t\tr->pos += 4 + n;\n\t\treturn 0;\n\t}", gives],
+    ["the interval keeps only its lower byte", "jpeg-reader.c", "read_contents", "r->interval = read16(data);", "r->interval = data[1];", gives],
+    ["zero leaves the previous restart interval active", "jpeg-reader.c", "read_contents", "r->interval = read16(data);", "if (read16(data)) r->interval = read16(data);", gives],
+    ["a comment resets the restart interval", "jpeg-reader.c", "read_segment", "return read_contents(r, marker, img, at, n, behind);", "if (marker == 0xfe) r->interval = 0;\n\treturn read_contents(r, marker, img, at, n, behind);", gives],
+    ["the block decoder ignores a restart interval segment", "jpeg-reader.c", "read_segment", "return read_contents(r, marker, img, at, n, behind);", "return marker == 0xdd ? 0 : read_contents(r, marker, img, at, n, behind);", gives],
+    ["the code program stops after the first table", "proofs/memory/jpeg-tables.h", "jpeg_says_codes_read", "(void) at;\n\tjpeg_says_codes(data, n, 0);", "if (!at)\n\t\tjpeg_says_codes(data, n, 0);", gives],
 ];
 
 export const programs = [
@@ -137,4 +155,8 @@ export const programs = [
     ["the lower byte of a step comes first", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "2 * (uint32_t) any_level] * 256 + data[from + 2 * (uint32_t) any_level + 1]", "2 * (uint32_t) any_level] + data[from + 2 * (uint32_t) any_level + 1] * 256"],
     ["the first table of steps counts, not the last one", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "if (number == (uint32_t) any_steps && (uint32_t) any_level < 64) {", "if (number == (uint32_t) any_steps && (uint32_t) any_level < 64 && !said_dqt.known) {"],
     ["a scan leaves out its last level", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "if (first <= any_level && any_level <= last) {", "if (first <= any_level && any_level < last) {"],
+    ["the values of codes begin one byte too early", "proofs/memory/jpeg-tables.h", "Spec.JpegTablesCodes", "said_dht.value = data[from + 16 + (uint32_t) any_value];", "said_dht.value = data[from + 15 + (uint32_t) any_value];"],
+    ["the first table of codes counts, not the last one", "proofs/memory/jpeg-tables.h", "Spec.JpegTablesCodes", "&& (uint32_t) any_bits - 1 < 16) {", "&& (uint32_t) any_bits - 1 < 16 && !said_dht.known) {"],
+    ["a typical code has another value", "proofs/memory/jpeg-tables.h", "Spec.JpegTablesCodes", "0x82, 0x09, 0x0a, 0x16,", "0x82, 0x0a, 0x09, 0x16,"],
+    ["the table program prefers typical codes to those of the file", "proofs/memory/jpeg-tables.h", "Spec.JpegTablesCodes", "\tif (said_dht.known)\n\t\treturn;\n", ""],
 ];

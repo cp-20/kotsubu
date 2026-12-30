@@ -17,8 +17,8 @@ static uint8_t bit_list[256][8];
 #define TABLES_WRITTEN numbers.shared, whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES, TABLES_SAID
 #define TABLE_CHANGES TABLES_WRITTEN, said_checked, said_walk
 #define SCAN_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
-#define JPEG_TABLES SCAN_TABLES, said_dqt
-#define JPEG_STEPS(r) gives(returned || QUANT_SAID(r))
+#define JPEG_TABLES SCAN_TABLES, TABLES_SAY
+#define JPEG_STEPS(r) gives(returned || FILE_SAID(r))
 #if defined(CBMC) || defined(JPEG_SAYS)
 #include "proofs/memory/jpeg-squares.h"
 #include "proofs/memory/jpeg-tables.h"
@@ -56,6 +56,15 @@ static _Bool shared_say[4], shared_codes_say[4], fill_codes_say, dc_says, ac_say
 #define jpeg_says_again(...) ((void) 0)
 #define jpeg_says_shared(r) ((void) 0)
 #define jpeg_says_refused(component, table, level) ((void) 0)
+#define jpeg_says_again_codes(r) ((void) 0)
+#define jpeg_says_segment_codes() ((void) 0)
+#define jpeg_says_codes_read(data, at, n, size) ((void) 0)
+#define jpeg_says_typical(data) ((void) 0)
+#define jpeg_says_reads(data, n) ((void) 0)
+#define jpeg_says_table_read(data, n) ((void) 0)
+#define jpeg_says_bad_codes(data) ((void) 0)
+#define jpeg_says_typical_read(data, n, size) ((void) (size))
+#define jpeg_says_large(i) ((void) 0)
 #define SAYS_NOTHING() ((void) 0)
 #define SAYS_REFILL(bytes, in) ((void) 0)
 #define SAYS_DC(bytes, table, codes, before_it) ((void) 0)
@@ -79,6 +88,8 @@ static _Bool begun_says, coded_say, known_say[MOST_CODES];
 #define NO_SUMS_THEN(s, then) (!then((s)->last_dc[0]) && !then((s)->last_dc[1]) && !then((s)->last_dc[2]) && !then((s)->last_dc[3]))
 #define NO_SUMS(s) NO_SUMS_THEN(s, )
 #define NEW_SCAN(r) NO_SUMS((r)->scan)
+/* and has no codes. */
+#define NO_CODES(r) (!(r)->codes[any_codes & 7].known)
 #define KNOWS_JPEG_READER
 /* The promises of the reader already use the order defined below. */
 only_proof(static const uint8_t zigzag[64];)
@@ -3706,29 +3717,44 @@ PROMISE(
 /* Instead of 1 for `known` */
 enum { LOSSLESS_ONLY = 2, WRONG_CODES = 3 };
 
-/* Read the codes of a table whose first byte is known. Returns how long it is, or 0 if it's invalid. Proof: separate */
+/* Read the codes of a table whose first byte is known. Returns how long it is, or 0 if it's invalid. In promises: it has the
+ * counts and the values of the file, and nothing else is refused than what breaks a rule. Proof: separate; no-tables; unwind read_table.0:17 */
 INLINE int
 read_table(Codes *c, const uint8_t *data, int n, int others)
 PROMISE(
 	needs(object(c, sizeof(*c)) && CONTENTS(data, n) && n >= 17)
-	writes(*c)
+	writes(*c, TABLE_SAID)
 	gives(returned >= 0 && returned <= n) gives(returned ? c->known != 1 || CODES_READY(c) : !c->known || c->known == before(c->known))
+	gives(TABLE_READ(data, n)) gives(!returned || (said_sum >= 0 && said_sum <= 256 && returned - 17 == said_sum && TABLE_IS(c)))
+	gives(returned || said_refused || said_sum > n - 17 || said_sum > 256)
+	gives(!returned || c->known == 1 || (!others && said_large >= 0 && said_large < said_sum && data[17 + (said_large & 255)] > 15))
 )
 {
 	int count = 0, most = 0;
+	jpeg_says_reads(data, n);
 	for (int i = 1; i <= 16; i++)
-	LOOP(writes(i, count, bytes(c->counts, sizeof(c->counts))) keeps(i >= 1 && i <= 17 && count >= 0 && count < i << 8) lessens(17 - i))
 		count += c->counts[i] = data[i];
 	if (count > 256 || n - 17 < count)
 		return 0;
+	jpeg_says_large(0);
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, bytes(c->symbols, sizeof(c->symbols)), most)
+	LOOP(
+		writes(i, bytes(c->symbols, sizeof(c->symbols)), most, said_large)
+		keeps(i >= 0 && i <= count && said_large >= 0 && (!most || said_large < i))
+		keeps(any_value < 0 || any_value >= i || c->symbols[any_value & 255] == data[17 + any_value])
+		keeps(most == (most ? data[17 + (said_large & 255)] : 0))
+		lessens(count - i)
+	)
 	{
 		c->symbols[i] = data[17 + i];
+		if (c->symbols[i] > most)
+			jpeg_says_large(i);
 		most = larger(most, c->symbols[i]);
 	}
-	if (!codes_ready(c))
+	if (!codes_ready(c)) {
+		jpeg_says_bad_codes(data);
 		return 0;
+	}
 	/* These are sizes. That of a first coefficient is never above 15, and that of a lossless
 	 * sample never above 16. Such codes only matter if a scan uses them. */
 	if (!others && most > 15)
@@ -3739,16 +3765,19 @@ PROMISE(
 /* In promises: which table this is */
 #define TABLE_AT(data) ((*(data) >> 4 & 1) * AC + (*(data) & 3))
 
-/* One of the tables of a segment. Returns how long it is, or 0 if it's invalid. */
+/* One of the tables of a segment. Returns how long it is, or 0 if it's invalid. Proof: separate */
 static int
 read_code_table(Codes *codes, const uint8_t *data, int n)
 PROMISE(
 	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n))
 	needs(n < 17 || HEADER_CODE(codes, TABLE_AT(data)))
-	writes(n >= 17: bytes(&codes[TABLE_AT(data)], sizeof(Codes)) ALSO(known_say[TABLE_AT(data)]) ALSO(coded_say))
+	writes(TABLE_SAID; n >= 17: codes[TABLE_AT(data)] ALSO(known_say[TABLE_AT(data)]) ALSO(coded_say))
 	gives(returned >= 0 && returned <= n)
 	/* Codes that weren't there still aren't if these are invalid. */
 	gives((!returned && (n < 17 || before(codes[TABLE_AT(data)].known))) || HEADER_CODE(codes, TABLE_AT(data)))
+	gives(!returned || (said_sum >= 0 && said_sum <= 256 && returned - 17 == said_sum && (any_codes != TABLE_AT(data) || TABLE_IS(&codes[any_codes & 7])) && data[0] <= 0x1f && (data[0] & 15) <= 3))
+	gives(returned || n < 17 || data[0] > 0x1f || (data[0] & 15) > 3 || said_refused || said_sum > n - 17 || said_sum > 256)
+	gives(n < 17 || data[0] > 0x1f || (data[0] & 15) > 3 || TABLE_READ(data, n))
 )
 {
 	if (n < 17 || *data > 0x1f || (*data & 15) > 3)
@@ -3757,18 +3786,41 @@ PROMISE(
 	return read_table(&codes[others * AC + (*data & 3)], data, n, others);
 }
 
-/* Proof: closed-tables */
-static int
-read_code_tables(Codes *codes, const uint8_t *data, int n)
+/* The next table of a segment, from `at` on. Returns how long it is, or 0 if it's invalid. Proof: closed-tables */
+INLINE int
+next_codes(Codes *codes, const uint8_t *data, int at, int n)
 PROMISE(
-	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n)) needs(HEADER_KNOWN(codes))
-	writes(whole(codes) ALSO(whole(known_say)) ALSO(coded_say))
-	gives(returned ? returned == 422 : HEADER_KNOWN(codes))
+	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n) && at >= 0 && at < n) needs(HEADER_KNOWN(codes))
+	needs(DHT_SAID(codes) && (said_dht.wrong || said_dht.at == (uint32_t) at))
+	writes(whole(codes), said_dht, TABLE_SAID ALSO(whole(known_say)) ALSO(coded_say))
+	gives(returned >= 0 && returned <= n - at) gives(!returned || HEADER_KNOWN(codes))
+	gives(DHT_SAID(codes) && DHT_WRONG(before) && (said_dht.wrong || (returned && said_dht.at == (uint32_t) (at + returned))))
 )
 {
+	const int size = read_code_table(codes, data + at, n - at);
+	jpeg_says_codes_read(data, at, n, size);
+	return size;
+}
+
+/* DHT. In promises: the reader has the codes of the file, and refuses no valid segment. Proof: closed-tables */
+static int
+read_code_tables(Codes *codes, const uint8_t *data, int n only_proof(, const uint8_t *payload, int length))
+PROMISE(
+	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n)) needs(HEADER_KNOWN(codes)) needs(DHT_SAID(codes))
+	needs(points(payload, data) && length == n)
+	writes(whole(codes), said_dht, TABLE_SAID ALSO(whole(known_say)) ALSO(coded_say))
+	gives(returned ? returned == 422 : HEADER_KNOWN(codes)) gives(DHT_SAID(codes) && DHT_WRONG(before) && (said_dht.wrong || (!returned && said_dht.at == (uint32_t) n)))
+)
+{
+	jpeg_says_segment_codes();
 	for (int at = 0, size; at < n; at += size)
-	LOOP(writes(at, size, whole(codes) ALSO(whole(known_say)) ALSO(coded_say)) keeps(at >= 0 && at <= n) keeps(HEADER_KNOWN(codes)) lessens(n - at))
-		if (!(size = read_code_table(codes, data + at, n - at)))
+	LOOP(
+		writes(at, size, whole(codes), said_dht, TABLE_SAID ALSO(whole(known_say)) ALSO(coded_say))
+		keeps(at >= 0 && at <= n) keeps(HEADER_KNOWN(codes))
+		keeps(DHT_SAID(codes) && DHT_WRONG(entered) && (said_dht.wrong || said_dht.at == (uint32_t) at))
+		lessens(n - at)
+	)
+		if (!(size = next_codes(codes, data, at, n)))
 			return 422;
 	return 0;
 }
@@ -3806,14 +3858,23 @@ static const uint8_t typical_codes[416] = {
 /* Use them for what a sequential file has not said in front of its first scan. Proof: closed-tables */
 static void
 add_typical_codes(Codes *codes)
-PROMISE(needs(object(codes, MOST_CODES * sizeof(Codes))) needs(HEADER_KNOWN(codes)) writes(whole(codes) ALSO(whole(known_say)) ALSO(coded_say)) gives(HEADER_KNOWN(codes)))
+PROMISE(
+	needs(object(codes, MOST_CODES * sizeof(Codes))) needs(HEADER_KNOWN(codes)) needs(DHT_SAID(codes))
+	writes(whole(codes), said_dht, TABLE_SAID ALSO(whole(known_say)) ALSO(coded_say))
+	gives(HEADER_KNOWN(codes)) gives(DHT_SAID(codes) && DHT_WRONG(before))
+)
 {
+	jpeg_says_typical(typical_codes);
 	for (int i = 0; i < 2; i++) {
 		const uint8_t *const p = typical_codes + i * TYPICAL_COLORS;
-		if (!codes[i].known)
-			read_code_table(codes, p, TYPICAL_AC);
-		if (!codes[AC + i].known)
-			read_code_table(codes, p + TYPICAL_AC, TYPICAL_COLORS - TYPICAL_AC);
+		if (!codes[i].known) {
+			const int size = read_code_table(codes, p, TYPICAL_AC);
+			jpeg_says_typical_read(p, TYPICAL_AC, size);
+		}
+		if (!codes[AC + i].known) {
+			const int size = read_code_table(codes, p + TYPICAL_AC, TYPICAL_COLORS - TYPICAL_AC);
+			jpeg_says_typical_read(p + TYPICAL_AC, TYPICAL_COLORS - TYPICAL_AC, size);
+		}
 	}
 }
 
@@ -3841,8 +3902,11 @@ PROMISE(
 #define STILL_SEEN(r, was) ((r)->component[0].seen == was((r)->component[0].seen) && (r)->component[1].seen == was((r)->component[1].seen) && \
 	(r)->component[2].seen == was((r)->component[2].seen) && (r)->component[3].seen == was((r)->component[3].seen))
 
-/* Only DQT can replace a table. Only a frame header starts a new list of components. */
+/* DQT and DHT change their own tables. Only a frame header starts a new list of components. */
 #define SAME_TABLES(was) (said_dqt.known == was(said_dqt.known) && said_dqt.step == was(said_dqt.step) && said_dqt.wrong == was(said_dqt.wrong))
+#define SAME_CODE_TABLES(was) (said_dht.known == was(said_dht.known) && said_dht.count == was(said_dht.count) && \
+	said_dht.all == was(said_dht.all) && said_dht.value == was(said_dht.value) && said_dht.wrong == was(said_dht.wrong))
+#define INTERVAL_READ(r, data, n) ((n) == 2 ? !returned && (r)->interval == 256 * (data)[0] + (data)[1] : returned == 422 && (r)->interval == before((r)->interval))
 #define FRAME_MARKER(m) (((m) >= 0xc0 && (m) <= 0xc3) || ((m) >= 0xc9 && (m) <= 0xcb))
 #define SAME_CHANNELS(r, was) ((r)->components == was((r)->components) && ONLY_TABLES(was))
 
@@ -4000,13 +4064,16 @@ read_contents(JpegReader *r, int marker, const Image *img, size_t at, int n, int
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
-	needs(n >= 0 && n < 1 << 16 && at <= img->len && (size_t) n <= img->len - at && QUANT_SAID(r)) needs(HEADER_STATE(r))
+	needs(n >= 0 && n < 1 << 16 && at <= img->len && (size_t) n <= img->len - at && FILE_SAID(r)) needs(HEADER_STATE(r))
 	needs(at >= 4 && marker == img->src[at - 3] && n + 2 == 256 * img->src[at - 2] + img->src[at - 1] && r->pos == at + n)
-	writes(SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
-	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
+	writes(SEGMENT_CHANGES(r), TABLES_SAY; !r->components: FIELDS(r, w, component))
+	gives(COMPONENTS(r) && FILE_SAID(r) && FILE_WRONG(before) && STILL_SEEN(r, before))
 	gives(marker == 0xdb || SAME_TABLES(before))
+	gives(marker == 0xc4 || SAME_CODE_TABLES(before))
+	gives(marker == 0xdd ? INTERVAL_READ(r, img->src + at, n) : r->interval == before(r->interval))
 	gives(FRAME_MARKER(marker) || SAME_CHANNELS(r, before))
 	gives(marker != 0xdb || said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) n))
+	gives(marker != 0xc4 || said_dht.wrong || (!returned && said_dht.at == (uint32_t) n))
 	gives(returned || marker < 0xc0 || marker > 0xc2 || FRAME_READ(r, marker, img->src + at, n))
 	ACCEPT_FRAME(r, marker, img->src + at, n)
 	gives(returned > 0 || HEADER_STATE(r))
@@ -4033,7 +4100,7 @@ PROMISE(
 	case 0xdf:
 		return r->components ? 422 : 415;
 	case 0xc4:
-		return read_code_tables(r->codes, data, n);
+		return read_code_tables(r->codes, data, n only_proof(, img->src + at, n));
 	/* Other files may mention this, too. */
 	case 0xcc:
 		read_conditions(r, data, n);
@@ -4080,19 +4147,23 @@ static int
 read_segment(JpegReader *r, const Image *img only_proof(, size_t *found))
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
-	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len && QUANT_SAID(r)) needs(HEADER_STATE(r))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len && FILE_SAID(r)) needs(HEADER_STATE(r))
 	needs(object(found, sizeof(*found)))
-	writes(*found, r->pos, r->behind_scan, SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
-	gives(COMPONENTS(r) && r->pos <= img->len && r->pos >= before(r->pos) && (returned || r->pos - before(r->pos) >= 2) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
+	writes(*found, r->pos, r->behind_scan, SEGMENT_CHANGES(r), TABLES_SAY; !r->components: FIELDS(r, w, component))
+	gives(COMPONENTS(r) && r->pos <= img->len && r->pos >= before(r->pos) && (returned || r->pos - before(r->pos) >= 2) && FILE_SAID(r) && FILE_WRONG(before) && STILL_SEEN(r, before))
 	gives(before(r->pos) || img->len < 2 || img->src[0] != 0xff || img->src[1] != 0xd8 || (!returned && r->pos == 2))
 	gives(!before(r->pos) ? !*found : FOUND_MARKER(img, before(r->pos), *found))
 	gives((HEADER_HERE(img, *found) && img->src[*found + 1] == 0xdb) || SAME_TABLES(before))
+	gives((HEADER_HERE(img, *found) && img->src[*found + 1] == 0xc4) || SAME_CODE_TABLES(before))
+	gives(HEADER_HERE(img, *found) && img->src[*found + 1] == 0xdd ?
+		INTERVAL_READ(r, img->src + *found + 4, SEGMENT_BYTES(img, *found)) : r->interval == before(r->interval))
 	gives((HEADER_HERE(img, *found) && FRAME_MARKER(img->src[*found + 1])) || SAME_CHANNELS(r, before))
 	gives(!*found || *found > img->len || img->len - *found < 2 || img->src[*found + 1] != 0xd9 || (returned == PICTURE_ENDS && r->pos == *found))
 	gives(!HEADER_HERE(img, *found) || img->src[*found + 1] != 0xda || (returned == SCAN_STARTS && r->pos == *found))
 	gives(!HEADER_HERE(img, *found) || img->src[*found + 1] == 1 || img->src[*found + 1] == 0xd9 || img->src[*found + 1] == 0xda ||
 		r->pos == *found + 4 + SEGMENT_BYTES(img, *found))
 	gives(!HEADER_HERE(img, *found) || img->src[*found + 1] != 0xdb || said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) SEGMENT_BYTES(img, *found)))
+	gives(!HEADER_HERE(img, *found) || img->src[*found + 1] != 0xc4 || said_dht.wrong || (!returned && said_dht.at == (uint32_t) SEGMENT_BYTES(img, *found)))
 	gives(!HEADER_HERE(img, *found) || !FRAME_HERE(img, *found) ||
 		(returned ? before(r->components) || !FRAME_FITS(img->src + *found + 4, SEGMENT_BYTES(img, *found)) :
 		FRAME_READ(r, img->src[*found + 1], img->src + *found + 4, SEGMENT_BYTES(img, *found))))
@@ -5071,7 +5142,7 @@ PROMISE(
 }
 
 /* In promises: what this changes besides the reader and the picture */
-#define START_TABLES numbers.last, lanes.values, lanes.room, said_dqt
+#define START_TABLES numbers.last, lanes.values, lanes.room, TABLES_SAY
 
 /* The lanes have their own memory. It's only there if they can be used. Proof: any-tables */
 static void
@@ -5103,9 +5174,9 @@ first_scan(JpegReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r)) needs(HEADER_STATE(r) && NEW_SCAN(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
-	needs(PROFILE(img->profile) && QUANT_SAID(r))
+	needs(PROFILE(img->profile) && FILE_SAID(r))
 	writes(FIELDS(r, component, base), FIELDS(r, coefficients, lane_size), whole(r->codes), whole(r->scan), START_TABLES, PICTURE_BEGINS(img), heap ALSO(begun_says) ALSO(coded_say) ALSO(whole(known_say)))
-	gives(PROFILE_THEN(img->profile)) gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(PROFILE_THEN(img->profile)) gives(FILE_SAID(r) && FILE_WRONG(before))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img) && READER_BEGINS_SCAN(r)) gives(returned || HEADER_STATE(r))
 	gives(COLOR_GRID(img))
 	gives(returned || PAST_SOS(r, img))
@@ -5191,12 +5262,12 @@ read_headers(JpegReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_INPUT(r) && READER_EMPTY(r)) needs(HEADER_STATE(r) && NEW_SCAN(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
-	needs(PROFILE(img->profile) && QUANT_SAID(r))
+	needs(PROFILE(img->profile) && FILE_SAID(r))
 	writes(READER_BEGINS(r, img), START_TABLES, heap)
 	gives(PROFILE_THEN(img->profile))
 	gives(COLOR_GRID(img))
 	gives(COMPONENTS(r) && (returned ? READER_EMPTY(r) && RESULT_EMPTY(img) : READER_STARTED(r, img) && READER_BEGINS_SCAN(r))) gives(returned || HEADER_STATE(r))
-	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(FILE_SAID(r) && FILE_WRONG(before))
 	gives(returned || (NEXT_NUMBER(r) && r->scan->pos == r->pos))
 )
 {
@@ -5205,9 +5276,9 @@ PROMISE(
 		return 422;
 	while (!status)
 	LOOP(
-		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), said_dqt)
+		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), TABLES_SAY)
 		keeps(COMPONENTS(r) && r->pos <= img->len && (status > 0 || HEADER_STATE(r)))
-		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
+		keeps(FILE_SAID(r) && FILE_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
 		status = read_segment(r, img only_proof(, &(size_t) { 0 }));
@@ -5321,12 +5392,12 @@ INLINE int
 read_next(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && r->pos <= img->len) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
+	needs(READER_INPUT(r) && r->pos <= img->len) needs(HEADER_STATE(r)) needs(FILE_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(returned || (r->pos <= img->len && r->pos > before(r->pos)))
 	gives(COMPONENTS(r) && RESULT_STATE(r, img) && (returned > 0 || HEADER_STATE(r)))
-	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(FILE_SAID(r) && FILE_WRONG(before))
 )
 {
 	int status = read_segment(r, img only_proof(, &(size_t) { 0 }));
@@ -5341,11 +5412,11 @@ static int
 read_parts(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && r->pos <= img->len && RESULT_STATE(r, img)) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
+	needs(READER_INPUT(r) && r->pos <= img->len && RESULT_STATE(r, img)) needs(HEADER_STATE(r)) needs(FILE_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(RESULT_STATE(r, img))
-	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(FILE_SAID(r) && FILE_WRONG(before))
 )
 {
 	int status = 0;
@@ -5353,7 +5424,7 @@ PROMISE(
 	LOOP(
 		writes(status, JPEG_TABLES, PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 		keeps((status || r->pos <= img->len) && COMPONENTS(r) && RESULT_STATE(r, img) && (status > 0 || HEADER_STATE(r)))
-		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
+		keeps(FILE_SAID(r) && FILE_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
 		status = read_next(r, img);
@@ -5383,11 +5454,11 @@ static int
 read_scans(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && READER_BEGINS_SCAN(r)) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
+	needs(READER_INPUT(r) && READER_BEGINS_SCAN(r)) needs(HEADER_STATE(r)) needs(FILE_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(RESULT_STATE(r, img))
-	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(FILE_SAID(r) && FILE_WRONG(before))
 )
 {
 	if (r->pos > img->len)

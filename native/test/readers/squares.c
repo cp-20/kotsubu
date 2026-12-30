@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "check.h"
-static int any_level, any_next, any_length, any_steps, any_component;
+static int any_level, any_next, any_length, any_steps, any_component, any_codes, any_bits, any_value, any_typical;
 static int any_first[17];
 #define __CPROVER_assert(true, what) ((true) ? (void) 0 : fail("%s\n", what))
 #define JPEG_SAYS
