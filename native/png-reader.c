@@ -2987,8 +2987,16 @@ PROMISE(
 
 #ifdef CBMC
 #define describe_rows(...) PNG_READER_STEP(describe_rows, __VA_ARGS__)
-#define png_orientation(...) PNG_TURN(__VA_ARGS__)
+#define png_orientation(...) (turn = PNG_TURN(__VA_ARGS__))
 #endif
+
+/* A pass may have its own width and height. The file fields remain
+ * those of the whole image, including when only one row is kept. */
+#define PNG_FROM_HEADER(r, img) ((img)->len >= 24 && \
+	(uint32_t) (r)->full_w == PNG_SIDE((img)->src, 16) && (uint32_t) (r)->full_h == PNG_SIDE((img)->src, 20) && \
+	SOURCE_SIDES(img, (r)->full_w, (r)->full_h, (r)->orientation))
+#define PNG_FILTER_SIDES(r, img) ((img)->width <= (r)->full_w && (img)->height <= (r)->full_h && \
+	((img)->resized != 0) == ((img)->width != (r)->full_w || (img)->height != (r)->full_h))
 
 /* Whether this picture can be read, the size of the result, and whether its rows
  * go to a canvas or through a ring to the resizer */
@@ -3009,13 +3017,16 @@ PROMISE(
 	gives(returned || !r->resizing == !((r->full_w > 512 || r->full_h > 512) && (img->resized || r->orientation > 1)))
 	gives(returned || PNG_READY(r))
 	gives(!r->gamma || r->gamma >= 1000)
+	gives(returned || (SOURCE_SIDES(img, r->full_w, r->full_h, r->orientation) && PNG_FILTER_SIDES(r, img)))
 )
 {
 	if (r->known)
 		r->gamma = 0;
 	r->full_w = r->w;
 	r->full_h = r->h;
+	only_proof(int turn = -1;)
 	r->orientation = png_orientation(img->src, img->len);
+	only_proof(__CPROVER_assert(turn >= 0 && r->orientation == turn, "keep the orientation from the PNG header");)
 	const int orientation = r->orientation ? r->orientation : 1;
 	img->transpose = orientation >= 5;
 	if (dimensions_limit(img, r->w, r->h, MOST_PNG_PIXELS))
@@ -3048,6 +3059,7 @@ PROMISE(
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	PNG_FILTER(gives, img->filter, !returned)
 	gives(returned || (img->filter->w == r->full_w && PRODUCT(img->filter->out_w, img->filter->out_h) == RESULT_PIXELS(img)))
+	gives(returned || IN_DISPLAY_ORDER(img, r->orientation))
 )
 {
 	img->kernel = KERNEL_AREA;
@@ -3067,7 +3079,7 @@ PROMISE(
 #define start_rows(...) PNG_READER_STEP(start_rows, __VA_ARGS__)
 #define start_filter(...) PNG_IMAGE_STEP(start_filter, __VA_ARGS__)
 #endif
-/* Read what is in front of the image data, and get everything ready for that. */
+/* Read what is in front of the image data, and get everything ready for that. Proof: separate; no-tables */
 static int
 start(PngReader *r, Image *img)
 PROMISE(
@@ -3083,6 +3095,8 @@ PROMISE(
 	gives(returned || PNG_FRESH(r))
 	gives(PNG_START_STATUS(r, img, returned))
 	gives(returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
+	gives(returned || PNG_FROM_HEADER(r, img))
+	gives(returned || (r->resizing ? PICTURE_SIDES_READ(img) : PNG_FILTER_SIDES(r, img)))
 )
 {
 #ifdef CBMC
@@ -3552,6 +3566,7 @@ PROMISE(
 	PNG_FINISHED(gives, r, img, returned, 1)
 	gives(img->scratch == NULL || points(img->scratch, before(r->pixels)))
 	gives(img->scratch != NULL || points(img->frame, before(r->pixels)))
+	gives(returned || IN_DISPLAY_ORDER(img, r->orientation))
 )
 {
 	const size_t size = picture_size(r->full_w, r->full_h);
@@ -3590,6 +3605,7 @@ PROMISE(
 	gives(returned || r->left < r->stride)
 	PNG_FINISHED(gives, r, img, returned, r->pixels == NULL)
 	PNG_GIVEN(gives, r, img, r->pixels == NULL)
+	gives(returned || r->resizing || IN_DISPLAY_ORDER(img, r->orientation))
 )
 {
 	const int status = r->ring ? read_ring(r, img->filter, img->frame, img->src, img->len) :

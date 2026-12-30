@@ -125,6 +125,18 @@ PROMISE(needs(object(config, sizeof(Settings))) writes())
 /* A result is never larger than its source. So a source with fewer pixels than any limit never gets 413. */
 #define SOURCE_TOO_LARGE(w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
 	(uint32_t) (w) * (uint32_t) (h) > MOST_LOSSLESS)
+/* The two pairs of dimensions in Result are in display order.
+ * The width and height used for filtering are in file order until
+ * prepare(), prepare_planes() or from_pixels() finishes. */
+#define IN_DISPLAY_ORDER(img, turn) \
+	((img)->width == ((turn) >= 5 ? before((img)->height) : before((img)->width)) && \
+	(img)->height == ((turn) >= 5 ? before((img)->width) : before((img)->height)))
+#define SOURCE_SIDES(img, w, h, turn) \
+	((img)->transpose == ((turn) >= 5) && (img)->source_w == ((turn) >= 5 ? (h) : (w)) && (img)->source_h == ((turn) >= 5 ? (w) : (h)))
+#define PICTURE_SIDES_READ(img) \
+	((img)->source_w >= (img)->width && (img)->source_h >= (img)->height && \
+	((img)->resized != 0) == ((img)->source_w != (img)->width || (img)->source_h != (img)->height))
+
 /* Check the size of the source, and choose that of the result. Returns 0, 413 if one of them is too large, or 422 if a
  * side has no pixels. */
 int dimensions_limit(Image *img, int w, int h, int pixels)
@@ -149,6 +161,7 @@ PROMISE(
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, MOST_PIXELS))
 	gives(returned != 413 || SOURCE_TOO_LARGE(w, h, MOST_PIXELS))
 	gives(returned || (img->width <= w && img->height <= h))
+	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
 );
 /* The pixels up to the last one of a picture whose rows are so many bytes apart */
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
@@ -175,7 +188,7 @@ PROMISE(needs(count <= 1 << 26 && object(pixels, 4 * count)) writes());
 /* Get the frame, and a filter if a picture with w x h pixels has to be reduced
  * or turned. Every reader has sizes that resizable() accepts, see Sizes in Claims.lean. Then only a lack of memory
  * leads to 413.
- * Proof: separate */
+ * Proof: separate; z3 */
 int prepare(Image *img, int w, int h, int orientation, int alpha)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
@@ -187,6 +200,8 @@ PROMISE(
 	gives(returned || !img->animated || img->filter == NULL || missing(img->filter->repeats))
 	gives(returned == 0 || (returned == 413 && (heap_can_fail ||
 		!RESIZABLE(w, h, before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
+	gives(returned || IN_DISPLAY_ORDER(img, orientation))
+	gives(returned || !img->filter || img->filter->orientation == orientation)
 );
 /* Allocate the frame for the result. Its content is undefined for a still. */
 int new_frame(Image *img)
@@ -234,6 +249,7 @@ PROMISE(
 		points(img->scratch, before(img->scratch)) && ANY_FILTER(img->filter) && (returned ? img->frame == NULL : FRAME(img)))
 	gives(returned == 0 || (returned == 413 && (heap_can_fail ||
 		!RESIZABLE(w, h, before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
+	gives(returned || IN_DISPLAY_ORDER(img, orientation))
 );
 /* The palette for the planes of a GIF file, for the proofs of gif.c */
 #ifndef PALETTE_VARIABLES
@@ -358,6 +374,9 @@ PROMISE(
 	PNG_ENDS_AS(gives, returned)
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter) && PROFILE_THEN(img->profile))
+	gives(returned || PICTURE_SIDES_READ(img))
+	gives(returned || (img->len >= 24 && (uint32_t) img->source_w == PNG_SIDE(img->src, img->transpose ? 20 : 16) &&
+		(uint32_t) img->source_h == PNG_SIDE(img->src, img->transpose ? 16 : 20)))
 );
 /* In promises: the file has this profile now. That is what `Profiled` in proofs/Spec/WebpProfile.lean asks for, for the byte at output_place: it is one of
  * the first chunk, of the profile, or one from further ahead in the old file, whose place has to be output_source then. A file without the

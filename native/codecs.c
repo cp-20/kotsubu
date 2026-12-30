@@ -515,6 +515,7 @@ PROMISE(
 	needs(f->place.y >= 0 && f->place.h >= 1 && f->place.h <= h && f->place.y <= h - f->place.h && f->picture.h == f->place.h)
 	writes(img->width, img->height, img->again, pointer(img->frame), pointer(img->filter), heap)
 	gives(ANY_FILTER(img->filter) && (img->frame == NULL ? returned != 0 : FRAME(img)))
+	gives(returned || IN_DISPLAY_ORDER(img, orientation))
 )
 {
 	const int status = prepare(img, w, h, orientation, alpha);
@@ -563,6 +564,7 @@ PROMISE(
 	gives(img->whole_colors == before(img->whole_colors))
 	gives(returned ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
 	gives(returned ? ANY_BLOCK(img->frame) : img->planes != NULL ? missing(img->frame) : FRAME(img))
+	gives(returned || IN_DISPLAY_ORDER(img, orientation))
 )
 {
 	/* For JPEG files with a color for 2 × 2 pixels, the writer has to see the pixels: see sharp-colors.h. */
@@ -582,6 +584,45 @@ PROMISE(
 	return status;
 }
 
+#ifdef CBMC
+/* Check the arguments of the reads, including the second read when
+ * the first one found a transparent pixel. In either case the caller
+ * must use the very same unturned size to prepare the result. */
+#define webp_file(file_, data_, length_) ({ \
+	__CPROVER_assert((file_) == &f && (data_) == img->src && (length_) == img->len, "read the WebP header from the original file"); \
+	webp_file(file_, data_, length_); \
+})
+#define exif_orientation(data_, length_) ({ \
+	const uint8_t *const bytes_ = (data_); \
+	const size_t count_ = (length_); \
+	__CPROVER_assert(f.exif.at && bytes_ == img->src + f.exif.at && count_ == f.exif.size, \
+		"read the orientation from this picture's EXIF"); \
+	read_turn = 1; \
+	turn = exif_orientation(bytes_, count_); \
+})
+#define dimensions(image_, width_, height_) ({ \
+	Image *const target_ = (image_); \
+	const int x_ = (width_), y_ = (height_); \
+	__CPROVER_assert(read_turn == !!f.exif.at && target_ == img && x_ == f.w && y_ == f.h && img->transpose == (turn >= 5), \
+		"measure the full canvas in the orientation of the file"); \
+	const int status_ = dimensions(target_, x_, y_); \
+	if (!status_) { sized = 1; wanted_w = img->width; wanted_h = img->height; } \
+	status_; \
+})
+#define WEBP_READ_SIDES(target_, orientation_) (sized && (target_) == img && (orientation_) == turn && \
+	img->width == wanted_w && img->height == wanted_h && SOURCE_SIDES(img, f.w, f.h, turn))
+#define read_webp_pixels(image_, part_, width_, height_, turn_, alpha_) ({ \
+	__CPROVER_assert(WEBP_READ_SIDES(image_, turn_) && (part_) == &only && (width_) == f.w && (height_) == f.h, \
+		"read the same canvas with its original size and orientation"); \
+	read_webp_pixels(image_, part_, width_, height_, turn_, alpha_); \
+})
+#define read_webp_planes(image_, part_, width_, height_, turn_, jpeg_) ({ \
+	__CPROVER_assert(WEBP_READ_SIDES(image_, turn_) && (part_) == &only.picture && (width_) == wanted_w && (height_) == wanted_h && \
+		only.picture.w == f.w && only.picture.h == f.h, "the planes cover the whole oriented picture"); \
+	read_webp_planes(image_, part_, width_, height_, turn_, jpeg_); \
+})
+#endif
+
 static int
 read_webp(Image *img)
 PROMISE(
@@ -593,9 +634,11 @@ PROMISE(
 	gives(img->whole_colors == before(img->whole_colors))
 	writes(pointer(img->frame), pointer(img->filter), pointer(img->planes))
 	STILL_READ(img)
+	gives(returned || PICTURE_SIDES_READ(img))
 )
 {
 	WebpFile f;
+	only_proof(int turn = 1, read_turn = 0, sized = 0, wanted_w = 0, wanted_h = 0;)
 	int status = webp_file(&f, img->src, img->len);
 	if (status)
 		return status;
@@ -630,6 +673,15 @@ PROMISE(
 	img->height = h;
 	return read_webp_pixels(img, &only, f.w, f.h, orientation, 1);
 }
+#ifdef CBMC
+#undef read_webp_planes
+#undef read_webp_pixels
+#undef WEBP_READ_SIDES
+#undef dimensions
+#undef exif_orientation
+#undef webp_file
+#endif
+
 
 /* The bytes of its pixels, for both ways to say that in promises. Proof: products */
 static inline uint32_t
