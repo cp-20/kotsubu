@@ -1,8 +1,8 @@
 import type * as Full from "./index.mjs";
-import type { ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions } from "./index.mjs";
+import type { Accept, AcceptedFormat, AutoOptions, ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions } from "./index.mjs";
 
-export { KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
-export type { ContentType, Dimensions, ErrorCode } from "./index.mjs";
+export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
+export type { Accept, AcceptedFormat, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode } from "./index.mjs";
 export type { ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions };
 
 /** The default export of kotsubu/read/jpeg and so on */
@@ -20,11 +20,13 @@ export type DefaultFormat<O extends OutputFormat> = Extract<"webp" extends O ? "
 
 /** The functions of kotsubu for some formats */
 export interface Kotsubu<O extends OutputFormat = OutputFormat> {
+    /** Encode as the smallest of the accepted formats that have a writer. */
+    convert<const A extends Accept = undefined>(input: ImageInput, options: AutoOptions<A>): Promise<EncodedImage<AcceptedFormat<A, O, DefaultFormat<O>>>>;
     /** Encode the requested format even when it increases the file size. */
     convert<F extends O>(input: ImageInput, options: ConvertOptions<F> & { format: F }): Promise<EncodedImage<F>>;
     convert(input: ImageInput, options?: ConvertOptions<DefaultFormat<O>>): Promise<EncodedImage<DefaultFormat<O>>>;
     /** Pick the smallest acceptable representation. */
-    optimize(input: ImageInput, options?: Omit<OptimizeOptions, "format"> & { format?: O | "svg" }): Promise<OptimizedImage>;
+    optimize(input: ImageInput, options?: Omit<OptimizeOptions, "format"> & { format?: O | "svg" } | AutoOptions): Promise<OptimizedImage>;
     /** Inspect source and fitted dimensions. This needs a writer, too: the one for WebP, for an animation. */
     metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
     /** Convert a few pictures so that later calls find compiled code. Call it once in the global scope of a Worker. */

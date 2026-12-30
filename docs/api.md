@@ -3,7 +3,7 @@
 [Quick start](../README.md) · [Worker example](../examples/worker) · [Performance](../bench/README.md)
 
 Both `kotsubu` and `kotsubu/lite` export `convert`, `optimize`, `metadata`,
-`warmUp`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same codecs.
+`warmUp`, `accepted`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same codecs.
 So do `kotsubu/webp` and `kotsubu/avif`, which have fewer formats, and `kotsubu/custom` makes
 these functions for [the formats that you choose](#choose-the-formats).
 Each entry manages its own instances, so import just one in a Worker.
@@ -56,7 +56,8 @@ All options are optional. The first four are usually enough. An unknown key or v
 | --- | --- | --- |
 | `width` | Integer from 1 to 8192. Maximum display width in pixels. | Unbounded within codec limits |
 | `height` | Integer from 1 to 8192. Maximum display height in pixels. | Unbounded within codec limits |
-| `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"` | `"webp"` |
+| `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"`, or `"auto"` for [the smallest one](#the-smallest-format) | `"webp"` |
+| `accept` | For `"auto"`: the `Accept` header of a request, or a list of formats. | WebP, JPEG and PNG |
 | `quality` | Integer from 1 to 100, or [`"auto"`](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `90` |
 | `effort` | `"fast"`, `"balanced"`, `"small"`. Time against bytes, for about the same look. | `"balanced"` |
 | `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
@@ -80,6 +81,7 @@ returns the original or a vector.
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 2 to 3 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
 | Cleaner thin colored lines | `colors: "fine"` for JPEG below Q90, and for WebP from GIF recordings | About 10 % more bytes for JPEG, and 2 to 3 ms more for a recording |
+| The smallest format that a browser shows | `format: "auto"` with [`accept`](#the-smallest-format) | Time, if that is AVIF: on our server, about 1 ms more for a photo with a width of 360 pixels, and 8 ms for 1000. A Worker needs [about twice as long](limits.md) |
 | Exact pixels | `lossless: true` for WebP | Bytes: photos are 5 to 6 times as large as at Q90, and 7 to 10 times as large as at Q80 |
 
 The percentages are sums for public pictures of each kind, with a width of 360 or 1000 pixels at
@@ -90,10 +92,64 @@ keeps more of the picture. The worst of our random pictures, a smooth one, got 7
 `colors`, also where they change nothing.
 
 - `metadata` accepts only `width` and `height`.
+- `accept` without `format: "auto"` is an error.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
   to vector representations.
 - The lite entry cannot read AVIF or HEIC, or write AVIF. Its TypeScript
   declarations narrow the choices accordingly.
+
+### The smallest format
+
+With `format: "auto"`, Kotsubu picks the format that is probably the smallest for this picture at the same look. `accept`
+says what the program at the other end can show:
+
+```js
+import { convert } from "kotsubu";
+
+const { data, contentType } = await convert(request.body, {
+    width: 800, quality: 80, format: "auto", accept: request.headers.get("Accept"),
+});
+return new Response(data, { headers: { "Content-Type": contentType, "Vary": "Accept" } });
+```
+
+| `accept` | What can come out |
+| --- | --- |
+| The `Accept` header of a request | AVIF and WebP, each only if the header names it, and JPEG and PNG |
+| A list, such as `["avif", "webp"]` | These formats |
+| Nothing, `undefined` or `null` | WebP, JPEG and PNG, but no AVIF |
+
+With AVIF and WebP, photos usually become AVIF. Drawings, icons and screenshots with large flat areas become WebP
+without losses, and pictures with few pixels WebP, too. With WebP but without AVIF, the result is always WebP. With JPEG and PNG
+only, transparent pictures become PNG, photos JPEG, and drawings the smaller one of both.
+
+- **Wildcards don't count for AVIF and WebP.** Browsers that can't show AVIF also send `image/*` and `*/*`. A type with
+  `q=0` is left out. All other weights are the same, because the smallest file is better for everybody. A
+  header that makes no sense is no error, and counts like `*/*`.
+- **Only the writers of your entry count.** If none of them is accepted, you get its default format instead of an error.
+- **`quality`** is about the look: the result is about as good as a lossy WebP file with this number. So an AVIF file for 80
+  is the one of `format: "avif"` with 68, and a JPEG file the one with 76. These are medians, and single pictures differ.
+  At 100, or with `lossless: true`, all pixels stay exact, and the result is WebP or else PNG.
+- **Animations** become WebP, or without that PNG. Some browsers only show the first frame of an AVIF animation, and their
+  header doesn't tell. An AVIF animation only comes out if `accept` has neither WebP nor PNG.
+- **Time comes first.** AVIF takes longer. If that would probably be too long for the 10 ms of a free Worker, and WebP would
+  be ready well before, the result is WebP. Kotsubu estimates this from the size of the file and both pictures, and is often
+  30 % off, so it only does that for a few pictures. If you have more time, such as on the paid plan or in Node.js, set
+  `effort: "small"`: then only the bytes count.
+- **`optimize`** only returns the original if its own format is accepted. From a header, this is so for JPEG, PNG, GIF, BMP and
+  SVG unless it refuses them, and for WebP, AVIF, HEIC and TIFF if it names them. An original that isn't accepted and is too
+  large to convert is the error `LIMIT_EXCEEDED`.
+
+**Caches need to know** that the answer depends on the header. For browsers and other caches, send `Vary: Accept`. But there are many
+different headers, and a cache may keep a copy for each one. So use what `accepted()` makes of them as a part of your own key.
+It always returns the formats in the same order, and `convert` takes its result, too:
+
+```js
+import { accepted, convert } from "kotsubu";
+
+const accept = accepted(request.headers.get("Accept")); // ["avif", "webp", "jpeg", "png", "gif", "svg", "bmp"]
+const key = new URL(request.url);
+key.searchParams.set("accept", accept.join());
+```
 
 ## convert(input, options?)
 

@@ -52,6 +52,14 @@ PROMISE(needs(object(g, sizeof(Guess))) writes());
 int fewer_colors_pay(const Guess *g, size_t lossy, size_t exact)
 PROMISE(needs(object(g, sizeof(Guess))) writes());
 
+/* The same against an AVIF file, whose size the guess for a lossy file only tells roughly: whether to begin with the lossless
+ * file is lossless_first(), and whether it's enough is this. */
+int lossless_beats_avif(const Guess *g, size_t lossless);
+/* From so many bytes of the AVIF file on, a lossless file may pay, or one with fewer colors. 0 if it can't. `exact` is as above. */
+uint32_t avif_pays_until(const Guess *g, size_t exact);
+/* Like fewer_colors_pay(), after an AVIF file of this size */
+int fewer_colors_beat_avif(const Guess *g, size_t avif, size_t exact);
+
 /* If there are both, the smaller one is chosen, and the lossless one if they are the same. */
 static inline int
 lossless_wins(size_t lossless, size_t lossy)

@@ -72,7 +72,7 @@ test("without a list, an API has the formats of its modules", async () => {
 // All orders of four steps, with instances that only have a size and grow as far as they can. This knows the size of a module
 // that waits, because then a factory that refuses isn't asked. Asking for the one for AVIF can take a large common one away.
 test("all instances together never have more memory than these sums", async () => {
-    const most = { core: 64, avif: 64, avifRead: 64, heic: 48 }, sums = { "one conversion": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
+    const most = { core: 64, avif: 64, avifRead: 64, heic: 48 }, sums = { "one conversion": 0, "auto": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
     let refuse, pool;
     const make = () => {
         if (refuse) throw new Error("nothing waits");
@@ -97,6 +97,12 @@ test("all instances together never have more memory than these sums", async () =
         const own = await pool.use(["avif"], ({ avif }) => grow(avif, and));
         count("with AVIF", await waiting("core") + await waiting("avifRead") + own);
     };
+    // For format: "auto", the common module can go on with a WebP file, before the end of the conversion.
+    const auto = (first, to) => async () => {
+        await write(first, to)();
+        await pool.use(["core"], ({ core }) => grow(core, 64));
+        count("auto", await waiting("core") + await waiting("avif") + await waiting("avifRead"));
+    };
     // The other module reads, and gives its pixels to the common one. This is the sum when they start. The memory for the result comes on top of it.
     const read = (name, kind, to = most[name]) => async () => {
         const all = await pool.use(["core", name], found => size(found.core) + grow(found[name], to));
@@ -105,7 +111,7 @@ test("all instances together never have more memory than these sums", async () =
     // From one animated AVIF file to another one, whose size has a limit for that
     const both = async () => count("with AVIF", await pool.use(["core", "avifRead", "avif"], found => size(found.core) + grow(found.avifRead, 64) + grow(found.avif, 16)));
     const steps = [
-        ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3, 16), write(20, 17), write(64, 64), read("avifRead", "with AVIF"), read("avifRead", "with AVIF", 16),
+        ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3, 16), write(20, 17), write(64, 64), auto(16, 16), auto(64, 64), read("avifRead", "with AVIF"), read("avifRead", "with AVIF", 16),
         both, read("heic", "with HEIC"),
     ];
     for (let order = 0; order < steps.length ** 4; order++) {
@@ -120,5 +126,5 @@ test("all instances together never have more memory than these sums", async () =
         count("one conversion", most.core + avif);
     }
     // The limit for instances that stay only changes the last one.
-    assert.deepEqual(sums, { "one conversion": 64 + 16 + 16, "with AVIF": 16 + 16 + 64, "with HEIC": 16 + 48, "nobody works": 32 + 16 + 16 });
+    assert.deepEqual(sums, { "one conversion": 64 + 16 + 16, "auto": 64 + 16 + 16, "with AVIF": 16 + 16 + 64, "with HEIC": 16 + 48, "nobody works": 32 + 16 + 16 });
 });

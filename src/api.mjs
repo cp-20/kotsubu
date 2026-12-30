@@ -2,7 +2,9 @@ import { KotsubuError, codecError } from "./errors.mjs";
 import { readInput } from "./engine/input.mjs";
 import { modules } from "./engine/modules.mjs";
 import { createOptimizer } from "./engine/optimizer.mjs";
+import { accepted } from "./engine/accept.mjs";
 import { choices, chosen, enough, fits, look } from "./engine/options.mjs";
+import { pick } from "./engine/pick.mjs";
 import { identify, mime } from "./engine/policy.mjs";
 import { warmUp } from "./engine/warm-up.mjs";
 
@@ -17,10 +19,10 @@ function options(input = {}, operation, usual) {
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
         if (key !== "width" && key !== "height" &&
-            (operation === "metadata" || (key !== "format" && key !== "quality" && !Object.hasOwn(choices, key))))
+            (operation === "metadata" || (key !== "format" && key !== "quality" && key !== "accept" && !Object.hasOwn(choices, key))))
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, format = usual, quality = 90 } = input;
+    const { width, height, format = usual, quality = 90, accept, lossless } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
@@ -28,14 +30,19 @@ function options(input = {}, operation, usual) {
     const auto = quality === "auto";
     if (!auto && (!Number.isInteger(quality) || quality < 1 || quality > 100))
         invalid('Quality must be an integer from 1 to 100, or "auto".');
-    if (!outputs.includes(format) && !(operation === "optimize" && format === "svg"))
+    const automatic = format === "auto";
+    if (accept !== undefined && !automatic)
+        invalid('The option accept needs format: "auto".');
+    if (!automatic && !outputs.includes(format) && !(operation === "optimize" && format === "svg"))
         invalid("Unsupported output format.");
     const ways = chosen(input);
     if (ways < 0)
         invalid("Expected one of these values: " + Object.entries(choices).map(([name, all]) => name + " " + all.join(", ")).join("; ") + ".");
-    if (!fits(format, input.lossless))
-        invalid(`The option lossless: ${input.lossless} makes no sense for ${format}.`);
-    return { width: width ?? 0, height: height ?? 0, format, quality: auto ? enough[format] ?? 90 : quality, ways: auto ? ways | look : ways };
+    if (!automatic && !fits(format, lossless))
+        invalid(`The option lossless: ${lossless} makes no sense for ${format}.`);
+    // With format "auto", the quality is about a WebP file, see pick.mjs.
+    const all = { width: width ?? 0, height: height ?? 0, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
+    return automatic ? { ...all, lossless, formats: accepted(accept) } : all;
 }
 
 // What these factories can do if the common module has all of its parts, as that of the Go package does
@@ -52,9 +59,11 @@ export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
     const usual = ["webp", "avif", "jpeg", "png"].find(format => writes.has(format)) ?? "webp";
     const missing = (what, part) => new KotsubuError("UNSUPPORTED_FORMAT", `${what} needs ${part}, or the full kotsubu entry point.`);
     async function run(input, settings, operation) {
-        const p = options(settings, operation, usual);
+        let p = options(settings, operation, usual);
+        if (p.formats) p = pick(p, { writes, usual });
+        if (p.lossless === true && p.format === "jpeg") invalid("JPEG files can't have exact pixels, and accept leaves no other format.");
         // The metadata comes from a small picture in any format.
-        if (operation === "metadata" ? !writes.size : p.format !== "svg" && !writes.has(p.format))
+        if (operation === "metadata" ? !writes.size : p.format !== "svg" && !(p.formats && writes.size) && !writes.has(p.format))
             throw missing("This output", "kotsubu/write/" + p.format.replace("baseline-", ""));
         const data = await readInput(input);
         const kind = identify(data);

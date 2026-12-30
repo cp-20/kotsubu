@@ -134,6 +134,40 @@ fewer_colors_pay(const Guess *g, size_t lossy, size_t exact)
 	return !g->huge && !g->smooth && (all + START) * lossy < WORTH * (lossy - SIMPLER * all);
 }
 
+/* These numbers are from 614 results of AVIF and WebP files that look the same, at Q60, Q80 and Q90. */
+#define SURE 0.9f
+#define SIMPLER_THAN_AVIF 0.55f
+int
+lossless_beats_avif(const Guess *g, size_t lossless)
+{
+	/* The guess for a lossy file leaves out its alpha. Shapes without a background take many bytes for that as AVIF. */
+	return g->transparent || lossless < SURE * g->lossy;
+}
+
+/* From so many bytes of the AVIF file on, one with fewer colors is worth its time. This is fewer_colors_pay(), solved for the size of
+ * the lossy file. `all` is that of the lossless one. */
+static float
+fewer_colors_from(const Guess *g, float all)
+{
+	const float room = WORTH - START - all;
+	return g->huge || g->smooth || room <= 0 ? (float) UINT32_MAX : WORTH * SIMPLER_THAN_AVIF * all / room;
+}
+
+int
+fewer_colors_beat_avif(const Guess *g, size_t avif, size_t exact)
+{
+	return avif > fewer_colors_from(g, exact ? (float) exact : g->lossless);
+}
+
+uint32_t
+avif_pays_until(const Guess *g, size_t exact)
+{
+	/* This is lossless_pays(), solved in the same way. */
+	const float whole = exact ? (float) exact : g->huge ? (float) UINT32_MAX : g->lossless / (g->repeats ? PATTERN : g->smooth ? SMOOTH_PAYS : 1.1f);
+	const float fewer = fewer_colors_from(g, exact ? (float) exact : g->lossless), least = fewer < whole ? fewer : whole;
+	return least < 1 ? 1 : least < (float) UINT32_MAX / 2 ? (uint32_t) least : 0;
+}
+
 /* ---- The lossless file ---- */
 
 /* What a pixel is like: the one to its left, the one above, one in the cache, or nothing yet */

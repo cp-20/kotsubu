@@ -37,6 +37,10 @@ Below 100, a WebP file can lose small details, and an animation can leave out sm
 changes. Use `lossless: true` for lossless WebP encoding of the **resized pixels**.
 Resizing still discards detail.
 
+For the web, let Kotsubu pick the smallest format that the browser shows, such as AVIF for photos:
+`convert(input, { width: 800, format: "auto", accept: request.headers.get("Accept") })`.
+[What it picks, and what a cache needs](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#the-smallest-format)
+
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer` or a readable stream of byte chunks, up to **8 MiB**, or 1 MiB

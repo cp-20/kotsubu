@@ -58,6 +58,8 @@ export function modules(factories) {
                 }
                 // This can take the instance that was just found. Then get another one.
                 if (names.some(name => name !== "core")) trim("core", besides);
+                // The other way round, for a conversion that has written an AVIF file and needs the common module again
+                else for (const name in active) if (name !== "core") trim(name);
                 // Nothing that waits stays next to a module that is too large to stay itself.
                 if (names.some(name => !(name in limits))) for (const name in active) if (!names.includes(name)) delete active[name];
             } while (running || names.some(name => !found[name] || active[name] !== found[name]));

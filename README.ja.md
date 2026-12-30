@@ -27,6 +27,8 @@ console.log(image.width, image.height, image.frames);
 
 この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。Q100未満のWebPでは細部が失われることがあり、アニメーションでは小さな変化が省かれることもあります。`lossless: true` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
 
+Webでは、ブラウザが表示できる中で一番小さい形式をKotsubuに選ばせることもできます。写真ならAVIFなどです: `convert(input, { width: 800, format: "auto", accept: request.headers.get("Accept") })`。[何が選ばれるか、キャッシュに何が必要か](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#the-smallest-format)
+
 `kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
 
 ## 目的に合う関数を選ぶ

@@ -15,6 +15,12 @@ with Q80 or Q69 for all, photos took 10 to 13 % fewer bytes, other pictures 15 t
 
 [How it works](docs/api.md#one-look-for-all-pictures). JPEG files and animations get a fixed quality with it for now.
 
+**`format: "auto"` picks the smallest format that a browser can show.** Pass the `Accept` header of the request as `accept`, and photos
+become AVIF, drawings lossless WebP, and old browsers get JPEG or PNG. Kotsubu decides that from the picture, and rarely writes
+two files. [How it works, and what a cache needs](docs/api.md#the-smallest-format)
+
+- `accepted()` turns such a header into a short list, for the key of a cache.
+- Without these two options, nothing changes.
 - `kotsubu/write/avif` has 81 KB after gzip instead of 77, and `kotsubu/write/webp` 119 instead of 115.
 
 ## 0.9.0

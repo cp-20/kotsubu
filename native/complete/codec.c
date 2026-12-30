@@ -13,6 +13,7 @@
 #include "../bytes.h"
 #include "../careful.h"
 #include "../codec.h"
+#include "../format-choice.h"
 #include "../jpeg-reader.h"
 #include "../jpeg-writer.h"
 #include "../planned.h"
@@ -40,8 +41,10 @@ typedef struct {
 	int safe;
 	/* Only for the module that writes AVIF files: what the colors of the samples mean, see for_avif() */
 	Profile colors;
+	uint32_t most;               /* see Image */
+	int target;                  /* what it is, also if the caller left that open */
 } Result;
-_Static_assert(sizeof(Result) == 60, "Update core.mjs when changing the wasm32 result ABI");
+_Static_assert(sizeof(Result) == 68, "Update core.mjs when changing the wasm32 result ABI");
 static Result last;
 
 EMSCRIPTEN_KEEPALIVE
@@ -239,6 +242,64 @@ PROMISE(
 	return jpeg_write(&settings, img->frame, out) ? 0 : 413;
 }
 
+/* An AVIF file is wanted if it's the smallest. If a WebP file is better, this writes it and changes the target. Planes come from
+ * photos, so they don't get here. */
+static int
+choose_webp(Image *img, Settings *config, Output *out)
+{
+	int status = 0;
+	/* Only planes have them, and this is about a frame. */
+	img->whole_colors = 0;
+	if (is_tiny(img->type, img->width, img->height)) {
+		img->target = WEBP_OUT;
+		return encode_webp(config, img, out);
+	}
+	if (config->exactness != LOSSLESS_NEVER && !img->careful && img->width * img->height <= MOST_LOSSLESS)
+		status = encode_if_smaller(config, img, out);
+	if (!status && !img->frame)
+		img->target = WEBP_OUT;
+	return status;
+}
+
+static int
+is_opaque(const Image *img)
+{
+	const uint32_t *const pixels = (const uint32_t *) img->frame, n = product(img->height, img->width);
+	uint32_t all = ~0u;
+	WIDE_LOOP
+	for (uint32_t i = 0; i < n; i++)
+		all &= pixels[i];
+	return all >> 24 == 255;
+}
+
+/* A PNG file with less than a byte for so many pixels is nearly always shorter than a JPEG file. */
+enum { SHORT_PNG = 16 };
+/* The smaller one of a PNG and a JPEG file, for somebody who can't show anything newer. Transparent pictures have to be PNG files.
+ * Only drawings and screenshots need both. */
+static int
+write_simple(Image *img, const Settings *config, Output *out)
+{
+	const uint32_t pixels = product(img->height, img->width);
+	const int opaque = is_opaque(img), drawn = has_runs(img->frame, pixels, 75) || palette_art(img->frame, pixels);
+	if (opaque && !drawn)
+		return write_jpeg(img, config, out);
+	img->target = PNG_OUT;
+	const int status = write_png(img, config->effort, out);
+	/* The plan for the memory has room for one of them. */
+	if (status || !opaque || img->careful || out->size < pixels / SHORT_PNG)
+		return status;
+	Output other = { 0 };
+	img->target = JPEG_OUT;
+	if (!write_jpeg(img, config, &other) && other.size < out->size) {
+		output_clear(out);
+		*out = other;
+	} else {
+		output_clear(&other);
+		img->target = PNG_OUT;
+	}
+	return 0;
+}
+
 /* Write a picture that is complete. What it was made of is free before that. */
 static int
 encode_still(Image *img, Settings *config, Output *out)
@@ -250,7 +311,7 @@ PROMISE(
 	needs(PROFILE(img->profile))
 	needs(object(out, sizeof(Output)))
 	writes(img->general, pointer(img->src), pointer(img->scratch), pointer(img->filter), pointer(img->frame), pointer(img->planes), img->effort, img->smooth, *config, *out, heap;
-		IF_ANY(img->frame))
+		IF_ANY(img->frame); img->chooses: img->target, img->most, img->whole_colors)
 	frees(img->src, img->scratch, img->frame, img->planes; FILTER_MEMORY(img->filter))
 	gives(missing(img->src) && missing(img->scratch) && missing(img->filter))
 	gives(img->target == AVIF_OUT ? SAMPLES_GIVEN(img) :
@@ -271,11 +332,16 @@ PROMISE(
 	case RGBA_OUT:
 		return write_pixels(img, out);
 	case AVIF_OUT:
+		if (img->chooses && img->frame) {
+			const int status = choose_webp(img, config, out);
+			if (status || img->target == WEBP_OUT)
+				return status;
+		}
 		return write_samples(img, out);
 	case PNG_OUT:
 		return write_png(img, config->effort, out);
 	default:
-		return write_jpeg(img, config, out);
+		return img->chooses && img->frame ? write_simple(img, config, out) : write_jpeg(img, config, out);
 	}
 }
 
@@ -317,7 +383,7 @@ PROMISE(
 	if (status)
 		output_clear(out);
 	last = (Result) { status, img->width, img->height, img->source_w, img->source_h,
-		img->frames, img->general, .out = *out, .colors = colors };
+		img->frames, img->general, .out = *out, .colors = colors, .most = img->most, .target = img->target };
 }
 
 /* ---- Reading ---- */
@@ -845,6 +911,19 @@ PROMISE(
 	return read_animation(img, config, out);
 }
 
+/* Whether to write a WebP file without a look at the pixels. With "small", nobody hurries. */
+static int
+prefers_webp(const uint8_t *file, size_t len, int x, int y, int ways)
+{
+	const Sides s = first_look(file, len);
+	if (!s.w)
+		return 0;
+	const int w = bounded(s.w, x), h = bounded(s.h, y);
+	return is_tiny(file[0], fit_width(s.w, s.h, w, h), fit_height(s.w, s.h, w, h)) || (EFFORT_IN(ways) != EFFORT_SMALL && must_hurry(file[0], len, s, x, y));
+}
+/* The quality for AUTO_OUT is that of a WebP file. This much less, an AVIF file looks the same, see like() in pick.mjs. */
+#define LIKE_AVIF 10
+
 /* Convert a file, or pixels with these sides. The data comes from malloc()
  * and is freed. If this fails because memory ran out, a careful attempt in
  * another instance succeeds. ways: the format of the result, and the options, see options.h */
@@ -859,11 +938,13 @@ PROMISE(
 	gives(missing(last.vector))
 )
 {
-	const int target = FORMAT_IN(ways);
+	/* These pictures have no other way than the one for WebP files, from the first row on. */
+	const int hurries = FORMAT_IN(ways) == AUTO_OUT && prefers_webp(data, rw ? 0 : len, x, y, ways);
+	const int chooses = FORMAT_IN(ways) >= AUTO_OUT && !hurries, target = hurries ? WEBP_OUT : FORMAT_IN(ways) == AUTO_OUT ? AVIF_OUT : FORMAT_IN(ways) == SIMPLE_OUT ? JPEG_OUT : FORMAT_IN(ways);
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
-		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = !!rw, .careful = careful,
+		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .careful = careful, .chooses = chooses, .general = !!rw,
 		.kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS,
-		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target == AVIF_OUT ? WANTS_FINE_AVIF(quality, COLORS_IN(ways)) : target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
+		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target == AVIF_OUT ? WANTS_FINE_AVIF(chooses ? quality - LIKE_AVIF : quality, COLORS_IN(ways)) : target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
 	int status = configuration(&config, quality, ways, img.lossless);
@@ -876,6 +957,26 @@ PROMISE(
 	if (!status && !img.animated)
 		status = encode_still(&img, &config, &out);
 	finish(&img, &out, status, quality == 100);
+	return &last;
+}
+
+/* There is an AVIF file of these RGBA pixels with so many bytes. What their colors mean is behind them, see take_colors(). Write a WebP file if that is shorter, or else an empty result. */
+EMSCRIPTEN_KEEPALIVE
+const Result *
+webp_below(uint8_t *data, size_t len, int w, int h, int quality, int ways, size_t avif)
+{
+	Image img = { .width = w, .height = h, .source_w = w, .source_h = h, .frames = 1, .target = WEBP_OUT, .frame = data, .resized = 1, .general = 1 };
+	Settings config;
+	Output out = { 0 };
+	const size_t size = picture_size(w, h);
+	int status = configuration(&config, quality, ways, 0);
+	if (!status)
+		status = take_colors(&img, data + size, len - size);
+	if (!status) {
+		swap_rb(data, size);
+		status = encode_below(&config, &img, avif, &out);
+	}
+	finish(&img, &out, status, 0);
 	return &last;
 }
 
@@ -968,7 +1069,7 @@ PROMISE(
 		status = add_rgb_profile(&img->profile, img->width, img->height, &out);
 	if (status)
 		output_clear(&out);
-	last = (Result) { status, img->width, img->height, img->source_w, img->source_h, img->frames, 1, .out = out };
+	last = (Result) { status, img->width, img->height, img->source_w, img->source_h, img->frames, 1, .out = out, .target = img->target };
 	check_sequence(s);
 	return &last;
 }
@@ -988,8 +1089,9 @@ PROMISE(
 	gives(ANY_BLOCK(last.vector))
 )
 {
-	const int target = FORMAT_IN(ways);
-	Image img = { .type = '<', .frames = 1, .target = target, .general = 1, .lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)) };
+	const int automatic = FORMAT_IN(ways) == AUTO_OUT, chooses = FORMAT_IN(ways) >= AUTO_OUT;
+	const int target = automatic ? AVIF_OUT : chooses ? JPEG_OUT : FORMAT_IN(ways);
+	Image img = { .type = '<', .frames = 1, .target = target, .general = 1, .chooses = chooses, .lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
 	Drawing g;
@@ -1003,6 +1105,8 @@ PROMISE(
 	if (!status && needed & DRAW_PIXELS) {
 		img.frame = (uint8_t *) g.pixels;
 		g.pixels = NULL;
+		if (automatic && EFFORT_IN(ways) != EFFORT_SMALL && must_hurry('<', len, (Sides) { g.width, g.height }, 0, 0))
+			img.target = WEBP_OUT;
 		status = configuration(&config, quality, ways, img.lossless);
 		if (!status)
 			status = encode_still(&img, &config, &out);

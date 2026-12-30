@@ -48,7 +48,7 @@ try {
         import png from "kotsubu/read/png";
         import webp from "kotsubu/write/webp";
         const { convert, metadata } = full;
-        const names = ["KotsubuError", "MAX_INPUT_BYTES", "convert", "metadata", "optimize", "warmUp"];
+        const names = ["KotsubuError", "MAX_INPUT_BYTES", "accepted", "convert", "metadata", "optimize", "warmUp"];
         for (const entry of [full, lite, webpOnly, avifOnly]) {
             assert.deepEqual(Object.keys(entry).sort(), names);
             assert.equal(entry.MAX_INPUT_BYTES, 8388608);

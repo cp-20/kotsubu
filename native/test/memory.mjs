@@ -133,7 +133,7 @@ function randomCases(rounds, seed) {
         let w, h;
         do [w, h] = [0, 0].map(() => 1 + random(2 ** (1 + random(13))));
         while (w * h > most || w * h < 16 || w < leastW || h < leastH);
-        const formats = movies.includes(kind) ? ["webp", "png", ...kind === "pixelMovie" ? [] : ["avif"]] : ["webp", "webp", "png", "jpeg", "baseline-jpeg", "rgba", "avif"];
+        const formats = movies.includes(kind) ? ["webp", "png", ...kind === "pixelMovie" ? [] : ["avif"]] : ["webp", "webp", "png", "jpeg", "baseline-jpeg", "rgba", "avif", "auto", "simple"];
         const format = formats[random(formats.length)];
         // One of the three efforts, and one of the three values for colors, see native/options.h
         return [kind, w, h, { ways: random(3) << 4 | random(3) << 6, format, quality: [60, 90, 100][random(3)], width: random(3) && 1 + random(w), height: random(3) ? 0 : 1 + random(h) }];

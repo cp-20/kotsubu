@@ -909,6 +909,68 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 	return 0;
 }
 
+/* The guess for a frame. Colors that nobody sees are gone then. */
+static void
+guess_frame(const Settings *config, Image *img, Guess *guess)
+{
+	Vp8Tuning tuning;
+	vp8_tuning(&tuning, config->quality);
+	uint32_t *const pixels = (uint32_t *) img->frame;
+	guess_sizes(guess, pixels, img->width, img->height, tuning.step);
+	if (guess->hidden && clear_colors(pixels, product(img->height, img->width)))
+		guess_sizes(guess, pixels, img->width, img->height, tuning.step);
+	img->effort = config->effort;
+	img->smooth = guess->smooth;
+}
+
+/* What the color profile adds to a WebP file: its chunk, and the extended header. An AVIF file has numbers for the usual ones. */
+static size_t
+profile_bytes(const Image *img)
+{
+	return img->profile.size ? chunk_size(img->profile.size) + 8 + VP8X_CHUNK_SIZE : 0;
+}
+
+int
+encode_if_smaller(const Settings *config, Image *img, Output *out)
+{
+	Guess guess;
+	Buffer file = { 0 };
+	guess_frame(config, img, &guess);
+	if (lossless_first(&guess)) {
+		make_lossless(img, &file);
+		if (file.size && lossless_beats_avif(&guess, file.size + profile_bytes(img))) {
+			free_frame(img);
+			return take_file(&file, out);
+		}
+	}
+	/* This is rare: 1 of 100 pictures has such a file for nothing, and 1 of 600 makes it again. */
+	const uint32_t most = avif_pays_until(&guess, file.size);
+	img->most = most ? most + profile_bytes(img) : 0;
+	free(file.data);
+	return 0;
+}
+
+int
+encode_below(const Settings *config, Image *img, size_t avif, Output *out)
+{
+	Guess guess;
+	Buffer file = { 0 };
+	guess_frame(config, img, &guess);
+	const size_t extra = profile_bytes(img), room = avif > extra ? avif - extra : 0;
+	uint32_t *const pixels = (uint32_t *) img->frame;
+	if (lossless_pays(&guess, room))
+		make_lossless(img, &file);
+	if (!(file.size && file.size < room) && fewer_colors_beat_avif(&guess, room, file.size) && simplify_colors(pixels, img->width, img->height, config->quality)) {
+		free(file.data);
+		file = (Buffer) { 0 };
+		make_lossless(img, &file);
+	}
+	free_frame(img);
+	const int status = file.size && file.size < room ? take_file(&file, out) : 0;
+	free(file.data);
+	return status;
+}
+
 /* Insert a profile after the extended header, which stills may lack. */
 int
 add_rgb_profile(const Profile *profile, int w, int h, Output *file)

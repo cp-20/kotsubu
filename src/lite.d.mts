@@ -1,7 +1,7 @@
 import type * as Full from "./index.mjs";
 
-export { KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
-export type { ContentType, Dimensions, ErrorCode, ImageInput, ResizeOptions } from "./index.mjs";
+export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
+export type { Accept, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode, ImageInput, ResizeOptions } from "./index.mjs";
 export type ImageFormat = Exclude<Full.ImageFormat, "avif" | "heic">;
 export type OutputFormat = Exclude<Full.OutputFormat, "avif">;
 export type ConvertOptions<F extends OutputFormat = OutputFormat> = Full.ConvertOptions<F>;
@@ -15,6 +15,10 @@ export type OriginalImage = Full.OriginalImage<ImageFormat>;
 export type CompactSvg = Full.CompactSvg;
 export type OptimizedImage = EncodedImage | OriginalImage | CompactSvg;
 
+/** Encode as the smallest of the accepted formats. There is no AVIF here. */
+export function convert<const A extends Full.Accept = undefined>(
+    input: Full.ImageInput, options: Full.AutoOptions<A>
+): Promise<EncodedImage<Full.AcceptedFormat<A, OutputFormat>>>;
 /** Encode the requested format even when it increases the file size. */
 export function convert<F extends OutputFormat>(
     input: Full.ImageInput, options: ConvertOptions<F> & { format: F }
@@ -24,7 +28,7 @@ export function convert(
 ): Promise<EncodedImage<"webp">>;
 export function convert(input: Full.ImageInput, options?: ConvertOptions): Promise<EncodedImage>;
 /** Keep the smallest acceptable file. An SVG that needs cleaning can grow. */
-export function optimize(input: Full.ImageInput, options?: OptimizeOptions): Promise<OptimizedImage>;
+export function optimize(input: Full.ImageInput, options?: OptimizeOptions | Full.AutoOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This can require a full decode and encode. */
 export function metadata(input: Full.ImageInput, options?: Full.ResizeOptions): Promise<ImageMetadata>;
 /**

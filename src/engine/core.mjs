@@ -4,7 +4,8 @@
 // - Every result is free again before the next one.
 // - Nobody uses an instance after an exception (modules.mjs lets go of it).
 // Everything else is checked there: numbers, files, and calls in another order.
-const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, rgba: 4, avif: 5 };
+// The last two leave it open, see pick.mjs.
+const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, rgba: 4, avif: 5, auto: 6, simple: 7 };
 // The module for AVIF files gets pixels or planes, and writes the file.
 const names = ["webp", "png", "jpeg", "jpeg", "rgba", "rgba"];
 // Exact pixels can't come from planes.
@@ -22,20 +23,20 @@ export function join(v, i) {
     return data;
 }
 
-// Read a Result of codec.c: words, then the file.
-export function result(v, at, target) {
+// Read a Result of codec.c: words, then the file. With an AVIF file of more than `most` bytes, belowAvif() may find a shorter WebP file, if this isn't 0.
+export function result(v, at) {
     const h = v.HEAPU32, i = at >>> 2;
     const [status, width, height, originalWidth, originalHeight, frames, general] = h.subarray(i, i + 7);
     if (status) {
         v._free_output();
         return { status };
     }
-    const data = join(v, i + 7), [colors, length] = h.subarray(i + 13, i + 15);
+    const data = join(v, i + 7), [colors, length, most, target] = h.subarray(i + 13, i + 17);
     // What the colors of samples mean, for the module that writes AVIF files
     const meaning = length ? { colors: v.HEAPU8.slice(colors, colors + length) } : {};
     v._free_output();
     return {
-        data, ...meaning, kind: names[target], width, height, originalWidth, originalHeight, frames,
+        data, most, ...meaning, kind: names[target], width, height, originalWidth, originalHeight, frames,
         path: general & 1 ? "general" : "fast", planes: general >> 1,
     };
 }
@@ -52,7 +53,17 @@ export function convert(v, bytes, kind, p, raw) {
     // This frees the block, whose size is the second argument.
     return result(v, v._proxy_convert(ptr, size, p.width, p.height, p.quality, target | p.ways,
          raw?.width ?? 0, raw?.height ?? 0, raw?.orientation ?? 1,
-        raw?.frames > 1 ? 1 : 0, p.careful), target);
+        raw?.frames > 1 ? 1 : 0, p.careful));
+}
+
+// The size of an AVIF file is known now. A WebP file of the same pixels is the result if it's shorter.
+export function belowAvif(v, raw, p, avif) {
+    const { data, colors = [] } = raw, size = data.length + colors.length, ptr = v._malloc(size);
+    if (!ptr) return { status: 413 };
+    v.HEAPU8.set(data, ptr);
+    v.HEAPU8.set(colors, ptr + data.length);
+    // This frees the block, too.
+    return result(v, v._webp_below(ptr, size, raw.width, raw.height, p.quality, p.ways, avif));
 }
 
 // What to do with an SVG file. Its size is always known afterwards.
@@ -69,7 +80,7 @@ export function convertSvg(v, bytes, p, needed) {
     const at = v._svg_convert(ptr, bytes.length, p.width, p.height, p.quality, target | p.ways, needed);
     const [vector, length, safe] = v.HEAPU32.subarray(at / 4 + 10, at / 4 + 13);
     const clean = vector ? v.HEAPU8.slice(vector, vector + length) : undefined;
-    const output = result(v, at, target);
+    const output = result(v, at);
     if (clean) {
         output.vector = clean;
         output.safe = !!safe;
@@ -98,7 +109,7 @@ export function animation(v, reader, p) {
             const status = v._sequence_push(s, ptr, size, frame.ms);
             if (status) return { status };
         }
-        return result(v, v._sequence_output(s), target);
+        return result(v, v._sequence_output(s));
     } finally {
         v._free(ptr);
         // The end of the handle, whatever happened

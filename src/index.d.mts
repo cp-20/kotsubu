@@ -11,6 +11,23 @@ export interface ResizeOptions {
     height?: number;
 }
 
+/** What the format of a result can be with "auto": lossy or exact files in WebP and AVIF, or in JPEG and PNG for all others */
+export type AutoFormat = "avif" | "webp" | "jpeg" | "png";
+/** What somebody can show: the Accept header of a request, or a list of formats. Without one, WebP counts, but AVIF doesn't. */
+export type Accept = string | null | undefined | readonly ImageFormat[];
+/** The formats that can come out for a list, or all for a header. `D` is the one for a list without any of the formats `O`. */
+export type AcceptedFormat<A, O extends OutputFormat = OutputFormat, D extends OutputFormat = "webp"> =
+    A extends readonly (infer F)[] ? [Extract<F, O & AutoFormat>] extends [never] ? D : Extract<F, O & AutoFormat> : O & AutoFormat;
+
+/** Let Kotsubu pick the format that is probably the smallest at the same look. */
+export interface AutoOptions<A extends Accept = Accept> extends Omit<ConvertOptions, "format"> {
+    format: "auto";
+    /** The Accept header of the request, or a list of formats. AVIF and WebP only count if a header names them, JPEG and PNG unless it refuses them. */
+    accept?: A;
+    /** 1–100, default 90. The result looks about as good as a lossy WebP file with this quality, whatever its format is. */
+    quality?: number;
+}
+
 export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends ResizeOptions {
     /** Defaults to WebP. */
     format?: F;
@@ -75,6 +92,14 @@ export class KotsubuError extends Error {
 }
 export const MAX_INPUT_BYTES: 8388608;
 
+/**
+ * The formats of an Accept header or a list, always in the same order. A cache can use them as a part of its key, because
+ * browsers send many different headers. A header that nobody can read is no error.
+ */
+export function accepted(accept?: Accept): ImageFormat[];
+
+/** Encode as the smallest of the accepted formats. Send `Vary: Accept` with a result that depends on the header. */
+export function convert<const A extends Accept = undefined>(input: ImageInput, options: AutoOptions<A>): Promise<EncodedImage<AcceptedFormat<A>>>;
 /** Encode the requested format even when it increases the file size. */
 export function convert<F extends OutputFormat>(
     input: ImageInput, options: ConvertOptions<F> & { format: F }
@@ -88,7 +113,7 @@ export function convert(input: ImageInput, options?: ConvertOptions): Promise<En
  * and can exceed the bounds. It also comes back if it is too large to convert.
  * An SVG that needs cleaning can grow.
  */
-export function optimize(input: ImageInput, options?: OptimizeOptions): Promise<OptimizedImage>;
+export function optimize(input: ImageInput, options?: OptimizeOptions | AutoOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This reads the whole file. */
 export function metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
 /**

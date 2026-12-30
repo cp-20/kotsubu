@@ -128,7 +128,7 @@ for (const [kind, w, h, ...results] of large) for (const options of results) tes
     const smaller = limited(needs), same = run(smaller(), kind, file, w, h, careful);
     assert(!same.status, `status ${same.status}`);
     assert.deepEqual([same.width, same.height, same.frames], [found.width, found.height, found.frames]);
-    if (kind.startsWith("pixel") || options.format === "avif") return;
+    if (kind.startsWith("pixel") || ["avif", "auto", "simple"].includes(options.format)) return;
     // Both attempts together, and what the first one finds if it has enough memory
     const instances = [], api = createAPI({ core: () => (instances.push(smaller()), instances.at(-1)) });
     const [result, best] = [await api.convert(file, options), await unlimited.convert(file, options)];
@@ -241,7 +241,7 @@ test("a conversion leaves nothing in the memory", async () => {
         // Each one also ends too early, or is damaged close to its end.
         const damaged = Buffer.from(file).fill(0x5a, max(0, length - 40), max(0, length - 20));
         for (const [state, data] of Object.entries({ right: file, half: file.subarray(0, length >> 1), damaged })) {
-            for (const [format, quality] of [["webp", 80], ["webp", 100], ["png", 90], ["jpeg", 80], ["jpeg", 95], ["avif", 60]])
+            for (const [format, quality] of [["webp", 80], ["webp", 100], ["png", 90], ["jpeg", 80], ["jpeg", 95], ["avif", 60], ["auto", 60], ["auto", 90], ["simple", 80]])
                 for (const width of [0, 20]) {
                     run(v, kind, data, w, h, { format, quality, width });
                     check(kind, state, format, quality, width);

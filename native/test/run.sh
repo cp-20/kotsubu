@@ -16,7 +16,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
-    [effects]='svg/cover svg/effects svg/outline svg/values' [exif]=exif [profile]=profile [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos strips' [planes]='planes lanczos'
+    [effects]='svg/cover svg/effects svg/outline svg/values' [exif]=exif [format-choice]=format-choice [profile]=profile [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos strips' [planes]='planes lanczos'
     [shrink]='shrink areas lanczos marks'
     [drawn]=''
     [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [gif-tries]='gif-reader gif-planes shrink resize strips areas lanczos marks' [gif-planes]='gif-planes gif-reader areas lanczos marks' [jpeg]='planes lanczos jpeg-data jpeg-wide'
@@ -38,7 +38,7 @@ declare -A sources=(
 declare -A libraries=([av1-encoder]=-laom [avif-writer]='-lavif -laom' [av1-decoder]=-laom [av1-movie]=-laom [avif-reader]='-lavif -laom')
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
 declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
-names=(exif profile bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-tries gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp webp-near look choice vp8l-reader vp8l-transforms codes av1-encoder avif-writer avif-look av1-decoder av1-movie avif-reader)
+names=(exif format-choice profile bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-tries gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp webp-near look choice vp8l-reader vp8l-transforms codes av1-encoder avif-writer avif-look av1-decoder av1-movie avif-reader)
 if [[ $# == 0 ]]; then
     bash ../scripts/each.sh test/run.sh "${names[@]}"
     exit

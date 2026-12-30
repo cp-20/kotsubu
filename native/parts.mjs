@@ -23,7 +23,7 @@ const here = import.meta.dirname, build = process.env.BUILD_DIR ?? join(here, "b
 const words = text => text.trim().split(/\s+/);
 
 // Files can be in several parts. Those without a format of their own, such as the checksums, are in the core.
-const core = `alpha-mask areas bmp checksums codecs exif grow lanczos marks memory output planes profile resize shrink strips unseen webp-file
+const core = `alpha-mask areas bmp checksums codecs exif format-choice grow lanczos marks memory output planes profile resize shrink strips unseen webp-file
     complete/codec`;
 const parts = {
     "read-jpeg": "jpeg-data jpeg-reader jpeg-wide",

@@ -1,4 +1,4 @@
-import { convert, optimize, metadata, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
+import { accepted, convert, optimize, metadata, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { createKotsubu, type Kotsubu } from "kotsubu/custom";
 import { convert as toAvif } from "kotsubu/avif";
@@ -111,3 +111,20 @@ await toWebp(bytes, { format: "jpeg" });
 const someWidth: number = (await avifOnly.metadata(bytes, { width: 9 })).width;
 // @ts-expect-error Names aren't parts.
 createKotsubu(["jpeg"]);
+
+// The formats of `format: "auto"` follow from the list, or from the writers of the entry
+const header = new Request("https://example.org").headers.get("Accept");
+const automatic: "avif" | "webp" | "jpeg" | "png" = (await convert(bytes, { format: "auto", accept: header, width: 9 })).format;
+// @ts-expect-error It can also be another one than WebP.
+const onlyWebp: "webp" = (await convert(bytes, { format: "auto" })).format;
+const listed: "avif" | "webp" = (await convert(bytes, { format: "auto", accept: ["avif", "webp", "gif"] })).format;
+const unlisted: "webp" = (await convert(bytes, { format: "auto", accept: ["heic"] })).format;
+const liteAutomatic: "webp" | "jpeg" | "png" = (await lite.convert(bytes, { format: "auto", accept: header })).format;
+const someAutomatic: "webp" | "jpeg" = (await some.convert(bytes, { format: "auto", accept: header })).format;
+const avifAutomatic: "avif" = (await avifOnly.convert(bytes, { format: "auto" })).format;
+await optimize(bytes, { format: "auto", accept: header, quality: 80, effort: "small" });
+const key: string = accepted(header).join();
+// @ts-expect-error `accept` is only for the format "auto".
+await convert(bytes, { format: "webp", accept: header });
+// @ts-expect-error A list has names of formats, not media types.
+await convert(bytes, { format: "auto", accept: ["image/webp"] });

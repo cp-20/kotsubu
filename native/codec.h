@@ -48,6 +48,8 @@ typedef struct {
 	/* Where colors are mixed, mix those of pixels, and not the planes of a file: the two are
 	 * different next to strong colors. */
 	int only_pixels;
+	int chooses;                 /* The target is AVIF_OUT, but a WebP file is as good if it's smaller. Or JPEG_OUT, but not for drawings. */
+	uint32_t most;               /* If it isn't 0: with a longer AVIF file, a WebP file without losses is worth a try. */
 	uint8_t *scratch;
 	Filter *filter;
 	Profile profile;
@@ -295,6 +297,10 @@ PROMISE(
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(GIF_REFUSES(img, returned))
 );
+/* AVIF_OUT, or a WebP file if that is probably smaller, or if there is too little time. No Image has this target. */
+#define AUTO_OUT 6
+/* The same for JPEG_OUT, or a PNG file */
+#define SIMPLE_OUT 7
 /* What codec.c writes. Its status can also be 409, for an animation which needs a different
  * writer. AVIF_OUT is what the writer in the module for AVIF takes: planes in the way of a JPEG file, if the reader has
  * them, or RGBA pixels. */

@@ -1,6 +1,6 @@
 import type { Kotsubu } from "./custom.mjs";
 
-export { KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
+export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
 export type * from "./custom.mjs";
 declare const api: Kotsubu<"webp">;
 /** Encode as WebP even when it increases the file size. JPEG, PNG, GIF and WebP files can be read, and BMP files. */

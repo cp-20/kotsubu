@@ -358,8 +358,9 @@ export function run(v, kind, file, w, h, options) {
 }
 
 // The plans for this conversion: for an animation, or for reading and for writing a still
-export function plansFor(kind, n, w, h, options, { width, height, data }) {
-    const { format = "webp", quality = 90 } = options;
+export function plansFor(kind, n, w, h, options, { width, height, data, kind: found }) {
+    // Only the result says which format "auto" and "simple" have taken.
+    const { quality = 90 } = options, format = ["auto", "simple"].includes(options.format) ? found : options.format ?? "webp";
     // They are about the picture before it is turned.
     const [outW, outH] = kind === "turnedJpeg" ? [height, width] : [width, height];
     if (movies[kind]) return [movies[kind][1][format](n, w, h, outW, outH)];
@@ -373,18 +374,18 @@ export function plansFor(kind, n, w, h, options, { width, height, data }) {
 
 // These are close to the limits, or have extreme proportions.
 export const large = [
-    ["png", 8192, 1464, { width: 5700 }, { width: 5700, format: "png" }, { width: 5000, format: "jpeg", quality: 80 }, { width: 1, height: 1 }],
+    ["png", 8192, 1464, { width: 5700 }, { width: 5700, format: "auto" }, { width: 5700, format: "simple" }, { width: 5700, format: "png" }, { width: 5000, format: "jpeg", quality: 80 }, { width: 1, height: 1 }],
     ["png", 4096, 4096, { width: 1024 }],
-    ["noise", 1440, 1440, { quality: 100 }, { format: "png" }, { format: "jpeg", quality: 100 }, { format: "jpeg", quality: 60 }, {}],
+    ["noise", 1440, 1440, { format: "auto" }, { format: "simple" }, { quality: 100 }, { format: "png" }, { format: "jpeg", quality: 100 }, { format: "jpeg", quality: 60 }, {}],
     ["noise", 8192, 200, { width: 8191 }, { height: 1 }],
     ["noise", 200, 8192, { height: 8191, format: "png" }, { width: 1, quality: 100 }],
     ["profilePng", 1300, 1300, { width: 1299, format: "png" }],
-    ["interlaced", 3464, 3464, { width: 2400 }, { width: 100, quality: 100 }],
-    ["profileInterlaced", 3464, 3464, { width: 2400 }],
+    ["interlaced", 3464, 3464, { width: 2400 }, { width: 1540, format: "auto" }, { width: 2400, format: "auto" }, { width: 100, quality: 100 }],
+    ["profileInterlaced", 3464, 3464, { width: 2400 }, { width: 2400, format: "simple" }],
     ["hugeInterlaced", 3464, 3464, { width: 2400 }],
     ["deep", 3464, 3464, { width: 2400 }],
     ["deepInterlaced", 8192, 1464, { width: 5700, format: "png" }, { height: 1 }],
-    ["jpeg", 8192, 6400, { width: 2700 }, { width: 2700, format: "jpeg" }, { width: 360, height: 480 }],
+    ["jpeg", 8192, 6400, { width: 2700 }, { width: 2700, format: "auto" }, { width: 2700, format: "simple" }, { width: 2700, format: "jpeg" }, { width: 360, height: 480 }],
     ["progressive", 6400, 8192, { width: 2100 }, { width: 2100, format: "png" }, { width: 1300, quality: 100 }],
     ["turnedJpeg", 8192, 1464, { width: 1000 }],
     ["grain", 1000, 1000, {}, { quality: 100 }, { format: "png" }],
@@ -398,7 +399,7 @@ export const large = [
     ["scans", 8192, 256, { width: 8191 }, { format: "jpeg" }],
     ["manyScans", 1448, 1448, { width: 1447 }],
     ["profileRare", 1448, 1448, { width: 1440 }],
-    ["webp", 3464, 3464, { width: 2400 }, { width: 2400, format: "jpeg" }],
+    ["webp", 3464, 3464, { width: 2400 }, { width: 2400, format: "auto" }, { width: 2400, format: "jpeg" }],
     ["manyGroups", 2000, 2000, { width: 1999 }],
     ["lossy", 1300, 1300, { width: 1299 }],
     ["single", 3000, 2000, { width: 2999, format: "png" }],
@@ -430,7 +431,7 @@ export const large = [
     ["fullPixar", 1440, 1440, { width: 1439 }],
     ["fullWebp", 1440, 1440, { width: 1439 }],
     ["fullWebpTile", 1440, 1440, { width: 1439 }],
-    ["pixels", 2048, 2048, { width: 2047 }, { format: "rgba" }],
+    ["pixels", 2048, 2048, { width: 2047 }, { width: 1500, format: "auto" }, { width: 2047, format: "simple" }, { format: "rgba" }],
     ["slides", 1448, 1448, {}, { width: 1447, quality: 100 }, { width: 700, format: "png" }, { width: 700, format: "avif" }],
     ["restored", 1448, 1448, { quality: 100 }, { width: 1447, format: "png" }, { width: 1447, format: "avif" }],
     ["growing", 1448, 1448, {}, { width: 1447, quality: 100 }],

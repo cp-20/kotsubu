@@ -1,0 +1,108 @@
+#include "format-choice.h"
+#include "bytes.h"
+#include <string.h>
+
+enum { TINY_PHOTO = 4096, TINY_DRAWING = 8192, MOST_SIDE = 8192 };
+
+/* ---- The size of the source ---- */
+
+/* The frame header of a JPEG file. Its other parts say how long they are. */
+static Sides
+look_at_jpeg(const uint8_t *p, size_t n)
+{
+	size_t at = 2;
+	while (at + 9 <= n && p[at] == 0xff) {
+		const int marker = p[at + 1];
+		if (marker == 0xff) {
+			at++;
+			continue;
+		}
+		/* C0 to CF, without the tables C4 and CC, and C8, which nobody uses */
+		if (marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc)
+			return (Sides) { p[at + 7] << 8 | p[at + 8], p[at + 5] << 8 | p[at + 6] };
+		at += 2 + (p[at + 2] << 8 | p[at + 3]);
+	}
+	return (Sides) { 0 };
+}
+
+static Sides
+look_at_webp(const uint8_t *p, size_t n)
+{
+	if (n < 30)
+		return (Sides) { 0 };
+	if (!memcmp(p + 12, "VP8X", 4))
+		return (Sides) { (p[24] | p[25] << 8 | p[26] << 16) + 1, (p[27] | p[28] << 8 | p[29] << 16) + 1 };
+	if (!memcmp(p + 12, "VP8L", 4)) {
+		const unsigned bits = little32(p + 21);
+		return (Sides) { (bits & 0x3fff) + 1, (bits >> 14 & 0x3fff) + 1 };
+	}
+	return (Sides) { little16(p + 26) & 0x3fff, little16(p + 28) & 0x3fff };
+}
+
+Sides
+first_look(const uint8_t *p, size_t n)
+{
+	Sides s = { 0 };
+	if (n >= 24 && p[0] == 0x89)
+		s = (Sides) { big32(p + 16), big32(p + 20) };
+	else if (n >= 2 && p[0] == 0xff && p[1] == 0xd8)
+		s = look_at_jpeg(p, n);
+	else if (n >= 12 && !memcmp(p, "RIFF", 4))
+		s = look_at_webp(p, n);
+	/* The readers refuse all others. */
+	return s.w >= 1 && s.h >= 1 && s.w <= MOST_SIDE && s.h <= MOST_SIDE ? s : (Sides) { 0 };
+}
+
+/* ---- The time ---- */
+
+/* What one conversion takes: some milliseconds, and more for each 100,000 bytes and each million pixels of the source, and for
+ * each million pixels of the result. The numbers are for workerd on an AMD EPYC 9V74, from 370 pictures in up to four sizes. For 8
+ * of 10 pictures, they are between 0.65 and 1.45 times the real time. Cloudflare takes about twice as long, see docs/limits.md. */
+typedef struct {
+	float all, bytes, source, result;
+} Price;
+typedef struct {
+	int type;                    /* the first byte of the source */
+	Price webp, avif;
+} Prices;
+static const Prices prices[] = {
+	{ 0xff, { 0.9f, 0.38f, 0.12f, 15 }, { 0.9f, 0.39f, 0.1f, 27 } },
+	{ 0x89, { 1.2f, 0.84f, 0.5f, 7.5f }, { 1.1f, 0.79f, 0.59f, 17.8f } },
+	{ 'R', { 1.6f, 5.3f, 0.5f, 6.7f }, { 1.8f, 4.7f, 1.1f, 20 } },
+	{ '<', { 1.3f, 0, 0, 4 }, { 1.2f, 0, 0, 13 } },
+};
+/* 10 ms on Cloudflare are 5 here. If a WebP file won't be ready in time either, nothing helps, so the smaller file is better. The
+ * estimates are rough, so WebP has to have some time left. Then 16 of 23 pictures that become WebP for this reason need it. With 5
+ * instead of 4, it's 31 of 83, and the files of all pictures together are 0.8 % larger. */
+#define ENOUGH_TIME 5
+#define SURE_TIME 4
+
+static float
+milliseconds(const Price *p, float bytes, float source, float result)
+{
+	return p->all + p->bytes * bytes / 1e5f + (p->source * source + p->result * result) / 1e6f;
+}
+
+int
+must_hurry(int type, size_t length, Sides s, int bound_w, int bound_h)
+{
+	if (!s.w)
+		return 0;
+	const float w = s.w, h = s.h;
+	float scale = 1;
+	if (bound_w && bound_w < scale * w)
+		scale = bound_w / w;
+	if (bound_h && bound_h < scale * h)
+		scale = bound_h / h;
+	for (size_t i = 0; i < sizeof(prices) / sizeof(*prices); i++)
+		if (prices[i].type == type)
+			return milliseconds(&prices[i].avif, length, w * h, w * h * scale * scale) > ENOUGH_TIME &&
+				milliseconds(&prices[i].webp, length, w * h, w * h * scale * scale) <= SURE_TIME;
+	return 0;
+}
+
+int
+is_tiny(int type, int w, int h)
+{
+	return (int64_t) w * h <= (type == 0xff ? TINY_PHOTO : TINY_DRAWING);
+}

@@ -6,6 +6,12 @@
 #include "rect.h"
 #include "vp8/encoder.h"
 
+/* A picture that becomes an AVIF file unless this is smaller: write a WebP file without losses if that is probably so. Otherwise
+ * the frame stays, nothing is written, and img->most says when to ask again. Returns 0 or a status. */
+int encode_if_smaller(const Settings *config, Image *img, Output *out);
+/* Ask again, with the size of the AVIF file. This also tries fewer colors. The frame is free then. */
+int encode_below(const Settings *config, Image *img, size_t avif, Output *out);
+
 /* An animation. The Image of each call has the size of the first one. It becomes a PNG file if
  * that is its target. */
 typedef struct Movie Movie;

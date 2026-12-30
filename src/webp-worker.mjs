@@ -6,5 +6,6 @@ import gif from "./parts/read-gif.mjs";
 import webp from "./parts/read-webp.mjs";
 import writer from "./parts/write-webp.mjs";
 
+export { accepted } from "./engine/accept.mjs";
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
 export const { convert, optimize, metadata, warmUp } = createKotsubu([jpeg, png, gif, webp, writer]);
