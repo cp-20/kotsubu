@@ -19,6 +19,8 @@ These are means for public recordings, on an AMD EPYC 9V74. A Worker needs about
 - **AVIF animations in small Workers:** `kotsubu/write/avif` and `kotsubu/avif` write them now, and `kotsubu/read/avif` reads them. These parts
   have 68 and 155 KB after gzip, and `kotsubu` no longer has `avif-library.wasm`.
 - `colors` and `quality` now mean the same for animations as for still AVIF files. Their transparency has no losses, as before.
+- **Old colors no longer stay in AVIF animations.** When a large area changed at once, such as squares of 32 pixels that turn from black
+  to white, parts of it could stay as they were in some frames.
 - **A number in the documentation was too high:** any animated AVIF source works up to 750,000 pixels, not 1,000,000. That was already
   so in 0.6.0, for animations with 12 bits and transparency. Now more of the larger ones work than before.
 - Nothing about this code is proven. [This is how we test it](docs/correctness.md#avif-files).

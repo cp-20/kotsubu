@@ -150,8 +150,10 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 			int whole = INT32_MAX;
 			if (small <= MOST_SMALL)
 				whole = plan16(p, at[LUMA] + from, quarter, left + x, top + y, parts, &q[2]) + own;
-			else
+			else {
 				forward16(at[LUMA] + from, p->of16[quarter]);
+				p->angle16[quarter] = 0;
+			}
 			difference(p->of16[quarter], BEFORE(LUMA) + from, 4, l->of16[quarter]);
 			const int change = cost_with_first(l->of16[quarter], 32, q[2].cost) + COST_OF_16 + COST_OF_CHANGE + changed;
 			const enum Kind kind = change <= whole ? CHANGED : OWN;
@@ -196,15 +198,38 @@ copy_block(uint8_t *to, const uint8_t *from, int n)
 	}
 }
 
-/* A block of the kind CHANGED, of which the first square has a number in the plan */
-STEP void
+/* Whether decoders have enough bits for the waves of a transform. Differences can be twice as large as pixels. */
+INLINE int
+is_possible(const Quantizer *q, const vec *waves, int log)
+{
+	const int wide = log > 3 || log == 2 ? 2 : 1, count = log == 2 ? 2 : log == 3 ? 8 : 32;
+	vec sums[2] = { wasm_i16x8_const_splat(0), wasm_i16x8_const_splat(0) };
+	for (int i = 0; i < count; i++)
+		sums[i & (wide - 1)] = wasm_u16x8_add_sat(sums[i & (wide - 1)], wasm_i16x8_abs(waves[i]));
+	return fits(q, sums[0], sums[1]);
+}
+
+/* A block of the kind CHANGED, of which the first square has a number in the plan. Returns 0 and changes nothing if the difference
+ * is too large, as between black and white. */
+STEP int
 code_change(Scene *s, Later *l, Block *b, uint8_t *const at[PLANES], int planes, int number)
 {
-	const int log = b->log;
-	vec values[32];
+	const int log = b->log, size = log - s->halved, split = log == 3 && l->split[number];
+	vec values[32], rest[2][32];
 	uint8_t *const before = l->pixels[LUMA] + (at[LUMA] - s->pixels[LUMA]);
 	const vec *const waves = log == 3 ? l->of8[number] : log == 4 ? l->of16[number / 4] : l->of32;
-	b->split = log == 3 && l->split[number];
+	int possible = split || is_possible(&s->quantizers[0][log - 2], waves, log);
+	for (int i = 0; i < 4 && split; i++)
+		possible &= is_possible(&s->quantizers[0][0], l->of4[number] + 2 * i, 2);
+	for (int k = BLUE; k < planes; k++) {
+		vec source[32];
+		forward(at[k], source, size);
+		difference(source, l->pixels[k] + (at[k] - s->pixels[k]), size, rest[k - 1]);
+		possible &= is_possible(&s->quantizers[1][size - 2], rest[k - 1], size);
+	}
+	if (!possible)
+		return 0;
+	b->split = split;
 	copy_block(at[LUMA], before, 1 << log);
 	if (b->split)
 		for (int i = 0; i < 4; i++)
@@ -213,12 +238,8 @@ code_change(Scene *s, Later *l, Block *b, uint8_t *const at[PLANES], int planes,
 	else
 		b->ends[LUMA][0] = code_waves(&s->quantizers[0][log - 2], waves, log, s->levels[LUMA], values, at[LUMA]);
 	for (int k = BLUE; k < planes; k++) {
-		const int size = log - s->halved;
-		const uint8_t *const last = l->pixels[k] + (at[k] - s->pixels[k]);
-		vec source[32], rest[32];
-		forward(at[k], source, size);
-		difference(source, last, size, rest);
-		copy_block(at[k], last, 1 << size);
-		b->ends[k][0] = code_waves(&s->quantizers[1][size - 2], rest, size, s->levels[k], values, at[k]);
+		copy_block(at[k], l->pixels[k] + (at[k] - s->pixels[k]), 1 << size);
+		b->ends[k][0] = code_waves(&s->quantizers[1][size - 2], rest[k - 1], size, s->levels[k], values, at[k]);
 	}
+	return 1;
 }

@@ -48,6 +48,7 @@ const part = (from, to) => test(`random animations ${from} to ${to}`, async () =
         // The same screens in other files, of which only the rectangles say what changes
         const copy = Buffer.from((await convert(file, { quality: seed % 2 ? 100 : 89, format: seed % 2 ? "webp" : "png" })).data);
         compare(await screens((await convert(copy, { quality: 89 })).data), exact, w, `${name}, from another format`);
+        compare(await screens((await convert(file, { format: "avif", quality: 89 })).data), exact, w, `${name}, AVIF`);
         const width = 1 + some(w), reduced = await screens(file, { width });
         // Pixels of other files can be partly transparent, so they are reduced in another way.
         compare(await screens((await convert(copy, { quality: 89, width })).data), await screens(copy, { width }), width, `${name}, from another format, ${width} pixels wide`);
@@ -69,6 +70,28 @@ test("a large first frame that repeats is searched like a still picture", async 
 });
 
 // Two small changes in opposite corners, once as a GIF file and once as the same frames in others
+// No change is larger than one between black and white, or between two strong colors. If the result kept old pixels anywhere, the
+// error would be hundreds of times as large.
+test("fine patterns can turn into their opposite", async () => {
+    const w = 96, h = 72, pairs = [[[0, 0, 0], [255, 255, 255]], [[0, 0, 255], [255, 255, 0]]], delay = 10, gone = 1;
+    const patterns = { points: (x, y) => x + y & 1, columns: x => x & 1, rows: (x, y) => y & 1, "2 pixels": (x, y) => (x >> 1) + (y >> 1) & 1, "8 pixels": (x, y) => (x >> 3) + (y >> 3) & 1, "one color": () => 0 };
+    for (const [name, pattern] of Object.entries(patterns)) for (const colors of pairs) {
+        // The third frame keeps some columns.
+        const frames = [0, 1, 0, 1].map((turn, k) => ({ x: 0, y: 0, w, h, gone, delay, indices: Uint8Array.from({ length: w * h }, (_, i) => pattern(i % w, i / w | 0) ^ (k === 2 && i % w < 40 ? 1 : turn)) }));
+        const file = gifOf(w, h, colors, frames), wanted = gifScreens(w, h, colors, frames);
+        for (const [quality, most] of [[30, 20], [60, 8], [90, 3]]) for (const options of [{ format: "avif", colors: "simple" }, { format: "avif", colors: "fine" }, { format: "webp" }]) {
+            const shown = await screens((await convert(file, { quality, ...options })).data);
+            assert.equal(shown.length, wanted.length);
+            shown.forEach((screen, k) => {
+                let sum = 0;
+                for (let at = 0; at < screen.length; at += 4) sum += Math.abs(light(screen, at) - light(wanted[k], at));
+                const off = 4 * sum / screen.length;
+                assert(off < most, `${name}, ${colors.join(" and ")}, ${JSON.stringify(options)}, quality ${quality}: screen ${k} is off by ${off.toFixed(1)}`);
+            });
+        }
+    }
+});
+
 test("a lossy animation only codes what changed", async () => {
     const some = random(7), w = 240, h = 160, colors = Array.from({ length: 64 }, () => [some(256), some(256), some(256)]);
     const first = Uint8Array.from({ length: w * h }, () => some(64)), frames = [{ x: 0, y: 0, w, h, indices: first, gone: 1, delay: 10 }];

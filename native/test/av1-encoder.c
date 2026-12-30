@@ -3,6 +3,9 @@
 #include <aom/aom_decoder.h>
 #include <aom/aomdx.h>
 #include "check.h"
+/* Probabilities use all 16 bits without a sign. */
+#include "../av1/encoder-symbols.h"
+#include "no-overflow.h"
 
 /* In wild pictures, blocks choose any mode and size. */
 static int wild;
@@ -55,8 +58,9 @@ keep(const Av1 *a)
 
 /* Pixels of a kind: 0 noise, 1 waves, 2 flat with lines, 3 one color, 4 the
  * largest waves, 5 noise that gets stronger from left to right, 6 few colors,
- * 7 areas where rows or columns are the same */
-enum { KINDS = 8 };
+ * 7 areas where rows or columns are the same, 8 fine patterns of two colors. The next ones are certain patterns in black
+ * and white. */
+enum { KINDS = 9, PATTERNS = 3 * 4 * 4 };
 static void
 paint_drawing(uint8_t *rgba, int width, int height, int kind)
 {
@@ -81,9 +85,32 @@ paint_drawing(uint8_t *rgba, int width, int height, int kind)
 	}
 }
 
+/* Columns, rows or a checkerboard, with sides of 1, 2, 4 or 8 pixels. Nothing costs more than a change between two strong
+ * colors there. */
+static void
+paint_pattern(uint8_t *rgba, int width, int height, int number, int strength)
+{
+	const int way = number % 3, across = number / 3 % 4, down = number / 12;
+	uint8_t colors[2][4] = { { 0, 0, 0, 0 }, { 255, 255, 255, 255 } };
+	for (int k = 0; k < 4 && strength < 2; k++) {
+		colors[0][k] = strength ? 255 * some(2) : some(256);
+		colors[1][k] = strength ? 255 - colors[0][k] : some(256);
+	}
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			const int column = x >> across & 1, row = y >> down & 1;
+			memcpy(rgba + 4 * (y * width + x), colors[way == 0 ? column : way == 1 ? row : column ^ row], 4);
+		}
+	}
+}
+
 static void
 paint(uint8_t *rgba, int width, int height, int kind)
 {
+	if (kind >= 8) {
+		paint_pattern(rgba, width, height, kind > 8 ? kind - KINDS : some(PATTERNS), kind > 8 ? 2 : !!some(4));
+		return;
+	}
 	if (kind > 5) {
 		paint_drawing(rgba, width, height, kind);
 		return;
@@ -103,20 +130,24 @@ paint(uint8_t *rgba, int width, int height, int kind)
 	}
 }
 
-/* The next picture of an animation: some areas change completely, others a little, and most stay. */
+/* The next picture of an animation: some areas change completely or become their opposite, others change a little, and most stay.
+ * Sometimes, it's the opposite of the last one everywhere. */
 static void
-change(uint8_t *rgba, const uint8_t *before, int width, int height)
+change(uint8_t *rgba, const uint8_t *before, int width, int height, int kind)
 {
 	memcpy(rgba, before, (size_t) 4 * width * height);
 	uint8_t *const other = malloc((size_t) 4 * width * height);
-	for (int i = some(4); i > 0; i--) {
-		const int w = 1 + some(width), h = 1 + some(height), left = some(width - w + 1), top = some(height - h + 1), little = some(2), noise = 1 + some(40);
+	const int turn = kind >= KINDS || !some(5);
+	for (int i = 0; turn && i < 4 * width * height; i++)
+		rgba[i] = 255 - rgba[i];
+	for (int i = turn ? 0 : some(4); i > 0; i--) {
+		const int w = 1 + some(width), h = 1 + some(height), left = some(width - w + 1), top = some(height - h + 1), way = some(3), noise = 1 + some(40);
 		paint(other, width, height, some(KINDS));
 		for (int y = top; y < top + h; y++) {
 			for (int x = 4 * left; x < 4 * (left + w); x++) {
 				uint8_t *const to = rgba + 4 * y * width + x;
 				const int value = *to + (int) some(noise) - noise / 2;
-				*to = !little ? other[4 * y * width + x] : value < 0 ? 0 : value > 255 ? 255 : value;
+				*to = way == 0 ? other[4 * y * width + x] : way == 1 ? 255 - *to : value < 0 ? 0 : value > 255 ? 255 : value;
 			}
 		}
 	}
@@ -183,7 +214,7 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 			uint8_t *const last = rgba;
 			rgba = before;
 			before = last;
-			change(rgba, before, width, height);
+			change(rgba, before, width, height, kind);
 		}
 		Output out = { 0 };
 		const int complete = av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .before = i ? before : NULL }, &out);
@@ -339,6 +370,11 @@ main(int argc, char **argv)
 		check_forward();
 		if (i % 10 == 0)
 			check_colors();
+	}
+	/* The largest changes that there can be */
+	for (int i = 0; i < PATTERNS; i++) {
+		for (int quality = 1; quality <= 100; quality += 33)
+			check(&decoder, 64 + i % 5, 64, quality, i & 1, !(i % 7), KINDS + i, 3);
 	}
 	for (int i = 0; i < n; i++) {
 		wild = i % 4 != 0;

@@ -321,8 +321,8 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	find_planes(s, x, y, at);
 	if (a->number && a->later->kind[number] == CHANGED) {
 		Block b = { .log = log };
-		code_change(s, a->later, &b, at, a->planes, number);
-		return put_block(a, to, &b, CHANGED, x, y);
+		if (code_change(s, a->later, &b, at, a->planes, number))
+			return put_block(a, to, &b, CHANGED, x, y);
 	}
 	Block b = { .log = log, .has_above = a->y + y > 0, .has_left = a->x + x > a->first, .split = log == 3 && p->parts[number] == SPLIT };
 	b.angle = log == 3 ? p->angle8[number] : log == 4 ? p->angle16[number / 4] : 0;

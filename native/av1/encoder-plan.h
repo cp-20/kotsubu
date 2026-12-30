@@ -30,7 +30,7 @@ typedef struct {
 	unsigned misses;             /* blocks for which a palette was searched since the last one that had one */
 } Plan;
 
-/* The cost of all waves but the first one, for 2, 8 or 32 vectors */
+/* The cost of all waves but the first one, for 2, 8 or 32 vectors. Each lane adds 32 bytes at most. */
 STEP int
 cost_of(const vec *waves, int count, const vec *factors)
 {
@@ -220,8 +220,11 @@ plan16(Plan *p, const uint8_t *at, int quarter, int x, int y, int parts, const Q
 	return cost + COST_OF_16 + COST_OF_BLOCK;
 }
 
-/* The squares of waves that the largest blocks can't have: those in the faster
- * half of either direction, which are the same for the quarters of a block, */
+/* The squares of waves that the largest blocks can't have. All squares together are 64 times those of the pixels, or 16 times for
+ * the waves of a largest block. In an animation, these are differences of up to 255. So a sum for 16 x 16 pixels, or for all of
+ * the largest block, is at most 1024 * 255 * 255 * 16 = 1,065,369,600, and fits into 31 bits. Two of them may not.
+ *
+ * First those in the faster half of either direction, which are the same for the quarters of a block, */
 INLINE vec
 fast_waves(const vec waves[32])
 {
@@ -250,10 +253,10 @@ late_waves(const vec waves[32])
 STEP int
 cost_of_lost(const vec *whole, const vec quarters[4][32], const Quantizer *q)
 {
-	vec lost = wasm_i32x4_shl(late_waves(whole), 2);
+	uint64_t lost = 4 * (uint64_t) total(late_waves(whole));
 	for (int i = 0; i < 4; i++)
-		lost = wasm_i32x4_add(lost, fast_waves(quarters[i]));
-	const float most = 1 << 20, cost = q->lost * (float) total(lost);
+		lost += total(fast_waves(quarters[i]));
+	const float most = 1 << 20, cost = q->lost * (float) lost;
 	return (int) (cost < most ? cost : most);
 }
 

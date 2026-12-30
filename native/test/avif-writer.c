@@ -24,6 +24,19 @@ paint(uint8_t *rgba, int width, int height, int alpha)
 	}
 }
 
+/* A fine pattern of black and white, or its opposite: no other changes between frames are larger. */
+static void
+paint_pattern(uint8_t *rgba, int width, int height, int number, int opposite)
+{
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			const int column = x >> (number >> 1 & 3) & 1, row = y >> (number >> 3 & 3) & 1;
+			memset(rgba + 4 * (y * width + x), (number & 1 ? column ^ row : number & 32 ? column : row) ^ opposite ? 255 : 0, 3);
+			rgba[4 * (y * width + x) + 3] = 255;
+		}
+	}
+}
+
 static uint8_t *
 bytes_of_output(const Output *out)
 {
@@ -129,11 +142,12 @@ planes_of(const uint8_t *rgba, int width, int height, enum AvifInput input)
 	return all;
 }
 
+/* `pattern` is the number of one, or -1 */
 static void
-check(int frames)
+check(int frames, int pattern)
 {
-	const int most = frames > 1 ? 100 : 200, width = 1 + some(most), height = 1 + some(most);
-	const int quality = some(4) ? 1 + some(99) : 100, alpha = some(KINDS_OF_ALPHA);
+	const int most = frames > 1 ? 100 : 200, width = pattern < 0 ? 1 + some(most) : 64 + some(40), height = pattern < 0 ? 1 + some(most) : 64;
+	const int least = pattern < 0 ? 1 : 20, quality = some(4) ? least + some(100 - least) : 100, alpha = pattern < 0 ? some(KINDS_OF_ALPHA) : 0;
 	const enum AvifInput input = quality == 100 || alpha || frames > 1 ? AVIF_PIXELS : some(3);
 	const int halved = input == AVIF_HALVED || (input == AVIF_PIXELS && some(2));
 	const unsigned plays = some(3) ? some(5) : (unsigned) some(-1);
@@ -148,7 +162,9 @@ check(int frames)
 		durations[i] = some(4) ? 100 : some(4) ? some(1000) : some(0x1000000);
 		/* Some frames stay completely or in part, and transparency can begin later. */
 		paint(now, width, height, frames > 1 && some(2) ? 0 : alpha);
-		if (i && some(2))
+		if (pattern >= 0)
+			paint_pattern(now, width, height, pattern, i & 1);
+		else if (i && some(2))
 			memcpy(now, before, size / 4 / height * some(height + 1) * 4);
 		uint8_t *const planes = input == AVIF_PIXELS ? NULL : planes_of(now, width, height, input);
 		if (!avif_add(w, planes ? planes : now, before, durations[i]))
@@ -199,8 +215,10 @@ int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 200);
+	for (int i = 0; i < 64; i++)
+		check(3, i);
 	for (int i = 0; i < n; i++)
-		check(some(2) ? 1 : 2 + some(6));
+		check(some(2) ? 1 : 2 + some(6), -1);
 	printf("AVIF: %d files\n", n);
 	return finish();
 }

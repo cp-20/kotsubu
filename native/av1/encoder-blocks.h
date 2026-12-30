@@ -38,11 +38,18 @@ typedef struct {
 	const Palette *palettes[2];  /* for flat modes, or NULL */
 } Block;
 
-/* Levels that would need more than 16 bits in a decoder get smaller. */
+/* Levels that would need more than 16 bits in a decoder get smaller: first those which do so alone, and then all of them until
+ * no sum does. */
 STEP int
 code_carefully(const Quantizer *q, const int16_t *order, int log, int16_t *levels, vec *values, int end, uint8_t *at)
 {
 	const int side = log < 4 ? 1 << log : 16;
+	for (int i = 0; i < side * side; i++) {
+		const int most = 32767 * (1 + q->halved) / ((const int16_t *) q->step)[i];
+		levels[i] = levels[i] > most ? most : levels[i] < -most ? -most : levels[i];
+	}
+	for (int i = 0; i < side * side / 8; i++)
+		values[i] = values_of(wasm_v128_load(levels + 8 * i), q->step[i], q->halved);
 	while (end && !careful_inverse((const int16_t *) values, log, at, PITCH)) {
 		end = 0;
 		for (int i = 0; i < side * side; i++) {
@@ -87,7 +94,7 @@ code_rest(Scene *s, Block *b, uint8_t *at, const vec *source, const vec *waves, 
 	b->ends[LUMA][0] = code_waves(&s->quantizers[0][log - 2], waves, log, s->levels[LUMA], values, at);
 	if (b->ends[LUMA][0]) {
 		for (int i = 0; i < count; i++)
-			s->seen[i] = wasm_i16x8_add(values[i], wasm_i16x8_sub(source[i], waves[i]));
+			s->seen[i] = wasm_i16x8_add_sat(values[i], wasm_i16x8_sub(source[i], waves[i]));
 	}
 	else {
 		for (int i = 0; i < count; i++)
