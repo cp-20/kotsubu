@@ -10,6 +10,8 @@ const probe = `
 const observedMemories = new Map();
 const nativeWasm = globalThis.WebAssembly;
 function observeInstance(module, instance) {
+    // The modules for the formats of Kotsubu use the memory of its common module.
+    if (nativeWasm.Module.imports(module).some(({ kind }) => kind === "memory")) return instance;
     const memory = Object.values(instance.exports).find(m => m instanceof nativeWasm.Memory);
     if (!memory) throw new Error("A measured codec must export its linear memory");
     observedMemories.set(module, memory);
