@@ -11,7 +11,7 @@
 #include "png-chunks.h"
 #include "png-reader.h"
 #ifdef CBMC
-#include "proofs/memory/apng-accepted.h"
+#include "proofs/memory/apng-copy.h"
 #endif
 
 /* Chunks which every frame needs, unless there is a profile for all of them. That one
@@ -217,6 +217,25 @@ typedef struct {
 
 #define FILE_OF(f) (object(f, sizeof(File)) && (f)->room <= 1 << 26 && (f)->length <= (f)->room && object((f)->data, (f)->room))
 
+#ifdef CBMC
+/* One arbitrary byte, chosen once for all appends to this file. */
+extern uint32_t apng_byte;
+#define APNG_EARLIER(f) (apng_byte >= before((f)->length) || (f)->data[apng_byte] == before((f)->data[apng_byte]))
+#define APNG_U32_BYTE(v, k) ((uint8_t) ((uint32_t) (v) >> (8 * (3u - (k)))))
+#define APNG_TYPED(f, at, value) (apng_byte - (at) >= 4 || (f)->data[apng_byte] == APNG_U32_BYTE(value, apng_byte - (at)))
+#define APNG_HEADER(f, at, w, h, kind) (APNG_TYPED(f, at, 0x89504e47u) && APNG_TYPED(f, (at) + 4, 0x0d0a1a0au) && \
+	APNG_TYPED(f, (at) + 8, 13) && APNG_TYPED(f, (at) + 12, IHDR) && APNG_TYPED(f, (at) + 16, w) && \
+	APNG_TYPED(f, (at) + 20, h) && (apng_byte - ((at) + 24) >= 5 || (f)->data[apng_byte] == (kind)[apng_byte - (at) - 24]))
+/* The count here includes every data chunk, even if an append with
+ * too little room did nothing. An in-range byte remembers its source. */
+typedef struct {
+	uint32_t count;
+	uint8_t byte;
+} Appended;
+#define APNG_ADDED(f, part, start) ((part)->count > (f)->room - (start) || ((f)->length == (start) + (part)->count && \
+	(apng_byte < (start) || apng_byte >= (f)->length || (f)->data[apng_byte] == (part)->byte)))
+#endif
+
 /* Add bytes, if there is room for them. */
 static void
 put(File *f, const uint8_t *from, size_t n)
@@ -224,6 +243,9 @@ PROMISE(
 	needs(FILE_OF(f) && n <= 1 << 26 && object(from, n))
 	writes(f->length, whole(f->data))
 	gives(f->length >= before(f->length) && f->length <= f->room)
+	gives(f->length == before(f->length) + (n <= f->room - before(f->length) ? n : 0))
+	gives(APNG_EARLIER(f))
+	gives(apng_byte < before(f->length) || apng_byte >= f->length || f->data[apng_byte] == from[apng_byte - before(f->length)])
 )
 {
 	if (n > f->room - f->length)
@@ -256,6 +278,9 @@ PROMISE(
 	needs(FILE_OF(f) && object(kind, 5))
 	writes(f->length, whole(f->data))
 	gives(f->length >= before(f->length) && f->length <= f->room)
+	gives(APNG_EARLIER(f))
+	gives(before(f->length) + HEADER > f->room || (f->length == before(f->length) + HEADER &&
+		APNG_HEADER(f, before(f->length), w, h, kind)))
 )
 {
 	static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
@@ -271,17 +296,25 @@ PROMISE(
 
 /* Add the data of all chunks from one place to another. */
 static void
-put_data(const Animation *a, File *f, size_t at, size_t end)
+put_data(const Animation *a, File *f, size_t at, size_t end only_proof(, Appended *part))
 PROMISE(
-	needs(SOURCE(a) && FILE_OF(f) && end <= a->size)
-	writes(f->length, whole(f->data))
+	needs(SOURCE(a) && FILE_OF(f) && end <= a->size && object(part, sizeof(*part)))
+	writes(*part, f->length, whole(f->data))
 	gives(f->length >= before(f->length) && f->length <= f->room)
+	gives(APNG_EARLIER(f) && part->count <= a->size && APNG_ADDED(f, part, before(f->length)))
 )
 {
+	only_proof(
+		const size_t start = f->length;
+		const uint8_t saved = apng_byte < start ? f->data[apng_byte] : 0;
+		*part = (Appended) { 0 };
+	)
 	while (at < end)
 	LOOP(
-		writes(at, f->length, whole(f->data))
+		writes(at, *part, f->length, whole(f->data))
 		keeps(at <= a->size && f->length >= entered(f->length) && f->length <= f->room)
+		keeps(apng_byte >= start || f->data[apng_byte] == saved)
+		keeps(part->count <= at && APNG_ADDED(f, part, start))
 		lessens(a->size - at)
 	)
 	{
@@ -289,6 +322,13 @@ PROMISE(
 		if (!size)
 			return;
 		const uint32_t type = chunk_type(a->data + at);
+		only_proof(
+			const uint32_t add = APNG_IMAGE_BYTES(type, size - EMPTY_CHUNK);
+			const uint32_t k = apng_byte - start - part->count;
+			if (k < add)
+				part->byte = a->data[APNG_ORIGIN(at, type, k)];
+			part->count += add;
+		)
 		const size_t number = type == FDAT ? 4 : 0;
 		if ((type == FDAT || type == IDAT) && size >= EMPTY_CHUNK + number)
 			put(f, a->data + at + 8 + number, size - EMPTY_CHUNK - number);
@@ -335,23 +375,38 @@ PROMISE(
 	if (!(f.data = malloc(planned(f.room, PLAN_STILL_FILE(a->size)))))
 		return NULL;
 	put_header(&f, r.w, r.h, a->data + 24);
+	only_proof(size_t kept = 0;)
 	for (int i = 0; i < KEPT; i++)
 	LOOP(
-		writes(i, f.length, whole(f.data))
+		writes(i, kept, f.length, whole(f.data))
 		keeps(i >= 0 && i <= KEPT && f.length <= f.room)
+		keeps(kept <= (size_t) i * MOST_FILE && (kept > a->png.front || f.length == HEADER + kept))
+		keeps(f.length >= HEADER && APNG_HEADER(&f, 0, r.w, r.h, a->data + 24))
 		lessens(KEPT - i)
 	)
 	{
 		const size_t n = kept_size(a, i);
+		only_proof(kept += n;)
 		if (n)
 			put(&f, a->data + a->png.kept[i], n);
 	}
 	begin_chunk(&f, IDAT, size);
-	put_data(a, &f, at, a->png.at);
+	only_proof(Appended part;)
+	put_data(a, &f, at, a->png.at only_proof(, &part));
 	end_chunk(&f);
 	begin_chunk(&f, IEND, 0);
 	end_chunk(&f);
 	*length = f.length;
+	only_proof(
+		const size_t data = HEADER + kept, payload = data + 8, last = data + EMPTY_CHUNK + size;
+		const int fit = kept <= a->png.front && part.count == size;
+		__CPROVER_assert(!fit || (*length == EMPTY_FILE + kept + size && APNG_HEADER(&f, 0, r.w, r.h, a->data + 24)),
+			"the stand-alone header describes this frame and this color type");
+		__CPROVER_assert(!fit || (APNG_TYPED(&f, data, size) && APNG_TYPED(&f, data + 4, IDAT) &&
+			APNG_TYPED(&f, last, 0) && APNG_TYPED(&f, last + 4, IEND)), "one complete IDAT and the IEND bracket this stream");
+		__CPROVER_assert(!fit || apng_byte - payload >= size || f.data[apng_byte] == part.byte,
+			"the compressed byte remains in IDAT after IEND is written");
+	)
 	return f.data;
 }
 

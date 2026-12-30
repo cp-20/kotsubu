@@ -7,6 +7,18 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["an APNG append refuses the last available byte", "apng.c", "put", "if (n > f->room - f->length)", "if (n >= f->room - f->length)", gives],
+    ["an APNG append changes the byte that precedes it", "apng.c", "put", "f->length += n;", "if (f->length) f->data[f->length - 1] ^= 1;\n\tf->length += n;", gives],
+    ["an APNG append changes its last byte", "apng.c", "put", "memcpy(f->data + f->length, from, n);", "memcpy(f->data + f->length, from, n);\n\tif (n) f->data[f->length + n - 1] ^= 1;", gives],
+    ["the temporary PNG header repeats the width for its height", "apng.c", "put_header", "put_big32(sides + 4, h);", "put_big32(sides + 4, w);", gives],
+    ["the temporary PNG signature is lowercase", "apng.c", "put_header", "0x89, 'P', 'N', 'G'", "0x89, 'p', 'N', 'G'", gives],
+    ["the temporary PNG header drops interlacing", "apng.c", "put_header", "put(f, kind, 5);", "put(f, kind, 4);", gives],
+    ["put_data copies a byte of the fdAT number in place of compressed data", "apng.c", "put_data", "put(f, a->data + at + 8 + number,", "put(f, a->data + at + 8 + (number ? 3 : 0),", loop],
+    ["an fdAT sequence number is also copied into the PNG frame", "apng.c", "put_data", "const size_t number = type == FDAT ? 4 : 0;", "const size_t number = 0;", loop],
+    ["IDAT is skipped during the second APNG pass", "apng.c", "put_data", "(type == FDAT || type == IDAT) && size >= EMPTY_CHUNK + number", "type == FDAT && size >= EMPTY_CHUNK + number", loop],
+    ["the temporary PNG contains the whole canvas width", "apng.c", "still_file", "put_header(&f, r.w, r.h, a->data + 24);", "put_header(&f, a->w, r.h, a->data + 24);", "keeps() isn't true when this loop begins"],
+    ["the APNG reader declares a short IDAT in its temporary picture", "apng.c", "still_file", "begin_chunk(&f, IDAT, size);", "begin_chunk(&f, IDAT, size ? size - 1 : 0);", "one complete IDAT and the IEND bracket this stream"],
+    ["writing IEND erases the final APNG compressed byte", "apng.c", "still_file", "*length = f.length;\n\tonly_proof(\n\t\tconst size_t data", "*length = f.length;\n\tif (size && f.length >= 17) f.data[f.length - 17] = 0;\n\tonly_proof(\n\t\tconst size_t data", "the compressed byte remains in IDAT after IEND is written"],
     ["a 38-byte APNG chunk ends the file", "apng.c", "next_chunk", "if (!size)\n\t\treturn 0;\n\t*c = (Chunk)", "if (!size || size == 38)\n\t\treturn 0;\n\t*c = (Chunk)", gives],
     ["a full-width APNG frame is refused at the right edge", "apng.c", "read_frame", "x > across - w || !h", "x >= across - w || !h", gives],
     ["a full-height APNG frame is refused at the bottom edge", "apng.c", "read_frame", "y > down - h)\n\t\treturn 0;\n\tf->rect", "y >= down - h)\n\t\treturn 0;\n\tf->rect", gives],
