@@ -25,8 +25,9 @@ function* pieces(v, i) {
 
 // Write an animation. `next()` gives each frame: how long it stays, and the `parts` of its pixels in the memory of `v`, or a `status`.
 // The first one also tells `sides`: those of the result and of the source. It can have `colors`: the bytes that say what they mean.
-// Later ones can say which `rows` are different from the last frame. Then all of the pixels are in one part.
-function encodeMovie(v, av, p, { frames, loops, most }, next) {
+// Later ones can say which `rows` are different from the last frame. Then all of the pixels are in one part. If nobody has counted the
+// pixels of all frames yet, each one is a whole picture.
+function encodeMovie(v, av, p, { frames, loops, most, counted }, next) {
     let image, size, last;
     try {
         for (let i = 0; i < frames; i++) {
@@ -34,7 +35,7 @@ function encodeMovie(v, av, p, { frames, loops, most }, next) {
             if (status) return { status };
             if (!i) {
                 const [width, height, originalWidth, originalHeight] = sides, pixels = width * height;
-                if (pixels > most || pixels * frames > mostFrameResults || !av._moving_start(width, height, p.quality, p.ways, frames, loops, colors.length)) return { status: 413 };
+                if (pixels > most || (!counted && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, p.ways, frames, loops, colors.length)) return { status: 413 };
                 av.HEAPU8.set(colors, av._moving_colors());
                 image = { width, height, originalWidth, originalHeight, frames };
                 size = pixels * 4;
@@ -115,7 +116,7 @@ export function nativeMovie(v, bytes, kind, p, av) {
             return at ? { at, ms, rows } : { status: ms };
         }
         // A GIF file gives frames with the size of the result.
-        if (kind === "gif") return encodeMovie(v, av, p, { frames, loops }, () => {
+        if (kind === "gif") return encodeMovie(v, av, p, { frames, loops, counted: true }, () => {
             const f = read();
             return f.status ? f : { ...f, sides, parts: [[f.at, w * h * 4]] };
         });

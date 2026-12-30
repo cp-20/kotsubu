@@ -16,6 +16,8 @@ with 360 pixels. A short one with 388 bytes says the same. Most other profiles g
 - With `effort: "small"`, AVIF files are now smaller than usual: the encoder looks for these lines in more blocks.
 - GIF animations take about half the time to become AVIF: 46 ms instead of 86 in the mean of 45 public recordings at 360 pixels, and 36
   instead of 53 at 1000. Only the part of a frame that changed is made smaller, copied and compared now. A few samples differ by one level.
+- Longer GIF recordings can become AVIF. Each frame now counts with the part that it changes, as for WebP, and not as a whole picture. In
+  their own size, 44 of 80 public recordings convert instead of 31. The others are too long for WebP, too, unless they get smaller.
 - `kotsubu/write/avif` has 77 KB after gzip instead of 73.
 
 ## 0.8.0

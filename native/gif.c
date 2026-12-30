@@ -57,7 +57,6 @@ typedef struct {
 	unsigned plays;
 	int restores;              /* Does the canvas from before a frame come back? */
 	int block, trailer;
-	int pictures;              /* Does every frame count as a whole, for an AVIF file? */
 	int gone;                  /* what happens to the next frame: GIF_STAYS, GIF_CLEARS or GIF_RESTORES */
 	Rect cleared;              /* what the last frame leaves transparent, or nothing */
 	int stays;                 /* Has a frame stayed? Before that, there is nothing to restore. */
@@ -87,9 +86,7 @@ typedef struct {
 	WALK_TWO((img)->src, (img)->len, walk.at + 3) + WALK_TWO((img)->src, (img)->len, walk.at + 7) > (uint32_t) (img)->source_h)))
 /* The reasons for 413 besides the size: so many frames, or all of them together. The last one is the image behind the
  * complete frames. The sums have it already. docs/api.md has the same numbers. */
-#define FRAMES_TOO_MANY(img, s) ((s)->count >= MOST_FRAMES || ((s)->pictures ? \
-	(int) (s)->count >= MOST_FRAME_PIXELS / ((s)->sum.w * (s)->sum.h) || (int) (s)->count >= MOST_FRAME_RESULTS / ((img)->width * (img)->height) : \
-	(s)->sum.pixels > MOST_FRAME_PIXELS || (s)->sum.results > MOST_FRAME_RESULTS))
+#define FRAMES_TOO_MANY(s) ((s)->count >= MOST_FRAMES || (s)->sum.pixels > MOST_FRAME_PIXELS || (s)->sum.results > MOST_FRAME_RESULTS)
 /* The sum has exactly the images that the walk has seen, each one with the place and the end that the file says. Lean proves
  * the rest: Counted in proofs/Spec/GifCounted.lean. */
 #define SCAN_COUNTED(s, more) (SCAN_LOST || (SAME_SUM((s)->sum, counted.sum) && counted.images == walk.images + (more)))
@@ -232,7 +229,7 @@ PROMISE(
 	gives(returned != -1 || (s->block && s->pos > before(s->pos)))
 	gives(returned == -1 ? SCAN_COUNTS(img, s) : SCAN_COUNTED(s, returned == 413))
 	gives(returned != 0 || s->trailer || SCAN_SHORT(img, s))
-	gives(returned <= 0 || (returned == 413 ? !s->trailer && FRAMES_TOO_MANY(img, s) : SCAN_FAILS(img, s)))
+	gives(returned <= 0 || (returned == 413 ? !s->trailer && FRAMES_TOO_MANY(s) : SCAN_FAILS(img, s)))
 )
 {
 	const uint8_t *const p = img->src;
@@ -259,8 +256,7 @@ PROMISE(
 			count_image(&s->sum, r, s->gone != GIF_STAYS, p, n);
 		follow_canvas(s, r);
 		s->gone = 0;
-		if (s->pictures ? !acceptable_pictures(s->count + 1, s->sum.w, s->sum.h, img->width, img->height) :
-				!acceptable_frames(s->count + 1, s->sum.pixels, s->sum.results))
+		if (!acceptable_frames(s->count + 1, s->sum.pixels, s->sum.results))
 			return 413;
 		if (p[i + 8] & 128)
 			i += 6u << (p[i + 8] & 7);
@@ -293,7 +289,7 @@ PROMISE(
 	gives(returned || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
 	gives(returned || s->trailer || SCAN_SHORT(img, s))
 	gives(returned != 413 || (s->pos == 0 ? SIZE_TOO_LARGE(img, (int) WALK_TWO(img->src, img->len, 6), (int) WALK_TWO(img->src, img->len, 8), MOST_PIXELS) :
-		FRAMES_TOO_MANY(img, s)))
+		FRAMES_TOO_MANY(s)))
 	gives(returned == 0 || returned == 413 || img->len < 13 || SCAN_FAILS(img, s) ||
 		WALK_TWO(img->src, img->len, 6) == 0 || WALK_TWO(img->src, img->len, 8) == 0)
 )
@@ -963,7 +959,7 @@ PROMISE(
 )
 {
 	Image img = { .src = src, .len = len, .bound_w = x, .bound_h = y };
-	GifScan scan = { .pictures = 1 };
+	GifScan scan = { 0 };
 	if ((meta[0] = open_gif(&img, &scan)))
 		return NULL;
 	meta[0] = 413;
