@@ -248,12 +248,6 @@ static int
 choose_webp(Image *img, Settings *config, Output *out)
 {
 	int status = 0;
-	/* Only planes have them, and this is about a frame. */
-	img->whole_colors = 0;
-	if (is_tiny(img->type, img->width, img->height)) {
-		img->target = WEBP_OUT;
-		return encode_webp(config, img, out);
-	}
 	if (config->exactness != LOSSLESS_NEVER && !img->careful && img->width * img->height <= MOST_LOSSLESS)
 		status = encode_if_smaller(config, img, out);
 	if (!status && !img->frame)
@@ -320,6 +314,12 @@ PROMISE(
 {
 	free_source(img);
 	make_short(&img->profile);
+	if (img->chooses && img->target == AVIF_OUT && img->frame) {
+		/* Only planes have them, and this is about a frame. */
+		img->whole_colors = 0;
+		if (is_tiny(img->type, img->width, img->height))
+			img->target = WEBP_OUT;
+	}
 	/* encode_webp() can have to make a frame from planes first. */
 	if (img->target != WEBP_OUT)
 		writing_starts();
