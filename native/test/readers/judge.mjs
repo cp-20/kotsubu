@@ -253,12 +253,20 @@ function write({ input, options: { format, quality: asked, width = 0, height = 0
     return name;
 }
 
-// Do the other functions agree with convert()? optimize() only replaces a file by a smaller one.
+// Do the other functions agree with convert()? optimize() only replaces a file by a smaller one. Instead of a JPEG source, it can give
+// one with the same pixels in fewer bytes.
+const pixelsOf = file => sharp(file).rotate().raw().toBuffer({ resolveWithObject: true });
+async function isRepacked(best, input, converted) {
+    if (best.action !== "repacked" || best.format !== "jpeg" || best.data.length >= Math.min(input.length, converted.length)) return false;
+    const [a, b] = await Promise.all([best.data, input].map(pixelsOf));
+    return a.info.width === best.width && a.info.height === best.height && a.data.equals(b.data);
+}
 async function agree({ kind, m, options }, { input, turned }, result) {
     const { width, height } = options, about = await metadata(input, { width, height }), best = await optimize(input, options);
     const [originalWidth, originalHeight] = turned ? [m.h, m.w] : [m.w, m.h], { width: w, height: h, frames } = result;
     const expected = { format: { photo: "jpeg", rare: "jpeg", mixed: "webp", recording: "gif" }[kind] ?? kind, byteLength: input.length, width: w, height: h, frames, originalWidth, originalHeight };
-    return Object.entries(expected).every(([name, value]) => about[name] === value) && Buffer.from(best.data).equals(result.data.length < input.length ? result.data : input);
+    if (!Object.entries(expected).every(([name, value]) => about[name] === value)) return false;
+    return Buffer.from(best.data).equals(result.data.length < input.length ? result.data : input) || (expected.format === "jpeg" && await isRepacked(best, input, result.data));
 }
 
 const checks = [], found = [];   // the name of a job, its text, and what should be wrong with it

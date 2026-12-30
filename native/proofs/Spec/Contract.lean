@@ -82,7 +82,7 @@ def Best.isOriginal (best : Best) (t : Trusted) (job : Job) : Prop :=
     file = job.file ∧ ∃ kind, t.kind file = some kind ∧ format = kind.name ∧ contentType = kind.type
   | .encoded _ => False
 
-/-- **The promise of `optimize()`**, except for SVG files. `converted` is how the conversion of
+/-- **The promise of `optimize()`**, except for SVG files and for JPEG files that it repacks. `converted` is how the conversion of
     the same job ended.
 
     The result is this one if it's smaller than the original, and otherwise the original. The

@@ -82,7 +82,8 @@ callers would be wrong, too, if it broke its promise.
 [A contract](../native/proofs/Spec/Contract.lean) in Lean says when
 `convert()`, `optimize()` and `metadata()` keep their promise: a result has to be
 right for the image and the options, and an error needs a reason. It is about
-calls with the whole file in memory. It leaves out `optimize()` for SVG files.
+calls with the whole file in memory. It leaves out `optimize()` for SVG files, and
+for JPEG files that it [repacks](api.md#repacked-jpeg-files).
 
 For JPEG, PNG, GIF, BMP and WebP, the contract uses [definitions of the
 formats](../native/proofs/Spec/). They are programs that read a file bit by bit,
