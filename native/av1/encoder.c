@@ -390,7 +390,7 @@ code_block_exactly(Av1 *a, uint32_t *to, int x, int y, int log, int predictions)
 		for (int i = 0; i < 1 + a->later->moves; i++) {
 			const enum Kind new = i ? MOVED : CHANGED;
 			vec waves[PLANES][8];
-			int change = COST_OF_CHANGE;
+			int change = COST_OF_EXACT_CHANGE;
 			for (int k = 0; k < a->planes; k++)
 				change += exact_change(at[k], source_of(a->later, k, new, log) + (at[k] - s->pixels[k]), waves[k]);
 			if (change >= own)

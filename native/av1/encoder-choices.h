@@ -32,10 +32,12 @@
 #define COST_OF_EXACT_OTHER 28
 #endif
 
-/* For blocks of an animation that are the same as in the last frame, and those with a difference */
+/* For blocks of an animation that are the same as in the last frame, and those with a difference. These need no modes and hardly
+ * any bits if little is left, so they are better than their waves say. */
 #ifndef COST_OF_SAME
 #define COST_OF_SAME 8
-#define COST_OF_CHANGE 24
+#define COST_OF_CHANGE (-48)
+#define COST_OF_EXACT_CHANGE 24
 #endif
 
 /* A shift of the last frame has to save this much of what the changes cost, in the numbers of encoder-moves.h, and at most this
