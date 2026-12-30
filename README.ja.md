@@ -27,7 +27,7 @@ console.log(image.width, image.height, image.frames);
 
 この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。Q100未満のWebPでは細部が失われることがあり、アニメーションでは小さな変化が省かれることもあります。`lossless: true` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
 
-`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
+`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
 
 ## 目的に合う関数を選ぶ
 
@@ -87,18 +87,19 @@ export default {
 
 ## 読み込む機能を選ぶ
 
-| インポート | 読み込み | 書き出し (`convert` と `optimize`) |
-| --- | --- | --- |
-| `kotsubu/lite` | JPEG、PNG、APNG、GIF、WebP、TIFF、BMP、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる |
-| `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF |
+Workerには、使わない形式も含めて、インポートしたものがすべて入ります。必要な形式がそろう、いちばん小さいものを選んでください。
 
-| `kotsubu/custom` | 選んだ形式とBMP | 選んだ形式 |
+| インポート | 読み込み | 書き出し | Workerの大きさ (gzip後) |
+| --- | --- | --- | ---: |
+| `kotsubu/webp` | JPEG、PNG、GIF、WebP | WebP | 313 KB |
+| `kotsubu/avif` | JPEG、PNG、WebP | AVIF | 260 KB |
+| `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 517 KB |
+| `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF | 1,723 KB |
+| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 254 KB (JPEGとPNGからWebPの場合) |
 
-`kotsubu/lite` と `kotsubu` は、アニメーションのGIF、PNG、WebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
+変換した結果は、どれを使っても同じファイルになります。BMPはどれでも読み込めます。GIF、PNG、WebPはアニメーションにも対応しています。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。アニメーションのAVIFを書き出せるのは `kotsubu` だけです。
 
-### Workerを小さくする
-
-Workerには、使わない形式も含めて、インポートしたものがすべて入ります。`kotsubu/custom` なら、必要な形式だけを選べます。
+`kotsubu/custom` では、形式を1つずつ選んで組み合わせます。
 
 ```js
 import { createKotsubu } from "kotsubu/custom";
@@ -109,15 +110,7 @@ import webp from "kotsubu/write/webp";
 const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 ```
 
-| 用途 | gzip後の大きさ |
-| --- | ---: |
-| JPEGとPNGからWebP | 252 KB |
-| JPEG、PNG、WebP、GIFからWebP | 310 KB |
-| JPEGとPNGからAVIF | 222 KB |
-| `kotsubu/lite` | 515 KB |
-| `kotsubu` | 1,719 KB |
-
-変換した結果は、ほかの入口と同じファイルになります。選べる形式は[APIリファレンス](docs/api.md#choose-the-formats)にあります。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size) (無料プランはgzip後で3 MB) と比較してください。
+選べる形式とその大きさは、[APIリファレンス](docs/api.md#choose-the-formats)にあります。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size) (無料プランはgzip後で3 MB) と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 

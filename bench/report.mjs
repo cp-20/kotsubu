@@ -38,12 +38,11 @@ export const others = () => { const d = native(), data = results("reference"); r
 export function sentences(data, server = native(), bundle = results("bundle")) {
     const small = timed(data), { gains, usual } = summary(data), large = facts(timed(data, "s1000")), other = data.other.name, count = small.length.toLocaleString("en"), fit = who => percent(share(small, who, 10)), short = v => ms(v).replace(" ", "");
     const lines = (...names) => ["speed", "memory", "quality", "files"].map((id, i) => `| ${names[i]} | ${gains.map((x, n) => x[id] ? n ? x[id].text : `**${x[id].text}**` : "–").join(" | ")} |`);
-    // The READMEs have a table with the size of a Worker. The names in Japanese are only here.
-    const japanese = { "JPEG and PNG to WebP": "JPEGとPNGからWebP", "JPEG, PNG, WebP and GIF to WebP": "JPEG、PNG、WebP、GIFからWebP", "JPEG and PNG to AVIF": "JPEGとPNGからAVIF" };
-    const workers = translate => bundle?.rows.map(r => `| ${r.name.startsWith("kotsubu") ? `\`${r.name}\`` : translate(r.name)} | ${Math.round(r.gzip / 1000).toLocaleString("en")} KB |`) ?? [];
+    // The table of entries: its last column has the size of a Worker.
+    const workers = bundle?.rows.map(r => new RegExp(`\\| \`${r.name}\` \\|[^|]*\\|[^|]*\\| ${Math.round(r.gzip / 1000).toLocaleString("en")} KB\\b[^|]*\\|`)) ?? [];
     return {
         "README.md": [
-            ...workers(name => name),
+            ...workers,
             `This is Kotsubu ${data.version} next to ${other} ${data.other.version}, with ${count} public pictures, each as a WebP of at most 360 × 360 pixels at quality 80.`,
             `| | ${gains.map(x => x.name).join(" | ")} |`,
             ...lines("Speed", "Memory", "Quality, in points", "File size"),
@@ -52,7 +51,7 @@ export function sentences(data, server = native(), bundle = results("bundle")) {
             ...server ? [`[${serverTitle(server)}](https://cp-20.github.io/kotsubu/compare.html)`] : [],
         ],
         "README.ja.md": [
-            ...workers(name => japanese[name]),
+            ...workers,
             `Kotsubu ${data.version}と${other} ${data.other.version}を、公開画像${count}枚で比べました。`,
             `| | ${gains.map((x, n) => n ? x.name : "全体").join(" | ")} |`,
             ...lines("速度", "メモリ", "画質 (点)", "ファイルサイズ"),

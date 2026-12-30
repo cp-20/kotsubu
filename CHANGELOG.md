@@ -3,8 +3,14 @@
 ## Unreleased
 
 **Choose the formats, and your Worker gets much smaller.** Kotsubu is now one small module and one for each format that it
-reads or writes. With `kotsubu/custom`, a Worker only contains those that you import. If it makes WebP files of JPEG and PNG
-files, it has 252 KB after gzip. With `kotsubu/lite`, which has everything but AVIF and HEIC, it had 571 KB in 0.5.0 and has 515 KB now.
+reads or writes, and a Worker only contains those that you import. These are the sizes of a small Worker after gzip:
+
+| Import | Formats | 0.5.0 | Now |
+| --- | --- | ---: | ---: |
+| `kotsubu/custom` | Your choice, here JPEG and PNG to WebP | | 254 KB |
+| `kotsubu/webp` | JPEG, PNG, GIF and WebP to WebP | | 313 KB |
+| `kotsubu/avif` | JPEG, PNG and WebP to AVIF | | 260 KB |
+| `kotsubu/lite` | All but AVIF and HEIC | 571 KB | 517 KB |
 
 ```js
 import { createKotsubu } from "kotsubu/custom";

@@ -5,9 +5,9 @@ import { runInNewContext } from "node:vm";
 import { Window } from "happy-dom";
 import { overview } from "./overview.mjs";
 import { limits, picture, prepare, render, sentences } from "./report.mjs";
-import { facts, formats, line, median, percent, quantile, rows, share, timed } from "./stats.mjs";
+import { facts, formats, line, median, percent, quantile, rows, share, timed, times } from "./stats.mjs";
 
-const reference = JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8")), data = prepare(reference);
+const reference = JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8")), data = prepare(reference), bundle = JSON.parse(readFileSync(new URL("results/bundle.json", import.meta.url), "utf8"));
 
 /** Open the page and run its script. */
 async function open(data, look) {
@@ -59,7 +59,7 @@ test("the published files show the reference", () => {
 test("both READMEs give the numbers of the reference", () => {
     for (const [file, wanted] of Object.entries(sentences(data))) {
         const text = readFileSync(file, "utf8").replace(/\s+/g, " ");
-        for (const sentence of wanted) assert(text.includes(sentence), `${file} should say: ${sentence}`);
+        for (const sentence of wanted) assert(sentence instanceof RegExp ? sentence.test(text) : text.includes(sentence), `${file} should say: ${sentence}`);
     }
     // Each number that they name has to change a sentence of both.
     const each = (size, who, i, by) => copy => copy.pictures.forEach(p => { if (p[size][who]) p[size][who][i] *= by; }), said = data => sentences(data, null), changes = [
@@ -87,20 +87,21 @@ test("the page is one file, and no text of a picture ends its script", () => {
     assert(!render(fake).includes(fake.pictures[0].title));
 });
 
-test("speed, memory, quality and file size have the same parts: everything first, and then each format", async () => {
+test("speed, memory, quality, file size and bundle size have the same parts: everything first, and then each format", async () => {
     await open(data, ({ document, files, all, text }) => {
-        assert.deepEqual(all(".measure").map(m => m.id), ["speed", "memory", "quality", "files"]);
+        assert.deepEqual(all(".measure").map(m => m.id), ["speed", "memory", "quality", "files", "bundle"]);
         const used = formats.filter(f => data.pictures.some(p => p.format === f.id)).map(f => f.name);
+        // Animations have no score, and a Worker has an entry instead of a format.
+        const names = { quality: used.filter(n => n !== "GIF"), bundle: bundle.rows.map(r => r.about) };
         for (const m of all(".measure")) {
             assert.equal(all(".race > div", m).length, 2);
-            // Animations have no score.
-            assert.deepEqual(all(".formats p b", m).map(e => e.textContent), m.id === "quality" ? used.filter(n => n !== "GIF") : used);
+            assert.deepEqual(all(".formats p b", m).map(e => e.textContent), names[m.id] ?? used);
             for (const row of all(".formats > div", m)) assert.equal(all(".bar", row).length, 2);
         }
-        assert.deepEqual(all(".numbers a").map(a => a.getAttribute("href")), ["#speed", "#memory", "#quality", "#files"]);
+        assert.deepEqual(all(".numbers a").map(a => a.getAttribute("href")), ["#speed", "#memory", "#quality", "#files", "#bundle"]);
         // What isn't good yet comes behind all measures.
         const order = all("main > *").map(e => e.id || e.className || e.localName), weak = order.findIndex((_, i) => all("main > *")[i].querySelector(".cons"));
-        assert(weak > order.indexOf("files") && weak < order.indexOf("next"));
+        assert(weak > order.indexOf("bundle") && weak < order.indexOf("next"));
         assert.match(text(".cons"), /AVIF files are still slow/);
         assert.equal(text("#clock"), "1.00 s", "the grains stop after a second");
         assert.equal(all("select, input").length, 0, "nothing has to be chosen before it's visible");
@@ -115,6 +116,8 @@ test("speed, memory, quality and file size have the same parts: everything first
 
 test("numbers of made-up results", async () => {
     const small = timed(made());
+    // The bundles aren't made up.
+    const upload = `Bundle size ${times(bundle.other.gzip / bundle.rows[0].gzip)} times smaller`;
     // The photo that only Kotsubu converts counts as too slow for the other package, but in no median.
     assert.equal(share(small, "k", 10), .5);
     assert.equal(share(small, "o", 10), .25);
@@ -127,7 +130,7 @@ test("numbers of made-up results", async () => {
         const row = (id, name) => all(`#${id} .formats > div`).find(e => e.querySelector("b").textContent === name)?.textContent;
         assert.equal(text("h1"), "10 times as fast, with 20% of the memory");
         assert.deepEqual(all(".jar .big").map(e => e.textContent), ["125", "13"]);
-        assert.deepEqual(all(".measure h2").map(e => e.textContent), ["Speed 10 times as fast", "Memory 20% of it", "Quality Closer to the original", "File size 17% smaller"]);
+        assert.deepEqual(all(".measure h2").map(e => e.textContent), ["Speed 10 times as fast", "Memory 20% of it", "Quality Closer to the original", "File size 17% smaller", upload]);
         // Each picture is compared with itself.
         assert.equal(row("speed", "JPEG"), "JPEGphotos8.0 ms80 ms10×");
         assert.equal(row("speed", "GIF"), "GIFrecordings40 ms4.0 s100×");
@@ -148,7 +151,7 @@ test("numbers of made-up results", async () => {
     for (const p of more.pictures) if (p.s360.o) p.s360.k = [p.s360.o[0] * 2, p.s360.o[1] * 2, p.s360.o[2], p.s360.o[3] * 2];
     more.pictures.push({ ...more.pictures[0], id: "photos/9", s360: { o: [40, 20_000, 70, 3e7] } });
     await open(more, ({ all, text }) => {
-        assert.deepEqual(all(".measure h2").map(e => e.textContent), ["Speed 160 ms instead of 80 ms", "Memory 100% more", "Quality About the same", "File size 100% larger"]);
+        assert.deepEqual(all(".measure h2").map(e => e.textContent), ["Speed 160 ms instead of 80 ms", "Memory 100% more", "Quality About the same", "File size 100% larger", upload]);
         assert.match(text("#speed .formats"), /2\.0× slower/);
         assert.match(text(".cons"), /JPEG files are still slow.*PNG files are still slow.*Kotsubu refuses 1 of the pictures/);
         assert.deepEqual(all(".pairs figcaption").map(e => e.textContent), ["90points, 5 KB", "-50points, 5 KB", "90points, 5 KB", "-50points, 5 KB"]);

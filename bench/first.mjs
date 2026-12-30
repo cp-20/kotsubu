@@ -37,7 +37,7 @@ function sizes(all) {
 /** How large a Worker is, from bundle.mjs. The first row is what most Workers need. */
 export function bundles({ rows, other }) {
     const [usual] = rows, gain = v => part(v / other.gzip - 1), n = other.gzip / usual.gzip;
-    return { usual, other, number: ["bundle", "Bundle size", size(usual.gzip), `instead of ${size(other.gzip)}`], claim: n > 1.5 ? `${times(n)} times smaller` : `${size(usual.gzip)} instead of ${size(other.gzip)}`, rows: rows.map(r => ({ name: r.short, note: r.note, values: [r.gzip, other.gzip], gain: gain(r.gzip) })) };
+    return { usual, other, number: ["bundle", "Bundle size", size(usual.gzip), `instead of ${size(other.gzip)}`], claim: n > 1.5 ? `${times(n)} times smaller` : `${size(usual.gzip)} instead of ${size(other.gzip)}`, rows: rows.map(r => ({ name: r.about, note: r.name, values: [r.gzip, other.gzip], gain: gain(r.gzip) })) };
 }
 
 export function first(data, { style, script, second, bundle } = {}) {
@@ -75,7 +75,7 @@ export function first(data, { style, script, second, bundle } = {}) {
     const worker = bundle && bundles(bundle), upload = worker ? measure({
         id: "bundle", name: "Bundle size", claim: worker.claim, programs, show: size, all: [worker.usual.gzip, worker.other.gzip],
         text: ["What Wrangler uploads, after gzip. The free plan allows 3 MB, for your own code, too.", `A Worker only contains the formats that it imports from Kotsubu. ${html(other)} has one module for all of them.`],
-        rows: worker.rows, foot: `Kotsubu ${html(bundle.version)} and ${html(other)} ${html(bundle.other.version)}. The large bars at the top are for JPEG and PNG to WebP.`,
+        rows: worker.rows, foot: `Kotsubu ${html(bundle.version)} and ${html(other)} ${html(bundle.other.version)}. The large bars at the top are for the first row.`,
     }) : "";
     const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * f) <= LIMIT).length / all.length, within = who => share(all, who, LIMIT);
     const free = section(`${percent(within("k"))} of the pictures fit into the free plan`, [`Cloudflare’s free plan has 10 ms of CPU time for a request. With ${html(other)}, ${percent(within("o"))} fit. A paid plan has more, and so does a Durable Object.`, quick > within("k") + .02 ? `With <code>effort: "fast"</code>, ${percent(quick)} fit. Their files are larger.` : ""], curve(all, other), more("How many fit, by format and megapixels", sizes(all)));

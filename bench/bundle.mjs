@@ -12,11 +12,10 @@ function kotsubu(entry, parts) {
     const from = parts ? `import { createKotsubu } from "kotsubu/custom";
 ${parts.map((part, i) => `import ${list(parts)[i]} from "kotsubu/${part}";`).join("\n")}
 const { convert, warmUp } = createKotsubu([${list(parts).join(", ")}]);` : `import { convert, warmUp } from "${entry}";`;
-    const format = parts?.includes("write/avif") ? `, format: "avif"` : "";
     return `${from}
 await warmUp();
 export default { async fetch(request) {
-    const { data, contentType } = await convert(request.body, { width: 360, quality: 80${format} });
+    const { data, contentType } = await convert(request.body, { width: 360, quality: 80 });
     return new Response(data, { headers: { "Content-Type": contentType } });
 } };`;
 }
@@ -27,13 +26,13 @@ export default { async fetch(request) {
 } };`;
 const versionOf = path => JSON.parse(readFileSync(path)).version;
 
-/** [name, the same for a narrow column, a note, the parts of Kotsubu or an entry] */
+/** [entry, its formats in a few words, the parts for kotsubu/custom] */
 const workers = [
-    ["JPEG and PNG to WebP", "JPEG, PNG → WebP", "", ["read/jpeg", "read/png", "write/webp"]],
-    ["JPEG, PNG, WebP and GIF to WebP", "+ GIF and WebP", "with animations", ["read/jpeg", "read/png", "read/webp", "read/gif", "write/webp"]],
-    ["JPEG and PNG to AVIF", "JPEG, PNG → AVIF", "", ["read/jpeg", "read/png", "write/avif"]],
-    ["kotsubu/lite", "All but AVIF, HEIC", "kotsubu/lite", "kotsubu/lite"],
-    ["kotsubu", "All formats", "kotsubu", "kotsubu"],
+    ["kotsubu/custom", "JPEG, PNG → WebP", ["read/jpeg", "read/png", "write/webp"]],
+    ["kotsubu/webp", "+ GIF and WebP"],
+    ["kotsubu/avif", "JPEG, PNG, WebP → AVIF"],
+    ["kotsubu/lite", "All but AVIF, HEIC"],
+    ["kotsubu", "All formats"],
 ];
 const root = "bench/local/bundle";
 function size(name, code) {
@@ -43,7 +42,7 @@ function size(name, code) {
     const { upload, modules } = bundle(folder);
     return { ...upload, modules: modules.length - 1 };
 }
-const rows = workers.map(([name, short, note, from], i) => ({ name, short, note, ...size("kotsubu-" + i, Array.isArray(from) ? kotsubu("", from) : kotsubu(from)) }));
+const rows = workers.map(([name, about, parts], i) => ({ name, about, ...size("kotsubu-" + i, kotsubu(name, parts)) }));
 const result = { date: new Date().toISOString().slice(0, 10), version: versionOf("package.json"), other: { name: "wasm-image-optimization", version: versionOf("node_modules/wasm-image-optimization/package.json"), ...size("other", other) }, rows };
 const { [2]: file } = process.argv;
 if (file) writeFileSync(file, JSON.stringify(result, null, 1) + "\n");

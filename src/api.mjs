@@ -12,7 +12,7 @@ function invalid(message) {
     throw new KotsubuError("INVALID_OPTIONS", message);
 }
 
-function options(input = {}, operation) {
+function options(input = {}, operation, usual) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
@@ -20,7 +20,7 @@ function options(input = {}, operation) {
             (operation === "metadata" || (key !== "format" && key !== "quality" && !Object.hasOwn(choices, key))))
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, format = "webp", quality = 90 } = input;
+    const { width, height, format = usual, quality = 90 } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
@@ -43,10 +43,13 @@ const everything = { reads: new Set(Object.keys(mime)), writes: new Set(outputs)
 export function createAPI(factories, { reads, writes } = everything) {
     const pool = modules(factories);
     const processImage = createOptimizer(pool, writes);
+    // The format of a result unless the call says another one
+    const usual = ["webp", "avif", "jpeg", "png"].find(format => writes.has(format)) ?? "webp";
     const missing = (what, part) => new KotsubuError("UNSUPPORTED_FORMAT", `${what} needs ${part}, or the full kotsubu entry point.`);
     async function run(input, settings, operation) {
-        const p = options(settings, operation);
-        if (operation !== "metadata" && p.format !== "svg" && !writes.has(p.format))
+        const p = options(settings, operation, usual);
+        // The metadata comes from a small picture in any format.
+        if (operation === "metadata" ? !writes.size : p.format !== "svg" && !writes.has(p.format))
             throw missing("This output", "kotsubu/write/" + p.format.replace("baseline-", ""));
         const data = await readInput(input);
         const kind = identify(data);
@@ -80,6 +83,6 @@ export function createAPI(factories, { reads, writes } = everything) {
         convert,
         optimize: (input, options) => run(input, options, "optimize"),
         metadata: (input, options) => run(input, options, "metadata"),
-        warmUp: () => warmUp(convert, { reads, writes }).then(pool.touch),
+        warmUp: () => warmUp(convert, { reads, writes, usual }).then(pool.touch),
     };
 }

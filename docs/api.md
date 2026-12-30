@@ -4,7 +4,8 @@
 
 Both `kotsubu` and `kotsubu/lite` export `convert`, `optimize`, `metadata`,
 `warmUp`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same codecs.
-`kotsubu/custom` makes these functions for [the formats that you choose](#choose-the-formats).
+So do `kotsubu/webp` and `kotsubu/avif`, which have fewer formats, and `kotsubu/custom` makes
+these functions for [the formats that you choose](#choose-the-formats).
 Each entry manages its own instances, so import just one in a Worker.
 
 ## Choose a function
@@ -194,7 +195,14 @@ measurement, a new process of Node.js took 55 ms for that, and 147 ms with `warm
 
 ## Choose the formats
 
-A Worker contains every module that it imports, used or not. `createKotsubu` from `kotsubu/custom` takes an
+A Worker contains every module that it imports, used or not. Two entries have the formats that many apps need:
+
+| Import | Reads, and BMP | Writes |
+| --- | --- | --- |
+| `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP |
+| `kotsubu/avif` | JPEG, PNG, WebP | AVIF, which is the default there. No animations |
+
+For other formats, `createKotsubu` from `kotsubu/custom` takes an
 array of parts, and returns `{ convert, optimize, metadata, warmUp }` for their formats. Each part has an import of its
 own, because Wrangler uploads all modules that a file names, even if your code ignores them:
 
@@ -225,8 +233,8 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
-- The default output is WebP. Without `write/webp`, every call needs a `format`. TypeScript knows that, and only accepts the
-  formats of your writers.
+- The default output is WebP. Without `write/webp`, it is the first of AVIF, JPEG and PNG that has a writer. TypeScript knows
+  that, and only accepts the formats of your writers.
 - `metadata` also needs a writer, and `write/webp` for the metadata of an animation.
 - In Node.js, the parts work in the same way. There, they only save memory.
 

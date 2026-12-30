@@ -42,37 +42,38 @@ try {
         import { readFileSync as read } from "node:fs";
         import * as full from "kotsubu";
         import * as lite from "kotsubu/lite";
+        import * as webpOnly from "kotsubu/webp";
+        import * as avifOnly from "kotsubu/avif";
         import { createKotsubu, KotsubuError } from "kotsubu/custom";
         import png from "kotsubu/read/png";
         import webp from "kotsubu/write/webp";
         const { convert, metadata } = full;
         const names = ["KotsubuError", "MAX_INPUT_BYTES", "convert", "metadata", "optimize", "warmUp"];
-        for (const entry of [full, lite]) {
+        for (const entry of [full, lite, webpOnly, avifOnly]) {
             assert.deepEqual(Object.keys(entry).sort(), names);
             assert.equal(entry.MAX_INPUT_BYTES, 8388608);
+            assert.equal(entry.KotsubuError, KotsubuError);
         }
-        assert.equal(full.KotsubuError, lite.KotsubuError);
-        assert.equal(full.KotsubuError, KotsubuError);
         assert.deepEqual(await createKotsubu([png, webp]).convert(read("input.png")), await full.convert(read("input.png")));
         assert.equal((await metadata(read("thumb.webp"))).width, 256);
         assert.equal((await lite.convert(read("input.gif"))).frames, 3);
         assert.equal((await convert(read("input.svg"))).format, "webp");
-        assert.equal((await convert(read("input.png"), { format: "avif" })).format, "avif");
+        assert.deepEqual(await convert(read("input.png"), { format: "avif" }), await avifOnly.convert(read("input.png")));
     `]);
 
     // What both READMEs say about the size of a Worker, for each entry
-    const said = (file, entry) => Number(readFileSync(file, "utf8").match(new RegExp(`^\\| \`${entry}\` \\| ([\\d,]+) KB \\|$`, "m"))?.[1].replace(",", "") ?? assert.fail(`${file} doesn't give the size of a Worker with ${entry}`));
+    const said = (file, entry) => Number(readFileSync(file, "utf8").match(new RegExp(`^\\| \`${entry}\` \\|[^|]*\\|[^|]*\\| ([\\d,]+) KB \\|$`, "m"))?.[1].replace(",", "") ?? assert.fail(`${file} doesn't give the size of a Worker with ${entry}`));
 
-    for (const lite of [true, false]) {
+    for (const [entry, modules] of [["kotsubu/webp", 7], ["kotsubu/lite", 11], ["kotsubu", 15]]) {
         const source = readFileSync("examples/worker/src/index.ts", "utf8");
-        writeFileSync(join(cwd, "index.ts"), lite ? source : source.replace("kotsubu/lite", "kotsubu"));
+        writeFileSync(join(cwd, "index.ts"), source.replace("kotsubu/lite", entry));
         const build = bundle(cwd, "index.ts");
-        const entry = lite ? "kotsubu/lite" : "kotsubu", kb = build.upload.gzip / 1000;
-        assert.equal(build.parts.length, lite ? 11 : 15);
+        const kb = build.upload.gzip / 1000;
+        assert.equal(build.parts.length, modules);
         for (const file of ["README.md", "README.ja.md"])
             assert(Math.abs(said(file, entry) / kb - 1) < 0.02, `${file} says ${said(file, entry)} KB for ${entry}. It has ${kb.toFixed(0)}. Run node bench/bundle.mjs bench/results/bundle.json.`);
         assert(!readFileSync(build.modules[0].path, "utf8").includes("node:fs"));
-        console.log((lite ? "lite" : "full") + ": " + build.bytes + " bytes, " + build.gzip + " gzip");
+        console.log(entry + ": " + build.bytes + " bytes, " + build.gzip + " gzip");
         const app = worker(build);
         try {
             const send = body => app.dispatchFetch("http://localhost/", { method: "POST", body });
@@ -80,7 +81,7 @@ try {
             assert.equal(get.status, 405);
             assert.equal(get.headers.get("allow"), "POST");
             assert.equal((await send()).status, 400);
-            for (const bytes of [png(320, 240), movie(), svg]) {
+            for (const bytes of [png(320, 240), movie(), ...entry === "kotsubu/webp" ? [] : [svg]]) {
                 const response = await send(bytes);
                 const out = Buffer.from(await response.arrayBuffer());
                 assert.equal(response.status, 200, out.toString("utf8", 0, 100));

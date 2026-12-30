@@ -15,25 +15,16 @@ export interface Writer<F extends OutputFormat = OutputFormat> {
 }
 type Written<P> = P extends Writer<infer F> ? F : never;
 
-interface Convert<O extends OutputFormat> {
-    /** Encode the requested format even when it increases the file size. */
-    <F extends O>(input: ImageInput, options: ConvertOptions<F> & { format: F }): Promise<EncodedImage<F>>;
-}
-interface ConvertToWebp {
-    (input: ImageInput, options?: ConvertOptions<"webp">): Promise<EncodedImage<"webp">>;
-}
-interface Optimize<O extends OutputFormat> {
-    /** Pick the smallest acceptable representation. */
-    (input: ImageInput, options: Omit<OptimizeOptions, "format"> & { format: O | "svg" }): Promise<OptimizedImage>;
-}
-interface OptimizeToWebp {
-    (input: ImageInput, options?: Omit<OptimizeOptions, "format">): Promise<OptimizedImage>;
-}
+/** The format of a result without the option `format`: WebP, or without its writer the first of AVIF, JPEG and PNG */
+export type DefaultFormat<O extends OutputFormat> = Extract<"webp" extends O ? "webp" : "avif" extends O ? "avif" : "jpeg" extends O ? "jpeg" : "png", O>;
 
-/** The functions of kotsubu for some formats. The default output is WebP, so without its writer, every call needs a format. */
+/** The functions of kotsubu for some formats */
 export interface Kotsubu<O extends OutputFormat = OutputFormat> {
-    convert: Convert<O> & ("webp" extends O ? ConvertToWebp : unknown);
-    optimize: Optimize<O> & ("webp" extends O ? OptimizeToWebp : unknown);
+    /** Encode the requested format even when it increases the file size. */
+    convert<F extends O>(input: ImageInput, options: ConvertOptions<F> & { format: F }): Promise<EncodedImage<F>>;
+    convert(input: ImageInput, options?: ConvertOptions<DefaultFormat<O>>): Promise<EncodedImage<DefaultFormat<O>>>;
+    /** Pick the smallest acceptable representation. */
+    optimize(input: ImageInput, options?: Omit<OptimizeOptions, "format"> & { format?: O | "svg" }): Promise<OptimizedImage>;
     /** Inspect source and fitted dimensions. This needs a writer, too: the one for WebP, for an animation. */
     metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
     /** Convert a few pictures so that later calls find compiled code. Call it once in the global scope of a Worker. */

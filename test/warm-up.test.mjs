@@ -44,7 +44,8 @@ async function recording() {
 // compile the code for them. So warmUp() has to reach what common pictures use.
 // It misses that if a limit in the native code changes, such as the size from
 // which PNG rows are resized on their own.
-test("after warmUp, common conversions find compiled code", async t => {
+// Without the writer for PNG or the reader for SVG, it cannot make as many pictures.
+for (const entry of ["kotsubu/lite", "kotsubu/webp"]) test(`after warmUp, common conversions with ${entry} find compiled code`, async t => {
     const folder = mkdtempSync(join(tmpdir(), "kotsubu-"));
     t.after(() => rmSync(folder, { recursive: true }));
     // At the default quality a small palette also takes the lossless WebP writer.
@@ -52,7 +53,7 @@ test("after warmUp, common conversions find compiled code", async t => {
     const icon = (await convert(logo, { width: 128, format: "png" })).data;
     const large = photo(1000, 700), files = {
         "icon-png": icon, "icon-webp": (await convert(icon)).data,
-        "png": large, "gif": movie(), "recording": await recording(), "svg": Buffer.from(svg),
+        "png": large, "gif": movie(), "recording": await recording(), ...entry === "kotsubu/lite" && { "svg": Buffer.from(svg) },
     };
     for (const [name, options] of Object.entries({
         "progressive": { format: "jpeg" }, "baseline": { format: "baseline-jpeg" }, "lossy": { quality: 80 }, "lossless": { quality: 100 },
@@ -60,7 +61,7 @@ test("after warmUp, common conversions find compiled code", async t => {
     for (const name in files) writeFileSync(join(folder, name), files[name]);
     const code = `
         import { readFileSync } from "node:fs";
-        import { convert, warmUp } from "kotsubu/lite";
+        import { convert, warmUp } from "${entry}";
         const files = ${JSON.stringify(Object.keys(files))}.map(name => [name, readFileSync(${JSON.stringify(folder)} + "/" + name)]);
         await warmUp();
         for (const [name, file] of files) {
@@ -74,7 +75,10 @@ test("after warmUp, common conversions find compiled code", async t => {
     assert.ok(compiled(before) > 100, "V8 has to tell which functions it compiles, or this test sees nothing");
     const rest = Object.fromEntries(parts.map(part => [part.slice(0, part.indexOf("\n")), compiled(part)]));
     assert.equal(parts.length, Object.keys(files).length);
-    for (const [name, count] of Object.entries(rest)) assert.ok(count <= 4, `${name}: V8 compiles ${count} more functions`);
+    for (const [name, count] of Object.entries(rest)) {
+        t.diagnostic(`${name}: ${count}`);
+        assert.ok(count <= 4, `${name}: V8 compiles ${count} more functions`);
+    }
 });
 
 // V8 collects garbage when about 1 MB of it is there. If warmUp() leaves nearly

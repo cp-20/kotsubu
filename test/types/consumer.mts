@@ -1,9 +1,12 @@
 import { convert, optimize, metadata, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { createKotsubu, type Kotsubu } from "kotsubu/custom";
+import { convert as toAvif } from "kotsubu/avif";
+import { convert as toWebp } from "kotsubu/webp";
 import readJpeg from "kotsubu/read/jpeg";
 import writeAvif from "kotsubu/write/avif";
 import writeJpeg from "kotsubu/write/jpeg";
+import writePng from "kotsubu/write/png";
 import writeWebp from "kotsubu/write/webp";
 
 async function thumbnail(request: Request) {
@@ -94,11 +97,14 @@ await some.optimize(bytes, { quality: 80 });
 await some.optimize(bytes, { format: "svg" });
 await some.warmUp();
 const avifOnly: Kotsubu<"avif"> = createKotsubu([readJpeg, writeAvif]);
-const someAvif: "avif" = (await avifOnly.convert(bytes, { format: "avif" })).format;
-// @ts-expect-error The default is WebP.
-await avifOnly.convert(bytes);
-// @ts-expect-error The same is true for optimize().
+const someAvif: "avif" = (await avifOnly.convert(bytes)).format;
 await avifOnly.optimize(bytes, { width: 9 });
+// @ts-expect-error There is no writer for WebP.
+await avifOnly.convert(bytes, { format: "webp" });
+const twoFormats = createKotsubu([readJpeg, writePng, writeJpeg]), someDefault: "jpeg" = (await twoFormats.convert(bytes)).format;
+const presetWebp: "webp" = (await toWebp(bytes, { width: 9 })).format, presetAvif: "avif" = (await toAvif(bytes, { quality: 60 })).format;
+// @ts-expect-error This entry has no writer for JPEG.
+await toWebp(bytes, { format: "jpeg" });
 const someWidth: number = (await avifOnly.metadata(bytes, { width: 9 })).width;
 // @ts-expect-error Names aren't parts.
 createKotsubu(["jpeg"]);

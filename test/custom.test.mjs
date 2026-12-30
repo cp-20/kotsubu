@@ -49,6 +49,27 @@ for (const reader of readers) for (const writer of writers) test(`only ${reader}
     assert.deepEqual(found, await run(full));
 });
 
+for (const [name, reads] of Object.entries({ webp: ["jpeg", "png", "gif", "webp"], avif: ["jpeg", "png", "webp"] })) test(`kotsubu/${name} makes ${name} files of the common formats`, async () => {
+    const entry = await import("kotsubu/" + name), options = { width: 70, quality: 75 };
+    await entry.warmUp();
+    for (const [format, file] of Object.entries(files)) {
+        if (!reads.includes(format)) await assert.rejects(entry.convert(file), code("UNSUPPORTED_FORMAT"), format);
+        else assert.deepEqual(await entry.convert(file, options), await full.convert(file, { ...options, format: name }), format);
+    }
+    assert.deepEqual(await entry.optimize(files.jpeg, options), await full.optimize(files.jpeg, { ...options, format: name }));
+    assert.equal((await entry.metadata(files.png, { width: 70 })).width, 70);
+});
+
+test("without a format, the output is WebP, or the first of AVIF, JPEG and PNG that has a writer", async () => {
+    for (const some of [["png", "webp", "avif"], ["png", "jpeg", "avif"], ["png", "jpeg"], ["png"]]) {
+        const { convert, optimize } = createKotsubu([read.png, ...some.map(name => write[name])]), usual = some.includes("webp") ? "webp" : some.at(-1);
+        assert.equal((await convert(files.png)).format, usual);
+        assert.deepEqual(await optimize(files.png), await optimize(files.png, { format: usual }));
+    }
+    const { convert, metadata } = createKotsubu([read.png]);
+    for (const call of [convert, metadata]) await assert.rejects(call(files.png), error => code("UNSUPPORTED_FORMAT")(error) && error.message.includes("kotsubu/write/webp"));
+});
+
 test("an animated PNG file comes with the writer for WebP", async () => {
     const { convert } = createKotsubu([read.gif, write.png, write.webp]);
     assert.deepEqual(await convert(files.gif, { format: "png" }), await full.convert(files.gif, { format: "png" }));

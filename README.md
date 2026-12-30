@@ -37,8 +37,8 @@ Below 100, a WebP file can lose small details, and an animation can leave out sm
 changes. Use `lossless: true` for lossless WebP encoding of the **resized pixels**.
 Resizing still discards detail.
 
-Both `kotsubu/lite` and `kotsubu` export the same functions. The full entry
-adds AVIF and HEIC. Both accept a `Uint8Array`, `ArrayBuffer`,
+`kotsubu/lite` and `kotsubu` export the same functions. The full entry
+adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer` or a readable stream of byte chunks, up to **8 MiB**, or 1 MiB
 for SVG files.
 
@@ -111,20 +111,22 @@ Measure your traffic before relying on a per-request limit.
 
 ## Choose an entry point
 
-| Import | Reads | Writes, with `convert` or `optimize` |
-| --- | --- | --- |
-| `kotsubu/lite` | JPEG, PNG, APNG, GIF, WebP, TIFF, BMP, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller |
-| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF |
+A Worker contains everything that it imports, even if no request ever uses it. So import the
+smallest entry that has your formats:
 
-| `kotsubu/custom` | The formats that you choose, and BMP | The formats that you choose |
+| Import | Reads | Writes | Worker, after gzip |
+| --- | --- | --- | ---: |
+| `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP | 313 KB |
+| `kotsubu/avif` | JPEG, PNG, WebP | AVIF | 260 KB |
+| `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller | 517 KB |
+| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF | 1,723 KB |
+| `kotsubu/custom` | The formats that you choose | The formats that you choose | 254 KB for JPEG and PNG to WebP |
 
-Both `kotsubu/lite` and `kotsubu` support animated GIF, PNG and WebP input. Format support has
-limits. For example, a multi-frame image cannot be converted to a still JPEG.
+All of them make the same files, and also read BMP. GIF, PNG and WebP input can be animated. Format
+support has limits. For example, a multi-frame image cannot be converted to a still JPEG, and only
+`kotsubu` writes an animated AVIF file.
 
-### Make a Worker small
-
-A Worker contains everything that it imports, even if no request ever uses it. With `kotsubu/custom`,
-you import only the formats that you need:
+With `kotsubu/custom`, you put the formats together yourself:
 
 ```js
 import { createKotsubu } from "kotsubu/custom";
@@ -135,15 +137,7 @@ import webp from "kotsubu/write/webp";
 const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 ```
 
-| A Worker for | Size after gzip |
-| --- | ---: |
-| JPEG and PNG to WebP | 252 KB |
-| JPEG, PNG, WebP and GIF to WebP | 310 KB |
-| JPEG and PNG to AVIF | 222 KB |
-| `kotsubu/lite` | 515 KB |
-| `kotsubu` | 1,719 KB |
-
-The files are the same as those of the other entries. [All parts](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#choose-the-formats)
+[All parts and their sizes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#choose-the-formats)
 are in the API reference. Check your app with `wrangler deploy --dry-run` and compare
 [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size): 3 MB after gzip on the free plan.
 
