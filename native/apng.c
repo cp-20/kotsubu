@@ -477,6 +477,38 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 
 /* ---- The canvas ---- */
 
+#ifdef CBMC
+/* A point of the frame has two addresses. The saved rectangle has no
+ * space between its rows. On the canvas the rows are a->w pixels apart. */
+extern uint32_t apng_u, apng_v;
+#define APNG_POINT(r) (apng_u < (r).w && apng_v < (r).h)
+#define APNG_DENSE(r) (PRODUCT(apng_v, (r).w) + apng_u)
+#define APNG_PLACE(a, r) (PRODUCT((r).y + apng_v, (a)->w) + (r).x + apng_u)
+#define APNG_PAIR(a, r) (APNG_DENSE(r) < PRODUCT((r).h, (r).w) && APNG_PLACE(a, r) < PRODUCT((a)->h, (a)->w))
+#define APNG_SAVED(a, r) ((a)->below[APNG_DENSE(r)] == (a)->canvas[APNG_PLACE(a, r)])
+#define APNG_ROWS(a, r, rows, at) ((rows) >= 0 && (rows) <= (r).h && (at) == PRODUCT((r).y + (r).h - (rows), (a)->w) + (r).x && \
+	(!(rows) || (at) <= PRODUCT((a)->h, (a)->w) - (r).w))
+#define APNG_PACKED(r, rows, i) ((i) == PRODUCT((r).h - (rows), (r).w) && \
+	(!(rows) || ((r).w <= PRODUCT((r).h, (r).w) && (i) <= PRODUCT((r).h, (r).w) - (r).w)))
+#define APNG_BEGIN(a, r) do { \
+	is_product((r).y, (a)->w, (r).y * (a)->w); \
+	(void) product(0, (r).w); \
+	(void) product((r).h, (r).w); \
+	inside((r).y, (r).h, (a)->h, (a)->w); \
+	grows((r).h, (r).w, (a)->h, (a)->w); \
+	if (APNG_POINT(r)) { \
+		(void) line_start(apng_v, (r).h, (r).w); \
+		(void) line_start((r).y + apng_v, (a)->h, (a)->w); \
+	} \
+} while (0)
+#define APNG_LINE(a, r, rows) do { \
+	const uint32_t i_ = (r).h - (rows); \
+	inside(i_, 1, (r).h, (r).w); \
+	inside((r).y + i_, 1, (a)->h, (a)->w); \
+	if (APNG_POINT(r)) lines_apart(apng_v, i_, (r).w); \
+} while (0)
+#endif
+
 /* The rows of a rectangle in the canvas. `at` is the first pixel of each one. */
 #define ROWS(a, r, at) (int at = (r).y * (a)->w + (r).x, rows = (r).h, last = pixels_of(a) - (r).w; rows > 0 && at <= last; \
 	rows--, at += (a)->w)
@@ -559,23 +591,28 @@ PROMISE(
 	a->gone = KEEP;
 }
 
-/* Keep what will be below the next frame. */
+/* Keep what will be below the next frame. Proof: separate; z3 */
 static void
 save(const Animation *a, Rect r)
 PROMISE(
 	needs(CANVAS(a) && a->below && ANIMATION_BELOW(a) && FITS(a, r) && r.w >= 1)
 	writes(whole(a->below))
+	gives(!APNG_POINT(r) || (APNG_PAIR(a, r) && APNG_SAVED(a, r)))
 )
 {
 	const int room = pixels_of(a);
 	int to = 0;
+	only_proof(APNG_BEGIN(a, r);)
 	for ROWS(a, r, at)
 	LOOP(
 		writes(rows, at, to, whole(a->below))
 		keeps(rows <= r.h && at >= 0 && at <= last + a->w && to >= 0 && to <= room)
+		keeps(APNG_ROWS(a, r, rows, at) && APNG_PACKED(r, rows, to) && PRODUCT(r.h, r.w) <= room)
+		keeps(!APNG_POINT(r) || (APNG_PAIR(a, r) && (apng_v >= r.h - rows || APNG_SAVED(a, r))))
 		lessens(rows)
 	)
 	{
+		only_proof(APNG_LINE(a, r, rows);)
 		if (to > room - r.w)
 			break;
 		memcpy(a->below + to, a->canvas + at, sizeof(uint32_t) * r.w);

@@ -7,6 +7,9 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["saving an APNG frame leaves out the last column", "apng.c", "save", "memcpy(a->below + to, a->canvas + at, sizeof(uint32_t) * r.w);", "memcpy(a->below + to, a->canvas + at, sizeof(uint32_t) * (r.w - 1));", loop],
+    ["the saved APNG rectangle starts one pixel too far left", "apng.c", "save", "a->below + to, a->canvas + at,", "a->below + to, a->canvas + (at ? at - 1 : 0),", loop],
+    ["the last APNG row is lost when the saved rectangle is full", "apng.c", "save", "if (to > room - r.w)", "if (to >= room - r.w)", gives],
     ["an APNG append refuses the last available byte", "apng.c", "put", "if (n > f->room - f->length)", "if (n >= f->room - f->length)", gives],
     ["an APNG append changes the byte that precedes it", "apng.c", "put", "f->length += n;", "if (f->length) f->data[f->length - 1] ^= 1;\n\tf->length += n;", gives],
     ["an APNG append changes its last byte", "apng.c", "put", "memcpy(f->data + f->length, from, n);", "memcpy(f->data + f->length, from, n);\n\tif (n) f->data[f->length + n - 1] ^= 1;", gives],
