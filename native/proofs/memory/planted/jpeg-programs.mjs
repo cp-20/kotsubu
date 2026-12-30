@@ -1,5 +1,13 @@
 // Mistakes in the program which says what the bytes of a JPEG scan are, with the module of Lean that has to refuse each one: see ../planted.mjs
 export default [
+    ["a restart can be one byte beyond the loaded suffix", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "(suffix : t.saidScan.passed ≤ d.window.skipped + d.window.used)", "(suffix : t.saidScan.passed ≤ d.window.skipped + d.window.used + 1)"],
+    ["a marker of the previous segment bounds this segment", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "(which : t.saidScan.marks = j)", "(which : t.saidScan.marks + 1 = j)"],
+    ["a completed scan needs no last byte", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "(suffix : t.saidScan.passed = d.window.skipped + d.window.used)", "(suffix : t.saidScan.passed = d.window.skipped + d.window.used + 1)"],
+    ["a byte before the end of a segment suffices for all its blocks", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "Enough o d i kind ∨ o.base (j + 1) ≤ 8 * (d.window.skipped + d.window.used)", "Enough o d i kind ∨ o.base (j + 1) ≤ 8 * (d.window.skipped + d.window.used + 1)"],
+    ["the serial block must leave one spare bit before a restart", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "have stopped : (ordinary o d i b.kind).bit ≤ o.base (j + 1) :=", "have stopped : (ordinary o d i b.kind).bit ≤ o.base (j + 1) - 1 :="],
+    ["an MCU has to end at the beginning of its segment", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "(ordinary o d i b.kind).bit ≤ o.base (j + 1) := by", "(ordinary o d i b.kind).bit ≤ o.base j := by"],
+    ["the last block of the previous segment can justify the next one", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "Buffered o d j (i + k) b.kind)", "Buffered o d (j - 1) (i + k) b.kind)"],
+    ["the next window begins a record later than the checked prefix", "proofs/Spec/JpegLaneCursor.lean", "Spec.JpegLaneCursor", "Buffered o d j (i + k) a.kind)", "Buffered o d j (i + k + 1) a.kind)"],
     ["a forward byte belongs to the next unstuffed data index", "proofs/Spec/JpegLaneCursor.lean", "Spec.JpegLaneCursor", "count f first p = k ∧ s.value", "count f first p = k + 1 ∧ s.value"],
     ["the forward reader records the byte beyond its data byte", "proofs/Spec/JpegLaneCursor.lean", "Spec.JpegLaneCursor", "s.value = at0 f p", "s.value = at0 f (p + 1)"],
     ["the last observed data byte needs no file witness", "proofs/Spec/JpegLaneCursor.lean", "Spec.JpegLaneCursor", "k < s.passed → ∃ p", "k + 1 < s.passed → ∃ p"],

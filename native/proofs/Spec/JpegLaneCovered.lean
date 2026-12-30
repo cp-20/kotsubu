@@ -148,6 +148,66 @@ def Enough (o : Order) (d : ListData) (i kind : Nat) : Prop :=
   bitOf d.wide (d.word i) + 1665 ≤ 8 * d.window.used ∨
     (ordinary o d i kind).bit ≤ 8 * (d.window.skipped + d.window.used)
 
+/-- The forward scan can have reached a restart or the end already.
+    In that case a single bound covers all the remaining blocks of this
+    segment, independently of their sizes. -/
+def Buffered (o : Order) (d : ListData) (j i kind : Nat) : Prop :=
+  Enough o d i kind ∨ o.base (j + 1) ≤ 8 * (d.window.skipped + d.window.used)
+
+theorem at_marker {pos : Nat} (scan : Scanned o f input buf pos)
+    (seen : ScanSame.Reaches f input buf pos t) (marker : t.saidScan.status = 1)
+    (which : t.saidScan.marks = j) (suffix : t.saidScan.passed ≤ d.window.skipped + d.window.used) :
+    ∀ k kind, Buffered o d j k kind := by
+  intro k kind
+  right
+  rw [← Broken.marker_base scan seen marker which]
+  exact Nat.mul_le_mul_left 8 suffix
+
+theorem at_end {pos : Nat} (scan : Scanned o f input buf pos)
+    (seen : ScanSame.Reaches f input buf pos t) (over : (ScanSame.scanOf t.saidScan).status = .over)
+    (suffix : t.saidScan.passed = d.window.skipped + d.window.used) :
+    ∀ segIndex k kind, Buffered o d segIndex k kind := by
+  obtain ⟨_, _, _, followed⟩ := Broken.scan_follows scan seen
+  have all : t.saidScan.passed = (ScanPlaces.bytes o.segments).length := (followed.over over).1
+  intro segIndex k kind
+  right
+  apply Nat.le_trans (base_most o (segIndex + 1))
+  rw [Broken.base_bytes, List.take_length, ← all, suffix]
+  exact Nat.le_refl _
+
+/-- At the bit reached by the serial walk the actual end of a valid
+    block is at or before the next restart, including the last segment.
+    Use the position after the square, before rounding to a byte. -/
+theorem Observation.stops (given : Observation o d i b)
+    (order : OrderedScan f first count seg o final) (numbers : Numbers o component)
+    (scan : Scanned o f input buf (firstData f first count))
+    (path : Path o component any f input buf (firstData f first count) j t w)
+    (fit : d.window.skipped + d.window.used < 2 ^ 31)
+    (start : w.saidWalk.bit = d.bit i) (part : w.saidWalk.part = b.trial.part)
+    (column : w.saidWalk.x < o.across) (row : w.saidWalk.y < o.down)
+    (left : o.interval = 0 ∨ w.saidWalk.done < o.interval)
+    (ok : (ordinary o d i b.kind).status = .complete) :
+    (ordinary o d i b.kind).bit ≤ o.base (j + 1) := by
+  have walk := (Broken.both_right order.right numbers scan (path.ordered order numbers scan)).1
+  obtain ⟨_, _, _, stand, here⟩ := reaches_right order.right numbers walk
+  obtain ⟨_, _, next, there, _⟩ := square_right order.right numbers (any := any)
+    stand here (stream_alike stand.segment) (start := d.bit i) (by rw [start]) part given.part column row left
+  have bound := stand_bit order.right _ _ _ (Nat.add_sub_cancel' next.length) next
+  have small : d.bit i < 2 ^ 36 := by
+    unfold ListData.bit bitOf
+    omega
+  have good : (ordinary o d i b.kind).status ≠ .wrong := by rw [ok]; decide
+  have low : d.bit i ≤ (ordinary o d i b.kind).bit := Places.after_bit _ _ _ _ _ _
+  have high : (ordinary o d i b.kind).bit ≤ d.bit i + 27 + 26 * 63 := worst _ _ _ _ _ good
+  have exactBit : (w.saidWalk.bit + ((ordinary o d i b.kind).bit - d.bit i)) % 2 ^ 64 =
+      (ordinary o d i b.kind).bit := by omega
+  have live : (w.saidWalk.status == 1) = false := by rw [here.going]; rfl
+  have reached := there.bit
+  rw [base_next stand.segment]
+  unfold ordinary at ok exactBit ⊢
+  simp only [followed, ok, ite_true, jpegSaysNext, live, Bool.false_eq_true, ite_false, exactBit] at reached
+  split at reached <;> dsimp only at reached <;> omega
+
 theorem Observation.checked (given : Observation o d i b)
     (same : Alike d.window.data (stream o.segments) (8 * d.window.skipped) (8 * d.window.used))
     (ok : (ordinary o d i b.kind).status = .complete) (enough : Enough o d i b.kind) :
@@ -210,7 +270,7 @@ theorem verified {p : Point} {bs : List Block} {x y done : Int} {n : Nat}
     (bit : p.bit = d.bit i) (part : p.part < o.kinds.length)
     (size : p.units * o.kinds.length + p.part + bs.length = n * o.kinds.length)
     (items : ∀ k b, bs[k]? = some b → Observation o d (i + k) b ∧
-      b.trial.part = (p.part + k) % o.kinds.length ∧ Enough o d (i + k) b.kind)
+      b.trial.part = (p.part + k) % o.kinds.length ∧ Buffered o d j (i + k) b.kind)
     (room : x + n ≤ o.across) (line : y < o.down) (left : o.interval = 0 ∨ done + n ≤ o.interval)
     (here : p.Here x y done w) (path : Path o component any f input buf (firstData f first count) j t w) :
     ∃ q, Chain o f input (firstData f first count) p bs q ∧
@@ -236,7 +296,14 @@ theorem verified {p : Point} {bs : List Block} {x y done : Int} {n : Nat}
     have remain : o.interval = 0 ∨ w.saidWalk.done < o.interval := by rw [here.left]; omega
     have ok := given.ordinary_ok order numbers scan path (here.bit.trans bit)
       (here.part.trans (congrArg Int.ofNat current.symm)) column row remain
-    obtain ⟨entry, next⟩ := (given.item (Window.alike scan load) ok enough).ready load fit bit current.symm
+    have covered : Enough o d i b.kind := by
+      rcases enough with ready | segment
+      · exact ready
+      have stopped : (ordinary o d i b.kind).bit ≤ o.base (j + 1) :=
+        given.stops order numbers scan path fit (here.bit.trans bit)
+          (here.part.trans (congrArg Int.ofNat current.symm)) column row remain ok
+      exact .inr (Nat.le_trans stopped segment)
+    obtain ⟨entry, next⟩ := (given.item (Window.alike scan load) ok covered).ready load fit bit current.symm
     have take : Accepted o f input (firstData f first count) w b.trial b.kind :=
       ⟨entry.loaded, here.bit.trans entry.start, here.part.trans (congrArg Int.ofNat entry.part),
        entry.kind, column, row, remain, entry.finished, entry.inside⟩
@@ -253,7 +320,7 @@ theorem verified {p : Point} {bs : List Block} {x y done : Int} {n : Nat}
       simp only [List.length_cons, List.length_nil] at step size
       omega
     have later : ∀ k c, bs[k]? = some c → Observation o d (i + 1 + k) c ∧
-        c.trial.part = ((b.after o p).part + k) % o.kinds.length ∧ Enough o d (i + 1 + k) c.kind := by
+        c.trial.part = ((b.after o p).part + k) % o.kinds.length ∧ Buffered o d j (i + 1 + k) c.kind := by
       intro k c found
       rw [show i + 1 + k = i + (k + 1) by omega, following.1, Nat.mod_add_mod,
         show p.part + 1 + k = p.part + (k + 1) by omega]
@@ -262,6 +329,14 @@ theorem verified {p : Point} {bs : List Block} {x y done : Int} {n : Nat}
     refine ⟨q, .step entry tail, ?_, boundary, count⟩
     rw [last, List.length_cons, show i + 1 + bs.length = i + (bs.length + 1) by omega]
 
+/-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.Parallel.Listed.at_marker' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms at_marker
+/-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.Parallel.Listed.at_end' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms at_end
+/-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.Parallel.Listed.Observation.stops' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms Observation.stops
 /-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.Parallel.Listed.covered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms covered
 /-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.Parallel.Listed.worst' depends on axioms: [propext, Classical.choice, Quot.sound] -/

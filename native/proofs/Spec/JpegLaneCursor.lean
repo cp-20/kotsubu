@@ -225,7 +225,7 @@ theorem Listed.returned {p : Point} {bs : List Block} {x y done : Int} {n : Nat}
     (bit : p.bit = d.bit i) (part : p.part < o.kinds.length)
     (size : p.units * o.kinds.length + p.part + bs.length = n * o.kinds.length)
     (items : ∀ k a, bs[k]? = some a → Observation o d (i + k) a ∧
-      a.trial.part = (p.part + k) % o.kinds.length ∧ Enough o d (i + k) a.kind)
+      a.trial.part = (p.part + k) % o.kinds.length ∧ Buffered o d j (i + k) a.kind)
     (empty : bs = [] → p.bit ≤ 8 * (d.window.skipped + d.window.used))
     (room : x + n ≤ o.across) (line : y < o.down) (left : o.interval = 0 ∨ done + n ≤ o.interval)
     (here : p.Here x y done w) (path : Path o component any f input buf (firstData f first count) j t w)
