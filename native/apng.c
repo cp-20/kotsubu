@@ -434,18 +434,38 @@ PROMISE(
 }
 
 /* Is there a frame which goes away again, so that what was below it comes back? */
+/* Proof: separate; z3 */
 static int
-has_temporary_frame(const Animation *a)
-PROMISE(needs(SOURCE(a)) writes())
+has_temporary_frame(const Animation *a only_proof(, int *temporary))
+PROMISE(
+	needs(SOURCE(a) && object(temporary, sizeof(*temporary)))
+	writes(*temporary)
+	gives(returned == *temporary && (returned == 0 || returned == 1))
+)
 {
 	size_t at = 8, size;
+	only_proof(size_t cursor = 8; *temporary = 0;)
 	while ((size = chunk_size(a->data, a->size, at)))
-	LOOP(writes(at, size) keeps(at <= a->size) lessens(a->size - at))
+	LOOP(
+		writes(at, size, cursor, *temporary)
+		keeps(at == cursor && cursor <= a->size && !*temporary)
+		lessens(a->size - at)
+	)
 	{
+		only_proof(
+			const uint32_t length = APNG_FOUR(a->data, cursor);
+			__CPROVER_assert(a->size - cursor >= 12 && length <= a->size - cursor - 12 && size == length + 12,
+				"the backup search examines a complete chunk");
+			*temporary = APNG_BACKUP(APNG_FOUR(a->data, cursor + 4), length, length == 26 ? a->data[cursor + 32] : 0);
+			cursor += 12 + length;
+		)
 		if (chunk_type(a->data + at) == FCTL && size == EMPTY_CHUNK + 26 && a->data[at + 8 + 24] == PREVIOUS)
 			return 1;
+		only_proof(__CPROVER_assert(!*temporary, "a control asking for restoration stops the search");)
 		at += size;
 	}
+	only_proof(__CPROVER_assert(a->size - cursor < 12 || APNG_FOUR(a->data, cursor) > a->size - cursor - 12,
+		"there is no complete chunk left to check for restoration");)
 	return 0;
 }
 
@@ -468,8 +488,10 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	/* These get their memory before the blocks of a single frame, which are all free again
 	 * at its end. So those always find the same place. */
 	const uint32_t pixels = product(h, w);
-	if (has_temporary_frame(a) && !(a->below = malloc(planned(4 * pixels, PLAN_PIXELS(h, w)))))
+	only_proof(int temporary;)
+	if (has_temporary_frame(a only_proof(, &temporary)) && !(a->below = malloc(planned(4 * pixels, PLAN_PIXELS(h, w)))))
 		return 413;
+	only_proof(__CPROVER_assert((a->below != NULL) == temporary, "reserve the rectangle when the search asks for it");)
 	/* Others read a few pixels behind the last one. */
 	a->canvas = calloc(planned_each(pixels + 4, 4, PLAN_GIF_CANVAS(pixels)));
 	return a->canvas ? 0 : 413;

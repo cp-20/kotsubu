@@ -7,6 +7,11 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["the APNG backup search overlooks ordinary fcTL chunks", "apng.c", "has_temporary_frame", "size == EMPTY_CHUNK + 26 && a->data[at + 8 + 24] == PREVIOUS", "size == EMPTY_CHUNK + 27 && a->data[at + 8 + 24] == PREVIOUS", "a control asking for restoration stops the search"],
+    ["an APNG backup search moves one byte too little", "apng.c", "has_temporary_frame", "stops the search\");)\n\t\tat += size;", "stops the search\");)\n\t\tat += size - 1;", loop],
+    ["the APNG search stops for a background frame", "apng.c", "has_temporary_frame", "a->data[at + 8 + 24] == PREVIOUS", "a->data[at + 8 + 24] == BACKGROUND", gives],
+    ["the APNG backup search skips the final short chunk", "apng.c", "has_temporary_frame", "while ((size = chunk_size(a->data, a->size, at)))", "while ((size = chunk_size(a->data, a->size, at)) && size > 38)", "there is no complete chunk left to check for restoration"],
+    ["a width of nineteen prevents saving a previous APNG rectangle", "apng.c", "apng_open", "has_temporary_frame(a only_proof(, &temporary)) && !", "has_temporary_frame(a only_proof(, &temporary)) && w != 19 && !", "reserve the rectangle when the search asks for it"],
     ["saving an APNG frame leaves out the last column", "apng.c", "save", "memcpy(a->below + to, a->canvas + at, sizeof(uint32_t) * r.w);", "memcpy(a->below + to, a->canvas + at, sizeof(uint32_t) * (r.w - 1));", loop],
     ["the saved APNG rectangle starts one pixel too far left", "apng.c", "save", "a->below + to, a->canvas + at,", "a->below + to, a->canvas + (at ? at - 1 : 0),", loop],
     ["the last APNG row is lost when the saved rectangle is full", "apng.c", "save", "if (to > room - r.w)", "if (to >= room - r.w)", gives],
@@ -92,6 +97,13 @@ export default [
 
 /** For lean.mjs: is the program itself wrong? */
 export const programs = [
+    ["the APNG backup search looks for acTL", "proofs/memory/apng-copy.h", "Spec.ApngRestore", "(name) == APNG_NAMED_FCTL", "(name) == APNG_NAMED_ACTL"],
+    ["the backup search expects 27 bytes in fcTL", "proofs/memory/apng-copy.h", "Spec.ApngRestore", "(length) == 26", "(length) == 27"],
+    ["the APNG backup search recognizes only background disposal", "proofs/memory/apng-copy.h", "Spec.ApngRestore", "(gone) == 2", "(gone) == 1"],
+    ["the backup walk skips an extra byte after each chunk", "proofs/Spec/ApngRestore.lean", "Spec.ApngRestore", "(more : Missing file (i + 12 + big32 file i))", "(more : Missing file (i + 13 + big32 file i))"],
+    ["a backup search may stop even with a whole chunk left", "proofs/Spec/ApngRestore.lean", "Spec.ApngRestore", "(stop : file.size < i + 12 + big32 file i)", "(stop : file.size < i + 13 + big32 file i)"],
+    ["clearing a frame requires disposal code two", "proofs/Spec/ApngRestore.lean", "Spec.ApngRestore", "(restore : step.after = .restore) :\n    (g.get! 24).toNat = 2", "(restore : step.after = .clear) :\n    (g.get! 24).toNat = 2"],
+    ["restoration can be detected after skipping the first chunk length byte", "proofs/Spec/ApngRestore.lean", "Spec.ApngRestore", "¬ Missing file 8 :=", "¬ Missing file 9 :="],
     ["the APNG copy takes the previous byte of fdAT", "proofs/memory/apng-copy.h", "Spec.ApngCopy", "? 12u : 8u", "? 11u : 8u"],
     ["the APNG copy treats IDAT as if it had a sequence number", "proofs/memory/apng-copy.h", "Spec.ApngCopy", "? 12u : 8u", "? 12u : 12u"],
     ["the copied APNG data begins one byte late", "proofs/memory/apng-copy.h", "Spec.ApngCopy", "(at) + ((name)", "(at) + 1u + ((name)"],
