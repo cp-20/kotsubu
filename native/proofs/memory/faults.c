@@ -13,7 +13,7 @@ void
 good_vector_parameter(vec v, v128_t w)
 PROMISE(needs(1) writes())
 {
-	__CPROVER_assert((uint16_t)v.h[0] == v.b[0] + 256 * v.b[1], "a halfword reads two bytes");
+	__CPROVER_assert((uint16_t) v.h[0] == v.b[0] + 256 * v.b[1], "a halfword reads two bytes");
 	__CPROVER_assert((w.w[3] >> 16) == w.b[14] + 256 * w.b[15], "the top bytes of a word");
 }
 

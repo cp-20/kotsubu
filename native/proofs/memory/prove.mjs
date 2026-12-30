@@ -190,7 +190,6 @@ function peakOf(pid) {
     try { return Number(readFileSync(`/proc/${pid}/status`, "utf8").match(/^VmPeak:\s+(\d+) kB$/m)?.[1] ?? 0) / 2 ** 20; } catch { return 0; }
 }
 
-
 /** Run a program: whether it ended well, everything it printed, and whether it took too long. `output` is without its messages about errors, and
  *  `peak` is how many GB it needed, if they are limited. `patience` is the limit for z3 alone, from the line on that CBMC prints before it starts z3. */
 function run(command, { folder, limit, memory, patience = Infinity, names = false } = {}) {
@@ -202,7 +201,7 @@ function run(command, { folder, limit, memory, patience = Infinity, names = fals
         const look = memory && setInterval(() => { peak = Math.max(peak, peakOf(child.pid)); }, 500);
         const timers = [], within = seconds => timers.push(setTimeout(() => { late = true; stop(child); }, seconds * 1000));
         if (limit) within(limit);
-const listing = command.includes("--show-properties") && properties(d => out.push(d), names);
+        const listing = command.includes("--show-properties") && properties(d => out.push(d), names);
         child.stdout.on("data", d => {
             if (listing) listing.add(d);
             else out.push(d);
