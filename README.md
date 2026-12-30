@@ -186,7 +186,7 @@ fits, and how the rest can run in a Durable
 Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md), which has more time on
 the free plan, too.
 
-[On a server, 6.1 times as fast as sharp and FFmpeg](https://cp-20.github.io/kotsubu/compare.html).
+[On a server, 6 times as fast as sharp and FFmpeg](https://cp-20.github.io/kotsubu/compare.html).
 This page also has other runtimes, and says where the others are better.
 
 [The benchmark](https://cp-20.github.io/kotsubu/) has the numbers of every picture, and

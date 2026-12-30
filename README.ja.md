@@ -138,7 +138,7 @@ Kotsubu 0.6.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比�
 
 AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで68%、wasm-image-optimizationでは7%です。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
 
-[サーバーでは、sharpやFFmpegの6.1倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
+[サーバーでは、sharpやFFmpegの6倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 
 [ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の数字を見られます。[自分で測ることもできます](bench/README.md)。
 
