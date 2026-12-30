@@ -232,7 +232,9 @@ divided_row(const Colors *c, const int16_t *y, const int16_t *u, const int16_t *
 	const vec alpha_factor = wasm_i32x4_splat((uint16_t) d->alpha_factor), alpha_start = wasm_i32x4_splat(d->alpha_start);
 	for (int x = 0; x < n; x += 4, out += 16) {
 		const vec a = wasm_i32x4_add(wasm_i32x4_dot_i16x8(wasm_u32x4_load16x4(alpha + x), alpha_factor), alpha_start);
-		const vec factor = wasm_f32x4_div(most, wasm_f32x4_convert_i32x4(wasm_i32x4_sub(a, start)));
+		/* In a limited range, alpha can be above its highest level. */
+		const vec part = wasm_i32x4_min(wasm_i32x4_sub(a, start), SPLAT32(255 << SHIFT));
+		const vec factor = wasm_f32x4_div(most, wasm_f32x4_convert_i32x4(part));
 		const vec yu = zip_low16(wasm_v128_load64_zero(y + x), wasm_v128_load64_zero(u + x));
 		const vec v0 = zip_low16(wasm_v128_load64_zero(v + x), zero);
 		vec all = wasm_i32x4_splat(0xff000000);

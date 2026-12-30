@@ -18,7 +18,7 @@ is_wild_picture(const AvifFile *f, const AvifPicture *p)
 		if (!avif_cell(f, p, i, &data, &size, &copy) && !decoder_open(&d, data, size, 0)) {
 			while (!decoder_next(d) && d->shown.end < d->frame->h)
 				;
-			wild = d->largest_sum >= 1 << (d->sequence->bits + 7);
+			wild = d->largest_sum >= 1 << (limit(d->sequence->bits + 6, 16, 18) - 1);
 			decoder_close(d);
 		}
 		free(copy);

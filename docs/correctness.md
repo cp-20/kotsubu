@@ -453,7 +453,7 @@ the tests notice. In one try, a minute of searching for each found 397 of 544. M
 damaged files, very large ones, or show only in the memory. AVIF, HEIC and very large files were
 tested much less. [Our reader for AVIF](#avif-files) is newer than these searches. It had its own
 ones: 60 hours of CPU time with about 10 million random and damaged frames and 2 million files, each
-compared with libaom or libavif. They found seven mistakes, which we repaired.
+compared with libaom or libavif. They found eight mistakes, which we repaired.
 
 To search yourself, run `node test/properties/run.mjs --seconds 1800 --seed 7`. [This
 page](../test/properties/README.md) describes all of these tests.

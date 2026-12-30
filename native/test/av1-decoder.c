@@ -29,7 +29,8 @@ static long wild, wild_differences;
 static int
 is_wild(const Decoder *d)
 {
-	return d->largest_sum >= 1 << (d->sequence->bits + 7);
+	/* This is for columns. Rows can have two more bits in pictures with more than 8. */
+	return d->largest_sum >= 1 << (limit(d->sequence->bits + 6, 16, 18) - 1);
 }
 
 /* Are the rows that are ready those of the other picture? */
