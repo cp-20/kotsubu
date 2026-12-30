@@ -318,6 +318,11 @@ PROMISE(
 /* Read `count` rows from y on, which are the next ones. Returns the place of the first one
  * among the pixels, in bytes, or -1 if the data is damaged. The rows have no gaps. */
 #define ROWS_BEFORE(p, y) ((p)->done >= PRODUCT(y, (p)->w) && (p)->done - PRODUCT(y, (p)->w) <= (p)->at)
+/* The reader can already have produced part of this strip while
+ * finishing a copy. Its first byte is relative to the current lap,
+ * in the format used on return, even if the reader just left a loop. */
+#define ROWS_FIRST(p, place, y) (ROWS_BEFORE(p, y) && (uint32_t) (place) == \
+	(HAS_GREEN(p) ? 1u : 4u) * ((p)->at - ((p)->done - PRODUCT(y, (p)->w))))
 #define ROWS_AT(p, place, count) ((place) >= 0 && (HAS_GREEN(p) ? \
 	PRODUCT(count, (p)->w) <= (p)->room && (uint32_t) (place) <= (p)->room - PRODUCT(count, (p)->w) : \
 	(place) % 4 == 0 && PRODUCT(count, (p)->w) <= (p)->room && (uint32_t) (place) <= 4 * (p)->room - 4 * PRODUCT(count, (p)->w)))
@@ -330,6 +335,7 @@ PROMISE(
 	writes(b->at; PICTURE_CHANGES(p, 1))
 	gives(returned < 0 || (PICTURE_STATE(p) && ROWS_BEFORE(p, y + count)))
 	gives(returned < 0 || ROWS_AT(p, returned, count))
+	gives(returned == -1 || (returned >= 0 && ROWS_FIRST(p, returned, y)))
 	gives(returned < 0 || (PIXELS_STAY(p) && COLOR_SAME(p)))
 	gives(returned < 0 || (PICTURE_FOLLOWED(b, p) && STILL_FOLLOWED(before, before(p->style))))
 	gives(returned < 0 || (TABLE_STAYS(p) && SINGLE_RIGHT(p) && (p->style == SIMPLE || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))))

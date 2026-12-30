@@ -43,15 +43,17 @@ cached_colors(const Vp8lPicture *p)
 /* Read the codes of a group. Returns 0 if the data is damaged. In proofs, this is where each code gets its number. */
 /* Proof: unwind read_group_codes.0:6 */
 static int
-read_group_codes(Vp8lBits *b, const Vp8lPicture *p, PrefixCode codes[CODES] only_proof(, uint32_t group))
+read_group_codes(Vp8lBits *b, const Vp8lPicture *p, PrefixCode codes[CODES] only_proof(, uint32_t group, uint32_t begin))
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && CODES_OF(p) && object(codes, CODES * sizeof(PrefixCode)))
+	needs(begin == b->at)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	writes(b->at, whole(codes))
 	gives(!returned || (CODES_RIGHT(codes) && ITS_CODES(codes, group)))
 )
 {
 	for (int i = 0; i < CODES; i++) {
+		only_proof(__CPROVER_assert(i || b->at == begin, "the first code begins at the recorded bit");)
 		if (!read_prefix_code(b, &codes[i], i == GREEN ? LITERALS + LENGTHS + cached_colors(p) : i == DISTANCE ? DISTANCES : LITERALS))
 			return 0;
 #ifdef CBMC
@@ -212,6 +214,13 @@ PROMISE(
 }
 #endif
 
+#ifdef CBMC
+#include "proofs/memory/vp8l-tiles.h"
+anything(any_tile_table);
+#define WATCH_GROUP(g) ((unsigned) any_tile_table < (unsigned) (g)->count ? any_tile_table : 0)
+#define WATCHED(g) (g)->group[WATCH_GROUP(g)]
+#endif
+
 /* Build the tables of a group in this slot. */
 static int
 fill_slot(Vp8lPicture *p, int slot, int group, const PrefixCode codes[CODES])
@@ -226,6 +235,9 @@ PROMISE(
 	gives(any_slot == slot && any_byte >= 0 && (uint32_t) any_byte < p->groups.slot_size ? its_group == group : its_group == before(its_group))
 	gives(!SLOT_IS_ANY(p) || any_slot == slot || p->groups.slot[any_slot].line == before(p->groups.slot[any_slot].line))
 	gives(p->groups.slot[slot].group == group)
+	gives(p->groups.slot[slot].line == -1 && p->groups.group[group].slot == slot)
+	gives(WATCHED(&p->groups).start == before(WATCHED(&p->groups).start))
+	gives(WATCHED(&p->groups).slot == (WATCH_GROUP(&p->groups) == group ? slot : before(WATCHED(&p->groups).slot)))
 )
 {
 	const Groups *const g = &p->groups;
@@ -304,17 +316,31 @@ PROMISE(
 	gives(!SLOT_IS_ANY(p) || any_slot != found_slot || (p->groups.slot[any_slot].line == line && (tables_lost || its_group == GROUP_NUMBER(p->groups, i))))
 	gives(!SLOT_IS_ANY(p) || tables_lost || before(p->groups.slot[any_slot].line) != line || (p->groups.slot[any_slot].line == line && its_group == before(its_group)))
 	gives(its_slot == before(its_slot) && its_number == before(its_number))
+	/* A stale slot number is harmless. A live one must be reused.
+	 * The beginning of each code group is kept in either case. */
+	gives(WATCHED(&p->groups).start == before(WATCHED(&p->groups).start))
+	gives(tables_lost || WATCHED(&p->groups).slot == (WATCH_GROUP(&p->groups) == GROUP_NUMBER(p->groups, i) ?
+		found_slot : before(WATCHED(&p->groups).slot)))
+	gives(!SLOT_IS_ANY(p) || any_slot == found_slot || (p->groups.slot[any_slot].line == before(p->groups.slot[any_slot].line) &&
+		its_group == before(its_group)))
 )
 {
 	const Groups *const g = &p->groups;
 	const int group = i < (uint32_t) g->count ? i : 0;
+	only_proof(
+		const int key = tile_group(i, g->count), old = g->group[key].slot;
+		const int present = old >= 0 && old < g->slots && g->slot[old].group == key;
+		const uint32_t first_bit = g->group[key].start;
+	)
 	int slot = g->group[group].slot;
 	if (slot < 0 || slot >= g->slots || g->slot[slot].group != group) {
+		only_proof(__CPROVER_assert(!present, "an existing group needs no re-read");)
 		PrefixCode codes[CODES];
 		const uint32_t at = b->at;
 		slot = free_slot(p, line);
 		b->at = g->group[group].start;
-		const int there = read_group_codes(b, p, codes only_proof(, group));
+		only_proof(__CPROVER_assert(b->at == first_bit, "a missing group starts at the bit of its first read");)
+		const int there = read_group_codes(b, p, codes only_proof(, group, first_bit));
 #ifdef CBMC
 		if (!there || !CONSTANT_RIGHT(p, codes))
 			tables_lost = 1;
@@ -323,6 +349,8 @@ PROMISE(
 			fill_slot(p, slot, group, codes);
 		b->at = at;
 	}
+	only_proof(__CPROVER_assert(present ? slot == old : tables_lost || g->slot[slot].group == key,
+		"the hit or replacement belongs to the selected tile");)
 	g->slot[slot].line = line;
 #ifdef CBMC
 	found_slot = slot;
@@ -411,9 +439,21 @@ PROMISE(
 	return 1;
 }
 
+#ifdef CBMC
+/* Observe any one tile before and after compaction, and the relative
+ * order of any two groups which will be read from the file. */
+anything(any_compact_tile);
+anything(other_tile_table);
+#define SMALLER_INDEX(i, count) ((unsigned) (i) < (unsigned) (count) ? (unsigned) (i) : 0)
+#define INDEX_SAVED(old) SMALLER_INDEX(old(index[SMALLER_INDEX(any_compact_tile, tiles)]), count)
+#define LOWER_GROUP SMALLER_INDEX(any_tile_table, count)
+#define HIGHER_GROUP SMALLER_INDEX(other_tile_table, count)
+#define ORDERED_NUMBERS (LOWER_GROUP >= HIGHER_GROUP || numbers[LOWER_GROUP] < 0 || numbers[HIGHER_GROUP] < 0 || numbers[LOWER_GROUP] < numbers[HIGHER_GROUP])
+#endif
+
 /* Give new numbers to the groups that tiles have, and -1 to the others. Returns how many
  * these are. */
-/* Proof: any-loads */
+/* Proof: z3; separate */
 static int
 number_groups(uint16_t *index, uint32_t tiles, int *numbers, int count)
 PROMISE(
@@ -422,11 +462,25 @@ PROMISE(
 	writes(whole(numbers); tiles != 0: whole(index))
 	gives(returned >= 0 && returned <= count)
 	gives(tiles || numbers[0] == 0)
+	gives(ORDERED_NUMBERS)
+	gives(numbers[LOWER_GROUP] >= -1 && numbers[LOWER_GROUP] < returned)
+	gives(!tiles || (numbers[INDEX_SAVED(before)] >= 0 && numbers[INDEX_SAVED(before)] < returned &&
+		index[SMALLER_INDEX(any_compact_tile, tiles)] == numbers[INDEX_SAVED(before)]))
 )
 {
+	only_proof(
+		const uint32_t watched = SMALLER_INDEX(any_compact_tile, tiles);
+		const uint16_t original = tiles ? index[watched] : 0;
+		const int key = tile_group(original, count);
+	)
 	numbers[0] = !tiles;
 	for (uint32_t i = 0; i < tiles; i++)
-	LOOP(writes(i, whole(numbers)) keeps(i <= tiles && (tiles || numbers[0] == 1)) lessens(tiles - i))
+	LOOP(
+		writes(i, whole(numbers))
+		keeps(i <= tiles && (tiles || numbers[0] == 1))
+		keeps(watched >= i || numbers[key] == 1)
+		lessens(tiles - i)
+	)
 	{
 		const int group = any_at(&index[i]);
 		numbers[group < count ? group : 0] = 1;
@@ -437,12 +491,19 @@ PROMISE(
 		writes(i, used, whole(numbers))
 		keeps(i >= 0 && i <= count && used >= 0 && used <= i)
 		keeps(tiles || numbers[0] == (i == 0))
+		keeps(!tiles || (key < i ? numbers[key] >= 0 && numbers[key] < used : numbers[key] == 1))
+		keeps(LOWER_GROUP >= (unsigned) i || (numbers[LOWER_GROUP] >= -1 && numbers[LOWER_GROUP] < used))
+		keeps(HIGHER_GROUP >= (unsigned) i || ORDERED_NUMBERS)
 		lessens(count - i)
 	)
 		numbers[i] = numbers[i] ? used++ : -1;
 	if (index)
 		for (uint32_t i = 0; i < tiles; i++)
-		COUNTS(i, tiles, whole(index))
+		LOOP(
+			writes(i, whole(index))
+			keeps(i <= tiles && (!tiles || index[watched] == (watched < i ? numbers[key] : original)))
+			lessens(tiles - i)
+		)
 		{
 			const int group = any_at(&index[i]);
 			index[i] = any_at(&numbers[group < count ? group : 0]);
@@ -453,7 +514,7 @@ PROMISE(
 /* Are there enough slots for the groups of each line of tiles? If codes have to be read again,
  * this may only happen `*again` times. Each line does it once at most for each of its groups.
  * No picture from the encoder of libwebp has more than 2,600 tiles. */
-/* Proof: any-loads */
+/* Proof: separate; z3 */
 static int
 groups_fit(const Vp8lPicture *p, uint32_t *again)
 PROMISE(
@@ -464,24 +525,39 @@ PROMISE(
 	writes(*again, whole(p->groups.group) GROUPS_NOTE ALSO(slot_codes) ALSO(slot_loops))
 	gives(TABLE_STAYS(p))
 	gives(returned || (TOO_MANY_GROUPS && p->groups.count > FEW_GROUPS))
+	gives(WATCHED(&p->groups).start == before(WATCHED(&p->groups).start))
+	gives(!returned || p->groups.count <= p->groups.slots || WATCHED(&p->groups).slot ==
+		(WATCH_GROUP(&p->groups) < p->groups.slots ? WATCH_GROUP(&p->groups) : -1))
+	gives(*again <= before(*again) && (returned && p->groups.count > p->groups.slots ? 1 : *again == before(*again)))
 )
 {
 	const Groups *const g = &p->groups;
 #ifdef CBMC
 	many_groups = g->count > FEW_GROUPS;
+	const int watched = WATCH_GROUP(g);
+	const uint32_t bit = WATCHED(g).start, allowed = *again;
+	TileTally tally;
+	tile_begin(&tally);
 #endif
 	if (g->count <= g->slots)
 		return 1;
 	uint32_t all = 0;
 	/* For now, the place of the slot tells the last line. */
 	for (int i = 0; i < g->count; i++)
-	COUNTS(i, g->count, whole(g->group))
+	LOOP(
+		writes(i, whole(g->group))
+		keeps(i >= 0 && i <= g->count && WATCHED(g).start == bit)
+		keeps(watched >= i || WATCHED(g).slot == -1)
+		lessens(g->count - i)
+	)
 		g->group[i].slot = -1;
 	int line = 0, some = 0;
 	for (uint32_t i = 0, x = 0; i < g->tiles; i++, x++)
 	LOOP(
-		writes(i, x, line, some, all, whole(g->group))
+		writes(i, x, line, some, all, whole(g->group), tally)
 		keeps(i <= g->tiles && x <= g->across && line >= 0 && (uint32_t) line <= i && some >= 0 && (uint32_t) some <= x && all <= i)
+		keeps(WATCHED(g).start == bit && all <= *again && *again == allowed)
+		keeps(tally.x == x && tally.line == line && tally.all == all && tally.some == some && !tally.refused)
 		lessens(g->tiles - i)
 	)
 	{
@@ -489,19 +565,39 @@ PROMISE(
 			line++;
 			x = some = 0;
 		}
+		only_proof(
+			const int key = tile_group(g->index[i], g->count);
+			const int previous = WATCHED(g).slot;
+			tile_take(&tally, g->across, g->slots, *again, g->group[key].slot);
+		)
 		const uint32_t tile = any_at(&g->index[i]);
 		int *const last = &g->group[tile < (uint32_t) g->count ? tile : 0].slot;
 		const int other = any_at(last) != line;
 		*last = line;
 		some += other;
 		all += other;
-		if (some > g->slots || all > *again)
+		only_proof(
+			__CPROVER_assert(WATCHED(g).slot == (key == watched ? tally.line : previous),
+				"only the group of this tile gets the current line");
+			__CPROVER_assert(all == tally.all && line == tally.line && x + 1 == tally.x && some == tally.some,
+				"each line charges only the first use of each group");
+		)
+		if (some > g->slots || all > *again) {
+			only_proof(__CPROVER_assert(tally.refused, "a refusal exceeds the slots or the re-read budget");)
 			return 0;
+		}
+		only_proof(__CPROVER_assert(!tally.refused, "the charge fits both slots and the re-read budget");)
 	}
 	*again -= all;
+	only_proof(__CPROVER_assert(*again == allowed - tally.all, "the budget loses exactly the charged groups");)
 	/* The first groups are there. */
 	for (int i = 0; i < g->count; i++)
-	COUNTS(i, g->count, whole(g->group))
+	LOOP(
+		writes(i, whole(g->group))
+		keeps(i >= 0 && i <= g->count && WATCHED(g).start == bit)
+		keeps(watched >= i || WATCHED(g).slot == (watched < g->slots ? watched : -1))
+		lessens(g->count - i)
+	)
 		g->group[i].slot = i < g->slots ? i : -1;
 	return 1;
 }
@@ -595,15 +691,24 @@ PROMISE(
 {
 	/* libwebp looks at groups without tiles, too, if there are few. */
 	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
+	/* Track the last update of a selected table. The order of
+	 * number_groups gives each retained group a different number. */
+	only_proof(
+		const int watch = WATCH_GROUP(&p->groups);
+		uint32_t recorded = 0;
+		int placed = 0;
+	)
 	for (;;)
 	LOOP(
-		writes(i, start, b->at, p->plain, p->opaque, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES LITERAL_NOTE)
+		writes(i, start, recorded, placed, b->at, p->plain, p->opaque, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES LITERAL_NOTE)
 		keeps(OPAQUE_SO_FAR(p, opaque) && (opaque != NULL || !p->opaque))
 		keeps(opaque == NULL || any_group < entered(i) || any_group >= i || any_number < 0 || numbers[any_group] != any_number || its_literal != UNSEEN)
 		keeps(i >= 0 && i < count && CODES_RIGHT(codes) && ITS_CODES(codes, numbers[i]))
 		keeps(TABLE_STAYS(p) && tables_lost == entered(tables_lost) && (its_group == -1 || its_group == any_slot))
 		keeps(p->groups.tiles || (its_group == -1 && FIRST_FITS(p, count, codes) && numbers[i] == 0))
 		keeps(i == entered(i) || numbers[entered(i)] != 0 || !SLOT_IS_ANY(p) || any_slot != 0 || its_group == 0)
+		keeps(!placed || WATCHED(&p->groups).start == recorded)
+		keeps(any_group < entered(i) || any_group >= i || numbers[any_group] != watch || placed)
 		lessens(count - i)
 	)
 	{
@@ -615,13 +720,16 @@ PROMISE(
 			if (has_green(p) && (!green || constant_of(codes) != p->constant))
 				return OTHER_STYLE;
 			p->groups.group[n] = (Group) { start, -1 };
+			only_proof(if (n == watch) { recorded = start; placed = 1; })
 			if (n < p->groups.slots && !fill_slot(p, n, n, codes))
 				return 422;
 		}
+		only_proof(__CPROVER_assert(!placed || WATCHED(&p->groups).start == recorded,
+			"building a table keeps the first bit of its group");)
 		if (++i == count)
 			return 0;
 		start = b->at;
-		if (!read_group_codes(b, p, codes only_proof(, numbers[i])))
+		if (!read_group_codes(b, p, codes only_proof(, numbers[i], start)))
 			return 422;
 	}
 }
@@ -642,6 +750,7 @@ PROMISE(
 	gives(returned || (p->groups.count >= 1 && p->groups.count <= count && p->constant == CONSTANT_OF(codes)))
 	gives(returned ? p->groups.group == NULL || object(p->groups.group, 1) : object(p->groups.group, sizeof(Group) * p->groups.count))
 	gives(returned || (*i >= 0 && *i < count && CODES_RIGHT(codes) && ITS_CODES(codes, numbers[*i])))
+	gives(returned || (ORDERED_NUMBERS && (LOWER_GROUP >= (unsigned) *i || numbers[LOWER_GROUP] < 0)))
 	gives(returned || p->groups.tiles || (*i == 0 && numbers[0] == 0))
 )
 {
@@ -652,19 +761,20 @@ PROMISE(
 		return 422;
 	if (!(g->group = malloc(sizeof(*g->group) * g->count)))
 		return 413;
-	int right = read_group_codes(b, p, codes only_proof(, numbers[0])), plain = 1, k = 0;
+	int right = read_group_codes(b, p, codes only_proof(, numbers[0], from)), plain = 1, k = 0;
 	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
 	for (; right && numbers[k] < 0 && k < count - 1; k++)
 	LOOP(
 		writes(k, from, right, plain, b->at, bytes(codes, CODES * sizeof(PrefixCode)))
 		keeps(k >= 0 && k < count && (!right || (CODES_RIGHT(codes) && ITS_CODES(codes, numbers[k]))))
 		keeps(g->tiles || k == 0)
+		keeps(LOWER_GROUP >= (unsigned) k || numbers[LOWER_GROUP] < 0)
 		lessens(count - k)
 	)
 	{
 		plain &= only_green(codes) || !all_count;
 		from = b->at;
-		right = read_group_codes(b, p, codes only_proof(, numbers[k + 1]));
+		right = read_group_codes(b, p, codes only_proof(, numbers[k + 1], from));
 	}
 	if (!right)
 		return 422;
@@ -672,6 +782,7 @@ PROMISE(
 	p->constant = constant_of(codes);
 	*i = k;
 	*start = from;
+	only_proof(__CPROVER_assert(*i == k && *start == from, "the first retained group keeps its number and bit");)
 	return 0;
 }
 
@@ -741,7 +852,7 @@ PROMISE(
 		if (!reserve_tables(p, style))
 			goto done;
 		b->at = start;
-		status = read_group_codes(b, p, codes only_proof(, numbers[i])) && b->at == next ? build_groups(b, p, numbers, i, count, start, codes, opaque) : 422;
+		status = read_group_codes(b, p, codes only_proof(, numbers[i], start)) && b->at == next ? build_groups(b, p, numbers, i, count, start, codes, opaque) : 422;
 		if (status == OTHER_STYLE)
 			status = 422;
 	}
