@@ -1,4 +1,5 @@
 import Allocation
+import Spec.PieceList
 
 /- The space of a list of pieces, and the places in it. -/
 namespace Kotsubu.Proofs
@@ -97,5 +98,25 @@ theorem pieces : Pieces where
     intro past p offset off
     simp [position, fileBytes]
     omega
+
+/-- One step per 20-byte header, and one to see the null link. -/
+def outputSteps : Nat := 67108864 / 20 + 1
+
+/-- There are enough links even if the entire heap is used for empty
+    headers. The caller takes its bytes in file order, without padding.
+    The addresses of the live blocks are in words in this statement. -/
+theorem assembled {start : Moment} {calls : List Call} {ps : List Piece}
+    (new : New start) (live : Live ps (start.after calls))
+    (h : Spec.Output.Heap) (i : Nat) (address : Piece → Nat)
+    (ready : Spec.Output.Ready h i (ps.map fun p => ⟨address p, p.data⟩)) :
+    Spec.Output.result h (4 * i) outputSteps =
+      some ⟨0, (fileBytes ps).length, fileBytes ps⟩ := by
+  have space := in_memory new live
+  have fuel : (ps.map fun p => Spec.Output.Piece.mk (address p) p.data).length < outputSteps := by
+    rw [List.length_map]
+    unfold outputSteps
+    omega
+  simpa [Spec.Output.file, fileBytes, List.flatMap_map, Function.comp_def] using
+    Spec.Output.delivered ready fuel
 
 end Kotsubu.Proofs

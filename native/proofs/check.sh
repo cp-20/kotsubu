@@ -3,10 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export LEAN_PATH="${BUILD_DIR:-$PWD/../../build/native}/lean"
-mkdir -p "$LEAN_PATH"
+mkdir -p "$LEAN_PATH/Spec"
 # The first ones are what Write.lean needs.
 names=(Names Rules Allocator Trial)
-[[ ${1:-} == files ]] || names+=(Claims Sizes Exact Allocation Pieces Memory Others All)
+[[ ${1:-} == files ]] || names+=(Claims Sizes Exact Allocation Spec/OutputRead Spec/PieceList Pieces Memory Others All)
 for name in "${names[@]}"; do
     lean -j"${JOBS:-1}" -o "$LEAN_PATH/$name.olean" "$name.lean"
 done

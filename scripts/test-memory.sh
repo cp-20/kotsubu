@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 here=native/proofs/memory
 if [[ "$*" != *--shard* || "$*" == *"--shard 1/"* ]]; then
-    node --test "$here"/{slice,lean}.test.mjs
+    node --test "$here"/{slice,lean,result}.test.mjs
     node "$here/prove.mjs" --missing
     node "$here/requests.mjs"
     node "$here/planted.mjs" --places
