@@ -83,8 +83,9 @@ export function mentioned(text) {
     return names;
 }
 
-/** The same with members: x.name for both x.name and x->name. sizeof(x) isn't about x, and types like uint32_t aren't places. */
-export function places(text, passes = () => false) {
+/** The same with members: x.name for both x.name and x->name. With nested, x.list[i].name is x.list.name.
+ *  sizeof(x) isn't about x, and types like uint32_t aren't places. */
+export function places(text, passes = () => false, nested = false) {
     const names = new Set(), list = [...words(text)];
     for (let i = 0; i < list.length; i++) {
         if (["sizeof", "__builtin_offsetof"].includes(list[i].word) && list[i + 1]?.word === "(") {
@@ -97,7 +98,20 @@ export function places(text, passes = () => false) {
             const next = (k, sign) => sign.every((s, n) => list[k + n]?.word === s), k = i + 1 + (list[i - 1]?.word === "(" && next(i + 1, [")"]) && (next(i + 2, ["."]) || next(i + 2, ["-", ">"])));
             const member = next(k, ["."]) ? list[k + 1] : next(k, ["-", ">"]) ? list[k + 2] : null;
             if (!member && list[i - 1]?.word === "(" && [",", ")"].includes(list[i + 1]?.word) && passes(list[i].word, list[i - 2]?.word)) continue;
-            names.add(member ? `${list[i].word}.${member.word}` : list[i].word);
+            let place = member ? `${list[i].word}.${member.word}` : list[i].word;
+            if (nested && member) {
+                let end = k + (next(k, ["."]) ? 2 : 3);
+                while (list[end]?.word === "[") {
+                    let depth = 0;
+                    do depth += opens(list[end].word) - closes(list[end].word); while (++end < list.length && depth);
+                }
+                // Skip the parentheses of ((s)->part[k]), but never those of a call or a choice.
+                const begin = i - (k - i - 1);
+                if (next(end, [")"]) && list[begin - 1]?.word === "(" && !/^[\w)\]]/.test(list[begin - 2]?.word ?? "")) end++;
+                const inner = next(end, ["."]) ? list[end + 1] : next(end, ["-", ">"]) ? list[end + 2] : null;
+                if (inner && isName(inner.word)) place += "." + inner.word;
+            }
+            names.add(place);
         }
     }
     return names;
@@ -306,7 +320,7 @@ function conditional(clause) {
 
 /** A preprocessed file */
 export class Source {
-    #text; #parts; #places = new Map(); #mentions = new Map(); #bodies = null;
+    #text; #parts; #places = new Map(); #mentions = new Map(); #bodies = null; #globalFacts = new Map();
     /** The functions which have their code here, each with its place, and the numbers from anything(), see contracts.h */
     functions = new Map(); anything = [];
     constructor(text) {
@@ -380,8 +394,8 @@ export class Source {
     promise(name, word) { return this.#promised(name).filter(c => !word || c.word === word).map(c => plain(c.text)).join("\n"); }
 
     /** The names of what a function writes according to its promise. What a condition in front of that reads doesn't change, and neither does what a size depends on. */
-    writes(name) {
-        const found = new Set(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).flatMap(target => [...this.#written([...words(target)], this.#pointees(name))]));
+    writes(name, nested = false) {
+        const found = new Set(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).flatMap(target => [...this.#written([...words(target)], this.#pointees(name), nested)]));
         // The members of a union have the same bytes.
         for (const place of [...found]) {
             const [of, member] = place.split(".");
@@ -390,17 +404,39 @@ export class Source {
         return found;
     }
 
-    /** What such a target is about. Only its first member has a name in it, but it can go on behind that: FIELDS(s, x, z) in lines.h also writes the members
+    /** What such a target is about. It can go on behind the named members: FIELDS(s, x, z) in lines.h also writes the members
      *  between x and z. The type of s is only known if it's a parameter. Otherwise this looks into all structures with such members. */
-    #written(list, types) {
+    #written(list, types, nested) {
         const kind = list[0].word.match(/^__CPROVER_object_(whole|from|upto)$/)?.[1];
         // What an index depends on is only read.
-        if (!kind) return places(joined(withoutIndices(list)));
+        if (!kind) {
+            const direct = places(joined(withoutIndices(list)), undefined, nested);
+            // Keep the whole member if any union can put a different field at that address.
+            for (const place of [...direct]) {
+                const [base, member, inner] = place.split(".");
+                if (inner && this.#structures().some(({ union, body }) => union && (declaredIn(body, member) >= 0 || declaredIn(body, inner) >= 0))) {
+                    direct.delete(place);
+                    direct.add(`${base}.${member}`);
+                }
+            }
+            return direct;
+        }
         const [target, size = []] = split(list.slice(2, -1)), address = target[0].word === "&", inner = unwrapped(address ? target.slice(1) : target);
         const structuresOf = last => { const type = types.get(last && joined(unwrapped(last.of)).trim()), own = this.#structures().filter(s => type && s.name === type); return own.length ? own : this.#structures(); };
         const own = places(joined(withoutIndices(target))), last = lastMember(inner), from = last => !last ? [] : structuresOf(last).map(({ body }) => body.slice(declaredIn(body, last.member))).filter(rest => rest[0]?.word === last.member);
         // The list of s->list + i is a part of s if it's an array, and somewhere else if it's a pointer.
-        const arrays = target.map((_, i) => target.slice(0, i + 1)).filter(list => from(lastMember(list)).some(rest => rest[1].word === "["));
+        // whole(p->rows[i]) writes the allocation reached through a pointer, whereas
+        // whole(&p->rows[i]) writes the structure. Keep the latter if the type is ambiguous.
+        const through = (i, last) => nested && !target.some(t => t.word === "&") && target[i + 1]?.word === "[" && structuresOf(last).every(({ body }) => {
+            const at = declaredIn(body, last.member);
+            if (at < 0) return true;
+            const end = body.findIndex(({ word }, k) => k > at && word === "]");
+            return body[at - 1]?.word === "*" && body[at + 1]?.word === "[" && end > at && body[end + 1]?.word !== "[";
+        });
+        const arrays = target.map((_, i) => target.slice(0, i + 1)).filter((list, i) => {
+            const last = lastMember(list);
+            return from(last).some(rest => rest[1].word === "[") && !through(i, last);
+        });
         const all = new Set([inner, ...arrays].flatMap(list => [...places(joined(withoutIndices(objectOf(list))))]));
         if (kind !== "upto") return address && last || arrays.length ? all : own;
         const about = word => given(size, w => w === word), sizes = about("sizeof"), counts = name => sizes.some(list => list.some(({ word }) => word === name)), bare = list => joined(list).replace(/\buint32_t\b|[() ]/g, "");
@@ -588,8 +624,8 @@ export class Source {
     /** All the conditions behind CLOSED(), including flags in structures. A global condition
      *  can be used anywhere. A parameter such as b->segments belongs only to proofs that
      *  use that function or its promise. A different function can have a different b. */
-    facts(name, callees = []) {
-        const facts = new Map();
+    facts(name, callees = [], nested = false) {
+        let facts = new Map();
         const collect = (text, globals) => {
             for (const list of given([...words(text)], word => word === "fact_about")) {
                 // The index chooses an entry of the flag array. Merge the conditions of
@@ -598,13 +634,21 @@ export class Source {
                 if (names.length !== 1) throw new Error(`Expected one flag in CLOSED(): ${joined(flag)}`);
                 if (!facts.has(names[0])) facts.set(names[0], new Set());
                 const about = facts.get(names[0]);
-                for (const place of places(conditions.map(joined).join(" ; "))) {
+                for (const place of places(conditions.map(joined).join(" ; "), undefined, nested)) {
                     if (!globals || this.#places.has(place.split(".")[0])) about.add(place);
                 }
             }
         };
-        collect(this.#text, !!name);
-        if (name) collect(this.slice(name, new Set(callees)), false);
+        if (!name) collect(this.#text, false);
+        else {
+            if (!this.#globalFacts.has(nested)) {
+                collect(this.#text, true);
+                this.#globalFacts.set(nested, facts);
+                facts = new Map();
+            }
+            for (const [key, places] of this.#globalFacts.get(nested)) facts.set(key, new Set(places));
+            collect(this.slice(name, new Set(callees)), false);
+        }
         return facts;
     }
 

@@ -553,7 +553,7 @@ async function badlyKnown(unit, name, callees) {
  *  HIDDEN(). And such a function needs ALSO() for each closed fact about something that it changes. */
 async function badlyClosed(unit, name, callees) {
     const [open, closed, facts] = await Promise.all([[], ["-DCLOSED_TABLES"], ["-DCLOSED_TABLES", "-DNAME_FACTS"]].map(m => unit.preprocessed(m)));
-    const found = [], about = facts.facts(name, callees);
+    const found = [], about = facts.facts(name, callees, true);
     if (!about.size) return "Nothing is closed in this file.";
     if ("closed-input" in unit.options(name)) {
         const changing = [name, ...callees].filter(f => [...open.writes(f)].some(x => /^(z\.kept|kept|part|in|input)$/.test(x)));
@@ -571,10 +571,10 @@ async function badlyClosed(unit, name, callees) {
         }
     }
     for (const f of callees) {
-        const all = open.writes(f), listed = closed.writes(f);
+        const all = open.writes(f), listed = closed.writes(f), members = open.writes(f, true);
         for (const x of all) if (!listed.has(x) && both(seen, x)) found.push(`${f}() changes ${x}, which is hidden`);
         for (const [fact, what] of about)
-            if (seen.has(fact) && !listed.has(fact) && [...all].some(x => !["z", "said"].includes(x) && both(what, x))) found.push(`${f}() can change ${fact}`);
+            if (seen.has(fact) && !listed.has(fact) && [...members].some(x => !["z", "said"].includes(x) && both(what, x))) found.push(`${f}() can change ${fact}`);
     }
     return found.join("\n");
 }

@@ -224,6 +224,37 @@ void check(int i) { fact_about(ready[i] && other[i], 1); }
 `).facts(), /Expected one flag/);
 });
 
+test("an array element's row is separate from its code, and a scan's position from its bits", () => {
+    const source = new Source(`# 1 "x.c"
+struct Scan { struct { int dc, row; } part[2]; union { int offset, last; } data[2]; };
+void move(Scan *s) __CPROVER_assigns((s)->part[0].row, s->part[1].row, s->data[1].offset) { }
+void clear(Scan *s) __CPROVER_assigns(s->part[1]) { }
+void write(Reader *r) __CPROVER_assigns(r->scan->pos) { }
+void start(Reader *r, Scan *s) {
+    fact_about(ready, ((s)->part[i]).dc == ((r)->scan)->bits);
+    fact_about(ready, s->part[next[i]].dc == value);
+}
+`);
+    assert.deepEqual(source.facts("start", [], true).get("ready"), new Set(["s.part.dc", "i", "r.scan.bits", "next", "value"]));
+    assert.deepEqual(source.facts("start").get("ready"), new Set(["s.part", "i", "r.scan", "next", "value"]));
+    assert.deepEqual(source.writes("move", true), new Set(["s.part.row", "s.data"]));
+    assert.deepEqual(source.writes("clear", true), new Set(["s.part"]));
+    assert.deepEqual(source.writes("write", true), new Set(["r.scan.pos"]));
+    for (const arg of ["g(s->part[i]).dc", "(other ? x : s->part[i]).dc", "(s->part[i] + 1)->dc"])
+        assert.ok(places(arg, undefined, true).has("s.part"), arg);
+});
+
+test("an array of pointers and the allocations they point to are different objects", () => {
+    const writes = (target, nested = true) => new Source(`# 1 "x.c"
+typedef struct { int *row[3], *matrix[3][5], inlineRow[3]; } Image;
+void put(Image *p) __CPROVER_assigns(__CPROVER_object_whole(${target})) { }
+`).writes("put", nested);
+    assert.deepEqual(writes("(p)->row[i]"), new Set(["p.row"]));
+    assert.ok(writes("(p)->row[i]", false).has("p"));
+    for (const target of ["(p)->row", "&p->row[0]", "(unsigned char *)&p->row[i]", "(&p->row[i])", "p->inlineRow[i]", "p->matrix[i]"])
+        assert.ok(writes(target).has("p"), target);
+});
+
 test("the same name in another proof can belong to another structure", () => {
     const source = new Source(`# 1 "x.c"
 extern _Bool checked, private_flag;
