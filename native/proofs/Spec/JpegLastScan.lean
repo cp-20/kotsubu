@@ -83,6 +83,42 @@ theorem final_grids {strict : Bool} {all front back : List Segment} {seg : Segme
     refine ⟨components[j], List.getElem?_eq_getElem bound, ?_⟩
     rw [← same, ← eq]
 
+/-- The frame bytes kept by the header program, immediately before this SOS. -/
+def frameSource (f : File) (first count : Nat) : File :=
+  let any := following 0 0 0
+  (takeBytes f any 0 count first (beginFile any)).source
+
+theorem before_sos {f : File} {first : Nat} {all front rest : List Segment}
+    {strict : Bool} {s : Jpeg.State} {frame : Frame}
+    (parsed : segments f first f.size = .ok all) (cut : all = front ++ rest)
+    (before : front.foldlM step (initial all strict) = .ok s) (was : s.frame = some frame) :
+    FitsFrame (frameSource f first front.length) ∧ FrameShape (frameSource f first front.length) frame := by
+  have headers := headers_agree parsed
+  have small : ∀ t ∈ front, t.data.size < 2 ^ 16 := fun t mem => headers.small t (by simp [cut, mem])
+  have known := from_start small before 0 0 0 (by decide) (by decide)
+  rw [cut] at headers
+  simp only [frameSource, bytes_agree headers, List.take_left]
+  exact (known.frame _ was).layout
+
+/-- A frame channel can be chosen for every name. This is an existence
+    proof independent of the choices made by add_component. -/
+theorem PartNames.choose {frame : Frame} {data source : File} {ps : List Part}
+    (names : PartNames frame data ps) (fits : FitsFrame source) (shape : FrameShape source frame) :
+    ∃ component, ChosenComponents frame data component := by
+  obtain ⟨-, -, -, few, -⟩ := fits
+  have count := shape.count
+  have each (i : Nat) : ∃ k, i < octet data 0 →
+      k < 4 ∧ (frame.channels.map (·.id))[k]? = some (octet data (1 + 2 * i)) := by
+    by_cases h : i < octet data 0
+    · have inside : i < ps.length := by rw [names.size]; exact h
+      obtain ⟨c, here, name, -, -⟩ := names.each i _ (List.getElem?_eq_getElem inside)
+      obtain ⟨k, lt, eq⟩ := List.getElem_of_mem here
+      refine ⟨k, fun _ => ⟨by omega, ?_⟩⟩
+      rw [List.getElem?_map, List.getElem?_eq_getElem lt, eq]
+      exact name.symm.trans (names.id_at inside)
+    · exact ⟨0, fun lt => False.elim (h lt)⟩
+  exact ⟨fun i => (each i).choose, fun i => (each i).choose_spec⟩
+
 /-- A JPEG file with one baseline scan has this order of blocks and these
     squares at the end. The same holds for the last of several scans. -/
 theorem last_scan {f : File} {first : Nat} {all front back : List Segment} {seg : Segment}
@@ -92,6 +128,8 @@ theorem last_scan {f : File} {first : Nat} {all front back : List Segment} {seg 
     ∃ s frame band cs ps final,
       Started s frame seg.data band cs ps ∧ PartNames frame seg.data ps ∧
       OrderedScan f first front.length seg (orderOf s frame band cs ps seg.coded) final ∧
+      FitsFrame (frameSource f first front.length) ∧ FrameShape (frameSource f first front.length) frame ∧
+      Shown (afterScan frame cs final) p ∧ (∃ component, ChosenComponents frame seg.data component) ∧
       ∀ component, ChosenComponents frame seg.data component →
         Numbers (orderOf s frame band cs ps seg.coded) component ∧
         ∀ i, i < ps.length → ∃ c grid shown, final[i]? = some grid ∧
@@ -103,7 +141,9 @@ theorem last_scan {f : File} {first : Nat} {all front back : List Segment} {seg 
   have names := names_of_scan parsed cut before was began order
   have retained := final_grids valid cut scan last before was read
   rw [same] at retained
-  refine ⟨s, frame, band, cs, ps, final, began, names, order, fun component chosen => ⟨names.numbers chosen, ?_⟩⟩
+  obtain ⟨fits, shape⟩ := before_sos parsed cut before was
+  refine ⟨s, frame, band, cs, ps, final, began, names, order, fits, shape, retained, names.choose fits shape,
+    fun component chosen => ⟨names.numbers chosen, ?_⟩⟩
   intro i inside
   obtain ⟨c, found, square⟩ := began.installed names chosen order.right inside
   obtain ⟨shown, seen, result⟩ := retained _ _ found

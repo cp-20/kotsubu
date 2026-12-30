@@ -21,13 +21,14 @@ structure Header where
   progressive : Bool := false
   id : Nat := 0
   table : Nat := 0
+  source : File := ⟨#[]⟩
   program : TablesFollowed.State
 
 def beginFile (any : TablesFollowed.Any) : Header := { program := TablesFollowed.jpegSaysFile any default }
 
 def takeFrame (any : TablesFollowed.Any) (j process : Nat) (data : File) (t : Header) : Header :=
   let count := octet data 5
-  { count, progressive := decide (process = 2)
+  { count, progressive := decide (process = 2), source := data
     id := if j < count then octet data (6 + 3 * j) else 0
     table := if j < count then octet data (8 + 3 * j) else 0
     program := TablesFollowed.jpegSaysFrame any t.program }
@@ -55,18 +56,6 @@ def observe (any : TablesFollowed.Any) (j : Nat) (t : Header) (seg : Segment) : 
   else if seg.marker = 0xda then takeScan any j seg.data t
   else t
 
-/-- What the reader knows about the whole frame and the selected component. -/
-structure HasFrame (number k j : Nat) (t : Header) (f : Frame) : Prop where
-  count : t.count = f.channels.length
-  mode : t.progressive = f.progressive
-  unique : (f.channels.map (·.id)).Nodup
-  channel : ∀ h : j < f.channels.length,
-    t.id = f.channels[j].id ∧ t.table = f.channels[j].table ∧ t.table < 4 ∧ HasComponent number k f.channels[j] t.program.saidDqt
-
-structure Agrees (number k j : Nat) (t : Header) (s : State) : Prop where
-  table : HasTable number k s.steps t.program.saidDqt
-  frame : ∀ f, s.frame = some f → HasFrame number k j t f
-
 /-- FRAME_FITS in the reader, including all components, even those of another scan. -/
 def FitsFrame (data : File) : Prop :=
   9 ≤ data.size ∧ data.size = 6 + 3 * octet data 5 ∧ octet data 5 ≠ 2 ∧ octet data 5 ≤ 4 ∧
@@ -75,13 +64,57 @@ def FitsFrame (data : File) : Prop :=
     let sampling := octet data (7 + 3 * i)
     1 ≤ sampling / 16 ∧ sampling / 16 ≤ 4 ∧ 1 ≤ sampling % 16 ∧ sampling % 16 ≤ 4 ∧ octet data (8 + 3 * i) ≤ 3
 
+/-- The SOF dimensions, raw factors and their maxima, before the C
+    reader reduces a one-component frame to unit sampling. -/
+structure FrameShape (data : File) (f : Frame) : Prop where
+  count : f.channels.length = octet data 5
+  depth : f.bits = octet data 0
+  width : f.w = 256 * octet data 3 + octet data 4
+  height : f.h = 256 * octet data 1 + octet data 2
+  across : f.across = (f.channels.map (·.across)).foldl max 1
+  down : f.down = (f.channels.map (·.down)).foldl max 1
+  factors : ∀ i, ∀ hi : i < f.channels.length,
+    f.channels[i].across = octet data (7 + 3 * i) / 16 ∧
+    f.channels[i].down = octet data (7 + 3 * i) % 16
+
+private theorem FrameShape.map {data : File} {f : Frame} (shape : FrameShape data f)
+    (update : Channel → Channel)
+    (same : ∀ c ∈ f.channels, (update c).across = c.across ∧ (update c).down = c.down) :
+    FrameShape data { f with channels := f.channels.map update } := by
+  refine ⟨by simpa only [List.length_map] using shape.count, shape.depth, shape.width, shape.height, ?_, ?_, ?_⟩
+  · simp only [List.map_map]
+    exact shape.across.trans (congrArg (List.foldl max 1)
+      (List.map_congr_left fun c hc => (same c hc).1.symm))
+  · simp only [List.map_map]
+    exact shape.down.trans (congrArg (List.foldl max 1)
+      (List.map_congr_left fun c hc => (same c hc).2.symm))
+  · intro i hi
+    simp only [List.length_map] at hi
+    simp only [List.getElem_map]
+    have old := shape.factors i hi
+    have kept := same _ (List.getElem_mem hi)
+    exact ⟨kept.1.trans old.1, kept.2.trans old.2⟩
+
+/-- What the reader knows about the whole frame and the selected component. -/
+structure HasFrame (number k j : Nat) (t : Header) (f : Frame) : Prop where
+  count : t.count = f.channels.length
+  mode : t.progressive = f.progressive
+  unique : (f.channels.map (·.id)).Nodup
+  layout : FitsFrame t.source ∧ FrameShape t.source f
+  channel : ∀ h : j < f.channels.length,
+    t.id = f.channels[j].id ∧ t.table = f.channels[j].table ∧ t.table < 4 ∧ HasComponent number k f.channels[j] t.program.saidDqt
+
+structure Agrees (number k j : Nat) (t : Header) (s : State) : Prop where
+  table : HasTable number k s.steps t.program.saidDqt
+  frame : ∀ f, s.frame = some f → HasFrame number k j t f
+
 /-- The bytes C and Tq in the frame are exactly the fields used by the definition. -/
 theorem frame_bytes {any : TablesFollowed.Any} {number k j process coded : Nat} {lines : Option Nat} {data : File} {frame : Frame}
     {t : Header} {all : Steps} (has : HasTable number k all t.program.saidDqt) (h : readFrame process coded lines data = .ok frame) :
     FitsFrame data ∧ HasFrame number k j (takeFrame any j process data t) frame := by
   unfold readFrame at h
   simp only [bind_ok, rule_is, exists_const] at h
-  obtain ⟨bits, depth, hh, -, ww, width, n, count, allowed, positive, -, _, -, -, some, _, two, h⟩ := h
+  obtain ⟨bits, depth, hh, height, ww, width, n, count, allowed, positive, -, _, -, -, some, _, two, h⟩ := h
   split at h
   · simp [Bind.bind, Except.bind] at h
   have few : n ≤ 4 := by omega
@@ -95,8 +128,8 @@ theorem frame_bytes {any : TablesFollowed.Any} {number k j process coded : Nat} 
   obtain ⟨length, each⟩ := list_each read
   rw [List.length_range] at length
   simp only [decide_eq_true_eq] at distinct
-  constructor
-  · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at allowed size some positive
+  have fits : FitsFrame data := by
+    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at allowed size some positive
     rw [FitsFrame, octet_eq count, octet_eq depth]
     refine ⟨by omega, size, not_two, few, by omega, ?_, fun i hi => ?_⟩
     · have value : ww = octet data 3 * 256 + octet data 4 := (big_two width).2
@@ -110,8 +143,27 @@ theorem frame_bytes {any : TablesFollowed.Any} {number k j process coded : Nat} 
       simp only [← entry, Bool.and_eq_true, decide_eq_true_eq] at sampling table
       dsimp only [octet]
       exact ⟨sampling.1.1.1, sampling.1.1.2, sampling.1.2, sampling.2, table⟩
-  refine ⟨by simp [takeFrame, octet_eq count, length], by simp [takeFrame], ?_, ?_⟩
+  have source : (takeFrame any j process data t).source = data := by rfl
+  refine ⟨fits, by simp [takeFrame, octet_eq count, length], by simp [takeFrame], ?_, ?_, ?_⟩
   · simpa [List.map_map, Function.comp_def] using distinct
+  · rw [source]
+    refine ⟨fits, ?_⟩
+    refine ⟨by simp [length, octet_eq count], (octet_eq depth).symm, ?_, ?_, ?_, ?_, ?_⟩
+    · have bytes : ww = octet data 3 * 256 + octet data 4 := (big_two width).2
+      rw [Nat.mul_comm] at bytes
+      exact bytes
+    · have bytes : hh = octet data 1 * 256 + octet data 2 := (big_two height).2
+      rw [Nat.mul_comm] at bytes
+      exact bytes
+    · simp [List.map_map, Function.comp_def]
+    · simp [List.map_map, Function.comp_def]
+    · intro i hi
+      simp only [List.length_map] at hi
+      have entry := each i (by simpa only [List.length_range, ← length] using hi) hi
+      simp only [List.getElem_range, byte_ok, pure_ok] at entry
+      obtain ⟨-, -, -, entry⟩ := entry
+      simp only [List.getElem_map, ← entry]
+      exact ⟨rfl, rfl⟩
   · intro hj
     simp only [List.length_map] at hj
     have in_range : j < n := by omega
@@ -292,8 +344,25 @@ theorem scan_agrees {number k j : Nat} {t : Header} {s : State} {f next : Frame}
     · exact (step hj).1
     · have stays : u = t := by simp [u, takeScan, seen.count, hj]
       exact stays.symm ▸ has
-  · refine ⟨by simp [keeps.1, seen.count], keeps.2.trans seen.mode, ?_, ?_⟩
+  · refine ⟨by simp [keeps.1, seen.count], keeps.2.trans seen.mode, ?_, ?_, ?_⟩
     · simpa [List.map_map, Function.comp_def, replace_id] using seen.unique
+    · have source : u.source = t.source := by unfold u takeScan; split <;> rfl
+      rw [source]
+      refine ⟨seen.layout.1, seen.layout.2.map (replaceChannel new) ?_⟩
+      intro c mem
+      have chosen := scan_channel seen.unique mem starts length
+      dsimp only [new]
+      split at chosen
+      · obtain ⟨d, grid, start, same⟩ := chosen
+        rw [same]
+        unfold Channel.start at start
+        split at start
+        · simp only [rule_ok, pure_ok] at start
+          obtain ⟨-, -, -, -, rfl⟩ := start
+          exact ⟨rfl, rfl⟩
+        · cases start
+      · rw [chosen]
+        exact ⟨rfl, rfl⟩
     · intro h
       simp only [List.getElem_map]
       exact (step (by simpa using h)).2
@@ -306,7 +375,7 @@ theorem tables_agree {number k j : Nat} {t : Header} {s : State} {data : File} {
   obtain ⟨steps, same⟩ := segment_right (data := octet data) (any := following number k j) (fun _ _ => rfl) small rfl rfl four inside right.table read
   refine ⟨steps, fun f frame => ?_⟩
   have old := right.frame f frame
-  refine ⟨old.count, old.mode, old.unique, fun hj => ?_⟩
+  refine ⟨old.count, old.mode, old.unique, old.layout, fun hj => ?_⟩
   obtain ⟨name, slot, bound, stored⟩ := old.channel hj
   obtain ⟨begun, kept, first, low⟩ := same
   exact ⟨name, slot, bound, begun.trans stored.begun, fun eq a is => kept.trans (stored.kept eq a is),

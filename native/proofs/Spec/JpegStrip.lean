@@ -156,13 +156,39 @@ theorem one_block (left : s.Fits a) (right : s.Fits b) (h : s.Packed)
 
 open TablesSame (octet)
 
+private theorem full_samples (n : Nat) {a : Nat} (ha : 0 < a) : ceil (n * a) a = n := by
+  exact Nat.le_antisymm ((ceil_most ha).mpr (Nat.le_refl _))
+    (Nat.le_of_mul_le_mul_right ((ceil_most ha).mp (Nat.le_refl _)) ha)
+
+/-- In a one-channel SOF both factors are maxima. Reducing them to one in
+    read_frame_header preserves the visible size in both directions. -/
+theorem gray_size {frame : Frame} {data : File} {c : Channel}
+    (fits : TablesSame.FitsFrame data) (shape : TablesSame.FrameShape data frame)
+    (only : frame.channels = [c]) :
+    frame.size c = (ceil frame.w 8, ceil frame.h 8) := by
+  have count := shape.count
+  have wide := shape.across
+  have high := shape.down
+  have factors := shape.factors 0 (by simp [only])
+  simp only [only, List.length_singleton, List.getElem_cons_zero, List.map_cons,
+    List.map_nil, List.foldl_cons, List.foldl_nil] at count factors wide high
+  obtain ⟨-, -, -, -, -, -, raw⟩ := fits
+  have valid := raw 0 (by omega)
+  dsimp only at valid
+  have h : 1 ≤ c.across := factors.1.symm ▸ valid.1
+  have v : 1 ≤ c.down := factors.2.symm ▸ valid.2.2.1
+  rw [Frame.size, wide, high, Nat.max_eq_right h, Nat.max_eq_right v,
+    full_samples _ h, full_samples _ v]
+
 /-- The frame indices and row sizes in allocate_rows and choose_size. -/
 structure ForFrame (s : Strip) (frame : Frame) : Prop where
   packed : s.Packed
   count : s.count = frame.channels.length
   across : 0 < frame.across
-  height : ∀ i c, frame.channels[i]? = some c → s.height i = c.down
-  stride : ∀ i c, frame.channels[i]? = some c → ceil frame.w (8 * frame.across) * c.across ≤ s.stride i
+  height : ∀ i c, frame.channels[i]? = some c → s.height i = extent frame.channels.length c.down
+  stride : ∀ i c, frame.channels[i]? = some c →
+    (if frame.channels.length = 1 then (frame.size c).1
+     else ceil frame.w (8 * frame.across) * c.across) ≤ s.stride i
 
 /-- The column and the local row from start_row and blocks_in. -/
 def slot (component edge : Nat → Nat) (x k i count : Nat) (p : Part) : Location :=
@@ -224,13 +250,19 @@ theorem own_byte (packed : s.Packed) (numbers : Numbers o component)
 
 variable {st : Jpeg.State} {band : Band} {cs : List Channel} {ps : List Part} {coded : List File}
 
+private theorem parts_le (start : Started st frame data band cs ps) :
+    ps.length ≤ frame.channels.length := by
+  obtain ⟨_, ids, -, -, -, -, -, -, -, read⟩ := start.header
+  rw [start.length, (ReadFacts.list_each read).1]
+  exact List.length_filter_le _ _
+
 private theorem ForFrame.across_fits (layout : s.ForFrame frame) (names : PartNames frame data ps)
     (chosen : ChosenComponents frame data component) (start : Started st frame data band cs ps)
     (part : ps[i]? = some p) :
     (orderOf st frame band cs ps coded).across * extent ps.length p.across ≤ s.stride (component i) := by
   obtain ⟨c, found, width, -⟩ := names.factors chosen part
   have room := layout.stride _ _ found
-  rw [← width] at room
+  simp only [Frame.size, ← width] at room
   have equal := start.length
   obtain ⟨a, h, same, -⟩ := start.factors _ _ part
   cases cs with
@@ -245,11 +277,15 @@ private theorem ForFrame.across_fits (layout : s.ForFrame frame) (names : PartNa
       subst a
       have inside := size_inside (n := frame.w) (factor := b.across) layout.across
       rw [same] at room
-      simpa only [orderOf, Frame.size, extent, equal, List.length_singleton, ↓reduceIte, Nat.mul_one]
-        using Nat.le_trans inside room
+      simp only [orderOf, Frame.size, extent, equal, List.length_singleton, ↓reduceIte, Nat.mul_one]
+      split at room
+      · exact room
+      · exact Nat.le_trans inside room
     | cons d rest =>
       have more : ps.length ≠ 1 := by simp at equal; omega
-      simpa only [orderOf, extent, ite_eq_right more] using room
+      have count := parts_le start
+      have multi : frame.channels.length ≠ 1 := by have := names.positive; omega
+      simpa only [orderOf, extent, ite_eq_right more, ite_eq_right multi] using room
 
 /-- The formula for a block in the definition has the column of the block in
     memory. Its row number includes the rows of MCUs that have already ended. -/
@@ -268,7 +304,8 @@ theorem ForFrame.slot_fits (layout : s.ForFrame frame) (names : PartNames frame 
   obtain ⟨c, atFrame, -, high⟩ := names.factors chosen atPart
   have lt := (List.getElem?_eq_some_iff.mp atFrame).1
   rw [← layout.count] at lt
-  have height : s.height (component i) = p.down := (layout.height _ _ atFrame).trans high.symm
+  have height := layout.height _ _ atFrame
+  rw [← high] at height
   have pos := (layout.packed.high _ lt).1
   have enough := layout.across_fits (coded := coded) names chosen start atPart
   have hi := a.beforeEnd
@@ -283,7 +320,14 @@ theorem ForFrame.slot_fits (layout : s.ForFrame frame) (names : PartNames frame 
     · omega
   have across := Nat.mod_lt (k - edge i) wide
   have row : (k - edge i) / w < h := (Nat.div_lt_iff_lt_mul wide).mpr (by rw [Nat.mul_comm]; exact inner)
-  have tall : h ≤ s.height (component i) := by unfold h extent; split <;> omega
+  have tall : h ≤ s.height (component i) := by
+    have count := parts_le start
+    have one := names.positive
+    unfold h extent
+    split
+    · exact pos
+    · rw [height, extent, ite_eq_right (show frame.channels.length ≠ 1 by omega)]
+      exact Nat.le_refl _
   have column := Nat.mul_le_mul_right w col
   rw [Nat.succ_mul] at column
   have room : x * w + (k - edge i) % w < s.stride (component i) := by
@@ -293,6 +337,8 @@ theorem ForFrame.slot_fits (layout : s.ForFrame frame) (names : PartNames frame 
   exact ⟨⟨lt, Nat.lt_of_lt_of_le row tall, room⟩, rfl, rfl, wide, m, mlo, mhi, zero, same⟩
 end
 
+/-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.Strip.gray_size' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms gray_size
 /-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.Strip.own_byte' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms own_byte
 /-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.Strip.ForFrame.slot_fits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
