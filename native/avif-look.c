@@ -10,8 +10,10 @@
 static float
 avif_points(const Look *l, int halved, int quality)
 {
-	static const LookWeights weights = { 93.954f, { -1.0117f, -1.5555f, -1.0906f, -2.4961f, -0.5371f, 0.14671f, -1.3526f, -0.96566f }, -25.065f, -221.32f, -0.24276f, -2.0207f, 1.0653f };
-	return look_points(l, &weights, quality, av1_step(quality, halved));
+	static const LookWeights weights = { 97.567f, { 0.41989f, -1.6995f, -1.084f, -2.5506f, -0.53374f, 0.12658f, -1.1697f, -1.0625f }, -52.789f, -195.85f, -6.0407f, -2.0612f, 1.5591f };
+	/* Text and thin lines on flat ground look worse than both of them alone: for flat and busy blocks in one picture, and that times (Q - 72) / 20 */
+	static const float lines[2] = { -1.1369f, 1.1996f };
+	return look_points(l, &weights, quality, av1_step(quality, halved)) + (lines[0] + lines[1] * (quality - 72) / 20.f) * l->facts[0] * l->facts[1];
 }
 
 int

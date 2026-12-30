@@ -464,10 +464,10 @@ Behind them is how many had less than 71 points, and how many would have at Q80 
 
 | Pictures | Used to find the formulas | WebP | Below 71 points | AVIF | Below 71 points |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 51 photos, 360 pixels | no | -13 % | 3.9 % (2.0 %) | -10 % | 0 % (0 %) |
-| 125 others, 360 pixels | no | -19 % | 3.2 % (0 %) | -18 % | 2.4 % (0 %) |
+| 51 photos, 360 pixels | no | -13 % | 3.9 % (2.0 %) | -12 % | 0 % (0 %) |
+| 125 others, 360 pixels | no | -19 % | 3.2 % (0 %) | -18 % | 0.8 % (0 %) |
 | 34 or 35 photos, 1000 pixels | yes | -11 % | 11.4 % (8.6 %) | -11 % | 5.9 % (5.9 %) |
-| 35 to 52 others, 1000 pixels | yes | -15 % | 1.9 % (0 %) | -17 % | 2.9 % (0 %) |
+| 35 to 52 others, 1000 pixels | yes | -15 % | 1.9 % (0 %) | -17 % | 0 % (0 %) |
 
 Looking at a picture takes about 0.1 ms.
 
