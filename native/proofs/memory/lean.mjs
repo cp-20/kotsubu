@@ -65,6 +65,8 @@ const programs = [
     { source: "proofs/memory/webp-written.h", knows: "KNOWS_WRITTEN", uses: ["webp_writes_canvas", "webp_writes_profile", "webp_writes_plays", "webp_writes_frame"], target: "WebpWrittenFollowed.lean", space: "Kotsubu.Spec.Webp.WrittenFollowed", what: "webp-written.h", functions: /^webp_writes_/ },
     { source: "proofs/memory/webp-cost.h", knows: "WEBP_COUNT_SIZES", uses: "all", target: "WebpCostFollowed.lean", space: "Kotsubu.Spec.Webp.CostFollowed", what: "webp-cost.h", functions: /^webp_cost_/ },
     { source: "apng.c", target: "ApngFollowed.lean", space: "Kotsubu.Spec.Png.FramesFollowed", what: "apng-walk.h", functions: /^apng_says_/ },
+    { source: "proofs/memory/apng-accepted.h", knows: "APNG_CHECK_FRAME", uses: "all", target: "ApngAcceptedFollowed.lean",
+        space: "Kotsubu.Spec.Png.AcceptedFollowed", what: "apng-accepted.h", functions: /^apng_accept_/ },
     { source: "proofs/memory/webp-accepted.h", knows: "WEBP_CHECK_HEADERS", uses: "all", target: "WebpAcceptedFollowed.lean",
         space: "Kotsubu.Spec.Webp.AcceptedFollowed", what: "webp-accepted.h", functions: /^webp_accept_/ },
     { source: "proofs/memory/vp8l-steps.h", uses: "all", target: "Vp8lStepsFollowed.lean", space: "Kotsubu.Spec.Vp8l.StepsFollowed", what: "vp8l-steps.h", functions: /^steps_/ },
