@@ -8,6 +8,6 @@ const inputs = Object.keys(JSON.parse(readFileSync(manifest))).filter(file => fi
 execFileSync("tar", ["--zstd", "-cf", "built.tar.zst",
     manifest, ...inputs, "dist", "build/wasm/raster.wasm.symbols",
     // The font, headers and reference libraries for the native tests and proofs.
-    ...["src/Abel-Regular.ttf", "src/Abel-OFL.txt", "font", "avif/prefix/include", "jpeg", "webp", "prefix"]
+    ...["src/Abel-Regular.ttf", "src/Abel-OFL.txt", "font", "avif/prefix/include", "avif/prefix/lib", "av1-spec", "jpeg", "webp", "prefix"]
         .map(file => "build/native/" + file),
 ], { stdio: "inherit" });

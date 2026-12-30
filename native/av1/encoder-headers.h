@@ -1,0 +1,244 @@
+/* The headers of a picture, section 5.5 and 5.9 of the specification, and what
+ * follows from the size and the quality of a picture */
+#pragma once
+#include <string.h>
+#include "encoder.h"
+#include "encoder-pixels.h"
+
+typedef struct {
+	uint8_t bytes[64];
+	int count;                   /* of bits */
+} Bits;
+
+static void
+add_bits(Bits *b, unsigned value, int n)
+{
+	while (--n >= 0) {
+		b->bytes[b->count >> 3] |= (value >> n & 1) << (7 - (b->count & 7));
+		b->count++;
+	}
+}
+
+static int
+bits_for(unsigned x)
+{
+	return x ? 32 - __builtin_clz(x) : 1;
+}
+
+/* How decoders filter the finished picture. No pixel is predicted from filtered
+ * ones, so the encoder doesn't have to do the same. */
+typedef struct {
+	uint8_t quantizer;           /* these are good for this index */
+	uint8_t edges;               /* between blocks */
+	uint8_t damping, luma, colors; /* along lines: 4 bits for the first filter, 2 for the second */
+} Filters;
+
+static Filters
+filters_for(int quantizer)
+{
+	static const Filters all[] = {
+		{ 22, 0, 3, 0, 0 }, { 36, 1, 3, 0, 4 }, { 48, 2, 3, 0, 4 }, { 60, 3, 3, 4, 4 }, { 84, 4, 4, 4, 4 }, { 112, 8, 4, 4, 8 },
+		{ 136, 12, 5, 9, 8 }, { 160, 19, 5, 13, 12 }, { 184, 30, 5, 22, 13 }, { 212, 52, 6, 39, 10 }, { 232, 63, 6, 59, 3 },
+	};
+	const Filters *best = all;
+	for (unsigned i = 1; i < sizeof(all) / sizeof(*all); i++) {
+		if (abs(all[i].quantizer - quantizer) < abs(best->quantizer - quantizer))
+			best = all + i;
+	}
+	return *best;
+}
+
+/* Which waves get larger steps than others, by the numbers of tables for the brightness and the colors, and
+ * how much larger the index of the quantizer is for the first wave of colors and the others */
+typedef struct {
+	int luma, colors, first, others;
+} Weights;
+
+/* The quantizers of superblocks differ by a multiple of this. */
+enum { LOG_OF_STEP = 3, STEP_OF_INDEX = 1 << LOG_OF_STEP };
+
+static Weights
+weights_for(int quantizer, int halved)
+{
+	return (Weights) { WEIGHTS_OF_LUMA(quantizer), WEIGHTS_OF_COLORS(halved), FIRST_COLORS(halved), OTHER_COLORS(halved) };
+}
+
+/* The index of the quantizer for a quality from 1 to 99. The points have the same mean score (SSIMULACRA2) as files from
+ * libavif 1.4.2 with libaom at speed 9, over many pictures. With halved colors, only photos were compared. */
+static int
+quantizer_for(int quality, int halved)
+{
+	static const uint8_t points[][3] = {
+		{ 1, 223, 222 }, { 10, 200, 199 }, { 20, 171, 170 }, { 30, 144, 142 }, { 40, 125, 122 }, { 50, 116, 113 }, { 60, 90, 84 },
+		{ 70, 63, 57 }, { 80, 44, 38 }, { 90, 22, 10 }, { 95, 12, 4 }, { 99, 2, 1 },
+	};
+	int i = 1;
+	while (points[i][0] < quality)
+		i++;
+	const uint8_t *const a = points[i - 1], *const b = points[i];
+	const int length = b[0] - a[0];
+	return a[1 + halved] - ((a[1 + halved] - b[1 + halved]) * (quality - a[0]) + length / 2) / length;
+}
+
+/* The smallest level whose limits the picture keeps, section A.3 */
+static int
+level_of(int width, int height)
+{
+	static const struct { uint8_t level; int pixels, width, height; } levels[] = {
+		{ 0, 147456, 2048, 1152 }, { 1, 278784, 2816, 1584 }, { 4, 665856, 4352, 2448 },
+		{ 5, 1065024, 5504, 3096 }, { 8, 2359296, 6144, 3456 }, { 12, 8912896, 8192, 4352 },
+	};
+	for (unsigned i = 0; i < sizeof(levels) / sizeof(*levels); i++) {
+		if (width * height <= levels[i].pixels && width <= levels[i].width && height <= levels[i].height)
+			return levels[i].level;
+	}
+	return 31;
+}
+
+static int
+is_lossless(const Av1Settings *s)
+{
+	return s->quality == 100;
+}
+
+static int
+is_halved(const Av1Settings *s)
+{
+	return s->halved && !s->alpha && !is_lossless(s);
+}
+
+Av1Format
+av1_format(const Av1Settings *s)
+{
+	const int level = level_of(s->width, s->height);
+	Av1Format f = { .configuration = { 0x81, level, 0, 0 }, .matrix = is_lossless(s) || s->alpha ? 0 : 6 };
+	if (s->alpha)
+		f.configuration[2] = 0x1c;
+	else if (is_halved(s))
+		f.configuration[2] = 0x0c;
+	else
+		f.configuration[1] |= 1 << 5;
+	return f;
+}
+
+static Bits
+sequence_header(const Av1Settings *s)
+{
+	const Av1Format format = av1_format(s);
+	Bits b = { 0 };
+	add_bits(&b, format.configuration[1] >> 5, 3);
+	add_bits(&b, 3, 2);          /* a still picture with a short header */
+	add_bits(&b, format.configuration[1] & 31, 5);
+	const int across = bits_for(s->width - 1), down = bits_for(s->height - 1);
+	add_bits(&b, across - 1, 4);
+	add_bits(&b, down - 1, 4);
+	add_bits(&b, s->width - 1, across);
+	add_bits(&b, s->height - 1, down);
+	/* No superblocks of 128 pixels, filters inside of predictions, filters
+	 * of edges and scaling, but the filter along lines. No restoration. */
+	add_bits(&b, 2, 6);
+	add_bits(&b, 0, 1);          /* 8 bits */
+	if (s->alpha || is_halved(s))
+		add_bits(&b, s->alpha, 1); /* only brightness */
+	add_bits(&b, !s->alpha, 1);
+	if (!s->alpha) {
+		add_bits(&b, 1, 8);
+		add_bits(&b, 13, 8);
+		add_bits(&b, format.matrix, 8);
+	}
+	if (s->alpha || format.matrix)
+		add_bits(&b, 1, 1);      /* full range */
+	if (is_halved(s))
+		add_bits(&b, 0, 2);      /* where the halved colors are: not said */
+	if (!s->alpha)
+		add_bits(&b, 0, 1);      /* no separate quantizers for both colors */
+	add_bits(&b, 0, 1);          /* no film grain */
+	add_bits(&b, 1, 1);          /* the end */
+	return b;
+}
+
+/* The width of a tile. Pictures with more than 4096 pixels in a row have two,
+ * which are coded independently. */
+static int
+tile_side(int width)
+{
+	return width <= 4096 ? width : (width + 2 * SIDE - 1) / (2 * SIDE) * SIDE;
+}
+
+static Bits
+frame_header(const Av1Settings *s, int quantizer, const Weights *w, const Filters *f)
+{
+	Bits b = { 0 };
+	const int colors = !s->alpha;
+	add_bits(&b, 0, 1);          /* probabilities adapt */
+	add_bits(&b, 2, 2);          /* with palettes, and no whole vectors, which there aren't */
+	add_bits(&b, 0, 1);          /* it is shown in its own size */
+	add_bits(&b, 0, 1);          /* no copies of other blocks */
+	const int across = (s->width + SIDE - 1) / SIDE, down = (s->height + SIDE - 1) / SIDE;
+	const int tiles = tile_side(s->width) < s->width;
+	add_bits(&b, 1, 1);          /* as few tiles as possible, with the same width */
+	add_bits(&b, 0, (across > 1) + (down > 1));
+	if (tiles) {
+		add_bits(&b, 0, 1);
+		add_bits(&b, 3, 2);  /* their sizes have 4 bytes */
+	}
+	add_bits(&b, quantizer, 8);
+	add_bits(&b, 0, 1);
+	for (int i = 0; i < 2 && colors; i++) {
+		const int more = quantizer ? i ? w->others : w->first : 0;
+		add_bits(&b, more != 0, 1);
+		if (more)
+			add_bits(&b, more & 127, 7);
+	}
+	add_bits(&b, quantizer > 0, 1);
+	if (quantizer) {
+		add_bits(&b, w->luma, 4);
+		add_bits(&b, w->colors, 4);
+	}
+	add_bits(&b, 0, 1);          /* no segments */
+	if (quantizer) {
+		add_bits(&b, 1, 1);      /* superblocks have quantizers of their own, */
+		add_bits(&b, LOG_OF_STEP, 2);
+		add_bits(&b, 0, 1);      /* but the same filters. */
+		add_bits(&b, f->edges, 6);
+		add_bits(&b, f->edges, 6);
+		if (f->edges && colors) {
+			add_bits(&b, f->edges, 6);
+			add_bits(&b, f->edges, 6);
+		}
+		add_bits(&b, 0, 4);      /* not sharper, and the same for all modes */
+		add_bits(&b, f->damping - 3, 2);
+		add_bits(&b, 0, 2);      /* the same everywhere */
+		add_bits(&b, f->luma, 6);
+		if (colors)
+			add_bits(&b, f->colors, 6);
+		add_bits(&b, 1, 1);      /* blocks choose the size of their transforms */
+	}
+	add_bits(&b, 0, 1);          /* all types of transforms */
+	b.count = (b.count + 7) & ~7;
+	return b;
+}
+
+/* A size with 7 bits in each byte. It gets at least `least` ones. */
+static int
+put_size(uint8_t *to, size_t size, int least)
+{
+	int n = 0;
+	for (; size > 127 || n < least - 1; size >>= 7)
+		to[n++] = size | 128;
+	to[n++] = size;
+	return n;
+}
+
+/* A unit of the bitstream, section 5.3. If more follows its header, there is
+ * room for the size of both in `later` bytes. */
+static size_t
+put_unit(uint8_t *to, int type, const Bits *header, int later)
+{
+	const size_t bytes = (header->count + 7) / 8;
+	size_t n = 0;
+	to[n++] = type << 3 | 2;
+	n += put_size(to + n, bytes, later);
+	memcpy(to + n, header->bytes, bytes);
+	return n + bytes;
+}

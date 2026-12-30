@@ -1,0 +1,599 @@
+/* A key frame of AV1. See encoder.h. */
+#include <stdlib.h>
+#include <string.h>
+#include "encoder.h"
+#include "encoder-blocks.h"
+#include "encoder-colors.h"
+#include "encoder-exact.h"
+#include "encoder-headers.h"
+#include "encoder-levels.h"
+
+/* Tests look at the pixels of a superblock when it is complete. */
+#ifndef AFTER_SUPERBLOCK
+#define AFTER_SUPERBLOCK(a)
+#endif
+
+enum {
+	/* The index of a quantizer can be this much smaller or larger in a superblock, in units of STEP_OF_INDEX. */
+	MOST_LESS = 6,
+	MOST_MORE = 4,
+	CHANGES = MOST_LESS + 1 + MOST_MORE,
+	/* Symbols of a block without its levels, and those which are coded at once */
+	WORDS_FOR_HEAD = 64 + 2 * WORDS_FOR_PALETTE,
+	MOST_WORDS = 4096 + WORDS_FOR_TRANSFORM + WORDS_FOR_HEAD,
+	/* The headers of a picture, with the size of the pixels in SIZE_BYTES */
+	ROOM_FOR_HEADERS = 160,
+	SIZE_BYTES = 4,
+};
+
+/* What the next blocks need to know about one, for each 8 pixels */
+typedef struct {
+	uint8_t skip, mode, side, transform, palette;
+} Note;
+
+struct Av1 {
+	Av1Settings settings;
+	int lossless, planes, quantizer;
+	Weights weights;
+	/* Each superblock has one of these quantizers, of which most are never needed. For the last superblock and this one:
+	 * how far they are from that of the picture, in STEP_OF_INDEX */
+	int last, change;
+	uint8_t ready[CHANGES];
+	Quantizer (*sets)[2][SIZES];
+	Filters filters;
+	int width, height;           /* rounded up to a multiple of 8 */
+	int x, y, first;             /* of the superblock, and the first column of its tile */
+	int right, bottom;           /* how much of it is in the picture */
+
+	/* The last piece of the output: the part which it doesn't know yet, and the end */
+	Output *out;
+	uint8_t *from, *at, *end;
+	int failed;                  /* no memory */
+	/* The last pixels of the superblocks above */
+	uint8_t *lines;
+
+	Note above[AV1_SIDE / 8], left[SIDE / 8];
+	/* For each 4 pixels: the sum of the levels, and whether the first one is
+	 * negative (64) or positive (128). 8 of them are read at once. */
+	uint8_t sums_above[PLANES][AV1_SIDE / 4 + 8], sums_left[PLANES][SIDE / 4 + 8];
+	/* In this superblock, for the brightness and the colors */
+	KnownColors known_above[2][SIDE / 8], known_left[2][SIDE / 8];
+
+	uint16_t tables[8 * PROBABILITY_VECTORS] __attribute__((aligned(16)));
+	Coder coder;
+	Scene scene;
+	Exact exact;
+	uint32_t words[MOST_WORDS];
+};
+
+/* Make room for symbols. A carry changes all bytes after the last one which
+ * isn't 255, so these have to stay together. */
+static int
+reserve(Av1 *a, size_t words)
+{
+	const size_t need = SYMBOL_BYTES * words + CODER_SPARE;
+	if ((size_t) (a->end - a->at) >= need)
+		return !a->failed;
+	const uint8_t *tail = a->at;
+	while (tail > a->from && *--tail == 255)
+		;
+	const size_t n = a->at - tail;
+	size_t room;
+	output_used(a->out, tail - a->from);
+	uint8_t *const next = output_space(a->out, n + need, &room);
+	if (!next) {
+		a->failed = 1;
+		return 0;
+	}
+	memcpy(next, tail, n);
+	a->from = next;
+	a->at = next + n;
+	a->end = next + room;
+	return 1;
+}
+
+/* Code all symbols up to `to`. Returns where the next ones go. */
+STEP uint32_t *
+flush(Av1 *a, const uint32_t *to)
+{
+	if (reserve(a, to - a->words))
+		a->at = code_symbols(&a->coder, a->tables, a->words, to, a->at);
+	return a->words;
+}
+
+/* The angle of a mode with a direction isn't changed. */
+INLINE uint32_t *
+put_angle(uint32_t *to, int mode)
+{
+	return mode == FROM_ABOVE || mode == FROM_LEFT ? put(to, AT_ANGLE + mode - 1, 3, 7) : to;
+}
+
+/* Whether a block has palettes, and their pixels. x and y are in 8 pixels. */
+STEP uint32_t *
+put_palettes(Av1 *a, uint32_t *to, const Block *b, int x, int y, int context)
+{
+	static const KnownColors none;
+	for (int i = 0; i < 1 + (a->planes > 1); i++) {
+		const Palette *const p = b->palettes[i];
+		if ((i ? b->color_mode : b->mode) != FLAT)
+			continue;
+		to = put(to, i ? AT_PALETTE_COLOR + !!b->palettes[0] : AT_PALETTE + 3 * (b->log - 3) + context, !!p, 2);
+		if (p)
+			to = put_palette(to, p, i, y ? &a->known_above[i][x] : &none, a->x > a->first || x ? &a->known_left[i][y] : &none);
+	}
+	for (int i = 0; i < 2; i++) {
+		KnownColors now = { 0 };
+		if (b->palettes[i]) {
+			to = put_pixels(to, b->palettes[i], i);
+			now.count = b->palettes[i]->count;
+			memcpy(now.colors, b->palettes[i]->colors[0], MOST_COLORS);
+		}
+		for (int k = 0; k < 1 << (b->log - 3); k++)
+			a->known_above[i][x + k] = a->known_left[i][y + k] = now;
+	}
+	return to;
+}
+
+/* The quantizer of this superblock, as a difference from the last one. Section 5.11.35 */
+STEP uint32_t *
+put_change(Av1 *a, uint32_t *to)
+{
+	const int more = a->change - a->last, size = abs(more);
+	a->last = a->change;
+	to = put(to, AT_CHANGE, at_most(size, 3), 4);
+	if (size > 2) {
+		const int bits = 31 - __builtin_clz(size - 1);
+		to = put_bits(put_bits(to, bits - 1, 3), size - 1 - (1 << bits), bits);
+	}
+	if (size)
+		*to++ = nth(BIT_WORD, more < 0);
+	return to;
+}
+
+/* Section 5.11.5 and 5.11.7 */
+INLINE uint32_t *
+put_head(Av1 *a, uint32_t *to, const Block *b, Note above, Note left, int skip, int x, int y)
+{
+	const int log = b->log;
+	to = put(to, AT_SKIP + above.skip + left.skip, skip, 2);
+	if (!a->lossless && !x && !y)
+		to = put_change(a, to);
+	/* The other modes have the same numbers in their groups. */
+	to = put(to, AT_MODE + 2 * (5 * above.mode + left.mode), b->mode, MODES);
+	to = put_angle(to, b->mode);
+	if (a->planes > 1) {
+		const int luma = !a->lossless;
+		to = put(to, (luma ? AT_COLOR_MODE_LUMA : AT_COLOR_MODE) + 2 * b->mode, b->color_mode, MODES + luma);
+		if (b->color_mode == FROM_LUMA) {
+			const int u = b->factors[0], v = b->factors[1];
+			const int sign_u = !u ? 0 : u < 0 ? 1 : 2, sign_v = !v ? 0 : v < 0 ? 1 : 2;
+			to = put(to, AT_LUMA_SIGNS, 3 * sign_u + sign_v - 1, 8);
+			if (u)
+				to = put(to, AT_LUMA_FACTOR + 4 * (3 * (sign_u - 1) + sign_v), abs(u) - 1, 16);
+			if (v)
+				to = put(to, AT_LUMA_FACTOR + 4 * (3 * (sign_v - 1) + sign_u), abs(v) - 1, 16);
+		}
+		else
+			to = put_angle(to, b->color_mode);
+	}
+	to = put_palettes(a, to, b, x / 8, y / 8, above.palette + left.palette);
+	if (!a->lossless) {
+		const int context = (above.transform >= log) + (left.transform >= log);
+		to = log == 3 ? put(to, AT_DEPTH8 + context, b->split, 2) : put(to, AT_DEPTH16 + 3 * (log - 4) + context, b->split, 3);
+	}
+	return to;
+}
+
+/* The first `bytes` of 8 bytes */
+INLINE uint64_t
+first_bytes(int bytes)
+{
+	return ~(uint64_t) 0 >> (64 - 8 * bytes);
+}
+
+INLINE void
+replace_bytes(uint8_t *at, uint64_t mask, uint64_t all)
+{
+	uint64_t x;
+	memcpy(&x, at, 8);
+	x = (x & ~mask) | (all & mask);
+	memcpy(at, &x, 8);
+}
+
+/* The symbols of one transform with a side of 2^log. `small` says that its
+ * block is larger. */
+INLINE uint32_t *
+put_transform(Av1 *a, uint32_t *to, const Block *b, int plane, int x, int y, int log, int small, const int16_t *levels, int end)
+{
+	const uint64_t mask = first_bytes(1 << (log - 2)), ones = 0x0101010101010101;
+	uint8_t *const above = a->sums_above[plane] + ((a->x >> (plane ? a->scene.halved : 0)) + x) / 4, *const left = a->sums_left[plane] + y / 4;
+	uint64_t up, before;
+	memcpy(&up, above, 8);
+	memcpy(&before, left, 8);
+	up &= mask;
+	before &= mask;
+	const Words *const w = &words_for[log - 2][plane > 0];
+	int context = 0;
+	if (plane)
+		context = 7 + !!up + !!before + 3 * small;
+	else if (small) {
+		const int p = up & 63, q = before & 63, most = p > q ? p : q, least = p < q ? p : q;
+		context = !most ? 1 : !least ? 2 + (most > 3) : most <= 3 ? 4 : least <= 3 ? 5 : 6;
+	}
+	*to++ = nth(in_table(w->zero, context), !end);
+	int summary = 0;
+	if (end) {
+		if (!plane && !a->lossless && log < 5)
+			to = log < 4 ? put(to, AT_TYPE + 13 * (log - 2) + b->mode, 1, 7) : put(to, AT_TYPE16 + 26 + b->mode, 1, 5);
+		const int signs = __builtin_popcountll((up >> 7 & ones) | (before >> 6 & (ones << 1))) -
+			__builtin_popcountll((up >> 6 & ones) | (before >> 5 & (ones << 1)));
+		const uint32_t sign = in_table(WORD(AT_DC_SIGN + 3 * (plane > 0), 2), signs < 0 ? 1 : signs > 0 ? 2 : 0);
+		int sum = 0;
+		to = put_levels(to, levels, log, w, end, sign, &sum);
+		summary = sum | (!levels[0] ? 0 : levels[0] < 0 ? 64 : 128);
+	}
+	replace_bytes(above, mask, summary * ones);
+	replace_bytes(left, mask, summary * ones);
+	return to;
+}
+
+/* All symbols of a block that is coded */
+STEP uint32_t *
+put_block(Av1 *a, uint32_t *to, const Block *b, int x, int y)
+{
+	const int log = b->log;
+	Note *const above = a->above + (a->x + x) / 8, *const left = a->left + y / 8;
+	int any = 0;
+	for (int plane = 0; plane < PLANES; plane++) {
+		for (int i = 0; i < 4; i++)
+			any |= b->ends[plane][i];
+	}
+	to = put_head(a, to, b, *above, *left, !any, x, y);
+	for (int i = 0; i < 1 << (log - 3); i++)
+		above[i] = left[i] = (Note) { !any, b->mode, log, b->split ? 2 : log, !!b->palettes[0] };
+	for (int plane = 0; plane < a->planes; plane++) {
+		const int halved = plane ? a->scene.halved : 0;
+		if (!any) {
+			uint8_t *const over = a->sums_above[plane] + ((a->x + x) >> halved) / 4, *const beside = a->sums_left[plane] + (y >> halved) / 4;
+			for (int i = 0; i < 1 << (log - halved - 2); i++)
+				over[i] = beside[i] = 0;
+			continue;
+		}
+		const int small = b->split > (plane > 0);
+		for (int i = 0; i < (small ? 4 : 1); i++) {
+			if (to - a->words > MOST_WORDS - WORDS_FOR_TRANSFORM)
+				to = flush(a, to);
+			to = put_transform(a, to, b, plane, (x >> halved) + (i & 1) * 4, (y >> halved) + (i >> 1) * 4, small ? 2 : log - halved, small,
+				a->scene.levels[plane] + 16 * i, b->ends[plane][i]);
+		}
+	}
+	return to;
+}
+
+/* Code a block of the plan, where its number is that of its first 8 x 8 pixels. */
+STEP uint32_t *
+code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
+{
+	Scene *const s = &a->scene;
+	const Plan *const p = &s->plan;
+	uint8_t *at[PLANES];
+	find_planes(s, x, y, at);
+	Block b = { .log = log, .has_above = a->y + y > 0, .has_left = a->x + x > a->first, .split = log == 3 && p->parts[number] == SPLIT };
+	if (log == 3 && p->parts[number] == WITH_PALETTE) {
+		b.palettes[0] = &p->palettes[number];
+		fill_palette(b.palettes[0], at[LUMA], 1);
+		forward8(at[LUMA], s->seen);
+	}
+	else if (b.split)
+		code_split(s, &b, at[LUMA], p->of4[number]);
+	else if (log == 3)
+		code_whole8(s, &b, at[LUMA], p->of8[number]);
+	else if (log == 4)
+		code_whole16(s, &b, at[LUMA], p->of16[number / 4]);
+	else
+		code_whole32(s, &b, at[LUMA], p->of32);
+	if (a->planes > 1)
+		code_colors(s, &b, at);
+	return put_block(a, to, &b, x, y);
+}
+
+/* An area without a loss: a block that doesn't need anything but its modes, or
+ * 8 x 8 pixels */
+STEP uint32_t *
+code_block_exactly(Av1 *a, uint32_t *to, int x, int y, int log, int predictions)
+{
+	Scene *const s = &a->scene;
+	Block b = { .log = log, .split = 2 };
+	b.mode = predictions & LUMA_FROM_ABOVE ? FROM_ABOVE : FROM_LEFT;
+	b.color_mode = predictions & COLORS_FROM_ABOVE ? FROM_ABOVE : FROM_LEFT;
+	const int has_above = a->y + y > 0, has_left = a->x + x > a->first;
+	uint8_t *at[PLANES];
+	find_planes(s, x, y, at);
+	for (int i = 0; i < 2; i++) {
+		if (predictions & (i ? COLORS_PREDICTED : LUMA_PREDICTED))
+			continue;
+		Palette *const p = &s->palettes[i];
+		if (i)
+			find_pairs(p, at[BLUE], at[RED]);
+		else
+			find_palette(p, at[LUMA], 0);
+		int mode = code_exactly(at + i, 1 + i, has_above, has_left, p->count > 1 ? p->cost : INT32_MAX, s->levels + i, b.ends + i);
+		if (mode < 0) {
+			mode = FLAT;
+			b.palettes[i] = p;
+		}
+		*(i ? &b.color_mode : &b.mode) = mode;
+	}
+	return put_block(a, to, &b, x, y);
+}
+
+/* Section 5.11.4: whether an area is split into four */
+STEP uint32_t *
+put_split(Av1 *a, uint32_t *to, int x, int y, int log, int split)
+{
+	const int half = 1 << log >> 1, columns = x + half < a->right, rows = y + half < a->bottom;
+	const int context = 2 * (a->left[y / 8].side < log) + (a->above[(a->x + x) / 8].side < log);
+	const int at = AT_SPLIT16 + 2 * (4 * (log - 4) + context);
+	if (log == 3)
+		return put(to, AT_SPLIT8 + context, split ? 3 : 0, 4);
+	if (columns && rows)
+		return put(to, at, split ? 3 : 0, 10);
+	if (!columns && !rows)
+		return to;
+	/* One bit with the probability of all kinds that split the side */
+	to = flush(a, to);
+	uint16_t *const table = a->tables + 8 * at;
+	static const uint8_t kinds[2][6] = { { 1, 3, 4, 5, 6, 8 }, { 2, 3, 4, 6, 7, 9 } };
+	int sum = 0;
+	for (int i = 0; i < 6; i++) {
+		const int kind = kinds[columns][i];
+		sum += table[kind] - table[kind + 1];
+	}
+	uint16_t only[8] __attribute__((aligned(16))) = { COUNTER, sum };
+	const uint32_t word = nth(WORD(0, 2), 1);
+	if (reserve(a, 1))
+		a->at = code_symbols(&a->coder, only, &word, &word + 1, a->at);
+	return to;
+}
+
+/* Code an area of the current superblock: the part in the picture. `number` is
+ * the one of its first 8 x 8 pixels in the plan. */
+STEP uint32_t *
+code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
+{
+	if (x >= a->right || y >= a->bottom)
+		return to;
+	if (log == 5 && !a->lossless) {
+		uint8_t *at[PLANES];
+		find_planes(&a->scene, x, y, at);
+		plan_area(&a->scene.plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, a->right - x, a->bottom - y, a->scene.quantizers[0]);
+	}
+	const int half = 1 << log >> 1, inside = x + half < a->right && y + half < a->bottom;
+	const int predictions = a->lossless ? a->exact.of[log - 3][y >> log][x >> log] : 0;
+	const int split = log > 3 && (a->lossless ? !inside || !is_exact(predictions) : log == 6 || a->scene.plan.log[number] < log);
+	to = put_split(a, to, x, y, log, split);
+	if (split) {
+		const int quarter = log == 6 ? 0 : 1 << 2 * (log - 4);
+		for (int i = 0; i < 4; i++)
+			to = code_area(a, to, x + (i & 1) * half, y + (i >> 1) * half, log - 1, number + i * quarter);
+		return to;
+	}
+	if (to - a->words > MOST_WORDS - WORDS_FOR_TRANSFORM - WORDS_FOR_HEAD)
+		to = flush(a, to);
+	return a->lossless ? code_block_exactly(a, to, x, y, log, predictions) : code_block(a, to, x, y, log, number);
+}
+
+/* The pixels of a superblock and those around it */
+STEP void
+load_superblock(Av1 *a, const Av1Picture *p)
+{
+	const int width = at_most(a->settings.width - a->x, SIDE), height = at_most(a->settings.height - a->y, SIDE);
+	uint8_t (*const planes)[PLANE_BYTES] = a->scene.pixels;
+	for (int k = 0; k < a->planes; k++) {
+		uint8_t *const corner = planes[k] + CORNER;
+		const int halved = k ? a->scene.halved : 0, last = (SIDE >> halved) - 1;
+		memcpy(corner - PITCH, a->lines + k * a->width + (a->x >> halved), a->right >> halved);
+		for (int y = 0; y < SIDE; y++)
+			corner[y * PITCH - 1] = corner[y * PITCH + last];
+	}
+	const size_t stride = p->stride;
+	const uint8_t *const from = p->rgba ? p->rgba + a->y * stride + 4 * a->x : NULL;
+	if (!p->rgba)
+		load_planes(planes, p, a->x, a->y, a->right, a->bottom, a->scene.halved);
+	else if (a->settings.alpha)
+		load_alpha(planes, from, stride, width, height);
+	else if (a->lossless)
+		load_pixels(planes, from, stride, width, height);
+	else if (a->scene.halved)
+		load_halved(planes, from, stride, width, height);
+	else
+		load_colors(planes, from, stride, width, height);
+	if (a->lossless) {
+		fill_edges(planes, a->planes, a->y > 0, a->x > a->first);
+		find_exact(&a->exact, planes, a->planes, a->right, a->bottom);
+	}
+}
+
+/* The mean logarithm of the variances of all blocks with 8 x 8 pixels in a superblock */
+STEP float
+contrast_of(const uint8_t *at, int right, int bottom)
+{
+	float sum = 0, product = 1;
+	int count = 0;
+	for (int y = 0; y < bottom; y += 8, at += 8 * PITCH) {
+		for (int x = 0; x < right; x += 8) {
+			vec all = wasm_i16x8_const_splat(0), squares = wasm_i32x4_const_splat(0);
+			for (int i = 7; i >= 0; i--) {
+				const vec row = load_low16(at + i * PITCH + x);
+				all = wasm_i16x8_add(all, row);
+				squares = wasm_i32x4_add(squares, wasm_i32x4_dot_i16x8(row, row));
+			}
+			const int mean = sum16(all);
+			product *= (float) (64 * total(squares) - mean * mean) * (1 / 4096.0f) + LEAST_CONTRAST;
+			/* So few of them can't leave the range of a float. */
+			if (++count % 8 == 0) {
+				sum += __builtin_log2f(product);
+				product = 1;
+			}
+		}
+	}
+	return (sum + __builtin_log2f(product)) / (float) count;
+}
+
+/* Choose the quantizer of a superblock, and calculate it if it's a new one. */
+STEP void
+choose_quantizer(Av1 *a)
+{
+	const float more = STEPS_BY_CONTRAST * (contrast_of(a->scene.pixels[LUMA] + CORNER, a->right, a->bottom) - CALM);
+	int change = (int) __builtin_rintf(more);
+	change = change < -MOST_LESS ? -MOST_LESS : change > MOST_MORE ? MOST_MORE : change;
+	while (a->quantizer + change * STEP_OF_INDEX < 1)
+		change++;
+	while (a->quantizer + change * STEP_OF_INDEX > 255)
+		change--;
+	a->change = change;
+	Quantizer (*const set)[SIZES] = a->sets[change + MOST_LESS];
+	a->scene.quantizers = set;
+	if (a->ready[change + MOST_LESS])
+		return;
+	a->ready[change + MOST_LESS] = 1;
+	const int index = a->quantizer + change * STEP_OF_INDEX;
+	for (int log = 2; log < 2 + SIZES; log++) {
+		prepare_quantizer(&set[0][log - 2], index, index, a->weights.luma, 0, log);
+		if (a->planes > 1)
+			prepare_quantizer(&set[1][log - 2], in_range(index + a->weights.first), in_range(index + a->weights.others), a->weights.colors, 1, log);
+	}
+}
+
+/* One of the parts of a picture that are coded independently */
+STEP void
+code_tile(Av1 *a, const Av1Picture *p, int first, int end)
+{
+	fill_tables(a->tables, a->quantizer);
+	a->last = 0;
+	a->coder = coder_start();
+	a->first = first;
+	for (a->y = 0; a->y < a->height; a->y += SIDE) {
+		for (int i = 0; i < SIDE / 8; i++)
+			a->left[i] = (Note) { .side = 6 };
+		memset(a->sums_left, 0, sizeof(a->sums_left));
+		a->bottom = at_most(a->height - a->y, SIDE);
+		for (a->x = first; a->x < end; a->x += SIDE) {
+			a->right = at_most(a->width - a->x, SIDE);
+			load_superblock(a, p);
+			if (!a->lossless)
+				choose_quantizer(a);
+			flush(a, code_area(a, a->words, 0, 0, 6, 0));
+			AFTER_SUPERBLOCK(a);
+			for (int k = 0; k < a->planes; k++) {
+				const int halved = k ? a->scene.halved : 0;
+				memcpy(a->lines + k * a->width + (a->x >> halved), a->scene.pixels[k] + CORNER + ((SIDE >> halved) - 1) * PITCH, a->right >> halved);
+			}
+		}
+	}
+	if (reserve(a, 0))
+		a->at = coder_end(&a->coder, a->at);
+}
+
+Av1 *
+av1_new(const Av1Settings *settings)
+{
+	/* malloc() only gives multiples of 8, but the vectors need 16: the compiler
+	 * calculates addresses with that. */
+	Av1 *const a = aligned_alloc(16, sizeof(*a));
+	if (!a)
+		return NULL;
+	memset(a, 0, sizeof(*a));
+	a->settings = *settings;
+	a->lossless = is_lossless(settings);
+	a->planes = settings->alpha ? 1 : 3;
+	a->scene.halved = is_halved(settings);
+	a->quantizer = a->lossless ? 0 : quantizer_for(settings->quality, a->scene.halved);
+	a->filters = filters_for(a->quantizer);
+	a->weights = weights_for(a->quantizer, a->scene.halved);
+	a->width = (settings->width + 7) & ~7;
+	a->height = (settings->height + 7) & ~7;
+	a->lines = malloc((size_t) a->width * a->planes);
+	if (!a->lossless)
+		a->sets = aligned_alloc(16, CHANGES * sizeof(*a->sets));
+	if (a->lines && (a->sets || a->lossless))
+		return a;
+	av1_free(a);
+	return NULL;
+}
+
+void
+av1_free(Av1 *a)
+{
+	if (a) {
+		free(a->lines);
+		free(a->sets);
+		free(a);
+	}
+}
+
+/* Append bytes which aren't symbols. */
+static uint8_t *
+put_bytes(Av1 *a, const uint8_t *bytes, size_t n)
+{
+	if (!reserve(a, n))
+		return NULL;
+	uint8_t *const to = a->at;
+	memcpy(to, bytes, n);
+	a->at += n;
+	return to;
+}
+
+/* All tiles of a picture. Each one but the last starts with its size. */
+STEP void
+code_tiles(Av1 *a, const Av1Picture *p)
+{
+	const int side = tile_side(a->width);
+	if (side < a->width)
+		put_bytes(a, (const uint8_t [1]) { 0 }, 1); /* all tiles follow */
+	for (int first = 0; first < a->width; first += side) {
+		const int last = first + side >= a->width;
+		uint8_t *const size = last ? NULL : put_bytes(a, (const uint8_t [4]) { 0 }, 4);
+		const size_t before = a->out->size + (a->at - a->from);
+		code_tile(a, p, first, last ? a->width : first + side);
+		if (size) {
+			const uint32_t n = a->out->size + (a->at - a->from) - before - 1;
+			memcpy(size, &n, sizeof(n));
+		}
+	}
+}
+
+int
+av1_picture(Av1 *a, const Av1Picture *p, Output *out)
+{
+	for (int i = 0; i < a->width / 8; i++)
+		a->above[i] = (Note) { .side = 6 };
+	memset(a->sums_above, 0, sizeof(a->sums_above));
+	a->out = out;
+	a->from = a->at = a->end = NULL;
+	a->failed = 0;
+
+	uint8_t head[ROOM_FOR_HEADERS];
+	const Bits sequence = sequence_header(&a->settings), frame = frame_header(&a->settings, a->quantizer, &a->weights, &a->filters);
+	size_t n = put_unit(head, 1, &sequence, 0);
+	n += put_unit(head + n, 6, &frame, SIZE_BYTES);
+	uint8_t *const start = put_bytes(a, head, n);
+	if (!start)
+		return 0;
+	uint8_t *const size = start + n - frame.count / 8 - SIZE_BYTES;
+	const size_t before = out->size + n - frame.count / 8;
+	code_tiles(a, p);
+	if (a->failed)
+		return 0;
+	const size_t length = out->size + (a->at - a->from) - before;
+	/* The size has fewer bytes if all others can move. */
+	if (a->from == start) {
+		const int bytes = put_size(size, length, 1);
+		memmove(size + bytes, size + SIZE_BYTES, length);
+		a->at -= SIZE_BYTES - bytes;
+	}
+	else
+		put_size(size, length, SIZE_BYTES);
+	output_used(out, a->at - a->from);
+	return 1;
+}

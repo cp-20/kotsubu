@@ -38,6 +38,20 @@ test("an instance with more than 32 MiB doesn't stay", async () => {
     assert.deepEqual(had, [0, 1, 1]);
 });
 
+test("the module for AVIF stays after a still picture, but not with more than 16 MiB", async () => {
+    const made = [], api = createAPI({ core: codec("raster"), avif: codec("avif", wasm => {
+        made.push(instantiate(wasm, jumps));
+        return made.at(-1);
+    }) });
+    const had = [];
+    for (const [file, options] of [[small, {}], [large, { width: 1000 }], [small, {}], [flat.movie(400, 400, 3), {}], [small, {}], [small, {}]]) {
+        await api.convert(file, { ...options, format: "avif" });
+        had.push(made.length - 1);
+    }
+    assert(made[0].HEAPU8.length > 16 * MiB);
+    assert.deepEqual(had, [0, 0, 0, 0, 1, 1]);
+});
+
 test("the module for AVIF doesn't work next to a large instance", async () => {
     const { data } = await createAPI({ core: codec("raster"), avif: avif() }).convert(small, { format: "avif" });
     // To write a file and to read one
@@ -48,8 +62,8 @@ test("the module for AVIF doesn't work next to a large instance", async () => {
     }
 });
 
-// All orders of four steps, with instances that only have a size and grow as far as they can. This knows the size of the common module
-// that waits, because then a factory that refuses isn't asked.
+// All orders of four steps, with instances that only have a size and grow as far as they can. This knows the size of a module
+// that waits, because then a factory that refuses isn't asked. Asking for the one for AVIF can take a large common one away.
 test("all instances together never have more memory than these sums", async () => {
     const most = { core: 64, avif: 64, heic: 48 }, sums = { "one conversion": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
     let refuse, pool;
@@ -63,32 +77,38 @@ test("all instances together never have more memory than these sums", async () =
         return size(v);
     }
     const count = (kind, sum) => sums[kind] = Math.max(sums[kind], sum);
-    async function waiting() {
+    async function waiting(name) {
         refuse = true;
-        const v = await pool.use(["core"], ({ core }) => core).catch(() => undefined);
+        const v = await pool.use([name], found => found[name]).catch(() => undefined);
         refuse = false;
         return size(v);
     }
-    const work = to => pool.use(["core"], ({ core }) => count("one conversion", grow(core, to)));
-    // Read with the common module, and write with another one
-    const write = to => async () => {
+    const work = to => pool.use(["core"], ({ core }) => grow(core, to));
+    // Read with the common module, and write with another one, which grows, too
+    const write = (to, and) => async () => {
         await work(to);
-        await pool.use(["avif"], () => {});
-        count("with AVIF", await waiting() + most.avif);
+        const own = await pool.use(["avif"], ({ avif }) => grow(avif, and));
+        count("with AVIF", await waiting("core") + own);
     };
     // The other module reads, and gives its pixels to the common one. This is the sum when they start. The memory for the result comes on top of it.
-    const read = (name, kind) => () => pool.use(["core", name], ({ core }) => count(kind, size(core) + most[name]));
+    const read = (name, kind) => async () => {
+        const all = await pool.use(["core", name], found => size(found.core) + grow(found[name], most[name]));
+        count(kind, all + (name === "avif" ? 0 : await waiting("avif")));
+    };
     const steps = [
-        ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3), write(20), write(64), read("avif", "with AVIF"), read("heic", "with HEIC"),
+        ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3, 16), write(20, 17), write(64, 64), read("avif", "with AVIF"), read("heic", "with HEIC"),
     ];
     for (let order = 0; order < steps.length ** 4; order++) {
         pool = modules({ core: make, avif: make, heic: make });
         for (let i = 0, rest = order; i < 4; i++, rest = Math.floor(rest / steps.length)) {
             await steps[rest % steps.length]();
             pool.done();
-            count("nobody works", await waiting());
         }
+        const core = await waiting("core"), avif = await waiting("avif");
+        count("nobody works", core + avif);
+        // The next one can need everything.
+        count("one conversion", most.core + avif);
     }
     // The limit for instances that stay only changes the last one.
-    assert.deepEqual(sums, { "one conversion": 64, "with AVIF": 16 + 64, "with HEIC": 16 + 48, "nobody works": 32 });
+    assert.deepEqual(sums, { "one conversion": 64 + 16, "with AVIF": 16 + 64, "with HEIC": 16 + 16 + 48, "nobody works": 32 + 16 });
 });

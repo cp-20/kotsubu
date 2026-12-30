@@ -125,7 +125,8 @@ unset KEEP
   [draw.c](native/svg/draw.c) walks through the elements, and
   [paint.c](native/svg/paint.c) fills the areas that [cover.c](native/svg/cover.c)
   finds for each outline.
-- AVIF and HEIC have modules and memories of their own.
+- AVIF and HEIC have modules and memories of their own. The one for AVIF has [our encoder](native/av1/encoder.c) for still pictures,
+  and [avif-writer.c](native/avif-writer.c) puts its data into a file. Libraries do the rest.
 - [Rules.lean](native/proofs/Rules.lean) has the rules for sizes and for the
   memory. [Write.lean](native/proofs/Write.lean) generates code for C and
   JavaScript from them. [Claims.lean](native/proofs/Claims.lean) tells what is

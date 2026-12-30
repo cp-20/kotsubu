@@ -1,0 +1,243 @@
+// Prints encoder-tables.h from the text of the AV1 specification
+// (https://github.com/AOMediaCodec/av1-spec, version 1.0.0 with errata 1):
+// node native/av1/encoder-tables.mjs FOLDER > native/av1/encoder-tables.h
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+
+const text = ["08.decoding.process.md", "10.additional.tables.md"]
+    .map((file) => readFileSync(`${process.argv[2]}/${file}`, "utf8"))
+    .join("\n");
+const lines = [];
+const print = (line) => lines.push(line);
+
+/** All numbers of a table, in order. It ends where all braces are closed. */
+function numbers(name) {
+    const head = new RegExp(`^${name}\\s*\\[[^=;]*\\]\\s*=\\s*{`, "m").exec(text);
+    const start = head.index + head[0].length;
+    let end = start;
+    for (let depth = 1; depth; end++) {
+        if (text[end] === "{") depth++;
+        if (text[end] === "}") depth--;
+    }
+    const body = text.slice(start, end).replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, "");
+    return [...body.matchAll(/(-?\d+)(?: *\* *(\d+))?/g)].map(([, a, b]) => a * (b ?? 1));
+}
+
+function rows(values, indent, width) {
+    let line = indent;
+    for (const value of values) {
+        if (line.length + ` ${value},`.length > width) {
+            print(line);
+            line = indent;
+        }
+        line += line === indent ? `${value},` : ` ${value},`;
+    }
+    print(line);
+}
+
+function show(kind, name, values, comment, alignment) {
+    print("");
+    if (comment) print(`/* ${comment} */`);
+    const aligned = alignment ? ` __attribute__((aligned(${alignment})))` : "";
+    print(`static const ${kind} ${name}[${values.length}]${aligned} = {`);
+    rows(values, "\t", 98);
+    print("};");
+}
+
+/** The numbers which matter of tables for this many symbols, without the end and the counter */
+function tables(name, symbols) {
+    const values = numbers(name);
+    assert.equal(values.length % (symbols + 1), 0, name);
+    const found = [];
+    for (let at = 0; at < values.length; at += symbols + 1) {
+        assert.deepEqual(values.slice(at + symbols - 1, at + symbols + 1), [32768, 0], name);
+        found.push(values.slice(at, at + symbols - 1));
+    }
+    return found;
+}
+
+// Name in the encoder, number of symbols, names in the specification, and which tables are needed: blocks
+// always have the same width and height, and those with a palette have 8 x 8 pixels
+const MODES = [
+    ["SPLIT8", 4, ["Partition_W8"]],
+    ["SPLIT16", 10, ["Partition_W16", "Partition_W32", "Partition_W64"]],
+    ["SKIP", 2, ["Skip"]],
+    ["MODE", 13, ["Intra_Frame_Y_Mode"]],
+    ["COLOR_MODE", 13, ["Uv_Mode_Cfl_Not_Allowed"]],
+    ["COLOR_MODE_LUMA", 14, ["Uv_Mode_Cfl_Allowed"]],
+    ["ANGLE", 7, ["Angle_Delta"]],
+    ["LUMA_SIGNS", 8, ["Cfl_Sign"]],
+    ["LUMA_FACTOR", 16, ["Cfl_Alpha"]],
+    ["DEPTH8", 2, ["Tx_8x8"]],
+    ["DEPTH16", 3, ["Tx_16x16", "Tx_32x32", "Tx_64x64"]],
+    ["TYPE", 7, ["Intra_Tx_Type_Set1"]],
+    ["TYPE16", 5, ["Intra_Tx_Type_Set2"]],
+    ["PALETTE", 2, ["Palette_Y_Mode"], (i) => i % 6 < 3],
+    ["PALETTE_COLOR", 2, ["Palette_Uv_Mode"]],
+    ["PALETTE_SIZE", 7, ["Palette_Y_Size", "Palette_Uv_Size"], (i) => i % 7 === 0],
+    ...[2, 3, 4, 5, 6, 7, 8].map((n) => [
+        `INDEX${n}`,
+        n,
+        [`Palette_Size_${n}_Y_Color`, `Palette_Size_${n}_Uv_Color`],
+    ]),
+    ["SEGMENT", 8, ["Segment_Id"]],
+    ["CHANGE", 4, ["Delta_Q"]],
+    ["INTER", 2, ["Is_Inter"]],
+    ["MODE_LATER", 13, ["Y_Mode"]],
+];
+// Name, number of symbols, name in the specification, and which tables of each quantizer are needed:
+// those of square transforms up to 32 x 32, and no contexts of transforms along one direction only
+const LEVELS = [
+    ["ZERO", 2, "Txb_Skip", (i) => i < 4 * 13],
+    ["END16", 5, "Eob_Pt_16", (i) => i % 2 === 0],
+    ["END64", 7, "Eob_Pt_64", (i) => i % 2 === 0],
+    ["END256", 9, "Eob_Pt_256", (i) => i % 2 === 0],
+    ["END1024", 11, "Eob_Pt_1024"],
+    ["END_BIT", 2, "Eob_Extra", (i) => i < 4 * 2 * 9],
+    ["DC_SIGN", 2, "Dc_Sign"],
+    ["LAST", 3, "Coeff_Base_Eob", (i) => i < 4 * 2 * 4],
+    ["BASE", 4, "Coeff_Base", (i) => i < 4 * 2 * 42 && (i % 42 < 11 || (i % 42 > 20 && i % 42 < 26))],
+    ["MORE", 4, "Coeff_Br", (i) => i < 4 * 2 * 21],
+];
+
+/** For a counter, symbols - 1 numbers and a zero: one vector, or an even number of them */
+const vectors = (symbols) => (symbols < 8 ? 1 : 2 * Math.ceil((symbols + 1) / 16));
+
+const modes = [];
+const levels = [[], [], [], []];
+const groups = [];
+const names = [];
+let place = 2;
+function group(name, count, symbols) {
+    // The coder finds the symbol of a table with several vectors from its place.
+    if (symbols > 7) place += place % 2;
+    groups.push(`{ ${count}, ${symbols} },`);
+    names.push(`\tAT_${name} = ${place},`);
+    place += count * vectors(symbols);
+}
+for (const [name, symbols, sources, needed = () => true] of MODES) {
+    const all = sources.flatMap((source) => tables(`Default_${source}_Cdf`, symbols)).filter((_, i) => needed(i));
+    group(name, all.length, symbols);
+    modes.push(...all.flat());
+}
+const modeGroups = groups.length;
+for (const [name, symbols, source, needed = () => true] of LEVELS) {
+    const all = tables(`Default_${source}_Cdf`, symbols);
+    const size = all.length / 4;
+    const parts = levels.map((_, k) => all.slice(k * size, k * size + size).filter((_, i) => needed(i)));
+    group(name, parts[0].length, symbols);
+    levels.forEach((level, k) => level.push(...parts[k].flat()));
+}
+
+print(`/* Tables of AV1 which the encoder needs: section 7 and 9.3 of its specification.
+ * Generated by encoder-tables.mjs. Do not edit. */
+#pragma once
+#include <stdint.h>
+
+/* Where the encoder has the tables of probabilities, in vectors of 8 numbers.
+ * A table for n symbols has a counter, n - 1 numbers and a zero. Those for 8
+ * or more start at an even place and have an even number of vectors. */
+enum {
+${names.join("\n")}
+\tPROBABILITY_VECTORS = ${place},
+\tMODE_GROUPS = ${modeGroups},
+\tGROUPS = ${groups.length},
+};
+
+/* Tables which follow each other and have the same number of symbols */
+static const struct {
+\tuint16_t tables, symbols;
+} probability_groups[GROUPS] = {`);
+for (let i = 0; i < groups.length; i += 8) print(`\t${groups.slice(i, i + 8).join(" ")}`);
+print("};");
+show("uint16_t", "mode_probabilities", modes, "Probabilities that a symbol is at most 0, 1, ... in 1 / 32768");
+print(`
+/* The same for coefficients, by the quantizer: up to 20, 60, 120 and more */
+static const uint16_t level_probabilities[4][${levels[0].length}] = {`);
+for (const part of levels) {
+    print("\t{");
+    rows(part, "\t\t", 94);
+    print("\t},");
+}
+print("};");
+show("uint16_t", "dc_steps", numbers("Dc_Qlookup").slice(0, 256), "Steps of the quantizers for the first coefficient and the others");
+show("uint16_t", "ac_steps", numbers("Ac_Qlookup").slice(0, 256));
+
+// The weights of the waves in 1 / 32: for each of 15 levels, those of the brightness and of the colors, for all
+// sizes after each other. They are the same in both directions.
+const weights = numbers("Quantizer_Matrix"), all = 3344, chosen = [];
+assert.equal(weights.length, 15 * 2 * all);
+for (let set = 0; set < 30; set++)
+    for (const [n, start] of [[4, 0], [8, 16], [16, 80], [32, 336]]) {
+        const at = (x, y) => weights[set * all + start + y * n + x], kept = Math.min(n, 16);
+        for (let x = 0; x < kept; x++) for (let y = 0; y < kept; y++) {
+            assert.equal(at(x, y), at(y, x));
+            chosen.push(at(x, y));
+        }
+    }
+print(`
+/* Where the weights of a side of 2^log start, and how many there are of all sizes */
+enum { WEIGHTS4 = 0, WEIGHTS8 = 16, WEIGHTS16 = 80, WEIGHTS32 = 336, ALL_WEIGHTS = 592 };`);
+show("uint8_t", "wave_weights", chosen, "Weights of the steps for each wave in 1 / 32: for 15 levels, the brightness and the colors");
+
+// Waves are stored by columns: place = across * size + down. Only those of the first 16 x 16
+// belong to a block with sides of 32, and only the ones up to its 16th diagonal are used.
+const places = {};
+for (const n of [4, 8, 16, 32]) {
+    const kept = Math.min(n, 16);
+    const scan = numbers(`Default_Scan_${n}x${n}`).map((at) => [at % n, Math.floor(at / n)]);
+    assert.equal(new Set(scan.map(String)).size, n * n);
+    if (n === 32) scan.length = 136;
+    places[n] = scan.map(([across, down]) => across * kept + down);
+    // The first diagonals are the same in all sizes.
+    const few = scan.slice(0, 10).map(String);
+    assert.deepEqual(few, numbers("Default_Scan_8x8").slice(0, 10).map((at) => String([at % 8, at >> 3])));
+    if (n > 8) assert.deepEqual(scan.slice(0, 36).map(([a, d]) => a * 8 + d), places[8].slice(0, 36));
+    const order = Array(kept * kept).fill(0);
+    places[n].forEach((at, i) => (order[at] = i + 1));
+    show("int16_t", `order${n}`, order, n === 4 ? "One more than the number of each wave in a file, or 0 if it is never used" : undefined, 16);
+}
+// Symbols follow each other from the last level to the first one, so the tables of the places
+// are read from somewhere in them. What comes after the first wave has no place.
+const NOWHERE = 255;
+const backwards = (n) => [...places[n].toReversed(), ...Array(16).fill(NOWHERE)];
+show("uint8_t", "backwards4", backwards(4), "Where the waves are, from the last one in a file to the first one", 16);
+show("uint8_t", "backwards8", backwards(8), undefined, 16);
+show("uint8_t", "backwards16", backwards(16), undefined, 16);
+assert.deepEqual(places[32], places[16].slice(0, 136));
+
+// The pixels of a block with a palette, from the second one on: along diagonals, each from its upper
+// right end
+const diagonals = [];
+for (let sum = 1; sum < 15; sum++) for (let across = Math.min(sum, 7); across >= Math.max(0, sum - 7); across--) diagonals.push(8 * (sum - across) + across);
+show("uint8_t", "diagonals8", [...diagonals, NOWHERE], "Pixels in the order of a file, for blocks with a palette", 16);
+
+// A block that is the same along one direction only has waves in the other one. These are
+// 1024 times the factors from the sums (first part) and differences (second part) of pixels
+// at both ends to the even and to the odd waves: for each pair of pixels 4 waves.
+for (const n of [8, 16, 32]) {
+    const values = [];
+    for (const odd of [0, 1])
+        for (let pair = 0; pair < n / 4; pair++)
+            for (let i = 0; i < Math.min(n, 16) / 2; i++)
+                for (const x of [2 * pair, 2 * pair + 1]) {
+                    const wave = 2 * i + odd;
+                    const factor = wave ? Math.SQRT2 * Math.cos(((2 * x + 1) * wave * Math.PI) / (2 * n)) : 1;
+                    values.push(Math.round((n === 32 ? 4096 : 8192) * factor));
+                }
+    show("int16_t", `edge_waves${n}`, values, n === 8 ? "From a row or column of pixels to waves" : undefined, 16);
+}
+
+// The cost of a wave in 1 / 8 bits, about, if it is x times as large as the step of the
+// quantizer: 1.2 * log2(1 + 12 * x * x). The first table is for 8 * x up to 15, and the second
+// one is added for x / 2.
+const bits = (x) => 8 * 1.2 * Math.log2(1 + 12 * x * x);
+show("int8_t", "small_costs", [...Array(16).keys()].map((i) => Math.round(bits(i / 8))), "Costs of waves", 16);
+show("int8_t", "large_costs", [...Array(16).keys()].map((i) => (i ? Math.round(bits(2 * i + 0.94) - bits(15 / 8)) : 0)), undefined, 16);
+
+// The same for levels of blocks without a loss: 4 symbols, a sign, and what is above 14 as an
+// exponential code. The second table has the levels in the middle of 16.
+const exact = (x) => Math.round(8 * (!x ? 0.6 : x < 15 ? 1.2 + 1.8 * Math.log2(x + 0.5) : 8.5 + 2 * Math.log2(x - 14)));
+show("uint8_t", "small_exact_costs", [...Array(16).keys()].map(exact), "Costs of levels without a loss", 16);
+show("uint8_t", "large_exact_costs", [...Array(16).keys()].map((i) => (i ? exact(16 * i + 8) - exact(15) : 0)), undefined, 16);
+console.log(lines.join("\n"));

@@ -119,6 +119,25 @@ PROMISE(
 	return output_take(out, pixels, size) ? 0 : 413;
 }
 
+/* The planes as they are, or RGBA pixels */
+static int
+write_samples(Image *img, Output *out)
+PROMISE(
+	needs(object(img, sizeof(Image)) && RESULT(img) && object(out, sizeof(Output)))
+	writes(pointer(img->frame), pointer(img->planes), img->general, *out, heap; IF_ANY(img->frame))
+	frees(img->frame, img->planes)
+	gives(missing(img->frame) && missing(img->planes))
+)
+{
+	uint8_t *const planes = img->planes;
+	if (!planes)
+		return write_pixels(img, out);
+	const uint32_t size = planes_bytes(img);
+	img->general |= img->whole_colors ? GIVES_WHOLE : GIVES_HALVED;
+	img->planes = NULL;
+	return output_take(out, planes, size) ? 0 : 413;
+}
+
 static int
 write_png(const Image *img, enum Effort effort, Output *out)
 PROMISE(
@@ -182,10 +201,10 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
 	needs(SOURCE_BLOCKS(img))
 	needs(ANY_RESULT(img))
-	needs(img->target == WEBP_OUT ? !img->whole_colors : PLANES_FIT(img, config))
+	needs(img->target == WEBP_OUT ? !img->whole_colors : img->target == AVIF_OUT || PLANES_FIT(img, config))
 	needs(PROFILE(img->profile))
 	needs(object(out, sizeof(Output)))
-	writes(pointer(img->src), pointer(img->scratch), pointer(img->filter), pointer(img->frame), pointer(img->planes), img->effort, img->smooth, *config, *out, heap;
+	writes(img->general, pointer(img->src), pointer(img->scratch), pointer(img->filter), pointer(img->frame), pointer(img->planes), img->effort, img->smooth, *config, *out, heap;
 		IF_ANY(img->frame))
 	frees(img->src, img->scratch, img->frame, img->planes; FILTER_MEMORY(img->filter))
 	gives(missing(img->src) && missing(img->scratch) && missing(img->filter))
@@ -205,6 +224,8 @@ PROMISE(
 		return encode_webp(config, img, out);
 	case RGBA_OUT:
 		return write_pixels(img, out);
+	case AVIF_OUT:
+		return write_samples(img, out);
 	case PNG_OUT:
 		return write_png(img, config->effort, out);
 	default:
@@ -785,11 +806,11 @@ PROMISE(
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
 		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = !!rw, .careful = careful,
 		.kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS,
-		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
+		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target == AVIF_OUT ? WANTS_FINE_AVIF(quality, COLORS_IN(ways)) : target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
 	int status = configuration(&config, quality, ways, img.lossless);
-	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target > RGBA_OUT)
+	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target > AVIF_OUT)
 		status = 400;
 	if (!status && !rw && len > MOST_FILE)
 		status = 413;

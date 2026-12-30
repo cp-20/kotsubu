@@ -35,6 +35,11 @@ change_webp() {
     sed -i '/if(EMSCRIPTEN AND /s/GREATER_EQUAL 2/GREATER_EQUAL 3/' cmake/cpu.cmake
 }
 
+# The text from which av1/encoder-tables.mjs takes its numbers
+spec=https://raw.githubusercontent.com/AOMediaCodec/av1-spec/5e04f3f75e73a5898d7616c47c52f032144b8f80
+fetch "$build/av1-spec/08.decoding.process.md" "$spec/08.decoding.process.md" 1238128008ff673bceecc5e1e16bab0ee41ea59210953756ac61bd8ad990b64d
+fetch "$build/av1-spec/10.additional.tables.md" "$spec/10.additional.tables.md" 9d9a54994541adbd61e83f9af95aad818ea8e5608d090a9553d2178bbef52998
+
 library z zlib-ng https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.3.3.tar.gz \
     f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1 \
     -DCMAKE_C_FLAGS="$flags -msse4.2 -mssse3" -DBUILD_TESTING=OFF -DWITH_RUNTIME_CPU_DETECTION=OFF -DZLIB_COMPAT=ON

@@ -103,6 +103,9 @@ wants_fine(int quality, enum Fineness colors)
 {
 	return WANTS_FINE(quality, colors);
 }
+/* The same for AVIF files from photos. Below this quality, colors of half the size take less time and as many bytes. */
+enum { FINE_AVIF_QUALITY = 75 };
+#define WANTS_FINE_AVIF(quality, colors) ((colors) == COLORS_FINE || ((colors) == COLORS_AUTO && (quality) >= FINE_AVIF_QUALITY))
 /* Whether a WebP file has to be lossless */
 static inline int
 wants_lossless(int quality, enum Exactness exactness)
@@ -292,8 +295,13 @@ PROMISE(
 	gives(GIF_REFUSES(img, returned))
 );
 /* What codec.c writes. Its status can also be 409, for an animation which needs a different
- * writer. */
-enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
+ * writer. AVIF_OUT is what the writer in the module for AVIF takes: planes in the way of a JPEG file, if the reader has
+ * them, or RGBA pixels. */
+enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT, AVIF_OUT };
+/* Whether the readers may make planes with the samples of a JPEG file */
+#define TAKES_PLANES(target) ((target) == JPEG_OUT || (target) == BASELINE_OUT || (target) == AVIF_OUT)
+/* What JavaScript gets for AVIF_OUT, next to the bit for `general`. See writeAvif(). */
+enum Given { GIVES_HALVED = 2, GIVES_WHOLE = 4 };
 /* What codecs.c changes in its own proofs */
 #ifndef STILL_VARIABLES
 #define STILL_VARIABLES

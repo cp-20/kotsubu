@@ -365,7 +365,7 @@ export function plansFor(kind, n, w, h, options, { width, height, data }) {
     if (movies[kind]) return [movies[kind][1][format](n, w, h, outW, outH)];
     return [stills[kind][1](n, w, h, outW, outH), format === "webp" ? plans.writeWebp(width, height, data.length)
         : format === "png" ? plans.writePng(width, height, data.length)
-        : format === "rgba" ? plans.writePixels(width, height)
+        : format === "rgba" || format === "avif" ? plans.writePixels(width, height)
         : plans.writeJpeg(width, height, data.length)];
 }
 

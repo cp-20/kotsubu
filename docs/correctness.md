@@ -17,17 +17,17 @@ This page tells what you can expect from it, and what that is based on.
   longer than a Worker allows.
 - **The proofs are about version 0.4.1.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
-- **AVIF and HEIC** are different. Libraries of other projects read both and write
-  AVIF. For these libraries, there are only tests. Our own code between them and JavaScript has
-  [proofs](#memory-safety) for AVIF, but only about memory.
+- **AVIF and HEIC** are different, because there are only [tests](#avif-files-that-we-write). Our own code writes still AVIF files,
+  and has no proof. Libraries of other projects read both formats and write animated AVIF files. The code between
+  them and JavaScript has [proofs](#memory-safety) for AVIF, but only about memory.
 
 | Question | Proven for 0.4.1 | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 838 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
-| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, the libraries for AVIF and HEIC, and that no earlier picture shows up |
+| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our writer and the libraries for AVIF, the one for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
-| [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | The structure of JPEG, PNG and WebP files, and whether results show their source |
+| [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | Everything about AVIF files, the structure of JPEG, PNG and WebP files, and whether results show their source |
 
 **We trust these things without a proof:**
 
@@ -67,7 +67,9 @@ right. Much has no such statement, and this page names it: whole conversions, fo
 everything about the pixels of TIFF and SVG files, and [some ways through the functions with
 SIMD](#arithmetic).
 
-**Changed since then, and not proven again:** nothing. If a function with a proof changes, it
+**Changed since then, and not proven again:** `jpeg_reader_read` in [jpeg-reader.c](../native/jpeg-reader.c), and
+`write_samples`, `encode_still` and `proxy_convert` in [codec.c](../native/complete/codec.c). They hand the
+samples of a photo to our writer for AVIF. If a function with a proof changes, it
 gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs
 of its callers would be wrong, too, if it broke its promise.
 
@@ -232,6 +234,7 @@ These things are not covered:
   [The details](proofs.md#memory-safety) say what is proven about such a list, and which tests look at the rest.
   All other functions of these two parts have a proof. The run of all proofs fails if one has none
   and isn't in [this list](../native/proofs/memory/unproven.txt).
+- **[Our writer for AVIF](../native/avif-writer.c).** It works in the module for AVIF, and has [only tests](#avif-files-that-we-write).
 - **The libraries for AVIF and HEIC,** and [our code](../native/complete/heic.cpp) around the one for HEIC. They work in modules of their own, and can't write
   into the memory of the common one. The proofs of our code for AVIF take as given that libavif does
   what [a model](../native/proofs/memory/avif-model.h) says.
@@ -396,6 +399,22 @@ checks the structure of the JPEG, PNG and WebP files by [strict
 rules](../native/proofs/Spec/Strict.lean). For example, the data of a lossless WebP
 picture has to end in the byte with its last pixel. Another test compares results with
 their sources, by [the rules above](#a-correct-result).
+
+### AVIF files that we write
+
+[Our writer](../native/avif-writer.c) makes still pictures. Nothing about it is proven, not even that it stays in its memory.
+Its module has a memory of its own, so a mistake there can't change data of the common one. These tests run for each
+change, with sanitizers:
+
+- Random pictures of up to 20,000 pixels and with every quality go through [the encoder](../native/test/av1-encoder.c). libaom has to
+  decode each file, and get exactly the pixels that the encoder expected. Some have settings
+  that no conversion uses.
+- [Whole files](../native/test/avif-writer.c) go through libavif with its strict rules. The result can't be too far from the
+  source, and has to be the same at quality 100.
+- [Results of whole conversions](../native/test/readers/heif.mjs) have to look right in FFmpeg and libvips.
+- The tables come from the text of the AV1 specification, and [a script](../native/av1/encoder-tables.mjs) compares them.
+
+A library writes animated files, and there are only tests for it.
 
 ## Random tests
 

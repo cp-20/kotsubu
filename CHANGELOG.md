@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+**AVIF files take a tenth of the time.** Kotsubu now writes still AVIF files with an encoder of its own, and not with a
+library. Your code can stay as it is.
+
+| Conversion | 0.4.1 | Now |
+| --- | ---: | ---: |
+| JPEG photo to AVIF, 360 pixels | 78 ms | 5.8 ms |
+| JPEG photo to AVIF, 1000 pixels | 343 ms | 16 ms |
+| Screenshot to AVIF, 360 pixels | 46 ms | 4.7 ms |
+| Drawing to AVIF, 360 pixels | 38 ms | 2.3 ms |
+
+These are means for public pictures, on an AMD EPYC 9V74. A Worker needs about twice as long.
+
+- **Smaller files:** With the same `quality`, they look about the same as before. For the same score of SSIMULACRA2, photos take
+  20 % fewer bytes, screenshots 30 %, and pictures with transparency 54 %. This is for 80 pictures at 360 pixels.
+- **Less memory:** A photo with 1000 pixels needs 12 MiB of WebAssembly memory instead of 40.
+- **Transparency** is now lossy as well below Q100, with the same quality as the colors.
+- **`colors`** now has an effect on still AVIF files. `"auto"` stores one color for 2 × 2 pixels if a JPEG photo becomes a file
+  below Q75, and the color of each pixel for everything else.
+- Nothing about this encoder is proven. [This is how we test it](docs/correctness.md#avif-files-that-we-write).
+- Reading AVIF files and writing AVIF animations are as slow as before.
+
 ## 0.4.1
 
 Small text stays readable when screen recordings and scanned pages get smaller. Your code can stay as it is, and

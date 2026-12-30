@@ -35,6 +35,7 @@ changes to the LGPL libraries is intended.`,
     notice("libavif 1.4.2", avif, "avif/LICENSE"),
     notice("libaom 3.15.3", avif, "aom/LICENSE"),
     notice("libaom patents", avif, "aom/PATENTS"),
+    notice("AV1 specification (tables of the AV1 format)", licenses, "av1-spec/LICENSE"),
     notice("Abel Regular", build, "src/Abel-OFL.txt"),
     ...["compiler-rt", "libcxx", "libcxxabi", "libunwind"].map(name => notice(name, emscripten, "system/lib", name, "LICENSE.TXT")),
 ].join("\n\n") + "\n");

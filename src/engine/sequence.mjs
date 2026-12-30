@@ -1,10 +1,17 @@
-// Animated AVIF files. The frames come from a reader, one after the other, and never
+// AVIF files. The frames of an animation come from a reader, one after the other, and never
 // go through another lossy codec.
-import { convert } from "./core.mjs";
+import { convert, join } from "./core.mjs";
 import { mostFrameResults } from "./geometry.mjs";
 
-export function writeAvif(av, raw, quality) {
-    return encodeAvif(av, raw, quality, 1, () => ({ data: raw.data, ms: 1 }));
+// A still picture. Our own encoder writes it, and a library writes animations. `planes` is 0 for RGBA pixels, 1 if there are
+// planes with one color for 2 x 2 pixels, and 2 if they have a color for each one.
+export function writeAvif(av, raw, { quality, ways }) {
+    const pixels = av._still_pixels(raw.width, raw.height, raw.planes);
+    if (!pixels) return { status: 413 };
+    av.HEAPU8.set(raw.data, pixels);
+    const out = av._still_write(quality, ways), data = out && join(av, out >>> 2);
+    av._still_free();
+    return out ? { ...raw, data, kind: "avif" } : { status: 413 };
 }
 
 function encodeAvif(av, image, q, loops, next) {

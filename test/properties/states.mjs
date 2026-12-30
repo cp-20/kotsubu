@@ -75,7 +75,7 @@ function exampleOf(random, tools, inputs, mode, only) {
     const { often, one, some } = random, kind = only ?? (mode === "lanes" ? "jpeg" : mode !== "refused" && often(1) ? "large" : undefined), source = inputs.fileFor(random, tools, kind);
     // The damage joins it with another file, mostly of the same format.
     const bad = often({ wrong: 60, lanes: 50, refused: 25, again: 45, filled: 45 }[mode]), alone = mode === "again" || mode === "filled", { file, how } = bad ? inputs.damaged(random, source, inputs.fileFor(random, tools, often(80) ? source.kind : undefined).file) : source;
-    const options = inputs.optionsFor(random, alone ? undefined : one(["webp", "webp", "png", "jpeg", "baseline-jpeg", "rgba", "rgba"]), inputs.widthOf(source.file, source.kind));
+    const options = inputs.optionsFor(random, alone ? undefined : one(["webp", "webp", "png", "jpeg", "baseline-jpeg", "rgba", "rgba", "avif"]), inputs.widthOf(source.file, source.kind));
     if (!alone) {
         if (often(25)) options.careful = 1;
         if (source.kind === "svg") options.way = one(["convert", "both", "clean"]);

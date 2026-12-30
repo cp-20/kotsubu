@@ -216,7 +216,8 @@ function parse(source) {
 
 const sources = new Map();
 for (const path of readdirSync(native, { recursive: true }).sort()) {
-  if (/^(?:test|proofs)\//.test(path)) continue;
+  // Tests compare all pixels of our AVIF files with those that libaom decodes. There are no proofs about this code.
+  if (/^(?:test|proofs|av1)\/|^avif-/.test(path)) continue;
   const text = /\.(?:c|h|cpp)$/.test(path) && readFileSync(join(native, path), 'utf8');
   if (text) sources.set(path, parse(text));
 }
@@ -360,7 +361,9 @@ ${table(['Kind', 'Functions', 'What a mistake would do'], [
 The checks fail when a new function is in none of these groups.
 
 This is about the module of the npm package. The one of the Go package has [other
-instructions](../native/simd.h) in place of relaxed SIMD, which nothing on this page covers.
+instructions](../native/simd.h) in place of relaxed SIMD, which nothing on this page covers. The [encoder for
+AVIF](../native/av1/encoder.h) isn't on it either: a [test](../native/test/av1-encoder.c) compares its pixels with those
+that libaom decodes, and nothing about it is proven.
 
 ## Proven for all samples
 

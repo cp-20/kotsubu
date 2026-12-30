@@ -27,7 +27,7 @@ export function createOptimizer(m) {
                 output = await use([], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
         if (output.kind === "rgba") {
-            const encoded = await run(["avif"], ({ avif }) => writeAvif(avif, output, p.quality));
+            const encoded = await run(["avif"], ({ avif }) => writeAvif(avif, output, p));
             output = { ...encoded, vector: output.vector, safe: output.safe };
         }
         return output;

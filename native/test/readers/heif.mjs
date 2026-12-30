@@ -216,8 +216,13 @@ async function sequences(count) {
 
 /* ---- Our own files ---- */
 
-// Do AVIF results show the same as the lossless WebP results of the same conversions? Lossy ones only have the same alpha, and
-// about the same colors. The two reduce animations in other ways, which can round a mean to the next level. libheif reads stills, and ffmpeg animations.
+// Do AVIF results show the same as the lossless WebP results of the same conversions? Lossy ones only have about the same alpha and
+// colors, where a still picture may be further away than an animation, whose alpha is exact. The two reduce animations in other ways, which can round a mean to the next level. libheif reads stills, and ffmpeg animations.
+function meanDistance(a, b) {
+    let sum = 0;
+    for (let j = 3; j < a.length; j += 4) sum += (a[j] - b[j]) ** 2;
+    return Math.sqrt(4 * sum / a.length);
+}
 async function results(count) {
     const files = await each(many(count, i => i), async i => {
         const source = pngFile(movie(random, often(50) ? 1 : between(2, 5))), options = often(50) ? { width: between(1, 40) } : {}, quality = often(50) ? 100 : between(1, 99);
@@ -234,7 +239,8 @@ async function results(count) {
         const { w, h, plays } = known[i], times = known[i].times.map(time => Math.max(1, time)), programs = frames > 1 ? { ffmpeg: movies.next().value } : { libheif: still[i] };
         const screens = orientation === 1 ? known[i].screens : known[i].screens.map(screen => Buffer.from(turned(parts([...screen], 4), w, h, orientation).flat()));
         for (const [name, found] of Object.entries({ ...programs, "our package": again[i] })) {
-            const same = found?.screens?.length === frames && screens.every((screen, n) => quality === 100 && !most ? alike([screen], [found.screens[n]]) : screen.every((v, j) => (j % 4 < 3 ? quality < 100 || screen[j | 3] <= most : 0) || Math.abs(v - found.screens[n][j]) <= most));
+            const same = found?.screens?.length === frames && screens.every((screen, n) => quality === 100 && !most ? alike([screen], [found.screens[n]]) : screen.every((v, j) => (j % 4 < 3 ? quality < 100 || screen[j | 3] <= most : frames === 1 && quality < 100) || Math.abs(v - found.screens[n][j]) <= most))
+                && (frames > 1 || quality === 100 || meanDistance(screens[0], found.screens[0]) < 2 + 0.8 * (100 - quality));
             check(same, `${name} shows something else for a result with ${frames} pictures, quality ${quality} and orientation ${orientation}: ${found?.error ?? ""}`, file);
             if (frames > 1) check(String(found?.times) === String(times), `${name} shows a result at other times: ${found?.times}, not ${times}`, file);
         }

@@ -4,34 +4,42 @@
 // - Every result is free again before the next one.
 // - Nobody uses an instance after an exception (modules.mjs lets go of it).
 // Everything else is checked there: numbers, files, and calls in another order.
-const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, avif: 4, rgba: 4 };
-const names = ["webp", "png", "jpeg", "jpeg", "rgba"];
+const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, rgba: 4, avif: 5 };
+// The module for AVIF files gets pixels or planes, and writes the file.
+const names = ["webp", "png", "jpeg", "jpeg", "rgba", "rgba"];
+// Exact pixels can't come from planes.
+const targetOf = p => ids[p.format === "avif" && p.quality === 100 ? "rgba" : p.format];
 
-// Read a Result of codec.c: words, then a list of the pieces of the file.
-export function result(v, at, target) {
-    const h = v.HEAPU32, i = at >>> 2;
-    const [status, width, height, originalWidth, originalHeight, frames, general, first, , size] =
-        h.subarray(i, i + 10);
-    if (status) {
-        v._free_output();
-        return { status };
-    }
-    const data = new Uint8Array(size);
+// Join the pieces of an Output, whose words start at i. See output.h.
+export function join(v, i) {
+    const h = v.HEAPU32, data = new Uint8Array(h[i + 2]);
     let offset = 0;
-    for (let piece = first >>> 2; piece; piece = h[piece] >>> 2) {
+    for (let piece = h[i] >>> 2; piece; piece = h[piece] >>> 2) {
         const start = h[piece + 1], length = h[piece + 2];
         data.set(v.HEAPU8.subarray(start, start + length), offset);
         offset += length;
     }
+    return data;
+}
+
+// Read a Result of codec.c: words, then the file.
+export function result(v, at, target) {
+    const h = v.HEAPU32, i = at >>> 2;
+    const [status, width, height, originalWidth, originalHeight, frames, general] = h.subarray(i, i + 7);
+    if (status) {
+        v._free_output();
+        return { status };
+    }
+    const data = join(v, i + 7);
     v._free_output();
     return {
         data, kind: names[target], width, height, originalWidth, originalHeight, frames,
-        path: general ? "general" : "fast",
+        path: general & 1 ? "general" : "fast", planes: general >> 1,
     };
 }
 
 export function convert(v, bytes, kind, p, raw) {
-    const target = ids[p.format];
+    const target = targetOf(p);
     if (target === undefined) return { status: 400 };
     const ptr = v._malloc(bytes.length);
     if (!ptr) return { status: 413 };
@@ -48,7 +56,7 @@ export const DRAW = 1, CLEAN = 2;
 // The result has a `vector` too for CLEAN, even if drawing fails. It is `safe`
 // to use the source instead if both are the same.
 export function convertSvg(v, bytes, p, needed) {
-    const target = ids[p.format] ?? 0;
+    const target = targetOf(p) ?? 0;
     const ptr = v._malloc(bytes.length);
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);

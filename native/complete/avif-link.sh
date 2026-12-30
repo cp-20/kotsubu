@@ -15,11 +15,21 @@ cp "$root"/avif/src/{codec_aom,read}.c "$tmp/"
 patch -s -f -F 0 "$tmp/codec_aom.c" < "$here/complete/avif-memory.patch"
 patch -s -f -F 0 "$tmp/read.c" < "$here/complete/avif-alpha.patch"
 patch -s -f -F 0 "$tmp/read.c" < "$here/complete/avif-track.patch"
-emcc -Oz -DNDEBUG -flto -msimd128 -I"$prefix/include" -L"$prefix/lib" \
-    -I"$root/avif/include" -DAVIF_CODEC_AOM=1 -DAVIF_CODEC_AOM_DECODE=1 -DAVIF_CODEC_AOM_ENCODE=1 \
-    "$here"/{memory,grow,complete/{outside,avif}}.c "$tmp"/{codec_aom,read}.c -lavif -laom --no-entry \
+# Our own encoder has to be fast. The libraries are small instead. Without -flto here, only our files get relaxed SIMD
+# instructions. In the libraries, their results would depend on the CPU.
+for file in av1/encoder avif-writer output complete/avif-still; do
+    emcc -O3 -DNDEBUG -msimd128 -mrelaxed-simd -Werror=macro-redefined -c "$here/$file.c" -o "$tmp/$(basename "$file").o"
+done
+for file in "$here"/{memory,grow,complete/{outside,avif}}.c "$tmp"/{codec_aom,read}.c; do
+    emcc -Oz -DNDEBUG -flto -msimd128 -I"$prefix/include" -I"$root/avif/include" \
+        -DAVIF_CODEC_AOM=1 -DAVIF_CODEC_AOM_DECODE=1 -DAVIF_CODEC_AOM_ENCODE=1 -c "$file" -o "$tmp/$(basename "$file" .c).o"
+done
+emcc -O3 -DNDEBUG -flto -msimd128 -L"$prefix/lib" \
+    "$tmp"/{encoder,avif-writer,output,avif-still,memory,grow,outside,avif,codec_aom,read}.o -lavif -laom --no-entry \
     -Wl,--wrap=emscripten_resize_heap \
-    -sSTANDALONE_WASM -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=8388608 \
+    -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30 -sSTANDALONE_WASM -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=8388608 \
     -sMAXIMUM_MEMORY=67108864 -sSTACK_SIZE=2097152 -sABORTING_MALLOC=0 \
-    -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_malloc,_free -o "$out/avif.wasm"
+    -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_malloc,_free --emit-symbol-map -o "$out/avif.wasm"
+"$(dirname "$(readlink -f "$(command -v emcc)")")/../bin/wasm-dis" "$out/avif.wasm" -o "$tmp/avif.wat"
+node "$here/test/relaxed.mjs" "$tmp/avif.wat" "$out/avif.wasm.symbols"
 wc -c "$out/avif.wasm"

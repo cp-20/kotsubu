@@ -4384,7 +4384,7 @@ PROMISE(
 		img->whole_colors = 0;
 	/* Does a photo stay one? */
 	const int mixed = mixes_colors(r, img);
-	const int planes = !r->deep && r->space == YCC && !(img->only_pixels && mixed) && (img->target == WEBP_OUT ? !img->lossless : img->target == JPEG_OUT || img->target == BASELINE_OUT);
+	const int planes = !r->deep && r->space == YCC && !(img->only_pixels && mixed) && (img->target == WEBP_OUT ? !img->lossless : TAKES_PLANES(img->target));
 	img->mixed = planes && mixed;
 	const int all = r->lossless ? 8 : size, unit = r->lossless ? 1 : 8;
 	r->out_w = reduced(r->w, all);
@@ -4394,7 +4394,7 @@ PROMISE(
 	r->across = divide_up(r->w, unit * r->most_h);
 	r->down = divide_up(r->h, unit * r->most_v);
 	r->lines = r->most_v * size;
-	r->exact = img->target == WEBP_OUT ? img->lossless : img->target != JPEG_OUT && img->target != BASELINE_OUT;
+	r->exact = img->target == WEBP_OUT ? img->lossless : !TAKES_PLANES(img->target);
 	for (int i = 0; i < r->components; i++)
 		choose_size(r, i, img, size, planes);
 	if ((status = choose_band(r)))

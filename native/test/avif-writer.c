@@ -1,0 +1,188 @@
+/* Read the files of the AVIF writer with libavif. */
+#include <avif/avif.h>
+#include "../avif-writer.h"
+#include "check.h"
+
+enum { KINDS_OF_ALPHA = 4 };
+
+/* A picture with some shapes. Its alpha channel is of a kind: 0 opaque, 1 a
+ * shape, 2 a shape with smooth edges, 3 noise. */
+static void
+paint(uint8_t *rgba, int width, int height, int alpha)
+{
+	const int parts[8] = { some(256), some(256), some(256), some(256), some(256), some(256), some(256), some(256) };
+	const double x0 = some(width + 1), y0 = some(height + 1), r = 1 + some(width / 2 + 1), period = 2 + some(40);
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			uint8_t *const p = rgba + 4 * (y * width + x);
+			const double distance = r - hypot(x - x0, y - y0), wave = 20 * sin(x / period) * cos(y / period);
+			for (int k = 0; k < 3; k++)
+				p[k] = fmax(0, fmin(255, parts[4 * (distance > 0) + k] + wave));
+			p[3] = alpha == 0 ? 255 : alpha == 1 ? 255 * (distance > 0) :
+				alpha == 2 ? 255 * fmax(0, fmin(1, distance / 3)) : some(256);
+		}
+	}
+}
+
+static uint8_t *
+bytes_of_output(const Output *out)
+{
+	uint8_t *const data = malloc(out->size);
+	size_t size = 0;
+	for (const Piece *p = out->first; p && size + p->size <= out->size; size += p->size, p = p->next)
+		memcpy(data + size, p->data, p->size);
+	if (size != out->size)
+		fail("the pieces have %zu bytes instead of %zu", size, out->size);
+	return data;
+}
+
+/* The luma and the colors of the pixel at x, y. When halved, the colors are the mean of its square of four pixels. */
+static void
+planes_at(const uint8_t *rgba, int width, int height, int x, int y, int half, double planes[3])
+{
+	double sum[3] = { 0 };
+	for (int i = 0; i < 4; i++) {
+		const int across = half ? (x & ~1) + (i & 1) : x, down = half ? (y & ~1) + (i >> 1) : y;
+		const uint8_t *const p = rgba + 4 * ((down < height ? down : y) * width + (across < width ? across : x));
+		for (int k = 0; k < 3; k++)
+			sum[k] += p[k] / 4.0;
+	}
+	const uint8_t *const own = rgba + 4 * (y * width + x);
+	const double luma = 0.299 * sum[0] + 0.587 * sum[1] + 0.114 * sum[2];
+	planes[0] = 0.299 * own[0] + 0.587 * own[1] + 0.114 * own[2];
+	planes[1] = 128 + (sum[2] - luma) / 1.772;
+	planes[2] = 128 + (sum[0] - luma) / 1.402;
+}
+
+/* Compare a decoded picture with its source. */
+static void
+compare(const char *name, const avifImage *im, const uint8_t *rgba, int quality)
+{
+	const int half = im->yuvFormat == AVIF_PIXEL_FORMAT_YUV420;
+	const int width = im->width, height = im->height, exact = quality == 100;
+	double errors[4] = { 0 };
+	int opaque = 1;
+	for (int i = 0; i < width * height; i++)
+		opaque &= rgba[4 * i + 3] == 255;
+	if ((im->alphaPlane == NULL) != opaque) {
+		fail("%s: %s alpha channel", name, opaque ? "an" : "no");
+		return;
+	}
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			const uint8_t *const p = rgba + 4 * (y * width + x);
+			double expected[3];
+			planes_at(rgba, width, height, x, y, half, expected);
+			for (int k = 0; k < 3; k++) {
+				const int h = k ? half : 0, is = im->yuvPlanes[k][(y >> h) * im->yuvRowBytes[k] + (x >> h)];
+				errors[k] += (is - expected[k]) * (is - expected[k]);
+				if (exact && is != p[k == 0 ? 1 : k == 1 ? 2 : 0]) {
+					fail("%s: plane %d is %d at %d, %d", name, k, is, x, y);
+					return;
+				}
+			}
+			const int alpha = im->alphaPlane ? im->alphaPlane[y * im->alphaRowBytes + x] : 255;
+			errors[3] += (alpha - p[3]) * (alpha - p[3]);
+			if (exact && alpha != p[3]) {
+				fail("%s: alpha is %d instead of %d at %d, %d", name, alpha, p[3], x, y);
+				return;
+			}
+		}
+	}
+	for (int k = 0; k < 4 && !exact; k++) {
+		if (errors[k] / (width * height) > 8 + (100 - quality) * (100 - quality) / (k < 3 ? 2.5 : 1.2))
+			fail("%s: the mean squared error of plane %d is %.1f", name, k, errors[k] / (width * height));
+	}
+}
+
+/* The planes of a JPEG file for a picture, as avif-writer.h describes them */
+static uint8_t *
+planes_of(const uint8_t *rgba, int width, int height, enum AvifInput input)
+{
+	const int half = input == AVIF_HALVED, across = (width + 15) & ~15, down = (height + 15) & ~15;
+	uint8_t *const all = malloc(avif_input_size(width, height, input)), *to = all;
+	for (int k = 0; k < 3; k++) {
+		const int h = k ? half : 0;
+		for (int y = 0; y < down >> h; y++) {
+			for (int x = 0; x < across >> h; x++) {
+				double sum = 0;
+				for (int i = 0; i < 1 << 2 * h; i++) {
+					const int u = fmin((x << h) + (i & 1), width - 1), v = fmin((y << h) + (i >> 1), height - 1);
+					const uint8_t *const p = rgba + 4 * (v * width + u);
+					const double luma = 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+					sum += k == 0 ? luma : k == 1 ? 128 + (p[2] - luma) / 1.772 : 128 + (p[0] - luma) / 1.402;
+				}
+				*to++ = fmin(255, fmax(0, round(sum / (1 << 2 * h))));
+			}
+		}
+	}
+	return all;
+}
+
+static void
+check(int frames)
+{
+	const int most = frames > 1 ? 100 : 200, width = 1 + some(most), height = 1 + some(most);
+	const int quality = some(4) ? 1 + some(99) : 100, alpha = some(KINDS_OF_ALPHA);
+	const enum AvifInput input = quality == 100 || alpha ? AVIF_PIXELS : some(3);
+	const int halved = input == AVIF_HALVED || (input == AVIF_PIXELS && some(2));
+	const unsigned plays = some(3) ? some(5) : (unsigned) some(-1);
+	char name[100];
+	snprintf(name, sizeof(name), "%d x %d, quality %d, alpha %d, input %d, halved %d, %d frames, %u plays", width, height, quality, alpha, input, halved, frames, plays);
+	uint8_t *const rgba = malloc((size_t) 4 * width * height * frames);
+	unsigned durations[1000];
+	AvifWriter *const w = avif_new(&(AvifSettings) { .width = width, .height = height, .quality = quality, .input = input, .halved = halved, .frames = frames, .plays = plays });
+	for (int i = 0; i < frames; i++) {
+		durations[i] = some(4) ? 100 : some(4) ? some(1000) : some(0x1000000);
+		paint(rgba + (size_t) 4 * width * height * i, width, height, alpha);
+		uint8_t *const planes = input == AVIF_PIXELS ? NULL : planes_of(rgba + (size_t) 4 * width * height * i, width, height, input);
+		if (!avif_add(w, planes ? planes : rgba + (size_t) 4 * width * height * i, durations[i]))
+			fail("%s: can't add frame %d", name, i);
+		free(planes);
+	}
+	Output out = { 0 };
+	if (!avif_finish(w, &out))
+		fail("%s: can't finish", name);
+	uint8_t *const data = bytes_of_output(&out);
+	avifDecoder *const d = avifDecoderCreate();
+	d->strictFlags = AVIF_STRICT_ENABLED;
+	avifResult r = avifDecoderSetIOMemory(d, data, out.size);
+	if (r == AVIF_RESULT_OK)
+		r = avifDecoderParse(d);
+	const avifImage *const im = d->image;
+	if (r != AVIF_RESULT_OK)
+		fail("%s: %s, %s", name, avifResultToString(r), d->diag.error);
+	else if (d->imageCount != frames || (int) im->width != width || (int) im->height != height || im->depth != 8 ||
+		im->yuvFormat != (halved && quality < 100 ? AVIF_PIXEL_FORMAT_YUV420 : AVIF_PIXEL_FORMAT_YUV444) || im->yuvRange != AVIF_RANGE_FULL || im->colorPrimaries != 1 ||
+		im->transferCharacteristics != 13 || im->matrixCoefficients != (quality == 100 ? 0 : 6) || im->icc.size)
+		fail("%s: %d frames of %u x %u", name, d->imageCount, im->width, im->height);
+	else {
+		const int expected = plays == 0 ? AVIF_REPETITION_COUNT_INFINITE : plays > INT32_MAX ? INT32_MAX - 1 : (int) plays - 1;
+		if (frames > 1 && d->repetitionCount != expected)
+			fail("%s: %d repetitions", name, d->repetitionCount);
+		for (int i = 0; i < frames; i++) {
+			if ((r = avifDecoderNextImage(d)) != AVIF_RESULT_OK) {
+				fail("%s: frame %d: %s, %s", name, i, avifResultToString(r), d->diag.error);
+				break;
+			}
+			if (frames > 1 && (d->timescale != 1000 || d->imageTiming.durationInTimescales != (durations[i] ? durations[i] : 1)))
+				fail("%s: frame %d takes %d", name, i, (int) d->imageTiming.durationInTimescales);
+			compare(name, d->image, rgba + (size_t) 4 * width * height * i, quality);
+		}
+	}
+	avifDecoderDestroy(d);
+	free(data);
+	output_clear(&out);
+	avif_free(w);
+	free(rgba);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 200);
+	for (int i = 0; i < n; i++)
+		check(1);
+	printf("AVIF: %d files\n", n);
+	return finish();
+}

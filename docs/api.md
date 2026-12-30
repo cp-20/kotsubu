@@ -294,17 +294,17 @@ and a change of the format before that can still lose details. The color of a fu
 transparent pixel isn't kept.
 
 **AVIF.** Only `effort: "fast"` has an effect, and only if the picture gets smaller, because of the
-shorter filter. `"small"` and `colors` change nothing.
+shorter filter. `"small"` changes nothing. At Q100, a still picture keeps the exact pixels.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,
-and the file larger. `colors` decides that, and how a GIF animation becomes WebP:
+and the file larger. `colors` decides that for JPEG and still AVIF files, and how a GIF animation becomes WebP:
 
-| Value | JPEG | GIF animations as WebP |
-| --- | --- | --- |
-| `"auto"` | The color of each pixel from Q90 on, unless the source is a JPEG file with one color for 2 × 2 pixels and keeps its size | Below Q90 the fast way, up to Q94 only if the first frames are small with it. Files with few colors take the other one |
-| `"simple"` | One color for 2 × 2 pixels, at every quality | Nearly always the fast way, if the animation also gets smaller |
-| `"fine"` | The color of each pixel, at every quality | Keeps thin colored lines better, such as a red frame around a button |
+| Value | JPEG | AVIF | GIF animations as WebP |
+| --- | --- | --- | --- |
+| `"auto"` | The color of each pixel from Q90 on, unless the source is a JPEG file with one color for 2 × 2 pixels and keeps its size | The color of each pixel, but for JPEG photos only from Q75 on | Below Q90 the fast way, up to Q94 only if the first frames are small with it. Files with few colors take the other one |
+| `"simple"` | One color for 2 × 2 pixels, at every quality | One color for 2 × 2 pixels below Q100 | Nearly always the fast way, if the animation also gets smaller |
+| `"fine"` | The color of each pixel, at every quality | The color of each pixel, at every quality | Keeps thin colored lines better, such as a red frame around a button |
 
 `"fine"` also has an effect on other pictures that become WebP files:
 

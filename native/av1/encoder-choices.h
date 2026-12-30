@@ -1,0 +1,58 @@
+/* Numbers behind the choices of the encoder. They were found by comparing files with the same score (SSIMULACRA2 and
+ * butteraugli) of public pictures. Any other values also give right files, and tests replace some of them to see that. */
+#pragma once
+
+/* A wave becomes zero up to the first part of its step. The same happens up to the second one if no other wave is close,
+ * because then its level would take many bits. In 1 / 100 */
+#ifndef WEAK_PART
+#define WEAK_PART 57
+#define STRONG_PART 70
+#endif
+
+/* What blocks cost in 1 / 8 bits, besides their waves */
+#ifndef COST_OF_4
+#define COST_OF_4 20
+#define COST_OF_8 32
+#define COST_OF_16 40
+#define COST_OF_32 48
+#endif
+#ifndef COST_OF_BLOCK
+#define COST_OF_BLOCK 32
+#endif
+
+/* and modes besides a flat one, */
+#ifndef COST_OF_DIRECTION
+#define COST_OF_DIRECTION 20
+#define COST_OF_FACTORS 56
+#endif
+/* also without a loss. */
+#ifndef COST_OF_EXACT_DIRECTION
+#define COST_OF_EXACT_DIRECTION 16
+#endif
+
+/* A list of colors, each of them, and each pixel that has the most likely one or another one */
+#ifndef COST_OF_PALETTE
+#define COST_OF_PALETTE 40
+#define COST_OF_COLOR 40
+#define COST_OF_LIKELY 2
+#define COST_OF_OTHER 28
+#endif
+
+/* The tables of weights: the steps for fast waves are larger, because nobody sees their errors as well. The more exact a
+ * picture is, the more these errors matter, so the steps are less different for small indices. */
+#ifndef WEIGHTS_OF_LUMA
+#define WEIGHTS_OF_LUMA(index) ((index) < 20 ? 9 : (index) < 44 ? 7 : (index) < 72 ? 5 : 3)
+#define WEIGHTS_OF_COLORS(halved) ((halved) ? 3 : 1)
+/* How much larger the index of the quantizer is for the first wave of colors, and for their others */
+#define FIRST_COLORS(halved) ((halved) ? -20 : 0)
+#define OTHER_COLORS(halved) ((halved) ? -20 : 30)
+#endif
+
+/* Calm areas show errors more clearly than others, so a superblock gets smaller or larger steps than the picture. For each
+ * power of two in the mean variance of its blocks, the index changes by this times STEP_OF_INDEX. CALM is the power without
+ * a change. LEAST_CONTRAST is added to each variance. */
+#ifndef STEPS_BY_CONTRAST
+#define STEPS_BY_CONTRAST 1.0f
+#define CALM 7.0f
+#define LEAST_CONTRAST 64.0f
+#endif

@@ -1,0 +1,297 @@
+/* Decode pictures of the AV1 encoder with libaom, and compare them with the
+ * pixels that the encoder expects. */
+#include <aom/aom_decoder.h>
+#include <aom/aomdx.h>
+#include "check.h"
+
+/* In wild pictures, blocks choose any mode and size. */
+static int wild;
+#define COST(usual) (wild ? (int) some(3000) - 1000 : (usual))
+#define COST_OF_4 COST(20)
+#define COST_OF_8 COST(32)
+#define COST_OF_16 COST(40)
+#define COST_OF_32 COST(48)
+#define COST_OF_DIRECTION COST(20)
+#define COST_OF_FACTORS COST(56)
+#define COST_OF_EXACT_DIRECTION COST(16)
+#define COST_OF_PALETTE COST(40)
+#define COST_OF_COLOR 40
+#define COST_OF_LIKELY 2
+#define COST_OF_OTHER 28
+/* They also have any weights and quantizers. */
+#define WEIGHTS_OF_LUMA(index) (wild ? (int) some(15) : (index) < 72 ? 7 : 3)
+#define WEIGHTS_OF_COLORS(halved) (wild ? (int) some(15) : 1)
+#define FIRST_COLORS(halved) (wild ? (int) some(127) - 63 : 0)
+#define OTHER_COLORS(halved) (wild ? (int) some(127) - 63 : (halved) ? -20 : 30)
+#define STEPS_BY_CONTRAST (wild ? some(5) / 1.0f : 1.0f)
+#define CALM 7.0f
+#define LEAST_CONTRAST 64.0f
+
+struct Av1;
+static void keep(const struct Av1 *a);
+#define AFTER_SUPERBLOCK(a) keep(a)
+#include "../av1/encoder.c"
+
+enum { ROW = AV1_SIDE, ROWS = 512 };
+static uint8_t kept_pixels[PLANES][ROW * ROWS];
+
+static void
+keep(const Av1 *a)
+{
+	for (int k = 0; k < a->planes; k++) {
+		const int halved = k ? a->scene.halved : 0;
+		for (int y = 0; y < a->bottom >> halved; y++)
+			memcpy(kept_pixels[k] + ((a->y >> halved) + y) * ROW + (a->x >> halved), a->scene.pixels[k] + CORNER + y * PITCH, a->right >> halved);
+	}
+}
+
+/* Pixels of a kind: 0 noise, 1 waves, 2 flat with lines, 3 one color, 4 the
+ * largest waves, 5 noise that gets stronger from left to right, 6 few colors,
+ * 7 areas where rows or columns are the same */
+enum { KINDS = 8 };
+static void
+paint_drawing(uint8_t *rgba, int width, int height, int kind)
+{
+	uint8_t colors[12][4];
+	const int count = 1 + some(12), change = 1 + some(12), side = 1 + some(100), other = 1 + some(100);
+	for (int i = 0; i < 12; i++) {
+		for (int k = 0; k < 4; k++)
+			colors[i][k] = some(3) ? some(256) : i && some(2) ? colors[some(i)][k] : some(2) * 255;
+	}
+	uint32_t *const to = (uint32_t *) rgba;
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			uint32_t *const p = to + y * width + x;
+			const int area = (y / side * 7 + x / other) % 5, from_above = kind == 7 ? area < 2 && y % side : some(2), first = kind == 7 && !(y % side && x % other);
+			if (y && from_above && (kind == 7 || some(change)))
+				*p = p[-width];
+			else if (x && !first && (kind == 7 ? area < 4 : some(change)))
+				*p = p[-1];
+			else
+				memcpy(p, colors[some(count)], 4);
+		}
+	}
+}
+
+static void
+paint(uint8_t *rgba, int width, int height, int kind)
+{
+	if (kind > 5) {
+		paint_drawing(rgba, width, height, kind);
+		return;
+	}
+	const int parts[8] = { some(256), some(256), some(256), some(256), some(256), some(256), some(256), some(256) };
+	const int period = 1 + some(40), slope = some(64), size = 4 << some(4), u = some(size), v = some(size), inner = 1 + some(size);
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			for (int k = 0; k < 4; k++) {
+				const double wave = sin((x * (slope - 32) + y * (32 - k) + parts[k]) / (32.0 * period));
+				const double largest = cos((2 * (x % size) + 1) * u * M_PI / (2 * size)) * cos((2 * (y % size) + 1) * v * M_PI / (2 * size));
+				rgba[4 * (y * width + x) + k] = kind == 0 ? some(256) : kind == 1 ? 128 + 120 * wave + some(8) :
+					kind == 2 ? parts[(x / period + y / (slope + 1)) % 2 * 4 + k] : kind == 3 ? parts[k] :
+					kind == 4 ? (largest > 0 && (x % size < inner || k & 1) ? 255 : 0) : 128 + ((int) some(256) - 128) * x / width;
+			}
+		}
+	}
+}
+
+static void
+check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, int alpha, int kind)
+{
+	char name[100];
+	snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, kind %d, wild %d", width, height, quality, halved, alpha, kind, wild);
+	uint8_t *const rgba = malloc((size_t) 4 * width * height);
+	paint(rgba, width, height, kind);
+	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha });
+	/* The encoder doesn't know the pixels after the filters. */
+	const int filtered = !a->lossless && some(8) == 0;
+	if (!filtered)
+		a->filters = (Filters) { .damping = 3 };
+	Output out = { 0 };
+	const int complete = av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width }, &out);
+	uint8_t *const data = malloc(out.size);
+	size_t size = 0;
+	for (const Piece *p = out.first; p; size += p->size, p = p->next)
+		memcpy(data + size, p->data, p->size);
+	if (!complete || size != out.size || aom_codec_decode(decoder, data, size, NULL)) {
+		fail("%s: %zu bytes, %s", name, size, aom_codec_error(decoder));
+		goto done;
+	}
+	aom_codec_iter_t next = NULL;
+	const aom_image_t *const image = aom_codec_get_frame(decoder, &next);
+	if (!image || (int) image->d_w != width || (int) image->d_h != height || image->monochrome != alpha ||
+		(!alpha && image->fmt != (a->scene.halved ? AOM_IMG_FMT_I420 : AOM_IMG_FMT_I444))) {
+		fail("%s: no picture", name);
+		goto done;
+	}
+	for (int plane = 0; plane < a->planes && !filtered; plane++) {
+		double errors = 0;
+		const int half = plane ? a->scene.halved : 0;
+		for (int y = 0; y < (height + half) >> half; y++) {
+			for (int x = 0; x < (width + half) >> half; x++) {
+				const int is = image->planes[plane][y * image->stride[plane] + x], expected = kept_pixels[plane][y * ROW + x];
+				/* The mean of all pixels to which this sample belongs */
+				double p[4] = { 0 };
+				for (int i = 0; i < 1 + 3 * half; i++) {
+					const uint8_t *const one = rgba + 4 * (at_most((y << half) + (i >> 1), height - 1) * width + at_most((x << half) + (i & 1), width - 1));
+					for (int k = 0; k < 4; k++)
+						p[k] += one[k] / (1.0 + 3 * half);
+				}
+				const double luma = 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+				const double error = is - (alpha ? p[3] : plane == 0 ? luma : plane == 1 ? 128 + (p[2] - luma) / 1.772 : 128 + (p[0] - luma) / 1.402);
+				errors += error * error;
+				if (is != expected || (a->lossless && is != p[alpha ? 3 : plane == 0 ? 1 : plane == 1 ? 2 : 0])) {
+					fail("%s: plane %d is %d instead of %d at %d, %d", name, plane, is, expected, x, y);
+					goto done;
+				}
+			}
+		}
+		/* The superblocks with the most contrast have the largest steps, and the weights multiply those of fast waves. */
+		const double step = ac_steps[in_range(a->quantizer + MOST_MORE * STEP_OF_INDEX + (plane ? 30 : 0))] / 8.0, mean = errors / (width * height >> 2 * half);
+		if (!a->lossless && !wild && width * height >= 256 && mean > step * step + 2)
+			fail("%s: the mean squared error of plane %d is %.1f, with steps of %.1f", name, plane, mean, step);
+	}
+done:
+	output_clear(&out);
+	free(data);
+	av1_free(a);
+	free(rgba);
+}
+
+/* The inverse transforms have to be exactly those of the specification for all
+ * waves that they are used for. */
+static void
+check_transforms(void)
+{
+	const int log = 2 + some(4), side = log < 4 ? 1 << log : 16, count = side * side;
+	const int part = some(3) ? side : side / 2, largest = 1 << (3 + some(13)), many = 1 + some(8);
+	static int16_t waves[256] __attribute__((aligned(16)));
+	Quantizer q;
+	prepare_quantizer(&q, some(256), 1 + some(255), some(15), some(2), log);
+	memset(waves, 0, sizeof(waves));
+	for (int u = 0; u < part; u++) {
+		for (int v = 0; v < part; v++) {
+			if (!some(many))
+				waves[u * side + v] = (int) some(2 * largest) - largest;
+		}
+	}
+	vec sums[2] = { wasm_i16x8_const_splat(0), wasm_i16x8_const_splat(0) };
+	for (int i = 0; i < count / 8; i++) {
+		const vec size = wasm_i16x8_abs(wasm_v128_load(waves + 8 * i));
+		vec *const sum = &sums[side == 16 ? i & 1 : side == 4 ? i : 0];
+		*sum = wasm_u16x8_add_sat(*sum, size);
+	}
+	/* The limits are for waves before their quantization. */
+	q.column = wasm_i16x8_splat(log == 2 ? 32767 : 23170);
+	q.all = (log == 2 ? 32767 : 23170) << (log < 4 ? log - 2 : 2);
+	const int usual = fits(&q, sums[0], sums[1]);
+	uint8_t is[32 * PITCH], expected[32 * PITCH];
+	for (unsigned i = 0; i < sizeof(is); i++)
+		is[i] = expected[i] = some(256);
+	const int exact = careful_inverse(waves, log, expected, PITCH);
+	if (!usual)
+		return;
+	const vec *const in = (const vec *) waves;
+	/* With an early end, only a quarter of the waves is used. */
+	inverse(in, is, log, part == side ? count : 2);
+	if (!exact || memcmp(is, expected, sizeof(is)))
+		fail("inverse transform of %d waves up to %d: %s", part, largest, exact ? "other pixels" : "needs more than 16 bits");
+
+	memset(waves, 0, sizeof(waves));
+	waves[0] = (int) some(65535) - 32767;
+	memcpy(expected, is, sizeof(is));
+	if (!careful_inverse(waves, log, expected, PITCH))
+		return;
+	inverse_flat(waves[0], is, log);
+	if (memcmp(is, expected, sizeof(is)))
+		fail("flat inverse transform of %d for a side of %d", waves[0], 1 << log);
+}
+
+/* Pixels have to come back from their waves nearly the same. */
+static void
+check_forward(void)
+{
+	const int log = 2 + some(4), n = 1 << log, side = n < 16 ? n : 16, noise = 1 + some(256), slope = some(9), wide = 1 + some(3);
+	uint8_t pixels[32 * PITCH] __attribute__((aligned(16))), back[32 * PITCH] = { 0 };
+	for (int y = 0; y < 32; y++) {
+		for (int x = 0; x < PITCH; x++)
+			/* Only slow waves are kept in the largest blocks. */
+			pixels[y * PITCH + x] = log < 5 ? some(noise) : 128 + 100 * cos(x * slope / 40.0) * cos(y * wide / 20.0);
+	}
+	vec waves[32];
+	if (log == 2) {
+		vec both[4];
+		const int second = some(2);
+		forward4(pixels, both);
+		waves[0] = both[2 * second], waves[1] = both[2 * second + 1];
+		for (int y = 0; y < 4; y++)
+			memmove(pixels + y * PITCH, pixels + y * PITCH + 4 * second, 4);
+	}
+	else
+		forward(pixels, waves, log);
+	if (!careful_inverse((const int16_t *) waves, log, back, PITCH))
+		fail("waves from a block with a side of %d are too large", n);
+	int worst = 0;
+	for (int y = 0; y < n; y++) {
+		for (int x = 0; x < n; x++) {
+			const int error = abs(back[y * PITCH + x] - pixels[y * PITCH + x]);
+			worst = error > worst ? error : worst;
+		}
+	}
+	if (worst > (log < 5 ? 2 : 4))
+		fail("a pixel changes by %d in a block with a side of %d (%d waves down)", worst, n, side);
+}
+
+/* The planes of colors, against exact numbers */
+static void
+check_colors(void)
+{
+	static uint8_t planes[PLANES][PLANE_BYTES];
+	const int width = 1 + some(SIDE), height = 1 + some(SIDE);
+	uint8_t rgba[SIDE * SIDE * 4];
+	for (int i = 0; i < 4 * width * height; i++)
+		rgba[i] = some(4) ? some(256) : some(2) * 255;
+	uint8_t *const exact = malloc(4 * width * height);
+	memcpy(exact, rgba, 4 * width * height);
+	load_colors(planes, exact, 4 * width, width, height);
+	free(exact);
+	for (int y = 0; y < ((height + 7) & ~7); y++) {
+		for (int x = 0; x < ((width + 7) & ~7); x++) {
+			const uint8_t *const p = rgba + 4 * (at_most(y, height - 1) * width + at_most(x, width - 1));
+			const double luma = 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+			const double expected[PLANES] = { luma, 128 + (p[2] - luma) / 1.772, 128 + (p[0] - luma) / 1.402 };
+			for (int k = 0; k < PLANES; k++) {
+				const int is = planes[k][CORNER + y * PITCH + x];
+				if (fabs(is - fmin(expected[k], 255)) > 0.52) {
+					fail("plane %d is %d instead of %.2f for %d, %d, %d", k, is, expected[k], p[0], p[1], p[2]);
+					return;
+				}
+			}
+		}
+	}
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 300);
+	aom_codec_ctx_t decoder;
+	if (aom_codec_dec_init(&decoder, aom_codec_av1_dx(), NULL, 0)) {
+		fail("libaom doesn't start");
+		return finish();
+	}
+	for (int i = 0; i < 100 * n; i++) {
+		check_transforms();
+		check_forward();
+		if (i % 10 == 0)
+			check_colors();
+	}
+	for (int i = 0; i < n; i++) {
+		wild = i % 4 != 0;
+		const int most = i % 16 ? 100 : 300, wide = i % 20 == 0 ? 4000 + some(4193) : 1 + some(most);
+		check(&decoder, wide, 1 + some(most), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS));
+	}
+	aom_codec_destroy(&decoder);
+	printf("AV1: %d pictures\n", n);
+	return finish();
+}

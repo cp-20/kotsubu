@@ -120,7 +120,7 @@ Both entries support animated GIF, PNG and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
 The full build includes the extra modules in a Worker even if a request never
 uses them. The example Worker has about **1.5 MiB** with `kotsubu/lite` and
-**3.7 MiB** with `kotsubu` (uncompressed, minified). Check your app with
+**4.0 MiB** with `kotsubu` (uncompressed, minified). Check your app with
 `wrangler deploy --dry-run` and compare [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.
@@ -140,7 +140,7 @@ Images from strangers can be rare, very large or broken. Kotsubu is made for tha
 We test this with millions of random and damaged files. Computers have also checked proofs
 of most of the C code for the second point, for the memory that a conversion needs, and for
 many steps of our readers. All these proofs passed for this version. No proof covers a whole
-conversion, and there is none for the libraries that read and write AVIF and HEIC.
+conversion, and there is none for our writer for AVIF or the libraries that read AVIF and HEIC.
 [Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
