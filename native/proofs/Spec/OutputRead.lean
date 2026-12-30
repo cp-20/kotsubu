@@ -19,6 +19,23 @@ structure Cursor where
   offset : Nat
   data : Bytes
 
+structure Description where
+  width : Nat
+  height : Nat
+  originalWidth : Nat
+  originalHeight : Nat
+  frames : Nat
+  general : Bool
+
+def report (h : Heap) (address : Nat) : Description :=
+  let i := address / 4
+  { width := h.word (i + 1)
+    height := h.word (i + 2)
+    originalWidth := h.word (i + 3)
+    originalHeight := h.word (i + 4)
+    frames := h.word (i + 5)
+    general := h.word (i + 6) != 0 }
+
 /-- The first ten words of Result include the two ends of the piece list
     and the number of bytes, in that order. -/
 def beginRead (h : Heap) (address : Nat) : Cursor :=

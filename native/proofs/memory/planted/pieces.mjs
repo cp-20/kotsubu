@@ -2,6 +2,16 @@
 const file = "proofs/Claims.lean", proof = "Pieces";
 
 export default [
+    ["the requested output width is the source width", "proofs/Spec/OutputRead.lean", "Spec.OutputReport", "width := h.word (i + 1)", "width := h.word (i + 3)"],
+    ["the output height is the width", "proofs/Spec/OutputRead.lean", "Spec.OutputReport", "height := h.word (i + 2)", "height := h.word (i + 1)"],
+    ["the original width is the resized width", "proofs/Spec/OutputRead.lean", "Spec.OutputReport", "originalWidth := h.word (i + 3)", "originalWidth := h.word (i + 1)"],
+    ["the original height is the number of frames", "proofs/Spec/OutputRead.lean", "Spec.OutputReport", "originalHeight := h.word (i + 4)", "originalHeight := h.word (i + 5)"],
+    ["the number of frames is the general path flag", "proofs/Spec/OutputRead.lean", "Spec.OutputReport", "frames := h.word (i + 5)", "frames := h.word (i + 6)"],
+    ["the general path is reported as fast", "proofs/Spec/OutputRead.lean", "Spec.OutputReport", "general := h.word (i + 6) != 0", "general := h.word (i + 6) == 0"],
+    ["a portrait begins at the unturned source width", "proofs/Spec/OutputReport.lean", "Spec.OutputReport", "Strip.width source.w source.h o", "source.w"],
+    ["a turned output reports its height before transposition", "proofs/Spec/OutputReport.lean", "Spec.OutputReport", "Strip.height fitted.w fitted.h o", "fitted.h"],
+    ["a reported file begins one word after its header", "proofs/Spec/OutputReport.lean", "Spec.OutputReport", "report h (4 * i)", "report h (4 * i + 4)"],
+    ["a reported file is one byte shorter than the chain", "proofs/Spec/OutputReport.lean", "Spec.OutputReport", "(file ps).length, file ps⟩", "(file ps).length - 1, file ps⟩"],
     ["the consumer takes the last piece for its first", "proofs/Spec/OutputRead.lean", "Spec.PieceList", "let first := h.word (i + 7)", "let first := h.word (i + 8)"],
     ["the destination length is the previous word", "proofs/Spec/OutputRead.lean", "Spec.PieceList", "let size := h.word (i + 9)", "let size := h.word (i + 8)"],
     ["the first destination byte is skipped", "proofs/Spec/OutputRead.lean", "Spec.PieceList", "⟨first / 4, 0, List.replicate size 0⟩", "⟨first / 4, 1, List.replicate size 0⟩"],

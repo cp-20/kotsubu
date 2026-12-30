@@ -29,7 +29,8 @@ export function reader(source) {
     const [base] = take(/const h = v\.HEAPU32, i = at >>> (\d+);/);
     const [fields, count] = take(/const \[([a-zA-Z, ]+)\] = h\.subarray\(i, i \+ (\d+)\);/);
     const names = fields.split(",").map(name => name.trim());
-    if (names.length !== +count || names[0] !== "status" || !names.includes("size") || !names.includes("first"))
+    if (names.length !== +count || names[0] !== "status" ||
+        !["width", "height", "originalWidth", "originalHeight", "frames", "general", "first", "size"].every(name => names.includes(name)))
         throw new Error("Unknown fields of Result");
     take(/if \(status\) \{ v\._free_output\(\); return \{ status \}; \}/);
     take(/const data = new Uint8Array\(size\);/);
@@ -62,6 +63,23 @@ structure Cursor where
   piece : Nat
   offset : Nat
   data : Bytes
+
+structure Description where
+  width : Nat
+  height : Nat
+  originalWidth : Nat
+  originalHeight : Nat
+  frames : Nat
+  general : Bool
+
+def report (h : Heap) (address : Nat) : Description :=
+  let i := address / ${divisor(base)}
+  { width := h.word (i + ${names.indexOf("width")})
+    height := h.word (i + ${names.indexOf("height")})
+    originalWidth := h.word (i + ${names.indexOf("originalWidth")})
+    originalHeight := h.word (i + ${names.indexOf("originalHeight")})
+    frames := h.word (i + ${names.indexOf("frames")})
+    general := h.word (i + ${names.indexOf("general")}) != 0 }
 
 /-- The first ten words of Result include the two ends of the piece list
     and the number of bytes, in that order. -/

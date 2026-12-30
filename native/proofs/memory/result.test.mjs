@@ -33,6 +33,25 @@ test("the consumer reads the words, links and lengths that the proof uses", () =
     }
 });
 
+test("the result metadata comes from the words before the file", () => {
+    const right = reader(core);
+    for (const [a, b] of [
+        ["width", "originalWidth"],
+        ["height", "width"],
+        ["originalHeight", "frames"],
+        ["frames", "general"],
+    ]) {
+        const names = "status, width, height, originalWidth, originalHeight, frames, general";
+        const changed = names.split(", ").map(n => n === a ? b : n === b ? a : n).join(", ");
+        const other = reader(core.replace(names, changed));
+        assert.notEqual(other, right);
+        assert(mistakes.some(([, , proof, old, after]) =>
+            proof === "Spec.OutputReport" && right.includes(old) && other.includes(after)));
+    }
+    assert.throws(() => reader(core.replace("status, width,", "status, short,")), /Unknown fields/);
+    assert.throws(() => reader(core.replace('general ? "general"', 'general ? "fast"')), /Unknown operation/);
+});
+
 test("an unrecognized byte operation needs a new translation", () => {
     for (const changed of ["offset -= length;", "offset += length; data.fill(0);", "break;"])
         assert.throws(() => reader(core.replace("offset += length;", changed)), /Unknown operation/);
