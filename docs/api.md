@@ -224,12 +224,12 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/read/webp` | 36 KB | |
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
 | `kotsubu/read/svg` | 113 KB | The readers for pictures inside of a drawing |
-| `kotsubu/read/avif` | 186 KB | `kotsubu`, the full entry, for animations and rare files |
+| `kotsubu/read/avif` | 127 KB | `kotsubu`, the full entry, for animations and rare files |
 | `kotsubu/read/heic` | 292 KB | |
 | `kotsubu/write/webp` | 107 KB | |
 | `kotsubu/write/jpeg` | 26 KB | |
 | `kotsubu/write/png` | 29 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 77 KB | `kotsubu`, the full entry, for animations |
+| `kotsubu/write/avif` | 55 KB | `kotsubu`, the full entry, for animations |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.

@@ -1,16 +1,34 @@
-/* Inverse transforms in one dimension, section 7.13.2 of the specification, for
- * several rows or columns at once. Each vector has the same place of all of
- * them. This file is included for each size of lanes, which defines:
+/* Inverse transforms in one dimension, section 7.13.2 of the specification, for 8 rows or columns at once. Each vector has
+ * the same place of all of them.
  *
- * NAME(x)      a name for these lanes
- * PLUS, MINUS  within the limits of the lanes, or those in more parameters:
- * LIMITS       declares these parameters
- * WITHIN       passes them on
- * SCALE(a, c)  a * c in units of 1 / 4096, for -4096 < c < 4096
- * TURN(p, q, a, b, c, s)  p = a * c - b * s and q = a * s + b * c in these units
- *
- * Only the first `known` inputs can be different from 0. `known` and all
- * indexes are constants after inlining. */
+ * Only the first `known` inputs can be different from 0. `known` and all indexes are constants after inlining. The inputs
+ * are `step` vectors apart. */
+#pragma once
+#include "lanes.h"
+
+/* Pairs times two factors in units of 1 / 4096 */
+INLINE vec
+add_products(vec low, vec high, vec factors)
+{
+	const vec half = SPLAT32(2048);
+	return wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(low, factors), half), 12),
+		wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(high, factors), half), 12));
+}
+
+/* a * c in units of 1 / 4096, for -4096 < c < 4096 */
+#define SCALE(a, c) wasm_i16x8_q15mulr_sat(a, SPLAT16((c) * 8))
+/* p = a * c - b * s and q = a * s + b * c in these units */
+#define TURN(p, q, a, b, c, s) do { \
+		const vec one_ = a, two_ = b; \
+		if ((c) == (s)) { \
+			p = SCALE(wasm_i16x8_sub(one_, two_), c); \
+			q = SCALE(wasm_i16x8_add(one_, two_), c); \
+		} else { \
+			const vec low_ = zip_low16(one_, two_), high_ = zip_high16(one_, two_); \
+			p = add_products(low_, high_, PAIR16(c, -(s))); \
+			q = add_products(low_, high_, PAIR16(s, c)); \
+		} \
+	} while (0)
 
 /* A rotation of the inputs i and j */
 #define TURN_INPUTS(p, q, i, j, c, s) do { \
@@ -25,17 +43,17 @@
 			p = SCALE(input_, -(s)); \
 			q = SCALE(input_, c); \
 		} else { \
-			p = q = wasm_i32x4_const_splat(0); \
+			p = q = SPLAT16(0); \
 		} \
 	} while (0)
 
 /* a + b and a - b */
-#define CROSS(p, q, a, b) do { const vec a_ = a, b_ = b; p = PLUS(a_, b_); q = MINUS(a_, b_); } while (0)
+#define CROSS(p, q, a, b) do { const vec a_ = a, b_ = b; p = wasm_i16x8_add(a_, b_); q = wasm_i16x8_sub(a_, b_); } while (0)
 
 /* A cosine transform of twice the length: `even` is the one of the even
  * inputs, and `odd` the rest. */
 INLINE void
-NAME(join)(vec *out, const vec *even, const vec *odd, int n LIMITS)
+join(vec *out, const vec *even, const vec *odd, int n)
 {
 #pragma clang loop unroll(full)
 	for (int i = 0; i < n; i++)
@@ -43,7 +61,7 @@ NAME(join)(vec *out, const vec *even, const vec *odd, int n LIMITS)
 }
 
 INLINE void
-NAME(cosine4)(vec *out, const vec *in, int step, int known LIMITS)
+cosine4(vec *out, const vec *in, int step, int known)
 {
 	vec a, b, c, d;
 	TURN_INPUTS(b, a, 0, 2, 2896, 2896);
@@ -53,7 +71,7 @@ NAME(cosine4)(vec *out, const vec *in, int step, int known LIMITS)
 }
 
 INLINE void
-NAME(odd4)(vec *out, const vec *in, int step, int known LIMITS)
+odd4(vec *out, const vec *in, int step, int known)
 {
 	vec a, b, c, d;
 	TURN_INPUTS(a, d, 0, 3, 799, 4017);
@@ -64,16 +82,16 @@ NAME(odd4)(vec *out, const vec *in, int step, int known LIMITS)
 }
 
 INLINE void
-NAME(cosine8)(vec *out, const vec *in, int step, int known LIMITS)
+cosine8(vec *out, const vec *in, int step, int known)
 {
 	vec even[4], odd[4];
-	NAME(cosine4)(even, in, 2 * step, (known + 1) / 2 WITHIN);
-	NAME(odd4)(odd, in + step, 2 * step, known / 2 WITHIN);
-	NAME(join)(out, even, odd, 4 WITHIN);
+	cosine4(even, in, 2 * step, (known + 1) / 2);
+	odd4(odd, in + step, 2 * step, known / 2);
+	join(out, even, odd, 4);
 }
 
 INLINE void
-NAME(odd8)(vec *out, const vec *in, int step, int known LIMITS)
+odd8(vec *out, const vec *in, int step, int known)
 {
 	vec t[8];
 	TURN_INPUTS(t[0], t[7], 0, 7, 401, 4076);
@@ -96,16 +114,16 @@ NAME(odd8)(vec *out, const vec *in, int step, int known LIMITS)
 }
 
 INLINE void
-NAME(cosine16)(vec *out, const vec *in, int step, int known LIMITS)
+cosine16(vec *out, const vec *in, int step, int known)
 {
 	vec even[8], odd[8];
-	NAME(cosine8)(even, in, 2 * step, (known + 1) / 2 WITHIN);
-	NAME(odd8)(odd, in + step, 2 * step, known / 2 WITHIN);
-	NAME(join)(out, even, odd, 8 WITHIN);
+	cosine8(even, in, 2 * step, (known + 1) / 2);
+	odd8(odd, in + step, 2 * step, known / 2);
+	join(out, even, odd, 8);
 }
 
 INLINE void
-NAME(odd16)(vec *out, const vec *in, int step, int known LIMITS)
+odd16(vec *out, const vec *in, int step, int known)
 {
 	vec t[16];
 	TURN_INPUTS(t[0], t[15], 0, 15, 201, 4091);
@@ -146,18 +164,9 @@ NAME(odd16)(vec *out, const vec *in, int step, int known LIMITS)
 		TURN(out[i], out[15 - i], t[15 - i], t[i], 2896, 2896);
 }
 
-INLINE void
-NAME(cosine32)(vec *out, const vec *in, int step, int known LIMITS)
-{
-	vec even[16], odd[16];
-	NAME(cosine16)(even, in, 2 * step, (known + 1) / 2 WITHIN);
-	NAME(odd16)(odd, in + step, 2 * step, known / 2 WITHIN);
-	NAME(join)(out, even, odd, 16 WITHIN);
-}
-
 /* There are never more than 32 inputs, so 16 of the odd ones. */
 INLINE void
-NAME(odd32)(vec *out, const vec *in, int step, int known LIMITS)
+odd32(vec *out, const vec *in, int step, int known)
 {
 	vec t[32];
 	TURN_INPUTS(t[0], t[31], 0, 16, 101, 4095);
@@ -227,16 +236,7 @@ NAME(odd32)(vec *out, const vec *in, int step, int known LIMITS)
 }
 
 INLINE void
-NAME(cosine64)(vec *out, const vec *in, int step, int known LIMITS)
-{
-	vec even[32], odd[32];
-	NAME(cosine32)(even, in, 2 * step, (known + 1) / 2 WITHIN);
-	NAME(odd32)(odd, in + step, 2 * step, known / 2 WITHIN);
-	NAME(join)(out, even, odd, 32 WITHIN);
-}
-
-INLINE void
-NAME(sine8)(vec *out, const vec *in, int step LIMITS)
+sine8(vec *out, const vec *in, int step)
 {
 	vec t[8];
 	TURN(t[1], t[0], in[7 * step], in[0], 401, 4076);
@@ -254,19 +254,19 @@ NAME(sine8)(vec *out, const vec *in, int step LIMITS)
 	CROSS(t[5], t[7], t[5], t[7]);
 	TURN(t[3], t[2], t[2], t[3], 2896, 2896);
 	TURN(t[7], t[6], t[6], t[7], 2896, 2896);
-	const vec zero = wasm_i32x4_const_splat(0);
+	const vec zero = SPLAT16(0);
 	out[0] = t[0];
-	out[1] = MINUS(zero, t[4]);
+	out[1] = wasm_i16x8_sub(zero, t[4]);
 	out[2] = t[6];
-	out[3] = MINUS(zero, t[2]);
+	out[3] = wasm_i16x8_sub(zero, t[2]);
 	out[4] = t[3];
-	out[5] = MINUS(zero, t[7]);
+	out[5] = wasm_i16x8_sub(zero, t[7]);
 	out[6] = t[5];
-	out[7] = MINUS(zero, t[1]);
+	out[7] = wasm_i16x8_sub(zero, t[1]);
 }
 
 INLINE void
-NAME(sine16)(vec *out, const vec *in, int step LIMITS)
+sine16(vec *out, const vec *in, int step)
 {
 	vec t[16];
 	TURN(t[1], t[0], in[15 * step], in[0], 201, 4091);
@@ -301,40 +301,54 @@ NAME(sine16)(vec *out, const vec *in, int step LIMITS)
 		TURN(t[i + 3], t[i + 2], t[i + 2], t[i + 3], 2896, 2896);
 	}
 	static const uint8_t from[16] = { 0, 8, 12, 4, 6, 14, 10, 2, 3, 11, 15, 7, 5, 13, 9, 1 };
-	const vec zero = wasm_i32x4_const_splat(0);
+	const vec zero = SPLAT16(0);
 #pragma clang loop unroll(full)
 	for (int i = 0; i < 16; i += 2) {
 		out[i] = t[from[i]];
-		out[i + 1] = MINUS(zero, t[from[i + 1]]);
+		out[i + 1] = wasm_i16x8_sub(zero, t[from[i + 1]]);
 	}
 }
 
-/* Functions that work in place, for vectors in steps */
-#define TRANSFORM(name, n, ...) \
+INLINE vec
+add_four_products(vec a, vec b, vec c, vec d, vec first, vec second)
+{
+	const vec half = SPLAT32(2048);
+	const vec low = wasm_i32x4_add(wasm_i32x4_dot_i16x8(a, first), wasm_i32x4_dot_i16x8(c, second));
+	const vec high = wasm_i32x4_add(wasm_i32x4_dot_i16x8(b, first), wasm_i32x4_dot_i16x8(d, second));
+	return wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(wasm_i32x4_add(low, half), 12), wasm_i32x4_shr(wasm_i32x4_add(high, half), 12));
+}
+
+INLINE void
+sine4(vec *out, const vec *in, int step)
+{
+	const vec a = in[0], b = in[step], c = in[2 * step], d = in[3 * step];
+	const vec low = zip_low16(a, b), high = zip_high16(a, b), more_low = zip_low16(c, d), more_high = zip_high16(c, d);
+	out[0] = add_four_products(low, high, more_low, more_high, PAIR16(1321, 3344), PAIR16(3803, 2482));
+	out[1] = add_four_products(low, high, more_low, more_high, PAIR16(2482, 3344), PAIR16(-1321, -3803));
+	out[2] = SCALE(wasm_i16x8_add(wasm_i16x8_sub(a, c), d), 3344);
+	out[3] = add_four_products(low, high, more_low, more_high, PAIR16(3803, -3344), PAIR16(2482, -1321));
+}
+
+/* All functions with the same parameters. A large transform calls a smaller one, which makes the module much smaller. No
+ * coefficients come after the first 32, but dct64() reads all of them. */
+#define TRANSFORM(name, ...) \
 	STEP void \
-	NAME(name)(vec *t, int step LIMITS) \
+	name(vec *out, const vec *in, int step) \
 	{ \
-		vec out[n]; \
 		__VA_ARGS__; \
-		for (int i = 0; i < n; i++) \
-			t[i * step] = out[i]; \
 	}
-
-TRANSFORM(dct4, 4, NAME(cosine4)(out, t, step, 4 WITHIN))
-TRANSFORM(dct8, 8, NAME(cosine8)(out, t, step, 8 WITHIN))
-TRANSFORM(dct8_4, 8, NAME(cosine8)(out, t, step, 4 WITHIN))
-TRANSFORM(dct16, 16, NAME(cosine16)(out, t, step, 16 WITHIN))
-TRANSFORM(dct16_8, 16, NAME(cosine16)(out, t, step, 8 WITHIN))
-TRANSFORM(dct32, 32, NAME(cosine32)(out, t, step, 32 WITHIN))
-TRANSFORM(dct32_16, 32, NAME(cosine32)(out, t, step, 16 WITHIN))
-TRANSFORM(dct32_8, 32, NAME(cosine32)(out, t, step, 8 WITHIN))
-TRANSFORM(dct64, 64, NAME(cosine64)(out, t, step, 32 WITHIN))
-TRANSFORM(dct64_16, 64, NAME(cosine64)(out, t, step, 16 WITHIN))
-TRANSFORM(dct64_8, 64, NAME(cosine64)(out, t, step, 8 WITHIN))
-TRANSFORM(adst4, 4, NAME(sine4)(out, t, step WITHIN))
-TRANSFORM(adst8, 8, NAME(sine8)(out, t, step WITHIN))
-TRANSFORM(adst16, 16, NAME(sine16)(out, t, step WITHIN))
-
+TRANSFORM(dct4, cosine4(out, in, step, 4))
+TRANSFORM(dct8, cosine8(out, in, step, 8))
+TRANSFORM(dct8_4, cosine8(out, in, step, 4))
+TRANSFORM(dct16, cosine16(out, in, step, 16))
+TRANSFORM(dct16_8, cosine16(out, in, step, 8))
+TRANSFORM(dct16_4, cosine16(out, in, step, 4))
+TRANSFORM(dct32, vec even[16], odd[16]; dct16(even, in, 2 * step); odd16(odd, in + step, 2 * step, 16); join(out, even, odd, 16))
+TRANSFORM(dct32_8, vec even[16], odd[16]; dct16_4(even, in, 2 * step); odd16(odd, in + step, 2 * step, 4); join(out, even, odd, 16))
+TRANSFORM(dct64, vec even[32], odd[32]; dct32(even, in, 2 * step); odd32(odd, in + step, 2 * step, 16); join(out, even, odd, 32))
+TRANSFORM(adst4, sine4(out, in, step))
+TRANSFORM(adst8, sine8(out, in, step))
+TRANSFORM(adst16, sine16(out, in, step))
 #undef TRANSFORM
 #undef TURN_INPUTS
 #undef CROSS

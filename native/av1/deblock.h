@@ -17,6 +17,7 @@ INLINE int
 NAME(filter_edge)(Sample *p, int stride, vec sizes, const Limits *l, int reach, int bits)
 {
 	vec x[14], y[14];
+#pragma clang loop unroll(full)
 	for (int i = 7 - reach; i < 7 + reach; i++)
 		x[i] = wasm_v128_load(p + (i - 7) * stride);
 	const vec near = NAME(most)(NAME(apart)(x[5], x[6]), NAME(apart)(x[8], x[7]));
@@ -39,6 +40,7 @@ NAME(filter_edge)(Sample *p, int stride, vec sizes, const Limits *l, int reach, 
 		return 0;
 	flat = wasm_v128_and(flat, chosen);
 	const vec steep = wasm_v128_andnot(chosen, flat);
+#pragma clang loop unroll(full)
 	for (int i = 5; i < 9; i++)
 		y[i] = x[i];
 	NAME(soften)(y, NAME(is_none)(NAME(above)(near, l->high)), steep, bits);
@@ -47,11 +49,13 @@ NAME(filter_edge)(Sample *p, int stride, vec sizes, const Limits *l, int reach, 
 		vec z[14];
 		const int n = reach > 3 ? 3 : 2;
 		changed = n;
+#pragma clang loop unroll(full)
 		for (int i = 7 - n; i < 7 + n; i++)
 			if (i < 5 || i > 8)
 				y[i] = x[i];
 		if (reach > 4) {
 			vec slope = NAME(most)(NAME(apart)(x[0], x[6]), NAME(apart)(x[13], x[7]));
+#pragma clang loop unroll(full)
 			for (int i = 1; i < 3; i++) {
 				slope = NAME(most)(slope, NAME(apart)(x[i], x[6]));
 				slope = NAME(most)(slope, NAME(apart)(x[13 - i], x[7]));
@@ -61,12 +65,14 @@ NAME(filter_edge)(Sample *p, int stride, vec sizes, const Limits *l, int reach, 
 			if (wasm_v128_any_true(wide)) {
 				changed = 6;
 				NAME(blur)(x, z, 6);
+#pragma clang loop unroll(full)
 				for (int i = 1; i < 13; i++)
 					y[i] = wasm_v128_bitselect(z[i], i < 4 || i > 9 ? x[i] : y[i], wide);
 				flat = wasm_v128_andnot(flat, wide);
 			}
 		}
 		NAME(blur)(x, z, n);
+#pragma clang loop unroll(full)
 		for (int i = 7 - n; i < 7 + n; i++)
 			y[i] = wasm_v128_bitselect(z[i], y[i], flat);
 	}
@@ -117,10 +123,12 @@ INLINE void
 NAME(turn_some)(vec *v, int count)
 {
 	vec out[16];
+#pragma clang loop unroll(full)
 	for (int i = 0; i < count / 2; i++) {
 		out[2 * i] = NAME(zip_low)(v[i], v[i + count / 2]);
 		out[2 * i + 1] = NAME(zip_high)(v[i], v[i + count / 2]);
 	}
+#pragma clang loop unroll(full)
 	for (int i = 0; i < count; i++)
 		v[i] = out[i];
 }
@@ -144,27 +152,34 @@ NAME(filter_turned)(Sample *p, int stride, uint32_t sizes, const Limits *l, int 
 		}
 	} else if (middle) {
 		if (LANES == 16)
+#pragma clang loop unroll(full)
 			for (int i = 0; i < 8; i++)
 				v[i] = NAME(zip_low)(wasm_v128_load64_zero(p + i * stride - 4), wasm_v128_load64_zero(p + (i + 8) * stride - 4));
 		else
+#pragma clang loop unroll(full)
 			for (int i = 0; i < 8; i++)
 				v[i] = wasm_v128_load(p + i * stride - 4);
 		for (int i = 8; i > 1; i /= 2)
 			NAME(turn_some)(v, 8);
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 8; i++)
 			rows[4 + i] = v[i];
 	} else {
 		if (LANES == 16) {
+#pragma clang loop unroll(full)
 			for (int i = 0; i < 8; i++)
 				v[i] = NAME(zip_low)(wasm_v128_load32_zero(p + i * stride - 2), wasm_v128_load32_zero(p + (i + 8) * stride - 2));
+#pragma clang loop unroll(full)
 			for (int i = 0; i < 4; i++)
 				v[i] = NAME(zip_low)(v[i], v[i + 4]);
 		} else {
+#pragma clang loop unroll(full)
 			for (int i = 0; i < 4; i++)
 				v[i] = NAME(zip_low)(wasm_v128_load64_zero(p + i * stride - 2), wasm_v128_load64_zero(p + (i + 4) * stride - 2));
 		}
 		for (int i = 4; i > 1; i /= 2)
 			NAME(turn_some)(v, 4);
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 4; i++)
 			rows[6 + i] = v[i];
 	}
@@ -179,10 +194,12 @@ NAME(filter_turned)(Sample *p, int stride, uint32_t sizes, const Limits *l, int 
 				wasm_v128_store(p + i * stride - 8 + half, v[i]);
 		}
 	} else if (changed > 2) {
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 8; i++)
 			v[i] = rows[4 + i];
 		for (int i = 8; i > 1; i /= 2)
 			NAME(turn_some)(v, 8);
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 8; i++)
 			if (LANES == 16) {
 				wasm_v128_store64_lane(p + 2 * i * stride - 4, v[i], 0);
@@ -191,10 +208,12 @@ NAME(filter_turned)(Sample *p, int stride, uint32_t sizes, const Limits *l, int 
 				wasm_v128_store(p + i * stride - 4, v[i]);
 			}
 	} else if (changed) {
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 4; i++)
 			v[i] = rows[6 + i];
 		NAME(turn_some)(v, 4);
 		NAME(turn_some)(v, 4);
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 4; i++)
 			if (LANES == 16) {
 				wasm_v128_store32_lane(p + 4 * i * stride - 2, v[i], 0);

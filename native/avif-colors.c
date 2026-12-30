@@ -201,6 +201,7 @@ color_row(const Colors *c, const int16_t *y, const int16_t *u, const int16_t *v,
 		if (c->exact)
 			exact_colors(luma, blue, red, all);
 		else
+#pragma clang loop unroll(full)
 			for (int i = 0; i < 3; i++)
 				all[i] = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(mix(c, i, zip_low16(luma, blue), zip_low16(red, zero)), SHIFT),
 					wasm_i32x4_shr(mix(c, i, zip_high16(luma, blue), zip_high16(red, zero)), SHIFT));

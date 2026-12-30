@@ -7,7 +7,10 @@
 #define smaller smaller_
 #include "check.h"
 #undef smaller
+#include "../av1/coefficients.h"
 #include "../av1/frame.h"
+#include "../av1/kinds.h"
+#include "../av1/transforms.h"
 
 /* The status that kotsubu has for damaged data */
 static int
@@ -368,6 +371,51 @@ damage(uint8_t *data, uint32_t size)
 		data[some(some(2) ? size : 40)] ^= 1 << some(8);
 }
 
+/* Transforms with coefficients that are as large as fits_lanes() in coefficients.c allows: lanes of 16 bits have to give the
+ * same pixels as those of 32 bits. */
+static void
+largest_transforms(int count)
+{
+	enum { STRIDE = 128 };
+	static uint8_t narrow[STRIDE * 64], wide[sizeof(narrow)];
+	static int16_t values[32 * 32], copy[32 * 32];
+	static uint32_t items[32 * 32];
+	for (int i = 0; i < count; i++) {
+		const int tw = some(5), th = limit(tw + some(5) - 2, 0, 4), bits = 8 + 2 * some(3);
+		const int w = 4 << smaller_(tw, 3), h = 4 << smaller_(th, 3), most = MOST_SUM << shifts[th][tw];
+		for (int j = 0; j < (int) sizeof(narrow); j += 2) {
+			const int x = some(1 << bits);
+			narrow[j] = x;
+			narrow[j + 1] = bits > 8 ? x >> 8 : some(256);
+		}
+		memcpy(wide, narrow, sizeof(wide));
+		Coefficients c = { .small = 1, .end = 2, .kind = tw > 2 || th > 2 ? 0 : some(9) };
+		/* All of them have the same sign at one of the pixels, or none has a reason for its sign. */
+		const int across = some(w), down = some(h), x = some(4 << tw), y = some(4 << th), aligned = some(3);
+		int rows[32] = { 0 }, sum = 0, last_column = 0, last_row = 0;
+		for (int tries = some(2) ? 6 : 200; tries > 0; tries--) {
+			const int column = some(across + 1), row = some(down + 1), index = column * h + row, left = smaller_(MOST_SUM - rows[row], most - sum);
+			if (left < 1 || values[index])
+				continue;
+			const int size = some(3) ? left : 1 + some(left), turns = ((2 * x + 1) * column / (4 << tw) + 1) / 2 + ((2 * y + 1) * row / (4 << th) + 1) / 2;
+			values[index] = (aligned ? turns & 1 : some(2)) ? -size : size;
+			items[c.count++] = (uint32_t) index << 20 | (values[index] & 0xfffff);
+			rows[row] += size;
+			sum += size;
+			last_column = larger(last_column, column);
+			last_row = larger(last_row, row);
+		}
+		c.columns = last_column ? 2 << (31 - __builtin_clz(last_column)) : 1;
+		c.rows = last_row ? 2 << (31 - __builtin_clz(last_row)) : 1;
+		memcpy(copy, values, sizeof(copy));
+		add_transform(narrow, STRIDE, values, items, &c, tw, th, bits, 0);
+		c.small = 0;
+		add_transform(wide, STRIDE, copy, items, &c, tw, th, bits, 0);
+		if (memcmp(narrow, wide, sizeof(wide)))
+			fail("Transform %d of kind %d with %d x %d pixels and %d bits: other pixels with lanes of 16 bits", i, c.kind, 4 << tw, 4 << th, bits);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -377,6 +425,7 @@ main(int argc, char **argv)
 		return finish();
 	}
 	const int count = rounds(argc, argv, 600);
+	largest_transforms(50 * count);
 	uint8_t *const data = malloc(1 << 20);
 	int good = 0, damaged = 0;
 	for (int i = 0; i < count; i++) {

@@ -24,19 +24,20 @@ typedef struct {
 
 #define WITHOUT_FIRST wasm_i16x8_const(0, -1, -1, -1, -1, -1, -1, -1)
 
-/* The cost of all waves but the first one, for a multiple of 8 vectors */
+/* The cost of all waves but the first one, for 2, 8 or 32 vectors */
 STEP int
 cost_of(const vec *waves, int count, const vec *factors)
 {
-	vec sum = wasm_i16x8_const_splat(0), some = WITHOUT_FIRST;
+	vec sum = pairs_of(costs_of(wasm_v128_and(waves[0], WITHOUT_FIRST), waves[1], factors));
 	if (count == 2)
-		return sum16(pairs_of(costs_of(wasm_v128_and(waves[0], some), waves[1], factors)));
-	for (int i = 0; i < count; i += 8) {
-		sum = wasm_i16x8_add(sum, pairs_of(costs_of(wasm_v128_and(waves[i], some), waves[i + 1], factors + i)));
-		for (int j = i + 2; j < i + 8; j += 2)
+		return sum16(sum);
+	int i = 2;
+	do {
+#pragma clang loop unroll(full)
+		for (int j = i; j < i + 6; j += 2)
 			sum = wasm_i16x8_add(sum, pairs_of(costs_of(waves[j], waves[j + 1], factors + j)));
-		some = wasm_i8x16_const_splat(-1);
-	}
+		i += 6;
+	} while (i < count);
 	return sum16(sum);
 }
 

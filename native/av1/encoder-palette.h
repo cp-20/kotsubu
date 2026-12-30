@@ -90,6 +90,7 @@ STEP void
 find_palette(Palette *p, const uint8_t *at, int width)
 {
 	vec x[4], places[4] = { 0 };
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 4; i++)
 		x[i] = wasm_v128_load64_lane(at + (2 * i + 1) * PITCH, wasm_v128_load64_zero(at + 2 * i * PITCH), 1);
 	const vec most = wasm_u8x16_max(wasm_u8x16_max(x[0], x[1]), wasm_u8x16_max(x[2], x[3]));
@@ -103,6 +104,7 @@ find_palette(Palette *p, const uint8_t *at, int width)
 		const int color = wasm_u8x16_extract_lane(wasm_u8x16_min(least, wasm_u16x8_shr(least, 8)), 0);
 		const vec c = bytes_of(at_most(color + width, 255));
 		p->colors[0][n] = at_most(color + width / 2, 255);
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 4; i++) {
 			const vec done = wasm_i8x16_eq(wasm_u8x16_max(x[i], c), c);
 			rest[i] = wasm_v128_or(x[i], done);
@@ -110,6 +112,7 @@ find_palette(Palette *p, const uint8_t *at, int width)
 		}
 		if (!wasm_v128_any_true(wasm_v128_xor(wasm_u8x16_max(most, c), c))) {
 			p->count = n + 1;
+#pragma clang loop unroll(full)
 			for (int i = 0; i < 4; i++)
 				p->places[i] = places[i] = wasm_i8x16_add(places[i], bytes_of(p->count));
 			find_symbols(p, places);
@@ -143,12 +146,14 @@ STEP void
 find_pairs(Palette *p, const uint8_t *first, const uint8_t *second)
 {
 	vec x[8], places[8] = { 0 }, rest[8], most = wasm_i8x16_const_splat(0);
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 8; i++) {
 		x[i] = rest[i] = zip_low8(wasm_v128_load64_zero(second + i * PITCH), wasm_v128_load64_zero(first + i * PITCH));
 		most = wasm_u16x8_max(most, x[i]);
 	}
 	for (int n = 0; n < MOST_COLORS; n++) {
 		vec least = rest[0];
+#pragma clang loop unroll(full)
 		for (int i = 1; i < 8; i++)
 			least = wasm_u16x8_min(least, rest[i]);
 		least = wasm_u16x8_min(least, swap_halves(least));
@@ -157,6 +162,7 @@ find_pairs(Palette *p, const uint8_t *first, const uint8_t *second)
 		const vec c = wasm_i16x8_splat((int16_t) pair);
 		p->colors[0][n] = pair >> 8;
 		p->colors[1][n] = pair;
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 8; i++) {
 			const vec done = wasm_i16x8_eq(wasm_u16x8_max(x[i], c), c);
 			rest[i] = wasm_v128_or(x[i], done);

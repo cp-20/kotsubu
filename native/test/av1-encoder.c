@@ -18,9 +18,9 @@ static int wild;
 #define COST_OF_COLOR 40
 #define COST_OF_LIKELY 2
 #define COST_OF_OTHER 28
-/* They also have any weights and quantizers. */
-#define WEIGHTS_OF_LUMA(index) (wild ? (int) some(15) : (index) < 72 ? 7 : 3)
-#define WEIGHTS_OF_COLORS(halved) (wild ? (int) some(15) : 1)
+/* They also have any of the weights in encoder-tables.h, and any quantizers. */
+#define WEIGHTS_OF_LUMA(index) (wild ? 3 + 2 * (int) some(4) : (index) < 72 ? 7 : 3)
+#define WEIGHTS_OF_COLORS(halved) (wild ? 1 + 2 * (int) some(2) : 1)
 #define FIRST_COLORS(halved) (wild ? (int) some(127) - 63 : 0)
 #define OTHER_COLORS(halved) (wild ? (int) some(127) - 63 : (halved) ? -20 : 30)
 #define STEPS_BY_CONTRAST (wild ? some(5) / 1.0f : 1.0f)
@@ -154,7 +154,7 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 			}
 		}
 		/* The superblocks with the most contrast have the largest steps, and the weights multiply those of fast waves. */
-		const double step = ac_steps[in_range(a->quantizer + MOST_MORE * STEP_OF_INDEX + (plane ? 30 : 0))] / 8.0, mean = errors / (seen + !seen);
+		const double step = step_of(ac_steps, in_range(a->quantizer + MOST_MORE * STEP_OF_INDEX + (plane ? 30 : 0))) / 8.0, mean = errors / (seen + !seen);
 		if (!a->lossless && !wild && seen >= 256 >> 2 * half && mean > step * step + 2)
 			fail("%s: the mean squared error of plane %d is %.1f, with steps of %.1f", name, plane, mean, step);
 	}
@@ -171,10 +171,10 @@ static void
 check_transforms(void)
 {
 	const int log = 2 + some(4), side = log < 4 ? 1 << log : 16, count = side * side;
-	const int part = some(3) ? side : side / 2, largest = 1 << (3 + some(13)), many = 1 + some(8);
+	const int part = some(3) ? side : side / 2, largest = 1 << (3 + some(13)), many = 1 + some(8), colors = some(2);
 	static int16_t waves[256] __attribute__((aligned(16)));
 	Quantizer q;
-	prepare_quantizer(&q, some(256), 1 + some(255), some(15), some(2), log);
+	prepare_quantizer(&q, some(256), 1 + some(255), colors ? 1 + 2 * some(2) : 3 + 2 * some(4), colors, log);
 	memset(waves, 0, sizeof(waves));
 	for (int u = 0; u < part; u++) {
 		for (int v = 0; v < part; v++) {

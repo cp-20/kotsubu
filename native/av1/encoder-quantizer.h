@@ -1,5 +1,6 @@
 /* From waves to levels, and what waves cost in a file */
 #pragma once
+#include <string.h>
 #include "encoder-choices.h"
 #include "encoder-pixels.h"
 #include "encoder-tables.h"
@@ -35,6 +36,53 @@ at_most(int x, int most)
 	return x < most ? x : most;
 }
 
+/* One more than the number of each wave in a file, or 0 if it is never used. Waves are stored by columns, up to 16 x 16 of
+ * them. Blocks with sides of 32 only use those up to the 16th diagonal. */
+static int16_t order4[16] __attribute__((aligned(16))), order8[64] __attribute__((aligned(16)));
+static int16_t order16[256] __attribute__((aligned(16))), order32[256] __attribute__((aligned(16)));
+/* Where the waves are, from the last one in a file to the first one. Symbols follow each other in this order, so these are
+ * read from somewhere in them. What comes after the first wave has no place. */
+static uint8_t backwards4[16 + 16] __attribute__((aligned(16))), backwards8[64 + 16] __attribute__((aligned(16)));
+static uint8_t backwards16[256 + 16] __attribute__((aligned(16)));
+
+static void
+prepare_order(int side, int16_t *order, uint8_t *backwards)
+{
+	int left = side * side;
+	memset(backwards + left, 255, 16);
+	for (int sum = 0; left; sum++) {
+		for (int i = 0; i <= sum; i++) {
+			const int across = sum & 1 ? sum - i : i, down = sum - across, place = across * side + down;
+			if (across >= side || down >= side)
+				continue;
+			order[place] = side * side - --left;
+			backwards[left] = place;
+		}
+	}
+}
+
+static void
+prepare_orders(void)
+{
+	if (order4[0])
+		return;
+	prepare_order(4, order4, backwards4);
+	prepare_order(8, order8, backwards8);
+	prepare_order(16, order16, backwards16);
+	for (int i = 0; i < 256; i++)
+		order32[i] = order16[i] <= 16 * 17 / 2 ? order16[i] : 0;
+}
+
+/* The step of a quantizer */
+static int
+step_of(const uint8_t *differences, int index)
+{
+	int step = 0;
+	for (int i = 0; i <= index; i++)
+		step += differences[i];
+	return step;
+}
+
 /* An index that exists */
 static int
 in_range(int index)
@@ -48,8 +96,8 @@ STEP void
 prepare_quantizer(Quantizer *q, int first, int index, int level, int colors, int log)
 {
 	static const int starts[] = { WEIGHTS4, WEIGHTS8, WEIGHTS16, WEIGHTS32 };
-	const uint8_t *const weights = wave_weights + (2 * level + colors) * ALL_WEIGHTS + starts[log - 2];
-	const int halved = log == 5, unit = 1 << halved, side = log < 4 ? 1 << log : 16, count = side * side / 8, usual = ac_steps[index];
+	const uint8_t *const weights = wave_weights + WEIGHTS_AT(level, colors) + starts[log - 2];
+	const int halved = log == 5, unit = 1 << halved, side = log < 4 ? 1 << log : 16, count = side * side / 8, usual = step_of(ac_steps, index);
 	const vec step = wasm_i16x8_splat(usual), half = wasm_i32x4_const_splat(16), most = wasm_i32x4_const_splat(32767);
 	const vec ones = wasm_f32x4_splat(32768.0f * (float) unit), eight = wasm_f32x4_const_splat(8);
 	const vec weak = wasm_i16x8_splat(32768 / 100 * WEAK_PART / unit), strong = wasm_i16x8_splat(32768 / 100 * STRONG_PART / unit);
@@ -61,7 +109,7 @@ prepare_quantizer(Quantizer *q, int first, int index, int level, int colors, int
 		vec steps = wasm_i16x8_narrow_i32x4(STEPS(wasm_u32x4_extmul_low_u16x8(weight, step)), STEPS(wasm_u32x4_extmul_high_u16x8(weight, step)));
 #undef STEPS
 		if (!i)
-			steps = wasm_i16x8_replace_lane(steps, 0, (dc_steps[first] * weights[0] + 16) >> 5);
+			steps = wasm_i16x8_replace_lane(steps, 0, (step_of(dc_steps, first) * weights[0] + 16) >> 5);
 		q->step[i] = steps;
 		q->weak[i] = times(steps, weak);
 		q->strong[i] = times(steps, strong);
@@ -166,6 +214,7 @@ quantize(const vec *waves, int side, const Quantizer *q, const int16_t *order, i
 	const int wide = side / 8, count = side * wide;
 	const vec zero = wasm_i16x8_const_splat(0);
 	vec weak[32 + 4], sums[2] = { zero, zero }, any = zero, last = zero;
+#pragma clang loop unroll_count(2)
 	for (int i = 0; i < count; i++) {
 		const vec size = wasm_i16x8_abs(waves[i]);
 		sums[i & (wide - 1)] = wasm_u16x8_add_sat(sums[i & (wide - 1)], size);
@@ -176,6 +225,7 @@ quantize(const vec *waves, int side, const Quantizer *q, const int16_t *order, i
 		return 0;
 	for (int i = count; i < count + 2 * wide; i++)
 		weak[i] = zero;
+#pragma clang loop unroll_count(2)
 	for (int i = 0; i < count; i++) {
 		const int inner = wide == 2 && !(i & 1);
 		const vec here = weak[i], next = weak[i + wide], after = inner ? weak[i + 1] : zero;

@@ -5,6 +5,9 @@
 #include "encoder.h"
 #include "encoder-pixels.h"
 
+/* These run once for a picture, or for few blocks. */
+#pragma clang attribute push(__attribute__((minsize)), apply_to = function)
+
 typedef struct {
 	uint8_t bytes[64];
 	int count;                   /* of bits */
@@ -242,3 +245,5 @@ put_unit(uint8_t *to, int type, const Bits *header, int later)
 	memcpy(to + n, header->bytes, bytes);
 	return n + bytes;
 }
+
+#pragma clang attribute pop

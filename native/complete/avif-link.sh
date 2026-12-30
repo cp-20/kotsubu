@@ -30,14 +30,24 @@ done
 # would depend on the CPU.
 declare -A files=(
     [avif-write]='av1/encoder avif-writer complete/avif-still output'
-    [avif-read]='areas av1/coefficients av1/decoder av1/headers av1/modes av1/motion av1/noise av1/transforms avif-colors avif-file
-        avif-reader complete/avif-read lanczos marks resize shrink strips'
+    [avif-read]='areas av1/coefficients av1/decoder av1/headers av1/modes av1/motion av1/noise av1/transforms av1/transforms-wide
+        avif-colors avif-file avif-reader complete/avif-read lanczos marks resize shrink strips'
 )
+# The files where time is spent. The loops that need to be unrolled say so. All others would only make the modules larger.
+# The rest takes hardly any time: headers, boxes, and what only few pictures need, such as film grain.
+level() {
+    case $1 in
+    av1/coefficients | av1/decoder | av1/transforms | avif-colors) echo -O3 ;;
+    av1/encoder | av1/modes) echo -Os ;;
+    *) echo -Oz ;;
+    esac
+}
 for name in "${!files[@]}"; do
     objects=()
     for file in ${files[$name]}; do
         objects+=("$tmp/$(basename "$file").o")
-        emcc -O3 -DNDEBUG -msimd128 -mrelaxed-simd -Werror=macro-redefined -c "$here/$file.c" -o "${objects[-1]}"
+        emcc "$(level "$file")" -fno-unroll-loops -fno-vectorize -fno-slp-vectorize -DNDEBUG -msimd128 -mrelaxed-simd \
+            -Werror=macro-redefined -c "$here/$file.c" -o "${objects[-1]}"
     done
     link "$name" "${objects[@]}" -mrelaxed-simd -sINITIAL_MEMORY=4194304 -sSTACK_SIZE=524288
     "$(dirname "$(readlink -f "$(command -v emcc)")")/../bin/wasm-dis" "$out/$name.wasm" -o "$tmp/$name.wat"

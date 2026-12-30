@@ -52,18 +52,27 @@ NAME(inside)(int x, int all_w, int w)
 
 /* The neighbours of the pixels in rows from i on. At the border of the plane, the pixels themselves take the place of those
  * that aren't there: without a difference, they change nothing. */
+STEP vec
+NAME(neighbours_there)(const NAME(Cleaning) *c, const Sample *p, int stride, int w, int i, int down, int across, vec own)
+{
+	const Sample *rows[4];
+	for (int k = 0; k < 16 / (w * (int) sizeof(Sample)); k++) {
+		const int y = c->y + i + k + down;
+		rows[k] = p + (i + k) * stride + (y < 0 || y >= c->all_h ? 0 : down * stride + across);
+	}
+	return wasm_v128_bitselect(NAME(join_rows)(rows, w), own, NAME(inside)(c->x + across, c->all_w, w));
+}
+
 INLINE vec
 NAME(neighbours)(const NAME(Cleaning) *c, const Sample *p, int stride, int w, int i, int down, int across, vec own, int border)
 {
+	if (border)
+		return NAME(neighbours_there)(c, p, stride, w, i, down, across, own);
 	const Sample *rows[4];
-	const int away = down * stride + across;
 #pragma clang loop unroll(full)
-	for (int k = 0; k < 16 / (w * (int) sizeof(Sample)); k++) {
-		const int y = c->y + i + k + down;
-		rows[k] = p + (i + k) * stride + (border && (y < 0 || y >= c->all_h) ? 0 : away);
-	}
-	const vec all = NAME(join_rows)(rows, w);
-	return border ? wasm_v128_bitselect(all, own, NAME(inside)(c->x + across, c->all_w, w)) : all;
+	for (int k = 0; k < 16 / (w * (int) sizeof(Sample)); k++)
+		rows[k] = p + (i + k + down) * stride + across;
+	return NAME(join_rows)(rows, w);
 }
 
 /* Which of the kinds of neighbours change something, and whether some can be beyond the border */

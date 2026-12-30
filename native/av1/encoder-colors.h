@@ -131,6 +131,7 @@ load_part(uint8_t planes[PLANES][PLANE_BYTES], const uint8_t *rgba, size_t strid
 } while (0)
 		for (int x = 0; x < whole; x += 8) {
 			CONVERT(rgba + 4 * x);
+#pragma clang loop unroll(full)
 			for (int k = 0; k < PLANES; k++)
 				to[k] += 8;
 		}

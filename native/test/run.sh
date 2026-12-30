@@ -29,8 +29,8 @@ declare -A sources=(
     [vp8l-transforms]='vp8l-colors vp8l-predict'
     [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
     [av1-encoder]=output [avif-writer]='avif-writer av1/encoder output'
-    [av1-decoder]='av1/coefficients av1/decoder av1/headers av1/modes av1/motion av1/noise av1/transforms'
-    [avif-reader]='test/avif-wild avif-colors avif-file avif-reader av1/coefficients av1/decoder av1/headers av1/modes av1/motion av1/noise av1/transforms areas lanczos marks resize shrink strips'
+    [av1-decoder]='av1/coefficients av1/decoder av1/headers av1/modes av1/motion av1/noise av1/transforms av1/transforms-wide'
+    [avif-reader]='test/avif-wild avif-colors avif-file avif-reader av1/coefficients av1/decoder av1/headers av1/modes av1/motion av1/noise av1/transforms av1/transforms-wide areas lanczos marks resize shrink strips'
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
 )
 # The libraries of avif-library.wasm

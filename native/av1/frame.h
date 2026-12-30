@@ -174,6 +174,7 @@ struct Decoder {
 
 	/* The factors for coefficients. If there are weights, they are different for
 	 * each place in a transform, see coefficients.c. */
+	uint16_t all_steps[2][256];
 	int steps[3][2];
 	int current_step, current_segment;
 	const uint8_t *weights[3];

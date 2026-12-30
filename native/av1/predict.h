@@ -30,6 +30,7 @@ NAME(fill)(Sample *p, int stride, int w, int h, vec pixels)
 {
 	for (int x = 0; x < w; x += NAME(LANES)) {
 		Sample *to = p + x;
+#pragma clang loop unroll_count(4)
 		for (int y = h; y > 0; y--, to += stride)
 			wasm_v128_store(to, pixels);
 	}
@@ -65,6 +66,7 @@ NAME(predict_straight)(Sample *p, int stride, int w, int h, const Sample *above,
 		const vec pixels = wasm_v128_load(above + x);
 		const Sample *from = left;
 		Sample *to = p + x;
+#pragma clang loop unroll_count(4)
 		for (int y = h; y > 0; y--, to += stride, from += step)
 			wasm_v128_store(to, down ? pixels : NAME(all)(*from));
 	}

@@ -160,14 +160,16 @@ for (const part of levels) {
     print("\t},");
 }
 print("};");
-show("uint16_t", "dc_steps", numbers("Dc_Qlookup").slice(0, 256), "Steps of the quantizers for the first coefficient and the others");
-show("uint16_t", "ac_steps", numbers("Ac_Qlookup").slice(0, 256));
+const differences = (values) => values.map((x, i) => x - (i ? values[i - 1] : 0));
+show("uint8_t", "dc_steps", differences(numbers("Dc_Qlookup").slice(0, 256)), "How much larger the step of each quantizer is than the one before it, for the first coefficient and the others");
+show("uint8_t", "ac_steps", differences(numbers("Ac_Qlookup").slice(0, 256)));
 
-// The weights of the waves in 1 / 32: for each of 15 levels, those of the brightness and of the colors, for all
-// sizes after each other. They are the same in both directions.
+// The weights of the waves in 1 / 32: for the levels that encoder-choices.h uses, those of the brightness or of the
+// colors, for all sizes after each other. They are the same in both directions.
+const LUMA = [3, 5, 7, 9], COLORS = [1, 3];
 const weights = numbers("Quantizer_Matrix"), all = 3344, chosen = [];
 assert.equal(weights.length, 15 * 2 * all);
-for (let set = 0; set < 30; set++)
+for (const set of [...LUMA.map((level) => 2 * level), ...COLORS.map((level) => 2 * level + 1)])
     for (const [n, start] of [[4, 0], [8, 16], [16, 80], [32, 336]]) {
         const at = (x, y) => weights[set * all + start + y * n + x], kept = Math.min(n, 16);
         for (let x = 0; x < kept; x++) for (let y = 0; y < kept; y++) {
@@ -177,40 +179,28 @@ for (let set = 0; set < 30; set++)
     }
 print(`
 /* Where the weights of a side of 2^log start, and how many there are of all sizes */
-enum { WEIGHTS4 = 0, WEIGHTS8 = 16, WEIGHTS16 = 80, WEIGHTS32 = 336, ALL_WEIGHTS = 592 };`);
-show("uint8_t", "wave_weights", chosen, "Weights of the steps for each wave in 1 / 32: for 15 levels, the brightness and the colors");
+enum { WEIGHTS4 = 0, WEIGHTS8 = 16, WEIGHTS16 = 80, WEIGHTS32 = 336, ALL_WEIGHTS = 592 };
+/* The first weights of a level, for the brightness (${LUMA.join(", ")}) or the colors (${COLORS.join(", ")}) */
+#define WEIGHTS_AT(level, colors) (((colors) ? ${LUMA.length} + (level) / 2 : (level) / 2 - 1) * ALL_WEIGHTS)`);
+show("uint8_t", "wave_weights", chosen, "Weights of the steps for each wave in 1 / 32");
 
-// Waves are stored by columns: place = across * size + down. Only those of the first 16 x 16
-// belong to a block with sides of 32, and only the ones up to its 16th diagonal are used.
-const places = {};
+// prepare_orders() in encoder-quantizer.h relies on this order of the waves: along diagonals, and every second one
+// the other way round.
 for (const n of [4, 8, 16, 32]) {
-    const kept = Math.min(n, 16);
-    const scan = numbers(`Default_Scan_${n}x${n}`).map((at) => [at % n, Math.floor(at / n)]);
-    assert.equal(new Set(scan.map(String)).size, n * n);
-    if (n === 32) scan.length = 136;
-    places[n] = scan.map(([across, down]) => across * kept + down);
-    // The first diagonals are the same in all sizes.
-    const few = scan.slice(0, 10).map(String);
-    assert.deepEqual(few, numbers("Default_Scan_8x8").slice(0, 10).map((at) => String([at % 8, at >> 3])));
-    if (n > 8) assert.deepEqual(scan.slice(0, 36).map(([a, d]) => a * 8 + d), places[8].slice(0, 36));
-    const order = Array(kept * kept).fill(0);
-    places[n].forEach((at, i) => (order[at] = i + 1));
-    show("int16_t", `order${n}`, order, n === 4 ? "One more than the number of each wave in a file, or 0 if it is never used" : undefined, 16);
+    const places = [];
+    for (let sum = 0; sum < 2 * n - 1; sum++)
+        for (let i = 0; i <= sum; i++) {
+            const across = sum % 2 ? sum - i : i, down = sum - across;
+            if (across < n && down < n) places.push(down * n + across);
+        }
+    assert.deepEqual(numbers(`Default_Scan_${n}x${n}`), places);
 }
-// Symbols follow each other from the last level to the first one, so the tables of the places
-// are read from somewhere in them. What comes after the first wave has no place.
-const NOWHERE = 255;
-const backwards = (n) => [...places[n].toReversed(), ...Array(16).fill(NOWHERE)];
-show("uint8_t", "backwards4", backwards(4), "Where the waves are, from the last one in a file to the first one", 16);
-show("uint8_t", "backwards8", backwards(8), undefined, 16);
-show("uint8_t", "backwards16", backwards(16), undefined, 16);
-assert.deepEqual(places[32], places[16].slice(0, 136));
 
 // The pixels of a block with a palette, from the second one on: along diagonals, each from its upper
 // right end
 const diagonals = [];
 for (let sum = 1; sum < 15; sum++) for (let across = Math.min(sum, 7); across >= Math.max(0, sum - 7); across--) diagonals.push(8 * (sum - across) + across);
-show("uint8_t", "diagonals8", [...diagonals, NOWHERE], "Pixels in the order of a file, for blocks with a palette", 16);
+show("uint8_t", "diagonals8", [...diagonals, 255], "Pixels in the order of a file, for blocks with a palette", 16);
 
 // A block that is the same along one direction only has waves in the other one. These are
 // 1024 times the factors from the sums (first part) and differences (second part) of pixels

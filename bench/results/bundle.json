@@ -26,8 +26,8 @@
   {
    "name": "kotsubu/avif",
    "about": "JPEG, PNG, WebP → AVIF",
-   "bytes": 690627,
-   "gzip": 260301,
+   "bytes": 597709,
+   "gzip": 238715,
    "modules": 5
   },
   {
@@ -40,8 +40,8 @@
   {
    "name": "kotsubu",
    "about": "All formats",
-   "bytes": 4447160,
-   "gzip": 1723310,
+   "bytes": 4119788,
+   "gzip": 1642097,
    "modules": 14
   }
  ]

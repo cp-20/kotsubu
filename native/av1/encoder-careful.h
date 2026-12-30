@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <string.h>
 
+/* These run once for a picture, or for few blocks. */
+#pragma clang attribute push(__attribute__((minsize)), apply_to = function)
+
 /* 4096 * cos(pi / 128 * angle) */
 static int
 cosine(int angle)
@@ -131,3 +134,5 @@ careful_inverse(const int16_t *waves, int log, uint8_t *at, int pitch)
 	}
 	return 1;
 }
+
+#pragma clang attribute pop

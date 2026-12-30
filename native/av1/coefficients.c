@@ -4,7 +4,9 @@
  * The functions for levels make a list of those that are not 0. */
 #include <stdlib.h>
 #include "coefficients.h"
+#include "kinds.h"
 #include "tables.h"
+#include "weights.h"
 
 /* What transforms tell the ones below and on their right: is there a level at
  * all, is the sum of all levels above 3, and the sign of the first one */
@@ -44,10 +46,10 @@ choose_steps(Decoder *d, const Tile *t, const Block *b)
 		return;
 	d->current_step = t->step;
 	d->current_segment = b->segment;
-	const int step = step_of_segment(f, b->segment, t->step), depth = (d->sequence->bits - 8) >> 1;
+	const int step = step_of_segment(f, b->segment, t->step);
 	for (int plane = 0; plane < 3; plane++) {
-		d->steps[plane][0] = dc_steps[depth][limit(step + f->dc_delta[plane], 0, 255)];
-		d->steps[plane][1] = ac_steps[depth][limit(step + f->ac_delta[plane], 0, 255)];
+		d->steps[plane][0] = d->all_steps[0][limit(step + f->dc_delta[plane], 0, 255)];
+		d->steps[plane][1] = d->all_steps[1][limit(step + f->ac_delta[plane], 0, 255)];
 		d->weights[plane] = f->lossless[b->segment] ? 0 : d->all_weights[plane];
 	}
 }
@@ -57,23 +59,69 @@ choose_steps(Decoder *d, const Tile *t, const Block *b)
 static const uint16_t weights_at[4][4] = { { 0, 16, 48 }, { 112, 144, 208, 336 }, { 592, 656, 784, 1040 }, { 0, 1552, 1808, 2320 } };
 enum { ALL_WEIGHTS = 3344 };
 
-/* The specification has a table for each size of a transform, but those of
- * squares are parts of the largest one, which is symmetric. */
 static int
-weight(const uint8_t *weights, int lw, int lh, int row, int column)
+next_half(int *at)
 {
-	if (lw < lh)
-		return weights[(lh - lw == 2 ? lw ? 1264 : 1200 : lw == 2 ? 688 : lw ? 560 : 528) + (row << (lw + 2)) + column];
-	if (lw > lh)
-		return weights[(lw - lh == 2 ? lh ? 1264 : 1200 : lh == 2 ? 688 : lh ? 560 : 528) + (column << (lh + 2)) + row];
-	const int first = lw == 0 ? 3 : lw == 1, y = (row << (3 - lw)) + first, x = (column << (3 - lw)) + first;
-	return weights[x < y ? y * (y + 1) / 2 + x : x * (x + 1) / 2 + y];
+	const int byte = packed_weights[*at >> 1];
+	return (*at)++ & 1 ? byte & 15 : byte >> 4;
+}
+
+/* A matrix from packed_weights with w columns, or a symmetric one if w is 0. All numbers are modulo 256. */
+static void
+unpack_matrix(int *at, int w, int h, uint8_t to[32][32])
+{
+	int sums[33][33] = { 0 };
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < (w ? w : y + 1); x++) {
+			int change = next_half(at);
+			if (change == 8) {
+				change = next_half(at) << 4;
+				change = (int8_t) (change | next_half(at));
+			} else if (change > 8)
+				change -= 16;
+			const int sum = change + sums[y + 1][x] + sums[y][x + 1] - sums[y][x];
+			sums[y + 1][x + 1] = to[y][x] = sum;
+			if (!w)
+				sums[x + 1][y + 1] = to[x][y] = sum;
+		}
+	}
+}
+
+/* The specification has a table for each size of a transform, but those of squares have some of the rows and columns of
+ * the largest one, which is symmetric, and so are all pairs of the others. */
+static void
+unpack_weights(uint8_t *all, int set)
+{
+	static const uint8_t sizes[5][2] = { { 0, 1 }, { 1, 2 }, { 2, 3 }, { 0, 2 }, { 1, 3 } };
+	uint8_t square[32][32], other[32][32];
+	int at = weights_start[set];
+	unpack_matrix(&at, 0, 32, square);
+	for (int l = 0; l < 4; l++) {
+		const int first = 3 >> l, side = 4 << l;
+		for (int i = 0; i < side * side; i++)
+			all[weights_at[l][l] + i] = 32 + square[(i / side << (3 - l)) + first][(i % side << (3 - l)) + first];
+	}
+	for (int i = 0; i < 5; i++) {
+		const int lw = sizes[i][0], lh = sizes[i][1], w = 4 << lw, h = 4 << lh;
+		unpack_matrix(&at, w, h, other);
+		for (int y = 0; y < h; y++) {
+			for (int x = 0; x < w; x++) {
+				const int weight = 32 + square[y << (3 - lh)][(x << (3 - lw)) + (4 >> lw)] + other[y][x];
+				all[weights_at[lw][lh] + x * h + y] = all[weights_at[lh][lw] + y * w + x] = weight;
+			}
+		}
+	}
 }
 
 int
-prepare_weights(Decoder *d)
+prepare_steps(Decoder *d)
 {
 	const Frame *const f = d->frame;
+	const int depth = (d->sequence->bits - 8) >> 1;
+	for (int i = 0, first = 0, others = 0; i < 256; i++) {
+		d->all_steps[0][i] = first += dc_steps[depth][i];
+		d->all_steps[1][i] = others += ac_steps[depth][i];
+	}
 	for (int i = 0; i < 32 * 32; i++)
 		d->same_weights[i] = 32;
 	for (int plane = 0; f->weights && plane < d->sequence->planes; plane++) {
@@ -82,10 +130,7 @@ prepare_weights(Decoder *d)
 		uint8_t *const all = d->all_weights[plane] = malloc(ALL_WEIGHTS);
 		if (!all)
 			return 0;
-		for (int lw = 0; lw < 4; lw++)
-			for (int lh = larger(lw - 2, 0); lh < 4 && lh <= lw + 2; lh++)
-				for (int i = 0; i < 16 << (lw + lh); i++)
-					all[weights_at[lw][lh] + i] = weight(step_weights[f->weight_level[plane]][plane > 0], lw, lh, i & ((4 << lh) - 1), i >> (lh + 2));
+		unpack_weights(all, 2 * f->weight_level[plane] + (plane > 0));
 	}
 	return 1;
 }
@@ -457,6 +502,22 @@ put_value(Symbols *s, Scale *v, uint32_t *item, int negative, int step)
 	*item = (uint32_t) index << 20 | (result & 0xfffff);
 }
 
+/* Whether a cosine or sine transform in both directions can have lanes of 16 bits, see transforms.c. Usually, the sum of all
+ * values is small enough. If not, each row still can be, and the sums in the columns are smaller after the shift. */
+static int
+fits_lanes(const uint32_t *items, int count, int sum, int lh, int shift)
+{
+	if (sum <= MOST_SUM)
+		return 1;
+	int rows[32] = { 0 }, most = 0;
+	for (int i = 0; i < count; i++) {
+		int *const row = rows + (items[i] >> 20 & ((1 << lh) - 1));
+		*row += abs((int32_t) (items[i] << 12) >> 12);
+		most = larger(most, *row);
+	}
+	return most <= MOST_SUM && sum >> shift <= MOST_SUM;
+}
+
 int
 read_coefficients(Decoder *d, Tile *t, const Block *b, int plane, int x, int y, int tw, int th, Coefficients *c)
 {
@@ -503,7 +564,7 @@ read_coefficients(Decoder *d, Tile *t, const Block *b, int plane, int x, int y, 
 		c->columns = all >> lh ? 2 << (31 - __builtin_clz(all >> lh)) : 1;
 		c->rows = all & ((1 << lh) - 1) ? 2 << (31 - __builtin_clz(all & ((1 << lh) - 1))) : 1;
 		d->largest_sum = larger(d->largest_sum, v.sum);
-		c->small = c->kind < IDENTITY ? v.sum <= MOST_SUM : (c->kind == IDENTITY ? v.bits : v.sum) < MOST_VALUE;
+		c->small = c->kind < IDENTITY ? fits_lanes(items, c->count, v.sum, lh, shifts[th][tw]) : (c->kind == IDENTITY ? v.bits : v.sum) < MOST_VALUE;
 		flags |= SOME | (v.levels > 3 ? LARGE : 0);
 	}
 	const vec bytes = wasm_i8x16_splat(flags);

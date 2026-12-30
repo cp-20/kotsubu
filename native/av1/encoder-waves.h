@@ -127,6 +127,7 @@ inverse_odd16(const vec *odd, vec *out, int all)
 INLINE void
 mirror(vec *t, const vec *odd, int n)
 {
+#pragma clang loop unroll(full)
 	for (int i = 0; i < n / 2; i++) {
 		const vec x = t[i], y = odd[i];
 		t[i] = wasm_i16x8_add(x, y);
@@ -141,24 +142,22 @@ inverse_cosine16(vec *t, int all)
 	vec even[8] = { t[0], t[2], t[4], t[6], t[8], t[10], t[12], t[14] }, out[8];
 	inverse_cosine8(even, all);
 	inverse_odd16(odd, out, all);
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 8; i++)
 		t[i] = even[i];
 	mirror(t, out, 16);
 }
 
-/* 32 numbers from the first 16 waves, or from the first 8 */
-INLINE void
-inverse_first32(vec *t, int all)
+/* 32 numbers from the first 16 waves */
+STEP void
+inverse_cosine32(vec *t)
 {
-	const vec zero = wasm_i16x8_const_splat(0);
-#define WAVE(i) (all || (i) < 8 ? t[i] : zero)
 	/* Number 16 to 31 of the specification */
-	vec a = TIMES(t[1], COS62), b = TIMES(WAVE(15), -COS34), c = TIMES(WAVE(9), COS46), d = TIMES(t[7], -COS50);
-	vec e = TIMES(t[5], COS54), f = TIMES(WAVE(11), -COS42), g = TIMES(WAVE(13), COS38), h = TIMES(t[3], -COS58);
-	vec i = TIMES(t[3], COS6), j = TIMES(WAVE(13), COS26), k = TIMES(WAVE(11), COS22), l = TIMES(t[5], COS10);
-	vec m = TIMES(t[7], COS14), n = TIMES(WAVE(9), COS18), o = TIMES(WAVE(15), COS30), p = TIMES(t[1], COS2);
-	vec first[16] = { t[0], t[2], t[4], t[6], WAVE(8), WAVE(10), WAVE(12), WAVE(14) };
-#undef WAVE
+	vec a = TIMES(t[1], COS62), b = TIMES(t[15], -COS34), c = TIMES(t[9], COS46), d = TIMES(t[7], -COS50);
+	vec e = TIMES(t[5], COS54), f = TIMES(t[11], -COS42), g = TIMES(t[13], COS38), h = TIMES(t[3], -COS58);
+	vec i = TIMES(t[3], COS6), j = TIMES(t[13], COS26), k = TIMES(t[11], COS22), l = TIMES(t[5], COS10);
+	vec m = TIMES(t[7], COS14), n = TIMES(t[9], COS18), o = TIMES(t[15], COS30), p = TIMES(t[1], COS2);
+	vec first[16] = { t[0], t[2], t[4], t[6], t[8], t[10], t[12], t[14] };
 	BUTTERFLY(a, b);
 	BUTTERFLY(d, c);
 	BUTTERFLY(e, f);
@@ -197,36 +196,17 @@ inverse_first32(vec *t, int all)
 	HALF_TURN(i, h);
 	const vec odd[16] = { p, o, n, m, l, k, j, i, h, g, f, e, d, c, b, a };
 	inverse_cosine16(first, 0);
+#pragma clang loop unroll(full)
 	for (int x = 0; x < 16; x++)
 		t[x] = first[x];
 	mirror(t, odd, 32);
-}
-
-STEP void
-inverse_all32(vec *t)
-{
-	inverse_first32(t, 1);
-}
-
-STEP void
-inverse_few32(vec *t)
-{
-	inverse_first32(t, 0);
-}
-
-INLINE void
-inverse_cosine32(vec *t, int all)
-{
-	if (all)
-		inverse_all32(t);
-	else
-		inverse_few32(t);
 }
 
 /* The way there: the same steps the other way round */
 INLINE void
 fold(const vec *t, vec *even, vec *odd, int n)
 {
+#pragma clang loop unroll(full)
 	for (int i = 0; i < n / 2; i++) {
 		even[i] = wasm_i16x8_add(t[i], t[n - 1 - i]);
 		odd[i] = wasm_i16x8_sub(t[i], t[n - 1 - i]);
@@ -283,6 +263,7 @@ forward_cosine16(vec *t)
 	fold(t, even, in, 16);
 	forward_cosine8(even);
 	forward_odd16(in, odd);
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 8; i++) {
 		t[2 * i] = even[i];
 		t[2 * i + 1] = odd[i];
@@ -334,6 +315,7 @@ forward_cosine32(vec *t)
 	BUTTERFLY(l, k);
 	BUTTERFLY(m, n);
 	BUTTERFLY(p, o);
+#pragma clang loop unroll(full)
 	for (int x = 0; x < 8; x++)
 		t[2 * x] = even[x];
 	t[1] = wasm_i16x8_add(TIMES(a, COS62), TIMES(p, COS2));
@@ -350,16 +332,19 @@ INLINE void
 transpose8(vec *t)
 {
 	vec a[8], b[8];
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 4; i++) {
 		a[2 * i] = zip_low16(t[2 * i], t[2 * i + 1]);
 		a[2 * i + 1] = zip_high16(t[2 * i], t[2 * i + 1]);
 	}
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 2; i++) {
 		b[4 * i] = zip_low32(a[4 * i], a[4 * i + 2]);
 		b[4 * i + 1] = zip_high32(a[4 * i], a[4 * i + 2]);
 		b[4 * i + 2] = zip_low32(a[4 * i + 1], a[4 * i + 3]);
 		b[4 * i + 3] = zip_high32(a[4 * i + 1], a[4 * i + 3]);
 	}
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 4; i++) {
 		t[2 * i] = low_halves(b[i], b[i + 4]);
 		t[2 * i + 1] = high_halves(b[i], b[i + 4]);
@@ -385,6 +370,7 @@ forward4(const uint8_t *p, vec *out)
 	vec d = load_low16(p + 3 * PITCH), c = load_low16(p + 2 * PITCH), b = load_low16(p + PITCH), a = load_low16(p);
 	BUTTERFLY(a, d);
 	BUTTERFLY(b, c);
+#pragma clang loop unroll(full)
 	for (int pass = 0; pass < 2; pass++) {
 		if (!pass) {
 			a = wasm_i16x8_shl(a, 2), b = wasm_i16x8_shl(b, 2), c = wasm_i16x8_shl(c, 2), d = wasm_i16x8_shl(d, 2);
@@ -408,11 +394,13 @@ STEP void
 forward8(const uint8_t *p, vec *out)
 {
 	vec t[8];
+#pragma clang loop unroll(full)
 	for (int i = 7; i >= 0; i--)
 		t[i] = wasm_i16x8_shl(load_low16(p + i * PITCH), 1);
 	forward_cosine8(t);
 	transpose8(t);
 	forward_cosine8(t);
+#pragma clang loop unroll(full)
 	for (int i = 7; i >= 0; i--)
 		out[i] = t[i];
 }
@@ -423,6 +411,7 @@ forward16(const uint8_t *p, vec *out)
 {
 	vec t[2][16], u[16];
 	for (int k = 0; k < 2; k++) {
+#pragma clang loop unroll(full)
 		for (int i = 15; i >= 0; i--)
 			t[k][i] = load_low16(p + i * PITCH + 8 * k);
 		forward_cosine16(t[k]);
@@ -430,11 +419,13 @@ forward16(const uint8_t *p, vec *out)
 		transpose8(t[k] + 8);
 	}
 	for (int k = 0; k < 2; k++) {
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 8; i++) {
 			u[i] = t[0][8 * k + i];
 			u[8 + i] = t[1][8 * k + i];
 		}
 		forward_cosine16(u);
+#pragma clang loop unroll(full)
 		for (int i = 15; i >= 0; i--)
 			out[2 * i + k] = u[i];
 	}
@@ -446,20 +437,25 @@ forward32(const uint8_t *p, vec *out)
 {
 	vec t[4][32], u[32];
 	for (int k = 0; k < 4; k++) {
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 32; i++)
 			t[k][i] = load_low16(p + i * PITCH + 8 * k);
 		forward_cosine32(t[k]);
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 16; i++)
 			t[k][i] = QUARTERED(t[k][i]);
 		transpose8(t[k]);
 		transpose8(t[k] + 8);
 	}
 	for (int k = 0; k < 2; k++) {
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 8; i++) {
+#pragma clang loop unroll(full)
 			for (int j = 0; j < 4; j++)
 				u[8 * j + i] = t[j][8 * k + i];
 		}
 		forward_cosine32(u);
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 16; i++)
 			out[2 * i + k] = u[i];
 	}
@@ -509,13 +505,16 @@ INLINE void
 inverse_first8(const vec *in, uint8_t *at, int all)
 {
 	vec t[8];
+#pragma clang loop unroll(full)
 	for (int i = all ? 7 : 3; i >= 0; i--)
 		t[i] = in[i];
 	inverse_cosine8(t, all);
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 8; i++)
 		t[i] = HALVED(t[i]);
 	transpose8(t);
 	inverse_cosine8(t, all);
+#pragma clang loop unroll(full)
 	for (int i = 7; i >= 0; i--)
 		add_row8(at + i * PITCH, SIXTEENTH(t[i]));
 }
@@ -537,21 +536,25 @@ inverse_first16(const vec *in, uint8_t *at, int all)
 {
 	vec t[2][16], u[16];
 	for (int k = 0; k <= all; k++) {
+#pragma clang loop unroll(full)
 		for (int i = 0; i < (all ? 16 : 8); i++)
 			t[k][i] = in[2 * i + k];
 		inverse_cosine16(t[k], all);
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 16; i++)
 			t[k][i] = QUARTERED(t[k][i]);
 		transpose8(t[k]);
 		transpose8(t[k] + 8);
 	}
 	for (int k = 0; k < 2; k++) {
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 8; i++) {
 			u[i] = t[0][8 * k + i];
 			if (all)
 				u[8 + i] = t[1][8 * k + i];
 		}
 		inverse_cosine16(u, all);
+#pragma clang loop unroll(full)
 		for (int i = 15; i >= 0; i--)
 			add_row8(at + i * PITCH + 8 * k, SIXTEENTH(u[i]));
 	}
@@ -570,13 +573,13 @@ inverse_few16(const vec *in, uint8_t *at)
 }
 
 STEP void
-inverse32(const vec *in, uint8_t *at, int all)
+inverse32(const vec *in, uint8_t *at)
 {
 	vec t[2][32], u[32];
-	for (int k = 0; k <= all; k++) {
-		for (int i = 0; i < (all ? 16 : 8); i++)
+	for (int k = 0; k < 2; k++) {
+		for (int i = 0; i < 16; i++)
 			t[k][i] = in[2 * i + k];
-		inverse_cosine32(t[k], all);
+		inverse_cosine32(t[k]);
 		for (int i = 0; i < 32; i++)
 			t[k][i] = QUARTERED(t[k][i]);
 		for (int i = 0; i < 32; i += 8)
@@ -585,10 +588,9 @@ inverse32(const vec *in, uint8_t *at, int all)
 	for (int k = 0; k < 4; k++) {
 		for (int i = 0; i < 8; i++) {
 			u[i] = t[0][8 * k + i];
-			if (all)
-				u[8 + i] = t[1][8 * k + i];
+			u[8 + i] = t[1][8 * k + i];
 		}
-		inverse_cosine32(u, all);
+		inverse_cosine32(u);
 		for (int i = 0; i < 32; i++)
 			add_row8(at + i * PITCH + 8 * k, SIXTEENTH(u[i]));
 	}
@@ -614,7 +616,7 @@ inverse(const vec *in, uint8_t *at, int log, int end)
 			inverse_few16(in, at);
 	}
 	else
-		inverse32(in, at, end > 36);
+		inverse32(in, at);
 }
 
 /* The same if only the first wave isn't zero */

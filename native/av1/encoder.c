@@ -246,7 +246,9 @@ put_block(Av1 *a, uint32_t *to, const Block *b, int x, int y)
 	const int log = b->log;
 	Note *const above = a->above + (a->x + x) / 8, *const left = a->left + y / 8;
 	int any = 0;
+#pragma clang loop unroll(full)
 	for (int plane = 0; plane < PLANES; plane++) {
+#pragma clang loop unroll(full)
 		for (int i = 0; i < 4; i++)
 			any |= b->ends[plane][i];
 	}
@@ -432,6 +434,7 @@ contrast_of(const uint8_t *at, int right, int bottom, uint64_t hidden)
 			if (hidden >> (y + x / 8) & 1)
 				continue;
 			vec all = wasm_i16x8_const_splat(0), squares = wasm_i32x4_const_splat(0);
+#pragma clang loop unroll(full)
 			for (int i = 7; i >= 0; i--) {
 				const vec row = load_low16(at + i * PITCH + x);
 				all = wasm_i16x8_add(all, row);
@@ -512,6 +515,7 @@ av1_new(const Av1Settings *settings)
 	Av1 *const a = aligned_alloc(16, sizeof(*a));
 	if (!a)
 		return NULL;
+	prepare_orders();
 	memset(a, 0, sizeof(*a));
 	a->settings = *settings;
 	a->lossless = is_lossless(settings);

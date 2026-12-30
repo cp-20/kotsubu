@@ -1,6 +1,7 @@
 /* The container of AVIF files, https://aomediacodec.github.io/av1-avif/. Its boxes
  * are from ISO/IEC 14496-12 and 23008-12. */
 #include "avif-writer.h"
+#include "simd.h"
 #include <stdlib.h>
 #include <string.h>
 #include "av1/encoder.h"
@@ -445,10 +446,14 @@ avif_free(AvifWriter *w)
 static __attribute__((noinline)) int
 is_opaque(const uint8_t *rgba, size_t pixels)
 {
-	uint32_t all = -1;
-	for (size_t i = 0; i < pixels; i++)
-		all &= ((const uint32_t *) (const void *) rgba)[i];
-	return all >> 24 == 255;
+	vec all = wasm_i8x16_const_splat(-1);
+	uint8_t rest = 255;
+	size_t i = 0;
+	for (; i + 4 <= pixels; i += 4)
+		all = wasm_v128_and(all, wasm_v128_load(rgba + 4 * i));
+	for (; i < pixels; i++)
+		rest &= rgba[4 * i + 3];
+	return rest == 255 && !wasm_v128_any_true(wasm_u32x4_shr(wasm_v128_not(all), 24));
 }
 
 static int

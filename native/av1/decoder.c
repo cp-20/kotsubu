@@ -282,7 +282,7 @@ allocate(Decoder *d)
 	d->tiles = calloc(f->tile_columns, sizeof(Tile));
 	d->above = calloc(all_w, 4);
 	d->above_smooth = calloc(all_w, 1);
-	if (!prepare_weights(d))
+	if (!prepare_steps(d))
 		return 0;
 	d->segments = f->segments ? calloc(d->columns[0] * d->rows[0], 1) : 0;
 	d->edge_stride = all_w;
@@ -290,12 +290,14 @@ allocate(Decoder *d)
 	const int pieces = (d->columns[0] + 15) >> 4;
 	d->memory.busy = calloc(d->square / 2 + 1, d->busy_stride);
 	d->memory.strengths = calloc((d->square >> 4) + 1, pieces);
-	int fine = d->tiles && d->above && d->above_smooth && d->memory.busy && d->memory.strengths && (!f->segments || d->segments);
+	if (!d->tiles || !d->above || !d->above_smooth || !d->memory.busy || !d->memory.strengths || (f->segments && !d->segments))
+		return 0;
 	if (f->copies) {
 		d->motion_stride = all_w;
 		d->memory.motions = calloc((d->square + MOTIONS) * all_w, sizeof(Motion));
+		if (!d->memory.motions)
+			return 0;
 		d->motions = d->memory.motions + MOTIONS * all_w;
-		fine = d->memory.motions && fine;
 	}
 	d->busy = d->memory.busy + d->busy_stride;
 	d->strengths = d->memory.strengths + pieces;
@@ -308,8 +310,9 @@ allocate(Decoder *d)
 		if (!varies)
 			continue;
 		d->memory.levels[i] = calloc(d->square + 1, d->edge_stride);
+		if (!d->memory.levels[i])
+			return 0;
 		d->levels[i] = d->memory.levels[i] + d->edge_stride;
-		fine = d->memory.levels[i] && fine;
 	}
 	for (int i = 0; i < 64; i++) {
 		const int inner = larger(f->sharpness ? smaller(i >> (f->sharpness > 4 ? 2 : 1), 9 - f->sharpness) : i, 1);
@@ -326,15 +329,18 @@ allocate(Decoder *d)
 			return 0;
 		memset(d->heights[chroma], -1, d->edge_stride + 16);
 	}
+	int fine = 1;
 	for (int plane = 0; plane < q->planes; plane++) {
 		const int half_w = plane ? q->half_w : 0, half_h = plane ? q->half_h : 0;
 		const int rows = (KEPT + (d->whole ? d->rows[0] * 4 + side : side)) >> half_h;
 		d->stride[plane] = (BEFORE + (all_w * 4 >> half_w) + BEHIND) * bytes;
 		d->memory.pixels[plane] = calloc(rows, d->stride[plane]);
+		if (!d->memory.pixels[plane])
+			return 0;
 		d->pixels[plane] = d->memory.pixels[plane] + (KEPT >> half_h) * d->stride[plane] + BEFORE * bytes;
 		d->above_levels[plane] = calloc(all_w + 16, 1);
 		d->above_colors[plane] = calloc(all_w, 16);
-		fine = d->memory.pixels[plane] && d->above_levels[plane] && d->above_colors[plane] && fine;
+		fine = d->above_levels[plane] && d->above_colors[plane] && fine;
 		if (filter)
 			fine = (d->plain[plane] = calloc(2, d->stride[plane])) && fine;
 		if (f->cdef == 2 && !d->rough)
@@ -441,6 +447,17 @@ decoder_shown(const Decoder *d)
 	return &d->shown;
 }
 
+/* The first odds of all symbols, for a structure of tables with this size */
+static void
+set_odds(uint16_t *to, size_t size, const uint16_t *numbers, const OddsShape *shapes)
+{
+	const uint16_t *const end = to + size / sizeof(*to);
+	for (; to < end; shapes++)
+		for (int table = 0; table < shapes->tables; table++)
+			for (int i = 0; i < shapes->places; i++)
+				*to++ = i < shapes->numbers ? *numbers++ : 0;
+}
+
 /* Section 5.11.2: a new tile in one of the columns */
 static void
 start_tile(Decoder *d, int column)
@@ -463,8 +480,8 @@ start_tile(Decoder *d, int column)
 			t->wiener[plane][i][2] = 15;
 		}
 	}
-	t->levels = first_level_odds[f->step <= 20 ? 0 : f->step <= 60 ? 1 : f->step <= 120 ? 2 : 3];
-	t->modes = first_mode_odds;
+	set_odds((uint16_t *) &t->levels, sizeof(t->levels), level_numbers[(f->step > 20) + (f->step > 60) + (f->step > 120)], level_shapes);
+	set_odds((uint16_t *) &t->modes, sizeof(t->modes), mode_numbers, mode_shapes);
 	t->symbols.data = d->data + part->at;
 	t->symbols.size = part->size;
 	if (part->size < 8) {
