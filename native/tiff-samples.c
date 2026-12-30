@@ -47,6 +47,7 @@ PROMISE(
 static void
 sum_packed(uint8_t *line, int count, int step, int range)
 {
+	WIDE_LOOP
 	for (int i = step; i < count; i++)
 	COUNTS(i, count, whole(line))
 	{
@@ -122,6 +123,7 @@ BYTES_SUMMED(in, out, count, step)
 		sum_vectors(in, out, count, 4, KEPT8(12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15));
 	else {
 		memcpy(out, in, step);
+		WIDE_LOOP
 		for (int i = step; i < count; i++)
 		COUNTS(i, count, whole(out))
 			out[i] = in[i] + out[i - step];
@@ -186,6 +188,7 @@ PROMISE(
 static void
 sum_longs(uint32_t *line, int count, int step)
 {
+	WIDE_LOOP
 	for (int i = step; i < count; i++)
 	COUNTS(i, count, whole(line))
 		line[i] += line[i - step];
@@ -217,6 +220,7 @@ narrow_words(const uint8_t *in, uint8_t *out, int count, int big)
 static void
 order_words(const uint8_t *in, uint16_t *out, int count, int big)
 {
+	WIDE_LOOP
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(out))
 		out[i] = big ? big16(in + 2 * i) : little16(in + 2 * i);
@@ -302,6 +306,7 @@ PROMISE(
 {
 	uint8_t *const line = out + 2 * (size_t) count;
 	sum_bytes(in, line, 2 * count, step);
+	WIDE_LOOP
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(out))
 	{
@@ -316,6 +321,7 @@ STEP void
 widen_halves(uint8_t *line, int count)
 PROMISE(needs(count >= 1 && count <= TIFF_MOST_ROW / 2 && object(line, 4 * count)) writes(whole(line)))
 {
+	WIDE_LOOP
 	for (int i = count - 1; i >= 0; i--)
 	LOOP(writes(i, whole(line)) keeps(i >= -1 && i < count) lessens(i + 1))
 	{

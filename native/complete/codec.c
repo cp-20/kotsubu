@@ -413,6 +413,7 @@ PROMISE(
 )
 {
 	const uint32_t start = lines_start(part.y, part.h, h, w), end = start + product(part.h, w);
+	WIDE_LOOP
 	for (uint32_t i = start; i < end; i++)
 	LOOP(writes(i, whole(canvas)) keeps(i >= start && i <= end) lessens(end - i))
 		canvas[i] = canvas[i] >> 24 ? canvas[i] : 0;

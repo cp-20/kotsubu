@@ -1801,6 +1801,7 @@ PROMISE(
 	const int k = png_component < bytes ? png_component : -1;
 	const uint8_t old = k < 0 ? 0 : row[k], right = PNG_CHANNEL == 3 && k >= 0 && PNG_HAS_SAMPLES(r, line + PNG_STEPS(r, k / 4)) ? 0 : old;
 #endif
+	WIDE_LOOP
 	for (int x = 0, at = 0; x < bytes; x += 4, at += step)
 	LOOP(
 		writes(x, at, bytes(row, bytes))
@@ -3237,6 +3238,7 @@ PROMISE(
 	const uint32_t place = (uint32_t) any_canvas_byte - (uint32_t) (out - r->canvas);
 	png_draws(shape, place, 4u * r->full_w);
 #endif
+	WIDE_LOOP
 	for (int x = 4 * p[0], at = 0; x < bytes; x += step, at += 4)
 	LOOP(
 		writes(x, at, whole(out), copied)
@@ -3525,6 +3527,7 @@ PROMISE(
 		all = wasm_v128_and(all, wasm_v128_load(r->pixels + i));
 	int alpha = 255;
 	only_proof(const int from = (int) i;)
+	WIDE_LOOP
 	for (; i < size; i += 4)
 	LOOP(
 		writes(i, alpha)

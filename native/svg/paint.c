@@ -105,6 +105,7 @@ PROMISE(
 			pixels = fade_four(pixels, same);
 		wasm_v128_store(to + x, over_four(wasm_v128_load(to + x), pixels));
 	}
+	WIDE_LOOP
 	for (; x < count; x++)
 	COUNTS(x, count, whole(to))
 		to[x] = over(to[x], fade(from[x], alpha));
@@ -524,6 +525,7 @@ PROMISE(
 		const v128_t base = color_at(s, at), more = wasm_f32x4_mul(wasm_v128_load(s->slope), wasm_f32x4_splat(run > 1 ? (float) change : 0));
 		if (!wasm_v128_any_true(wasm_f32x4_ne(more, wasm_f32x4_const_splat(0)))) {
 			const uint32_t pixel = to_pixel(base);
+			WIDE_LOOP
 			for (int k = 0; k < run; k++)
 			COUNTS(k, run, whole(row))
 				row[x + k] = pixel;
@@ -737,6 +739,7 @@ PROMISE(
 	}
 	const uint32_t alpha = (uint32_t) limited(ink->opacity * 255 + 0.5, 255);
 	if (alpha < 255)
+		WIDE_LOOP
 		for (int i = 0; i < count; i++)
 		COUNTS(i, count, whole(row))
 			row[i] = fade(row[i], alpha);
@@ -1140,6 +1143,7 @@ PROMISE(
 	writes(bytes(to, sizeof(uint32_t) * count))
 )
 {
+	WIDE_LOOP
 	for (int x = 0; x < count; x++)
 	COUNTS(x, count, whole(to))
 		to[x] = blend(to[x], fade(from[x], alpha), mode);
@@ -1180,6 +1184,7 @@ PROMISE(
 		wasm_v128_store(to + x, fade_four(wasm_v128_load(to + x),
 			wasm_i8x16_shuffle(alpha, alpha, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15)));
 	}
+	WIDE_LOOP
 	for (; x < count; x++)
 	COUNTS(x, count, whole(to))
 		to[x] = fade(to[x], shape[x] >> 24);
@@ -1214,6 +1219,7 @@ PROMISE(
 	writes(bytes(to, sizeof(uint32_t) * count))
 )
 {
+	WIDE_LOOP
 	for (int x = 0; x < count; x++)
 	COUNTS(x, count, whole(to))
 	{
@@ -1318,6 +1324,7 @@ make_mask(Canvas *c, int linear)
 		return;
 	if (linear)
 		make_linear(c->pixels, count);
+	WIDE_LOOP
 	for (size_t i = 0; i < count; i++)
 	COUNTS(i, count, whole(c->pixels))
 	{
@@ -1386,6 +1393,7 @@ make_multiplied(uint32_t *pixels, size_t count)
 		const v128_t alpha = wasm_i8x16_shuffle(p, p, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
 		wasm_v128_store(pixels + i, fade_four(wasm_v128_or(p, opaque), alpha));
 	}
+	WIDE_LOOP
 	for (; i < count; i++)
 	COUNTS(i, count, whole(pixels))
 		pixels[i] = fade(pixels[i] | 255u << 24, pixels[i] >> 24);

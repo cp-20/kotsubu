@@ -2449,6 +2449,7 @@ PROMISE(
 	gives(kept_j >= n || kept[kept_j] == before(kept[kept_j < n ? at + kept_j : 0]))
 )
 {
+	WIDE_LOOP
 	for (size_t k = 0; k < n; k++)
 	LOOP(
 		writes(k, whole(kept))

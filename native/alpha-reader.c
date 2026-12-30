@@ -106,6 +106,7 @@ PROMISE(needs(w >= 1 && w <= VP8L_MOST_SIDE && object(above, 2 * w)) writes(whol
 	for (; x + 16 <= w; x += 16)
 	LOOP(writes(x, whole(row)) keeps(x <= w) lessens(w - x))
 		wasm_v128_store(row + x, wasm_i8x16_add(wasm_v128_load(row + x), wasm_v128_load(above + x)));
+	WIDE_LOOP
 	for (; x < w; x++)
 	COUNTS(x, w, whole(row))
 		row[x] += above[x];

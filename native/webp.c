@@ -250,6 +250,7 @@ PROMISE(needs(PIXELS(bgra, stride, w, h)) writes())
 				wasm_v128_and(wasm_v128_load(row + 4 * x), wasm_v128_load(row + 4 * x + 16)),
 				wasm_v128_and(wasm_v128_load(row + 4 * x + 32), wasm_v128_load(row + 4 * x + 48))));
 		unsigned rest = 255;
+		WIDE_LOOP
 		for (; x < w; x++)
 		COUNTS(x, w, rest)
 			rest &= row[4 * x + 3];
@@ -282,6 +283,7 @@ PROMISE(
 			const v128_t d = wasm_u32x4_shr(wasm_v128_load(row + 4 * x + 48), 24);
 			wasm_v128_store(out + x, wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(a, b), wasm_i16x8_narrow_i32x4(c, d)));
 		}
+		WIDE_LOOP
 		for (; x < w; x++)
 		COUNTS(x, w, whole(plane))
 			out[x] = row[4 * x + 3];
@@ -662,6 +664,7 @@ PROMISE(
 		uint32_t *const to = frame + line_start(row, h, w);
 		const uint8_t *const y = planes + line_start(row, rows, stride);
 		const uint8_t *const u = planes + brightness + line_start(row / 2, rows / 2, stride / 2), *const v = u + color;
+		WIDE_LOOP
 		for (int x = 0; x < w; x++)
 		COUNTS(x, w, whole(frame))
 			to[x] = shown(y[x], u[x / 2], v[x / 2]);
@@ -686,6 +689,7 @@ clear_colors(uint32_t *pixels, uint32_t n)
 PROMISE(needs(n >= 1 && n <= 1 << 26 && object(pixels, 4 * n)) writes(whole(pixels)))
 {
 	uint32_t all = 0;
+	WIDE_LOOP
 	for (uint32_t i = 0; i < n; i++)
 	COUNTS(i, n, all, whole(pixels))
 	{
@@ -1860,6 +1864,7 @@ PROMISE(needs(VP8L_SIDES(w, h) && object(hidden, sizeof(Unseen) * VP8_MACROBLOCK
 {
 	const int all = macroblocks(w, h);
 	int visible = 0;
+	WIDE_LOOP
 	for (int i = 0; i < all; i++)
 	LOOP(writes(i, visible) keeps(i >= 0 && i <= all && visible >= 0 && visible <= i) lessens(all - i))
 		visible += (hidden[i] & UNSEEN_ALL) != UNSEEN_ALL;
@@ -2239,7 +2244,9 @@ movie_free(Movie *m)
 	if (!m)
 		return;
 	open_movie(BETWEEN_CALLS, m);
-	png_movie_free(m->png);
+	/* An app without the writer for PNG files doesn't have this function. */
+	if (m->png)
+		png_movie_free(m->png);
 	if (m->lossy.open)
 		lossy_close(&m->lossy);
 	if (m->codes)
@@ -2618,6 +2625,7 @@ PROMISE(needs(PIXELS(p, stride, w, h) && w <= 6 && h <= 6) writes())
 	COUNTS(y, h, alpha)
 	{
 		const uint8_t *const row = p + row_offset(y, h, stride);
+		WIDE_LOOP
 		for (int x = 0; x < w; x++)
 		COUNTS(x, w, alpha)
 			alpha |= row[4 * x + 3];

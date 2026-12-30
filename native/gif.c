@@ -642,6 +642,7 @@ PROMISE(
 	uint16_t *const marks = malloc(planned_first(2 * all + 16));
 	if (!marks)
 		return NULL;
+	WIDE_LOOP
 	for (int i = 1; i <= all; i++)
 	COUNTS(i, all + 1, whole(marks))
 		marks[i - 1] = i % words ? 0xffff : (2u << ((w - 1) & 15)) - 1;

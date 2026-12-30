@@ -18,6 +18,7 @@ const statuses = new Map([
 ]);
 
 export function codecError({ status, cause }) {
+    if (cause instanceof KotsubuError) return cause;
     const [code, message] = statuses.get(status) ?? statuses.get(500);
     return new KotsubuError(code, message, cause ? { cause } : undefined);
 }

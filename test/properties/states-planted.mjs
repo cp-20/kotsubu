@@ -33,7 +33,7 @@ for (const [i, [what, mode, kind, file, before, after]] of mistakes.entries()) {
     if (text.split(before).length !== 2) { console.log(`${what}: the code has changed`), bad++; continue; }
     writeFileSync(source, text.replace(before, () => after));
     const env = { ...process.env, BUILD_DIR: process.env.BUILD_DIR ?? join(root, "build/native") };
-    const built = mode === "again" ? await run("bash", ["-c", 'OUT_DIR=$PWD/build/wasm bash native/compact.sh && cp build/wasm/raster.wasm dist/wasm/ && bash test/properties/states.sh none'], { cwd: copy, env }) : await run("bash", ["test/properties/states.sh", mode], { cwd: copy, env });
+    const built = mode === "again" ? await run("bash", ["-c", 'OUT_DIR=$PWD/dist/wasm node native/parts.mjs && bash test/properties/states.sh none'], { cwd: copy, env }) : await run("bash", ["test/properties/states.sh", mode], { cwd: copy, env });
     if (built.code) { console.log(`${what}: no module: ${built.text.split("\n").filter(line => /error/i.test(line)).join(" ").slice(0, 600)}`), bad++; continue; }
     const { code, text: found } = await run(process.execPath, ["test/properties/states.mjs", mode, "--seconds", values.seconds, "--jobs", values.jobs, "--seed", values.seed, ...kind ? ["--only", kind] : []], { cwd: copy, env });
     const first = found.split("\n").filter(line => /example \d+/.test(line) && !/slowest|no file/.test(line));

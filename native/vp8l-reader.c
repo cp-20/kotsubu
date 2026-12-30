@@ -371,6 +371,7 @@ PROMISE(
 )
 {
 	int known = 0;
+	WIDE_LOOP
 	for (int i = 0; i < r->count; i++)
 		known |= 1 << r->transforms[i].kind;
 	const int indexed = known >> COLOR_TABLE & 1;

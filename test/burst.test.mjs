@@ -9,16 +9,20 @@ import { bundle, worker } from "../scripts/workerd.mjs";
 import { flat, heic, png } from "./inputs.mjs";
 
 const source = entry => `import { convert } from "./dist/${entry}.mjs";
+// The modules with a memory of their own, and how often each part of the common module was there
 let instances = 0;
+const parts = new Map();
 WebAssembly.Instance = new Proxy(WebAssembly.Instance, { construct(create, values) {
-    instances++;
+    const [module] = values;
+    if (WebAssembly.Module.exports(module).some(({ name }) => name === "memory")) instances++;
+    else parts.set(module, (parts.get(module) ?? 0) + 1);
     return new create(...values);
 } });
 export default { async fetch(request) {
     const file = new Uint8Array(await request.arrayBuffer()), count = Number(new URL(request.url).pathname.slice(1));
     const options = JSON.parse(request.headers.get("options"));
     const results = await Promise.all(Array.from({ length: count }, () => convert(file, options)));
-    return Response.json({ instances, sizes: results.map(({ width, height, frames }) => [width, height, frames].join()) });
+    return Response.json({ instances, parts: Math.max(...parts.values()), sizes: results.map(({ width, height, frames }) => [width, height, frames].join()) });
 } };`;
 
 const small = png(40, 30, true), large = flat.movie(2000, 1200, 3);
@@ -32,8 +36,9 @@ for (const entry of ["lite-worker", "worker"]) test(`calls at the same time shar
     t.after(() => app.dispose());
     async function run(count, body, size, options = { quality: 100 }) {
         const response = await app.dispatchFetch("http://localhost/" + count, { method: "POST", body, headers: { options: JSON.stringify(options) } });
-        const { instances, sizes } = await response.json();
+        const { instances, parts, sizes } = await response.json();
         assert.deepEqual(sizes, Array(count).fill(size));
+        assert(parts <= Math.min(instances, 2), `${parts} instances of a part for the common module`);
         return instances;
     }
     assert.equal(await run(12, small, "40,30,1"), 1, "the first calls");

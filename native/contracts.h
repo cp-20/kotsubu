@@ -156,6 +156,13 @@ extern const int chosen_number;
 #define any_at(p) (*(p))
 #endif
 
+/* In front of a loop that LLVM turns into SIMD instructions. parts.mjs gives the function what this needs. */
+#ifdef WIDE_LOOPS
+#define WIDE_LOOP _Pragma("clang loop vectorize(enable)")
+#else
+#define WIDE_LOOP
+#endif
+
 /* A loop that counts i up to a limit, and also writes to other places */
 #define COUNTS(i, limit, ...) LOOP( \
 	writes(i, ##__VA_ARGS__) \

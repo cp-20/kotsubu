@@ -1,5 +1,10 @@
 import { convert, optimize, metadata, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
 import * as lite from "kotsubu/lite";
+import { createKotsubu, type Kotsubu } from "kotsubu/custom";
+import readJpeg from "kotsubu/read/jpeg";
+import writeAvif from "kotsubu/write/avif";
+import writeJpeg from "kotsubu/write/jpeg";
+import writeWebp from "kotsubu/write/webp";
 
 async function thumbnail(request: Request) {
     if (!request.body) throw new Error();
@@ -79,3 +84,21 @@ await metadata(bytes, { quality: 90 });
 await convert(bytes, { effort: "auto" });
 // @ts-expect-error They aren't for metadata either.
 await lite.metadata(bytes, { colors: "fine" });
+
+// Only the formats of these writers, and WebP without a format only if its writer is there
+const some = createKotsubu([readJpeg, writeWebp, writeJpeg]), someWebp: "webp" = (await some.convert(bytes)).format;
+const someJpeg: "jpeg" = (await some.convert(bytes, { format: "baseline-jpeg", width: 9 })).format;
+// @ts-expect-error There is no writer for AVIF.
+await some.convert(bytes, { format: "avif" });
+await some.optimize(bytes, { quality: 80 });
+await some.optimize(bytes, { format: "svg" });
+await some.warmUp();
+const avifOnly: Kotsubu<"avif"> = createKotsubu([readJpeg, writeAvif]);
+const someAvif: "avif" = (await avifOnly.convert(bytes, { format: "avif" })).format;
+// @ts-expect-error The default is WebP.
+await avifOnly.convert(bytes);
+// @ts-expect-error The same is true for optimize().
+await avifOnly.optimize(bytes, { width: 9 });
+const someWidth: number = (await avifOnly.metadata(bytes, { width: 9 })).width;
+// @ts-expect-error Names aren't parts.
+createKotsubu(["jpeg"]);

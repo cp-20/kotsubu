@@ -377,6 +377,7 @@ PROMISE(
 	int painted = -2;
 	BitmapCursor said = bitmap_says_begin(b->start, b->w, count);
 #endif
+	WIDE_LOOP
 	for (int i = 0; i < count; i++)
 	LOOP(writes(i, whole(pixels), painted) keeps(i >= 0 && i <= count && (i <= watch || painted == said.index)) lessens(count - i))
 		paint_black(pixels + i);

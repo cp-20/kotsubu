@@ -150,6 +150,7 @@ PROMISE(
 	writes(whole(out))
 )
 {
+	WIDE_LOOP
 	for (int x = 0; x < w; x++)
 	COUNTS(x, w, whole(out))
 	{

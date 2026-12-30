@@ -103,8 +103,11 @@ unset KEEP
   It notices when Cloudflare stopped a request there, which runs no
   exception handler, and gives the next one a new instance.
 - [native/codecs.c](native/codecs.c) and [native/gif.c](native/gif.c) connect
-  readers, resizers and encoders. [The compact link step](native/compact.sh)
-  lists everything in the raster module.
+  readers, resizers and encoders. [parts.mjs](native/parts.mjs) makes a module of
+  them, and one for each format that uses the memory of the first one. It has a list of
+  the functions that are optimized for speed alone. If you write a new one that takes
+  much time, add it there and measure again. [compact.sh](native/compact.sh)
+  makes one module of the same code, for the Go package and for tests.
 - Readers: [GIF](native/gif-reader.c), [PNG](native/png-reader.c),
   [JPEG](native/jpeg-reader.c), [lossy WebP](native/vp8/decoder.c) and
   [BMP](native/bmp.c). The one for JPEG has a

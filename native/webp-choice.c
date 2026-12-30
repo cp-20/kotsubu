@@ -668,6 +668,7 @@ guess_seen(const uint32_t *frame, int w, int h, Rect r, const Unseen *hidden, in
 {
 	const int across = (r.w + 15) >> 4, all = across * ((r.h + 15) >> 4);
 	int seen = all;
+	WIDE_LOOP
 	for (int i = 0; hidden && i < all; i++)
 	LOOP(writes(i, seen) keeps(i >= 0 && i <= all && seen >= all - i && seen <= all) lessens(all - i))
 		seen -= (hidden[i] & UNSEEN_ALL) == UNSEEN_ALL;

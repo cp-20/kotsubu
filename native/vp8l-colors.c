@@ -382,6 +382,7 @@ look_up_levels(uint8_t *to, size_t stride, const uint8_t *from, size_t from_stri
 		{
 			uint8_t *const out = to + start_of_row(i, stride);
 			const uint8_t *const in = from + row_offset(i, count, from_stride);
+			WIDE_LOOP
 			for (int x = 0; x < w; x++)
 			EACH_PIXEL(x, w, 1, to)
 				out[x] = levels[in[x]];

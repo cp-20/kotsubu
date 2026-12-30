@@ -189,13 +189,13 @@ async function refusedTest(mode, { maker }) {
 /* ---- again ---- */
 
 async function againTest(mode, tools, seed) {
-    const dist = resolve(import.meta.dirname, "../../dist"), [{ createAPI }, { instantiate }, { jumps }] = await Promise.all(["api", "engine/instance", "engine/jumps"].map(name => import(pathToFileURL(join(dist, name + ".mjs")))));
-    const filled = mode === "filled", wasm = new WebAssembly.Module(readFileSync(filled ? resolve(import.meta.dirname, "../../build/states/filled/raster.wasm") : join(dist, "wasm/raster.wasm"))), numbers = { instances: 0, stopped: 0, filled: 0, lost: 0 };
+    const dist = resolve(import.meta.dirname, "../../dist"), [{ createAPI }, { instantiate }, { jumps }, { factory }] = await Promise.all([...["api", "engine/instance", "engine/jumps"].map(name => pathToFileURL(join(dist, name + ".mjs"))), "../engine.mjs"].map(name => import(name)));
+    const filled = mode === "filled", create = factory(filled ? new WebAssembly.Module(readFileSync(resolve(import.meta.dirname, "../../build/states/filled/raster.wasm"))) : undefined), numbers = { instances: 0, stopped: 0, filled: 0, lost: 0 };
     // The modules for AVIF and HEIC stay between conversions, too.
     const [write, read, library, heic] = ["avif-write", "avif-read", "avif-library", "heic"].map(name => new WebAssembly.Module(readFileSync(join(dist, `wasm/${name}.wasm`))));
     function fresh(byte) {
         const api = createAPI({ avif: () => instantiate(write), avifRead: () => instantiate(read), avifLibrary: () => instantiate(library, jumps), heic: () => instantiate(heic), core() {
-            api.loads++, api.instance = instantiate(wasm);
+            api.loads++, api.instance = create();
             if (filled) api.instance._fill_with(byte);
             return api.instance;
         } });

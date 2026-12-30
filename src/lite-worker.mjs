@@ -1,8 +1,5 @@
-import { createAPI } from "./api.mjs";
-import { instantiate } from "./engine/instance.mjs";
-import raster from "./wasm/raster.wasm";
+import { createKotsubu } from "./custom-worker.mjs";
+import lite from "./parts/lite.mjs";
 
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
-export const { convert, optimize, metadata, warmUp } = createAPI({
-    core: () => instantiate(raster),
-});
+export const { convert, optimize, metadata, warmUp } = createKotsubu(lite);

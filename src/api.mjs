@@ -7,8 +7,6 @@ import { identify, mime } from "./engine/policy.mjs";
 import { warmUp } from "./engine/warm-up.mjs";
 
 const outputs = ["webp", "png", "jpeg", "baseline-jpeg", "avif"];
-// AVIF and HEIC need modules that the lite entry doesn't have.
-const common = new Set(["jpeg", "png", "gif", "webp", "tiff", "bmp", "svg"]);
 
 function invalid(message) {
     throw new KotsubuError("INVALID_OPTIONS", message);
@@ -39,19 +37,21 @@ function options(input = {}, operation) {
     return { width: width ?? 0, height: height ?? 0, format, quality, ways };
 }
 
-export function createAPI(factories) {
+const everything = { reads: new Set(Object.keys(mime)), writes: new Set(outputs) };
+
+/** The factories make instances of modules, and the sets have the formats that these modules read and write. */
+export function createAPI(factories, { reads, writes } = everything) {
     const pool = modules(factories);
-    const processImage = createOptimizer(pool);
-    const lite = !factories.avif;
+    const processImage = createOptimizer(pool, writes);
+    const missing = (what, part) => new KotsubuError("UNSUPPORTED_FORMAT", `${what} needs ${part}, or the full kotsubu entry point.`);
     async function run(input, settings, operation) {
         const p = options(settings, operation);
-        if (lite && p.format === "avif")
-            throw new KotsubuError("UNSUPPORTED_FORMAT", "This output needs the full kotsubu entry point.");
+        if (operation !== "metadata" && p.format !== "svg" && !writes.has(p.format))
+            throw missing("This output", "kotsubu/write/" + p.format.replace("baseline-", ""));
         const data = await readInput(input);
         const kind = identify(data);
         if (!kind) throw new KotsubuError("UNSUPPORTED_FORMAT", "Unrecognized image format.");
-        if (lite && !common.has(kind))
-            throw new KotsubuError("UNSUPPORTED_FORMAT", "This input needs the full kotsubu entry point.");
+        if (!reads.has(kind)) throw missing("This input", "kotsubu/read/" + kind);
         if (p.format === "svg" && kind !== "svg")
             throw new KotsubuError("UNSUPPORTED_CONVERSION", "Only SVG input can produce SVG.");
 
@@ -80,6 +80,6 @@ export function createAPI(factories) {
         convert,
         optimize: (input, options) => run(input, options, "optimize"),
         metadata: (input, options) => run(input, options, "metadata"),
-        warmUp: () => warmUp(convert).then(pool.touch),
+        warmUp: () => warmUp(convert, { reads, writes }).then(pool.touch),
     };
 }

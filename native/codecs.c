@@ -337,6 +337,7 @@ common_bits(const uint32_t *row, int w)
 PROMISE(needs(w >= 1 && w <= MOST_SAMPLES && object(row, sizeof(*row) * w)) writes())
 {
 	uint32_t all = ~0u;
+	WIDE_LOOP
 	for (int x = 0; x < w; x++)
 	COUNTS(x, w, all)
 		all &= row[x];
@@ -350,6 +351,7 @@ PROMISE(
 	writes(bytes(out, sizeof(*out) * w))
 )
 {
+	WIDE_LOOP
 	for (int x = 0; x < w; x++)
 	COUNTS(x, w, bytes(out, sizeof(*out) * w))
 		out[x] = row[x] | opaque;

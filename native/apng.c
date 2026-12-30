@@ -430,6 +430,7 @@ PROMISE(
 			from += r.w;
 			continue;
 		}
+		WIDE_LOOP
 		for (int x = 0; x < r.w; x++)
 		COUNTS(x, r.w, whole(a->canvas))
 		{

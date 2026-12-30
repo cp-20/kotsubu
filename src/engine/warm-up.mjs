@@ -1,3 +1,5 @@
+import { identify } from "./policy.mjs";
+
 // V8 compiles a Wasm function when it first runs, and optimizes it once it
 // has run for a while. So these pictures have to reach the code of common
 // conversions, and they have to be large enough for the inner loops. All of
@@ -95,8 +97,11 @@ function recording() {
     return file.subarray(0, at);
 }
 
-export async function warmUp(convert) {
-    const make = async (input, width, format, quality = 80) => (await convert(input, { width, format, quality })).data;
+export async function warmUp(convert, { reads, writes }) {
+    // Without a part of kotsubu that a conversion needs, there is no result, and also none of the conversions that begin with it.
+    const usual = ["webp", "jpeg", "png", "avif"].find(format => writes.has(format)), movies = writes.has("webp");
+    const make = async (input, width, format = usual, quality = 80) => input && reads.has(identify(input)) && writes.has(format)
+        ? (await convert(input, { width, format, quality })).data : undefined;
     const large = photo(528, 352), drawing = shapes(240, 240, ""), paper = `<path fill="#fff" d="M-48 0h144v48H-48z"/>`;
     // The request that starts a Worker comes right after this. So what most requests need comes first, and a few
     // times: other threads optimize it then, while the rest runs here. Repeating it at the end would only delay the
@@ -105,7 +110,7 @@ export async function warmUp(convert) {
     for (let i = 0; i < 2; i++) await make(drawing, 128);
     // V8 optimizes the large functions for recordings in the third round. Until then, the first one would run slow code.
     const screen = recording();
-    for (let i = 0; i < 3; i++) await make(screen, 90, undefined, 90);
+    for (let i = 0; i < 3 && movies; i++) await make(screen, 90, undefined, 90);
     // Each result here is also the input of another conversion. PNG with the areas and lines of a screenshot
     await make(await make(shapes(528, 264, paper), undefined, "png"), 180);
     // JPEG at an eighth of its size, which small pictures of large photos need

@@ -1,11 +1,10 @@
 // SVG files which are made to need much time, or much of the stack. They are
 // refused, or drawn, but never end the module.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { convert, KotsubuError } from "kotsubu";
 import { convertSvg, DRAW } from "../dist/engine/core.mjs";
-import { instantiate } from "../dist/engine/instance.mjs";
+import { factory } from "./engine.mjs";
 import { flat } from "./inputs.mjs";
 import { contentOf, repeated } from "./svg-prices.mjs";
 
@@ -59,32 +58,13 @@ const clips = {
 };
 const spans = { span: t => `<tspan dx="1">${t}</tspan>`, link: t => `<a>${t}</a>` };
 
-const binary = readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url)), wasm = new WebAssembly.Module(binary), size = 512 << 10;
-// The stack grows down from the first value of the first global variable.
-const top = (() => {
-    const number = at => {
-        let value = 0, shift = 0, byte;
-        do {
-            byte = binary[at++];
-            value += (byte & 127) * 2 ** shift;
-            shift += 7;
-        } while (byte & 128);
-        return [value, at];
-    };
-    for (let at = 8; ;) {
-        const kind = binary[at], [length, start] = number(at + 1);
-        if (kind === 6) {
-            const [, first] = number(start);
-            assert.deepEqual([...binary.subarray(first, first + 3)], [0x7f, 1, 0x41], "a variable, which starts with a constant");
-            return number(first + 3)[0];
-        }
-        at = start + length;
-    }
-})();
+const create = factory(), size = 512 << 10;
+// The stack grows down from here.
+const top = create().___stack_pointer.value;
 
 // How many bytes of the stack it takes to draw a file
 function stackFor(content) {
-    const v = instantiate(wasm);
+    const v = create();
     v.HEAPU8.fill(0xa5, top - size, top);
     const { status } = convertSvg(v, file(content, area), { width: 0, height: 0, quality: 80, format: "png" }, DRAW);
     assert(!status || status === 413, `${status}`);

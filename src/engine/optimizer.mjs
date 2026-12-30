@@ -6,7 +6,10 @@ import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { nativeMovie } from "./sequence.mjs";
 
-export function createOptimizer(m) {
+export function createOptimizer(m, writes) {
+    // What measure() writes: the first of these takes the least time, and knows animations.
+    const quickest = ["webp", "png", "jpeg", "avif"].find(format => writes.has(format));
+
     // `needed` says what an SVG file becomes.
     async function candidate(run, bytes, kind, p, needed) {
         let output;
@@ -15,7 +18,7 @@ export function createOptimizer(m) {
             if (output.vector) output.vector = shorterVector(output.vector) ?? output.vector;
         } else if (kind === "avif") {
             output = await run(["core", "avifRead"], ({ core, avifRead }) => readAvif(core, avifRead, bytes, p));
-            if (output.status === 415)
+            if (output.status === 415 && m.has("avifLibrary"))
                 output = await run(["core", "avifLibrary"], ({ core, avifLibrary }) => readRareAvif(core, avifLibrary, bytes, p));
         } else if (kind === "heic") {
             output = await run(["core", "heic"], ({ core, heic }) => readHeic(core, heic, bytes, p));
@@ -23,7 +26,7 @@ export function createOptimizer(m) {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
             output = await run(["core"], ({ core }) => convert(core, file, kind, p));
-            if (output.status === 409 && p.format === "avif")
+            if (output.status === 409 && p.format === "avif" && m.has("avifLibrary"))
                 output = await run(["core", "avifLibrary"], ({ core, avifLibrary }) => nativeMovie(core, bytes, kind, p, avifLibrary));
         }
         if (output.kind === "rgba") {
@@ -37,7 +40,7 @@ export function createOptimizer(m) {
     // one only to check the file and to count its frames.
     async function measure(run, bytes, kind, p) {
         if (kind === "svg") return run(["core"], ({ core }) => convertSvg(core, bytes, p, 0));
-        const result = await candidate(run, bytes, kind, { ...p, format: "webp", quality: 1, width: 32, height: 32 });
+        const result = await candidate(run, bytes, kind, { ...p, format: quickest, quality: 1, width: 32, height: 32 });
         if (result.status) return result;
         const { originalWidth: w, originalHeight: h } = result;
         const x = bounded(w, p.width), y = bounded(h, p.height);

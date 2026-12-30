@@ -1,18 +1,17 @@
 // Damaged files may give an error or any picture, but never something of a picture that was converted before.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { createAPI } from "../dist/api.mjs";
-import { instantiate } from "../dist/engine/instance.mjs";
+import { factory } from "./engine.mjs";
 import { animated, apng, chunk, png, tiff } from "./inputs.mjs";
 
-const module = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url)));
+const create = factory();
 // `loads` counts the instances. Don't keep the old ones: a large one has many megabytes.
 function fresh() {
     const { convert } = createAPI({ core: () => {
         convert.loads++;
-        return convert.instance = instantiate(module);
+        return convert.instance = create();
     } });
     return Object.assign(convert, { loads: 0 });
 }

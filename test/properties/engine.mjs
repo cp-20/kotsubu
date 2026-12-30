@@ -1,21 +1,23 @@
-// The module of the package, without waiting for anything: engineOf(FOLDER) for a copy of dist/. If the folder has raster.mjs, this is a version with the
-// sanitizers, which stops at a wrong access or at undefined behavior (SANITIZE=1 in native/compact.sh).
-import { existsSync, readFileSync } from "node:fs";
+// The modules of the package, without waiting for anything: engineOf(FOLDER) for a copy of dist/. If the folder has raster.wasm, that's one module with
+// everything (native/compact.sh). With raster.mjs, it has the sanitizers, and stops at a wrong access or at undefined behavior (SANITIZE=1).
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chosen } from "../../src/engine/options.mjs";
 
 export async function engineOf(folder = resolve(import.meta.dirname, "../../dist")) {
-    const script = [join(folder, "raster.mjs"), join(folder, "wasm/raster.mjs")].find(existsSync), wasm = new WebAssembly.Module(readFileSync(script?.replace(/mjs$/, "wasm") ?? join(folder, "wasm/raster.wasm")));
+    const script = [join(folder, "raster.mjs"), join(folder, "wasm/raster.mjs")].find(existsSync), load = file => new WebAssembly.Module(readFileSync(file));
+    const whole = script?.replace(/mjs$/, "wasm") ?? [join(folder, "wasm/raster.wasm")].find(existsSync), wasm = whole && load(whole);
     const engine = existsSync(join(folder, "engine")) ? join(folder, "engine") : resolve(import.meta.dirname, "../../src/engine");
-    const [{ convert, convertSvg, DRAW, CLEAN }, { instantiate }, { createOptimizer }] = await Promise.all(["core", "instance", "optimizer"].map(name => import(pathToFileURL(join(engine, name + ".mjs")))));
+    const [{ convert, convertSvg, DRAW, CLEAN }, { instantiate }, { createOptimizer }, { joined }] = await Promise.all(["core", "instance", "optimizer", "links"].map(name => import(pathToFileURL(join(engine, name + ".mjs")))));
+    const make = whole ? () => instantiate(wasm) : joined(load(join(folder, "wasm/core.wasm")), readdirSync(join(folder, "wasm")).filter(name => /^(read|write)-.*wasm$/.test(name)).map(name => load(join(folder, "wasm", name))));
     let report = [], count = 0, v;
     // Some conversions of before: { file, options, data, turn }
     const kept = [];
     // With fresh(), all conversions since the last time
     let own = null;
     async function start() {
-        if (!script) return instantiate(wasm);
+        if (!script) return make();
         const { default: create } = await import(pathToFileURL(script));
         return create({
             instantiateWasm(imports, receive) { const instance = new WebAssembly.Instance(wasm, imports); receive(instance, wasm); return instance.exports; },
@@ -47,7 +49,7 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
         async optimize(file, options = {}) {
             const { format = "webp", quality = 90, width = 0, height = 0 } = options, kind = file[0] === 0x47 ? "gif" : file[0] === 0x52 ? "webp" : "png";
             count++;
-            const run = createOptimizer({ use: async (names, work) => work({ core: v }), done() {} }), { status, data } = await run(file, kind, { format, quality, width, height, careful: 0, ways: chosen(options) }, "optimize");
+            const run = createOptimizer({ use: async (names, work) => work({ core: v }), done() {} }, new Set(["webp"])), { status, data } = await run(file, kind, { format, quality, width, height, careful: 0, ways: chosen(options) }, "optimize");
             if (status) throw new Error(`status ${status}`);
             return data;
         },

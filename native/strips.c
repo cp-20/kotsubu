@@ -261,6 +261,7 @@ PROMISE(
 	COUNTS(c, 4, whole(sums))
 	{
 		int sum = 0;
+		WIDE_LOOP
 		for (int i = 0; i < n; i++)
 		LOOP(writes(i, sum) keeps(i >= 0 && i <= n && sum >= 0 && sum <= 65025 * i) lessens(n - i))
 		{
@@ -315,6 +316,7 @@ PROMISE(
 )
 {
 	const int start = s->alpha ? 32768 : 0, n = BLOCK_ROW(s) / 2;
+	WIDE_LOOP
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, whole(sums))
 		sums[i] = (2 * s->block.h * (sums[i] + start) + there) / (2 * there) - start;

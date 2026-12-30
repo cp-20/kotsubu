@@ -71,7 +71,7 @@ async function run([out]) {
 }
 
 function also([out, name]) {
-    const [command, ...args] = process.argv.slice(split + 1), wasm = join(root, "dist/wasm/raster.wasm"), right = readFileSync(wasm);
+    const [command, ...args] = process.argv.slice(split + 1), wasm = join(root, "dist/wasm/core.wasm"), right = readFileSync(wasm);
     keepList(out);
     for (const kind of kinds) try {
         const folder = resolve(out, `${name}.${kind}.seen`);

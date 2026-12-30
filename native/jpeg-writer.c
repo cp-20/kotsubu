@@ -2596,6 +2596,7 @@ PROMISE(
 	for (int c = 0; c < CODES; c += 2) {
 		if (!t->codes[c].symbols || !t->codes[c + 1].symbols)
 			continue;
+		WIDE_LOOP
 		for (int i = 0; i < n; i++)
 		COUNTS(i, n, ALL(used))
 			if (used[i].meaning.code == c + 1)
@@ -3553,6 +3554,7 @@ are_opaque(const uint8_t *p, int n)
 PROMISE(needs(n >= 1 && n <= 2 * MOST_SIDE && object(p, 4 * n)) writes())
 {
 	int all = 255;
+	WIDE_LOOP
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, all)
 		all &= p[4 * i + 3];
@@ -4084,6 +4086,7 @@ PROMISE(
 	const uint64_t *const ones = w->blocks.masks[0] + first;
 	const int16_t *const means = w->blocks.means + first;
 	uint64_t some = 0;
+	WIDE_LOOP
 	for (int i = 0; i < n; i++)
 	LOOP(writes(i, some) keeps(i >= 0 && i <= n) lessens(n - i))
 		some |= ones[i] | (uint16_t) means[i];

@@ -1072,6 +1072,7 @@ PROMISE(needs(SPAN_KNOWN && n >= 0 && n <= 1 << 28 && object(dst, n) && object(s
 		copy_some(dst + i, src + i);
 		gif_says_moved(i);
 	}
+	WIDE_LOOP
 	for (; i < n; i++)
 	LOOP(writes(i, bytes(dst, n)) keeps(i >= 0 && i <= n && SPAN(i, dst, src)) lessens(n - i))
 		dst[i] = src[i];

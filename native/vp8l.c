@@ -1545,6 +1545,7 @@ PROMISE(
 )
 {
 	uint32_t others = 0;
+	WIDE_LOOP
 	for (int i = 0; i < v->count; i++)
 	COUNTS(i, v->count, others)
 		others |= v->colors[i] ^ (0xff000000 | (v->colors[i] & 255) * 0x10101u);

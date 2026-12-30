@@ -714,6 +714,7 @@ mark_update(const uint8_t *canvas, const uint16_t *differs, const uint16_t *mixe
 			adds_up(y, 1, y + 1, words);
 			__CPROVER_assert(last == (y + 1 < h ? next + words : next), "the last marks go to the next row if there is one");
 		)
+		WIDE_LOOP
 		for (int i = 0; i < words; i++)
 		COUNTS(i, words, whole(marks))
 		{

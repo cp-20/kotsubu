@@ -643,6 +643,7 @@ PROMISE(
 		const int full = width <= BLOCK ? BLOCK + 1 : (width + BLOCK - 2) / BLOCK * BLOCK + 1;
 		memcpy(small[0], above, 4 * width);
 		memcpy(small[1], above + stride, 4 * width);
+		WIDE_LOOP
 		for (int i = 4 * width; i < 4 * full; i++) COUNTS(i, 4 * full, whole(small)) {
 			small[0][i] = small[0][i - 4];
 			small[1][i] = small[1][i - 4];

@@ -6,7 +6,7 @@
 // a sum of floats, and rounds only once if the CPU can. contracts.h forbids that for
 // our files. This fails if there is still one.
 //
-// WAT comes from wasm-dis, and SYMBOLS from emcc.
+// WAT comes from wasm-dis, and SYMBOLS from emcc. If WAT has the names, SYMBOLS isn't necessary.
 import { readFileSync } from 'node:fs';
 
 const allowed = new Set([
@@ -16,7 +16,7 @@ const allowed = new Set([
   'i32x4.relaxed_trunc_f32x4_s', 'i32x4.relaxed_trunc_f32x4_u',
 ]);
 
-const [wat, symbols] = process.argv.slice(2).map(file => readFileSync(file, 'utf8'));
+const [wat, symbols = ''] = process.argv.slice(2).map(file => readFileSync(file, 'utf8'));
 const names = new Map(symbols.split('\n').map(line => line.split(/:(.*)/s).slice(0, 2)));
 const imports = wat.match(/^ \(import .*\(func /gm)?.length ?? 0;
 const found = new Set();

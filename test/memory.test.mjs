@@ -6,14 +6,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
-import { instantiate } from "../dist/engine/instance.mjs";
+import { factory, read } from "./engine.mjs";
 import { animation, CLEAN, convertSvg, DRAW } from "../src/engine/core.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
 import { addNoise, anySize, exact, large, plansFor, run, source } from "./memory-cases.mjs";
 import * as plans from "./memory-plans.mjs";
 
 const { max } = Math, page = 65536, whole = 64 << 20;
-const wasm = readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url));
+const wasm = read("core");
 
 // The number at a position, and what follows it
 function number(at) {
@@ -47,9 +47,9 @@ function limited(bytes) {
         const binary = Buffer.from(wasm);
         binary[initial] = Math.min(binary[initial], pages);
         for (let at = first, rest = pages; at < last; at++, rest >>= 7) binary[at] = rest & 127 | (at < last - 1 ? 128 : 0);
-        smaller.set(pages, new WebAssembly.Module(binary));
+        smaller.set(pages, factory(new WebAssembly.Module(binary)));
     }
-    return () => instantiate(smaller.get(pages));
+    return smaller.get(pages);
 }
 
 test("the documentation has the limits of the plans", () => {

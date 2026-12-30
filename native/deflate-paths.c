@@ -92,8 +92,10 @@ PROMISE(needs(object(p, sizeof(Prices)) && object(u, sizeof(Uses))) writes(whole
 	/* Each symbol counts as a quarter more, so nothing is impossible. */
 	all = log_of_16(4 * all + LITERALS + 29);
 	matches = log_of_16(4 * matches + DISTANCES);
+	WIDE_LOOP
 	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(p))
 		p->literals[i] = CHOICES * price_of(all, u->literals[i]);
+	WIDE_LOOP
 	for (int i = 0; i < DISTANCES + 2; i++) COUNTS(i, DISTANCES + 2, whole(p))
 		p->distances[i] = CHOICES * (price_of(matches, u->distances[i]) + SHARE * (i < 4 ? 0 : i / 2 - 1));
 	for (int i = 0; i < LONGEST + 4; i++) COUNTS(i, LONGEST + 4, whole(p)) {

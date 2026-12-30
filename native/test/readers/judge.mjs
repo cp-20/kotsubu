@@ -25,7 +25,7 @@ import { promisify } from "node:util";
 import sharp from "sharp";
 import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { chosen } from "../../../dist/engine/options.mjs";
-import { instantiate } from "../../../dist/engine/instance.mjs";
+import { factory } from "../../../test/engine.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import { all as profiles, profileWith, same as srgb, withProfile } from "../../../test/properties/profiles.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
@@ -43,7 +43,7 @@ const limitsOf = ({ format, quality = 80 }) => colors === "simple" && format.end
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
 const parts = await (await import(join(folder, "parts.mjs"))).default();
 const random = chance(seed), { some, one } = random;
-const engine = instantiate(new WebAssembly.Module(readFileSync(new URL("../../../dist/wasm/raster.wasm", import.meta.url))));
+const engine = factory()();
 
 // What the second attempt gives if the first one needs too much memory
 function carefully(input, options) {

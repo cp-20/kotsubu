@@ -3,7 +3,8 @@
 [Quick start](../README.md) · [Worker example](../examples/worker) · [Performance](../bench/README.md)
 
 Both `kotsubu` and `kotsubu/lite` export `convert`, `optimize`, `metadata`,
-`warmUp`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same raster codec.
+`warmUp`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same codecs.
+`kotsubu/custom` makes these functions for [the formats that you choose](#choose-the-formats).
 Each entry manages its own instances, so import just one in a Worker.
 
 ## Choose a function
@@ -190,6 +191,44 @@ still compiles on its first use.
 A program that converts one picture and ends is faster without this call. In our
 measurement, a new process of Node.js took 55 ms for that, and 147 ms with `warmUp()`.
 
+
+## Choose the formats
+
+A Worker contains every module that it imports, used or not. `createKotsubu` from `kotsubu/custom` takes an
+array of parts, and returns `{ convert, optimize, metadata, warmUp }` for their formats. Each part has an import of its
+own, because Wrangler uploads all modules that a file names, even if your code ignores them:
+
+```ts
+import { createKotsubu } from "kotsubu/custom";
+import jpeg from "kotsubu/read/jpeg";
+import png from "kotsubu/read/png";
+import webp from "kotsubu/write/webp";
+
+export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
+```
+
+| Part | After gzip | Also needs |
+| --- | ---: | --- |
+| `kotsubu/custom`, always there, reads BMP files | 71 KB | |
+| `kotsubu/read/jpeg` | 48 KB | |
+| `kotsubu/read/png`, with animated PNG files | 24 KB | |
+| `kotsubu/read/gif` | 22 KB | |
+| `kotsubu/read/webp` | 36 KB | |
+| `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
+| `kotsubu/read/svg` | 113 KB | The readers for pictures inside of a drawing |
+| `kotsubu/read/avif` | 186 KB | `kotsubu`, the full entry, for animations and rare files |
+| `kotsubu/read/heic` | 292 KB | |
+| `kotsubu/write/webp` | 107 KB | |
+| `kotsubu/write/jpeg` | 26 KB | |
+| `kotsubu/write/png` | 29 KB | `write/webp` for animated PNG files |
+| `kotsubu/write/avif` | 77 KB | `kotsubu`, the full entry, for animations |
+
+- The files are the same as those of the other entries, byte for byte.
+- If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
+- The default output is WebP. Without `write/webp`, every call needs a `format`. TypeScript knows that, and only accepts the
+  formats of your writers.
+- `metadata` also needs a writer, and `write/webp` for the metadata of an animation.
+- In Node.js, the parts work in the same way. There, they only save memory.
 
 ## Formats
 

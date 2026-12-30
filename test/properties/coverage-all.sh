@@ -12,8 +12,8 @@ case $PART in
     [[ $PART == 3 ]] && kind=--code || kind=--ways
     node test/properties/coverage.mjs build $kind | tail -n 3
     # The package in the build can be older than these files.
-    OUT_DIR=$PWD/build/wasm bash native/compact.sh | tail -n 1
-    cp build/wasm/raster.wasm dist/wasm/ && cp -r src/. dist/
+    OUT_DIR=$PWD/dist/wasm node native/parts.mjs | tail -n 1
+    cp -r src/. dist/
     for name in judge results trails bmp gif jpeg png tiff vp8 webp; do
         timeout 1500 node test/properties/coverage.mjs also "$OUT/readers" $name $kind -- bash native/test/readers/run.sh $name
     done ;;

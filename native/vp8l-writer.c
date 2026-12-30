@@ -256,6 +256,7 @@ PROMISE(
 	uint32_t inner[WIDEST + 1] = { 0 };
 	const int root = n - 2;
 
+	WIDE_LOOP
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, whole(leaves))
 		leaves[i] = uses[order[i] & (room - 1)];

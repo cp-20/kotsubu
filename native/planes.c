@@ -482,6 +482,7 @@ PROMISE(
 	t->weights = malloc(planned(weights, PLAN_TWOS(all, from->pairs)));
 	if (!windows || !t->weights)
 		return 0;
+	WIDE_LOOP
 	for (int i = 0; i < all; i++)
 	LOOP(
 		writes(i, whole(windows))

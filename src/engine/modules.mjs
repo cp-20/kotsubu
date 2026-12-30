@@ -1,8 +1,8 @@
 // Keep the common module warm, and let go of a large memory after use. Wasm
 // linear memory never shrinks while its instance is live. A new instance costs
-// more than what it needs itself: 20 MiB of new pages take 9 ms. Still AVIF files need less than
-// 16 MiB in their module, and animations more.
-const limits = { core: 32 << 20, avif: 16 << 20 };
+// more than what it needs itself: 20 MiB of new pages take 9 ms. The modules that write and read
+// still AVIF files usually need less than 16 MiB. The libraries for other ones don't stay.
+const limits = { core: 32 << 20, avif: 16 << 20, avifRead: 16 << 20 };
 
 // The modules for AVIF and HEIC can take 64 MiB and 48 MiB while they work, and
 // an isolate has 128 MB for everything. So less of the common module stays
@@ -59,6 +59,8 @@ export function modules(factories) {
                 }
                 // This can take the instance that was just found. Then get another one.
                 if (names.some(name => name !== "core")) trim("core", besides);
+                // Nothing that waits stays next to a module that is too large to stay itself.
+                if (names.some(name => !(name in limits))) for (const name in active) if (!names.includes(name)) delete active[name];
             } while (running || names.some(name => !found[name] || active[name] !== found[name]));
             try {
                 return run(() => work(found));

@@ -2028,10 +2028,12 @@ PROMISE(
 )
 {
 	uint32_t all = 1;
+	WIDE_LOOP
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, all)
 		all += uses[i];
 	const unsigned top = bits_of(4 * all);
+	WIDE_LOOP
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, bytes(costs, sizeof(*costs) * n))
 		costs[i] = top - bits_of(4 * uses[i] + 1);
@@ -2066,6 +2068,7 @@ PROMISE(
 	for (int i = LITERALS; i < GREENS; i++)
 	COUNTS(i, GREENS, bytes(ways->uses, sizeof(ways->uses)))
 		uses[i] = copies * lengths[i - LITERALS] / 256 + 1;
+	WIDE_LOOP
 	for (int i = 0; i < DISTANCES; i++)
 	COUNTS(i, DISTANCES, bytes(ways->uses, sizeof(ways->uses)))
 		uses[FARS + i] = copies * (i < 6 ? distances[i] : 3) / 256 + 1;
@@ -2984,6 +2987,7 @@ PROMISE(
 		}
 		/* A row of a tile has at most 16 tokens with up to seven items, so no part of the sum gets too large. */
 		uint64_t sum = 0;
+		WIDE_LOOP
 		for (; i < end; i++)
 		COUNTS(i, count, sum)
 			sum += at_offset(costs, items[i]);
@@ -4935,6 +4939,7 @@ PROMISE(
 		sorted[symbols[i]] += uses[i];
 	memcpy(sorted + LITERALS, uses + LITERALS, sizeof(uint32_t) * (GREENS - LITERALS));
 	size_t bits = write_token_code(b, sorted, GREENS, codes);
+	WIDE_LOOP
 	for (int i = 0; i < LITERALS; i++)
 	COUNTS(i, LITERALS, whole(table))
 		table[i] = entry(codes[symbols[i]]);
@@ -5315,6 +5320,7 @@ PROMISE(
 	uint8_t *const to = out->data + start + f->size;
 	uint64_t entries[GREENS];
 	uint32_t opaque = 255;
+	WIDE_LOOP
 	for (int i = 0; i < v->count; i++)
 	COUNTS(i, v->count, opaque)
 		opaque &= v->colors[i] >> 24;

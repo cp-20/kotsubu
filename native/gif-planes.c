@@ -860,6 +860,7 @@ PROMISE(
 	gives(UNITS_PLACED(units, all, w))
 )
 {
+	WIDE_LOOP
 	for (uint32_t i = 0; i < all; i++)
 	LOOP(writes(i, whole(units)) keeps(i <= all && UNITS_PLACED(units, i, w)) lessens(all - i))
 		/* All of them are below w. This is what makes sure of it. */
@@ -988,6 +989,7 @@ PROMISE(
 	else {
 		/* The source rows count twice. */
 		r->tint /= 2;
+		WIDE_LOOP
 		for (int i = 0; i < r->count; i++)
 		COUNTS(i, r->count, bytes(r->list, sizeof(r->list)))
 			r->list[i].weight[1] = r->list[i].weight[0];
@@ -1018,6 +1020,7 @@ PROMISE(
 {
 	const int count = between(0, r->count, 2 * room);
 	int light[2] = { 0 }, tints = 0;
+	WIDE_LOOP
 	for (int i = 0; i < count; i++)
 	LOOP(
 		writes(i, whole(light))

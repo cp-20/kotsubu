@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**Choose the formats, and your Worker gets much smaller.** Kotsubu is now one small module and one for each format that it
+reads or writes. With `kotsubu/custom`, a Worker only contains those that you import. If it makes WebP files of JPEG and PNG
+files, it has 252 KB after gzip. With `kotsubu/lite`, which has everything but AVIF and HEIC, it had 571 KB in 0.5.0 and has 515 KB now.
+
+```js
+import { createKotsubu } from "kotsubu/custom";
+import jpeg from "kotsubu/read/jpeg";
+import webp from "kotsubu/write/webp";
+
+const { convert } = createKotsubu([jpeg, webp]);
+```
+
+[All parts and their sizes](docs/api.md#choose-the-formats). `kotsubu` and `kotsubu/lite` work as before, and make the same files.
+They have one Wasm module for each format, too. If your bundler has a list of files, look at it again.
+
 **Reading AVIF is about seven times as fast.** Kotsubu now reads still AVIF files with a decoder of its own, and not with a
 library. Your code can stay as it is.
 
@@ -21,7 +36,7 @@ These are means for public pictures, on an AMD EPYC 9V74. A Worker needs about t
 - Animations, and the rare pictures with layers or with transparency in another size, still need a library. They are as slow as
   before.
 - The code for AVIF is in three modules now: one writes still pictures, one reads them, and the libraries are only loaded for
-  the rest. An app with `kotsubu` gets about 0.5 MiB larger.
+  the rest. A Worker with `kotsubu` has 1.7 MB after gzip, and had 1.6 MB before.
 - Nothing about this decoder is proven. [This is how we test it](docs/correctness.md#avif-files).
 
 ## 0.5.0

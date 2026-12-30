@@ -1011,6 +1011,7 @@ PROMISE(
 	}
 	uint32_t at = pixel_place(first, line, w, h, orientation);
 	const int step = PLACE_STEP(h, orientation);
+	WIDE_LOOP
 	for (int x = first; x < end; x++, at += step)
 	LOOP(
 		writes(x, at, whole(out))

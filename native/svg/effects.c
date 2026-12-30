@@ -239,6 +239,7 @@ mix_pixels(Canvas *to, const Canvas *from, const float m[20])
 		plain &= i % 5 > 2 || m[i] == 0;
 	uint32_t table[256];
 	if (plain) {
+		WIDE_LOOP
 		for (int i = 0; i < 256; i++)
 		COUNTS(i, 256, whole(table))
 			table[i] = (uint32_t) i << 24;
@@ -1466,6 +1467,7 @@ PROMISE(
 	s->which[place] = row;
 	read_canvas(from, left, row, s->wide, line);
 	float *heights = s->heights + start;
+	WIDE_LOOP
 	for (int x = 0; x < s->wide; x++)
 	COUNTS(x, s->wide, whole(s->heights))
 		heights[x] = (float) (line[x] >> 24) * (1 / 255.f);

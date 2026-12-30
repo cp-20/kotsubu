@@ -6,7 +6,7 @@ if [[ ${RELINK_ONLY:-0} != 1 ]]; then
     bash complete/avif-deps.sh
     bash complete/heic-deps.sh
 fi
-bash compact.sh
+node parts.mjs
 bash complete/avif-link.sh
 bash complete/heic-link.sh
 node notices.mjs
@@ -14,4 +14,4 @@ if grep -aFl -e "$HOME/" -e "$BUILD_DIR/" -e "$here/" "$OUT_DIR"/*.wasm; then
     echo "Local paths in deployment modules" >&2
     exit 1
 fi
-wc -c "$OUT_DIR"/{raster,avif-{write,read,library},heic}.wasm
+wc -c "$OUT_DIR"/{core,{read,write}-*,avif-{write,read,library},heic}.wasm

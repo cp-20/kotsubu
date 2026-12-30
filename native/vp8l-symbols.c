@@ -176,6 +176,7 @@ PROMISE(
 {
 	const uint32_t count = 1u << bits;
 	uint8_t *const sizes = tables, *const values = tables + count;
+	WIDE_LOOP
 	for (uint32_t i = 0; i < count; i++)
 	LOOP(
 		writes(i, bytes(tables, 5 << bits))

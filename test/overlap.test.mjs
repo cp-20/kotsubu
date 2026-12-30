@@ -3,8 +3,7 @@ import { test } from "node:test";
 import { convert, metadata, optimize } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { createAPI } from "../dist/api.mjs";
-import { codec } from "../dist/engine/node.mjs";
-import { instantiate } from "../dist/engine/instance.mjs";
+import { core } from "./engine.mjs";
 import { movie, png, stream } from "./inputs.mjs";
 import { source } from "./memory-cases.mjs";
 
@@ -13,9 +12,9 @@ const image = png(320, 192, true);
 
 test("many calls can start together before the first module has loaded", async () => {
     let loads = 0;
-    const api = createAPI({ core: codec("raster", wasm => {
+    const api = createAPI({ core: core(create => {
         loads++;
-        return instantiate(wasm);
+        return create();
     }) });
     const requests = Array.from({ length: 96 }, (_, i) => {
         const name = ["convert", "optimize", "metadata"][i % 3];
@@ -49,8 +48,8 @@ test("a conversion that needs a retry keeps its own memory status", async () => 
 test("an exhausted instance cannot come back from another pending load", async () => {
     // Make only the first instance refuse the block for this image.
     let instances = 0, reused = false;
-    const api = createAPI({ core: codec("raster", wasm => {
-        const v = instantiate(wasm);
+    const api = createAPI({ core: core(create => {
+        const v = create();
         if (++instances === 1) {
             const allocate = v._malloc;
             let refused = false;
@@ -74,10 +73,10 @@ test("module failures have a stable error and the next call can load a new insta
     for (const stage of ["load", "convert"]) {
         const cause = new Error(stage);
         let instances = 0;
-        const api = createAPI({ core: codec("raster", wasm => {
-            if (++instances !== 1) return instantiate(wasm);
+        const api = createAPI({ core: core(create => {
+            if (++instances !== 1) return create();
             if (stage === "load") throw cause;
-            const v = instantiate(wasm);
+            const v = create();
             v._proxy_convert = () => { throw cause; };
             return v;
         }) });
@@ -109,9 +108,9 @@ function pause(api) {
 
 test("a suspended or disconnected stream never blocks later requests", async () => {
     let instances = 0;
-    const api = createAPI({ core: codec("raster", wasm => {
+    const api = createAPI({ core: core(create => {
         instances++;
-        return instantiate(wasm);
+        return create();
     }) });
     const expected = await api.optimize(image, bounds);
     const slow = pause(api), other = pause(api);

@@ -49,6 +49,24 @@
       "node": "./dist/lite-node.mjs",
       "default": "./dist/lite-worker.mjs"
     },
+    "./custom": {
+      "types": "./dist/custom.d.mts",
+      "workerd": "./dist/custom-worker.mjs",
+      "node": "./dist/custom-node.mjs",
+      "default": "./dist/custom-worker.mjs"
+    },
+    "./read/*": {
+      "types": "./dist/parts/read-*.d.mts",
+      "workerd": "./dist/parts/read-*.mjs",
+      "node": "./dist/parts/node/read-*.mjs",
+      "default": "./dist/parts/read-*.mjs"
+    },
+    "./write/*": {
+      "types": "./dist/parts/write-*.d.mts",
+      "workerd": "./dist/parts/write-*.mjs",
+      "node": "./dist/parts/node/write-*.mjs",
+      "default": "./dist/parts/write-*.mjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

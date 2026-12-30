@@ -783,6 +783,7 @@ PROMISE(
 #ifdef CBMC
 	const uint32_t here = OLD_PLACE(SIMPLE, GONE(p)), behind = here + LAP_NOW(p), room = PIXEL_BYTES(p);
 #endif
+	WIDE_LOOP
 	for (uint32_t i = 0; i < count; i++)
 	LOOP(
 		writes(i, whole(pixels))
@@ -1725,6 +1726,7 @@ PROMISE(
 )
 {
 	uint32_t *const cache = p->cache;
+	WIDE_LOOP
 	for (int i = 0; i < 1 << MOST_CACHE_BITS; i++)
 	COUNTS(i, 1 << MOST_CACHE_BITS, whole(cache))
 		cache[i] = cache[i + 1] == UNWRITTEN ? 0 : cache[i + 1];
@@ -1738,6 +1740,7 @@ PROMISE(
 		const uint32_t whole_color = p->constant | (its_color & 255) << 8;
 #define MADE(is, place) (!(is) || (i > (place) ? green[place] == (uint8_t) its_color : green[4 * (place) + (any_channel & 3)] == (uint8_t) (whole_color >> 8 * (any_channel & 3))))
 #endif
+		WIDE_LOOP
 		for (uint32_t i = p->at == p->done ? p->at : p->room; i > 0; i--)
 		LOOP(writes(i, whole(green)) keeps(i <= p->room && MADE(is_here, here) && MADE(is_behind, behind)) lessens(i))
 			colors[i - 1] = p->constant | (uint32_t) green[i - 1] << 8;
