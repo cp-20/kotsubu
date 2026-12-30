@@ -18,9 +18,6 @@ const page = join(native, '../docs/simd.md');
 
 // The exact models of our tests, each with the functions that it checks
 const tested = {
-  drawn: ['A model that draws and marks one pixel after another', {
-    'drawn.h': 'draw_marked clear_marked',
-  }],
   effects: ['The definitions of filters, gradients and reduced pictures in floating point, for noise the program in the specification', {
     'svg/effects.c': 'parts_of pixel_of between solid straight_parts mix_row map_row sum_matrix sum_row join_sums corner mixed noise_at noise_pixel light_at',
     'svg/paint.c': 'to_pixel color_at linear_row sample_picture',
@@ -39,7 +36,7 @@ const tested = {
     'jpeg-steps.h': 'fill_table no_first',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads. For uneven colors, a plain model of `sharp-colors.h`', {
-    'jpeg-writer.c': 'find_tints sharpen halves_of farther_halves has_mixed_groups has_strong_colors beyond_bytes pushed_levels keep_large gray_means find_edges waves_back sum_of values_behind add_squares file_waves waves_behind square_stays push_behind find_groups list_groups list_low_levels list_own find_kinds add_reversed',
+    'jpeg-writer.c': 'find_tints sharpen halves_of farther_halves has_mixed_groups has_strong_colors beyond_bytes gray_means find_edges find_groups list_groups list_low_levels list_own find_kinds add_reversed',
   }],
   lossless: ['The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other', {
     'changes.h': 'changes',
@@ -221,15 +218,25 @@ for (const path of readdirSync(native, { recursive: true }).sort()) {
   if (text) sources.set(path, parse(text));
 }
 
+// Compiled examples can also include the reference programs directly.
+// Follow calls through their headers without counting them as shipped SIMD.
+const helpers = new Map();
+function sourceOf(file) {
+  if (sources.has(file)) return sources.get(file);
+  if (!file.startsWith('proofs/')) throw new Error(`Unknown kernel include ${file}`);
+  if (!helpers.has(file)) helpers.set(file, parse(readFileSync(join(native, file), 'utf8')));
+  return helpers.get(file);
+}
+
 const scopes = new Map();
 // A file and all that it includes
 function scope(file) {
   if (scopes.has(file)) return scopes.get(file);
   const found = new Set([file]);
   scopes.set(file, found);
-  for (const x of sources.get(file).includes) {
+  for (const x of sourceOf(file).includes) {
     const path = normalize(join(dirname(file), x));
-    if (sources.has(path)) for (const y of scope(path)) found.add(y);
+    if (sources.has(path) || file.startsWith('proofs/') && path.startsWith('proofs/')) for (const y of scope(path)) found.add(y);
   }
   return found;
 }
@@ -268,11 +275,11 @@ for (const [, subject, proof] of read('formulas.mjs').matchAll(/^proof\("(\w+)"[
   const files = new Set(kernel.includes.flatMap((x) => [...scope(normalize(join('test', x)))]));
   const follow = (names, from) => {
     for (const name of names) {
-      const file = [...from].find((x) => sources.get(x).functions.has(name) || sources.get(x).macros.has(name));
+      const file = [...from].find((x) => sourceOf(x).functions.has(name) || sourceOf(x).macros.has(name));
       const key = `${file} ${name}`;
       if (!file || seen.has(key)) continue;
       seen.add(key);
-      const { functions, macros } = sources.get(file);
+      const { functions, macros } = sourceOf(file);
       if (functions.has(name)) proofs.set(key, [...proofs.get(key) ?? [], proof]);
       follow(calls(functions.get(name) ?? macros.get(name)), scope(file));
     }
