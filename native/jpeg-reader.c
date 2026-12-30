@@ -1661,12 +1661,22 @@ PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 	return set;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-band.h"
+#endif
+
 /* What the rows of the other coefficients write */
 #define OTHERS(s) s->x, s->ends, s->bits.bits, s->bits.count, s->bits.at, whole(s->coefficients)
 
+/* Proof: values; separate */
 STEP void
 rough_row(Scan *s, int stop)
-PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
+PROMISE(
+	ROW(s, stop) needs(s->first) writes(OTHERS(s))
+	gives(BAND_RESULT(s))
+	gives((unsigned) (s->x - before(s->x)) >= BAND_SKIP(before(s->ends), (unsigned) (stop - before(s->x))))
+	tells((unsigned) (stop - before(s->x)) > before(s->ends) || BAND_UNTOUCHED(s))
+)
 {
 	Blocks b;
 	blocks_in(s, 0, &b);
@@ -1675,15 +1685,22 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 	const uint8_t *const floor = s->bits.bytes + s->bits.floor;
 	unsigned ends = s->ends;
 	int x = s->x;
+	only_proof(
+		const unsigned at = (unsigned) any_band_byte < s->room ? (unsigned) any_band_byte : 0;
+		const uint8_t old = s->coefficients[at];
+	)
 	for (; x < stop; x++)
 	LOOP(
 		writes(x, in, ends, whole(s->coefficients))
 		keeps(IN_ROW(s, x, stop, in))
+		keeps(BAND_REST(s, x, ends))
+		keeps(BAND_DONE(s, x) > s->ends || (BAND_CURSOR(s, in) && s->coefficients[at] == old))
 		lessens(stop - x)
 	)
 	{
 		if (ends) {
 			const int n = ends < (unsigned) (stop - x) ? (int) ends : stop - x;
+			only_proof(__CPROVER_assert((unsigned) n == BAND_SKIP(ends, (unsigned) (stop - x)), "a common end stops at its last block or the row boundary");)
 			ends -= n;
 			x += n - 1;
 			continue;
@@ -1941,10 +1958,13 @@ PROMISE(
 	return f.new;
 }
 
-/* The next bit of all coefficients of a progressive scan */
+/* The next bit of all coefficients of a progressive scan. Proof: values; separate */
 STEP void
 fine_row(Scan *s, int stop)
-PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
+PROMISE(
+	ROW(s, stop) needs(s->first) writes(OTHERS(s))
+	gives(BAND_RESULT(s))
+)
 {
 	Blocks b;
 	blocks_in(s, 0, &b);
@@ -1954,20 +1974,27 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 	const uint64_t scan = ((uint64_t) 2 << s->last) - ((uint64_t) 1 << s->first);
 	unsigned ends = s->ends;
 	int x = s->x;
+	only_proof(int quiet = 1;)
 	for (; x < stop && in.at >= floor; x++)
 	LOOP(
-		writes(x, in, ends, whole(s->coefficients))
+		writes(x, in, ends, whole(s->coefficients), quiet)
 		keeps(IN_ROW(s, x, stop, in))
+		keeps(BAND_REST(s, x, ends))
+		keeps(!quiet || (BAND_CURSOR(s, in) && BAND_DONE(s, x) <= s->ends))
 		lessens(stop - x)
 	)
 	{
 		const uint64_t all = found[x], known = all & scan;
+		only_proof(__CPROVER_assert(BAND_KNOWN(s, known, all), "only previously nonzero levels inside the band need a bit");)
 		if (ends && !known) {
 			ends--;
 			continue;
 		}
+		only_proof(quiet = 0; const unsigned prior = ends;)
 		found[x] = all | fine_block(s, &b, &in, &ends, known, scan_block(s, &b, x));
+		only_proof(__CPROVER_assert(!prior || found[x] == all, "a correction inside a common end introduces no new level");)
 	}
+	only_proof(__CPROVER_assert(!quiet || BAND_CURSOR(s, in), "a run without corrections consumes no file bits");)
 	keep_cursor(&s->bits, &in);
 	s->ends = ends;
 	s->x = x;

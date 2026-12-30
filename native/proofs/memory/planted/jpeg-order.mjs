@@ -4,6 +4,17 @@ import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
 export default [
+    ["a run of two skips only its first block", reader, "rough_row", "ends < (unsigned) (stop - x) ? (int) ends : stop - x;", "ends < (unsigned) (stop - x) ? (ends == 2 ? 1 : (int) ends) : stop - x;", "a common end stops at its last block or the row boundary"],
+    ["a common end puts the next count one block ahead", reader, "rough_row", "ends -= n;\n\t\t\tx += n - 1;", "ends -= n;\n\t\t\tif (ends) ends--;\n\t\t\tx += n - 1;", value],
+    ["a skipped row consumes a bit at the start of the next run", reader, "rough_row", "ends -= n;\n\t\t\tx += n - 1;", "ends -= n;\n\t\t\tin.bits >>= 1;\n\t\t\tx += n - 1;", value],
+    ["a common end zeros the first coefficient byte", reader, "rough_row", "ends -= n;\n\t\t\tx += n - 1;", "ends -= n;\n\t\t\ts->coefficients[0] = 0;\n\t\t\tx += n - 1;", value],
+    ["a run that crosses a row loses its remaining length", reader, "rough_row", "s->ends = ends;\n\ts->x = x;\n}\n\n/* Another bit", "s->ends = 0;\n\ts->x = x;\n}\n\n/* Another bit", gives],
+    ["the first scan position is left out of the correction band", reader, "fine_row", "((uint64_t) 1 << s->first);\n\tunsigned ends", "((uint64_t) 2 << s->first);\n\tunsigned ends", "only previously nonzero levels inside the band need a bit"],
+    ["the correction mask keeps a level after the scan", reader, "fine_row", "const uint64_t all = found[x], known = all & scan;", "const uint64_t all = found[x], known = all & (scan | 1ull << 63);", "only previously nonzero levels inside the band need a bit"],
+    ["empty correction blocks spend none of the common end", reader, "fine_row", "if (ends && !known) {\n\t\t\tends--;", "if (ends && !known) {\n\t\t\tends -= 0;", value],
+    ["a skipped refinement block consumes a correction bit", reader, "fine_row", "if (ends && !known) {\n\t\t\tends--;", "if (ends && !known) {\n\t\t\tin.count--;\n\t\t\tends--;", value],
+    ["a correction discards earlier nonzero levels", reader, "fine_row", "found[x] = all | fine_block", "found[x] = fine_block", "a correction inside a common end introduces no new level"],
+    ["the next row inherits the original refinement count", reader, "fine_row", "s->ends = ends;\n\ts->x = x;\n}\n\n/* ---- Pixels", "s->ends = s->ends;\n\ts->x = x;\n}\n\n/* ---- Pixels", gives],
     ["the next correction is taken two positions later", "proofs/memory/jpeg-corrections.h", "ac_later", "AC_LEADING(word << 1, AC_LESS(set))", "AC_LEADING(word << 2, AC_LESS(set))", gives],
     ["the common end of a band forgets the leading one", reader, "block_ends", "const unsigned n = (1u << more) +", "const unsigned n = (1u << more) - 1 +", gives],
     ["a common end keeps one bit of the suffix", reader, "block_ends", "drop(in, more);\n\treturn n;", "drop(in, more ? more - 1 : 0);\n\treturn n;", gives],
