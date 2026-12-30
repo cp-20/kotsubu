@@ -27,11 +27,30 @@ means WebP at quality 90 in the same size.
 | Function | Result |
 | --- | --- |
 | `Convert` | A new file in the format of the options, even if it is larger than the source |
-| `Optimize` | The smallest of the original, a new file and, for SVG, a shorter drawing. The original can be larger than the bounds. |
+| `Optimize` | The smallest of the original, a new file and, for SVG, a shorter drawing. A JPEG source can also come back [with the same pixels in fewer bytes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#repacked-jpeg-files). That one and the original can be larger than the bounds. |
 | `Metadata` | Format, dimensions and number of frames |
 
 It reads JPEG, PNG, GIF, WebP, TIFF, BMP and SVG files up to 8 MiB (SVG: 1 MiB), and writes WebP, JPEG and PNG.
 **It can't read or write AVIF and HEIC.** The npm package can.
+
+## Smaller files
+
+`AutoFormat` picks the format and `AutoQuality` the quality for each picture:
+
+```go
+out, err := kotsubu.Convert(ctx, src, &kotsubu.Options{
+	Width: 800, Format: kotsubu.AutoFormat, Accept: r.Header.Get("Accept"), Quality: kotsubu.AutoQuality,
+})
+w.Header().Set("Content-Type", out.ContentType)
+w.Header().Set("Vary", "Accept")
+```
+
+- The result is WebP if the header names it or if there is none. Otherwise it is JPEG for photos, PNG for transparent pictures and animations,
+  and the smaller one for drawings. The npm package can also pick AVIF, so its results are smaller.
+- A still WebP file gets a quality from 50 to 80, and other files a fixed one.
+  [How it works](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#one-look-for-all-pictures)
+
+What `Optimize` has chosen is in `out.Action`: `Encoded`, `Repacked`, `Original` or `Shorter`.
 
 ## In a server
 

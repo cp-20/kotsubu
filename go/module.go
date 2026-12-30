@@ -30,9 +30,9 @@ func compile(ctx context.Context, config wazero.RuntimeConfig) (wazero.Runtime, 
 
 // An instance has a memory of its own. Only one goroutine may use it at a time, and nobody after an error.
 type instance struct {
-	module                                             api.Module
-	memory                                             api.Memory
-	malloc, convert, convertSVG, freeOutput, exhausted api.Function
+	module                                                     api.Module
+	memory                                                     api.Memory
+	malloc, convert, convertSVG, repack, freeOutput, exhausted api.Function
 }
 
 func instantiate(ctx context.Context, r wazero.Runtime, code wazero.CompiledModule) (*instance, error) {
@@ -45,6 +45,7 @@ func instantiate(ctx context.Context, r wazero.Runtime, code wazero.CompiledModu
 		malloc:     m.ExportedFunction("malloc"),
 		convert:    m.ExportedFunction("proxy_convert"),
 		convertSVG: m.ExportedFunction("svg_convert"),
+		repack:     m.ExportedFunction("proxy_repack"),
 		freeOutput: m.ExportedFunction("free_output"),
 		exhausted:  m.ExportedFunction("exhausted"),
 	}, nil
@@ -55,6 +56,7 @@ type result struct {
 	status                                               uint32
 	data                                                 []byte
 	width, height, frames, originalWidth, originalHeight int
+	format                                               Format
 	// The shorter version of an SVG file, and whether the source is as safe as that
 	vector []byte
 	safe   bool
@@ -114,12 +116,37 @@ func (m *instance) run(ctx context.Context, file []byte, kind Format, s settings
 	if err != nil {
 		return result{}, err
 	}
-	out, err := m.read(at, kind == SVG)
+	return m.collect(ctx, at, kind == SVG)
+}
+
+// pack writes the same numbers of a JPEG file again with shorter codes. See ../native/jpeg-repack.h.
+func (m *instance) pack(ctx context.Context, file []byte, effort uint32) (result, error) {
+	file = file[jpegStart(file):]
+	at, err := m.copyIn(ctx, file)
+	if err != nil {
+		return result{}, err
+	}
+	if at == 0 {
+		return result{status: statusLimit}, nil
+	}
+	// This frees the copy.
+	if at, err = call(ctx, m.repack, uint64(at), uint64(len(file)), uint64(effort)); err != nil {
+		return result{}, err
+	}
+	return m.collect(ctx, at, false)
+}
+
+// collect copies a result, and lets the module free it.
+func (m *instance) collect(ctx context.Context, at uint32, vector bool) (result, error) {
+	out, err := m.read(at, vector)
 	if err != nil {
 		return result{}, err
 	}
 	return out, m.freeOutput.CallWithStack(ctx, nil)
 }
+
+// The formats of the results, by their numbers in the module
+var formats = []Format{WebP, PNG, JPEG, JPEG}
 
 // target returns the number of a format in the module. SVG has none, because nothing is drawn for it.
 func target(format Format) uint32 {
@@ -130,6 +157,8 @@ func target(format Format) uint32 {
 		return 2
 	case BaselineJPEG:
 		return 3
+	case simple:
+		return 7
 	}
 	return 0
 }
@@ -155,6 +184,9 @@ func (m *instance) read(at uint32, vector bool) (out result, err error) {
 		out.width, out.height = int(word(at+4)), int(word(at+8))
 		out.originalWidth, out.originalHeight = int(word(at+12)), int(word(at+16))
 		out.frames = int(word(at + 20))
+		if n := word(at + 64); n < uint32(len(formats)) {
+			out.format = formats[n]
+		}
 		size := word(at + 36)
 		if size > m.memory.Size() {
 			return out, outside(size)

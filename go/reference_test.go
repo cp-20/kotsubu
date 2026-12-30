@@ -26,11 +26,14 @@ type reference struct {
 	Name      string
 	Operation string
 	Options   struct {
-		Width, Height, Quality int
-		Format                 Format
-		Effort                 Effort
-		Colors                 Colors
-		Lossless               any
+		Width, Height int
+		// A number or "auto"
+		Quality  any
+		Format   Format
+		Accept   string
+		Effort   Effort
+		Colors   Colors
+		Lossless any
 	}
 	// What the file is, by its first bytes
 	Kind   Format
@@ -53,8 +56,14 @@ type outcome struct {
 }
 
 func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
-	o := Options{Width: r.Options.Width, Height: r.Options.Height, Quality: r.Options.Quality, Format: r.Options.Format,
+	o := Options{Width: r.Options.Width, Height: r.Options.Height, Format: r.Options.Format, Accept: r.Options.Accept,
 		Effort: r.Options.Effort, Colors: r.Options.Colors}
+	switch v := r.Options.Quality.(type) {
+	case string:
+		o.Quality = AutoQuality
+	case float64:
+		o.Quality = int(v)
+	}
 	switch v := r.Options.Lossless.(type) {
 	case string:
 		o.Lossless = Lossless(v)

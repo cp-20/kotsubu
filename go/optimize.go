@@ -67,43 +67,101 @@ func fit(width, height, mostWidth, mostHeight int) (int, int) {
 	return max(1, int(w*y/h)), mostHeight
 }
 
+// converted converts a file. With AutoFormat, an animation can get another format than a still picture.
+func (e *Engine) converted(ctx context.Context, file []byte, kind Format, s settings, needed int) (result, error) {
+	out, err := e.attempt(ctx, file, kind, s, needed)
+	if err == nil && out.status == statusConversion && s.moving != nil {
+		return e.attempt(ctx, file, kind, *s.moving, needed)
+	}
+	return out, err
+}
+
+// With balanced effort, a JPEG source with more bytes isn't repacked. ../src/engine/optimizer.mjs says how long that takes.
+const (
+	repackAfter = 70_000
+	// If nothing else happens
+	repackAlone = 90_000
+)
+
+// repacked returns the smaller one of best, which is the source or a new encoding, and the source with shorter codes.
+func (e *Engine) repacked(ctx context.Context, file []byte, best *Image, s settings, most int) (*Image, error) {
+	effort := efforts[s.ways>>4&3]
+	if effort == Fast || effort != Small && len(file) > most {
+		return best.finish()
+	}
+	way := uint32(0)
+	if effort == Small {
+		way = uint32(slices.Index(efforts, Small))
+	}
+	// This makes a new file from the same source, so nothing is lost if it fails.
+	out, _, err := e.do(ctx, func(ctx context.Context, m *instance) (result, error) { return m.pack(ctx, file, way) })
+	if err != nil && !errors.Is(err, ErrCodec) {
+		return nil, err
+	}
+	if err == nil && len(out.data) > 0 && len(out.data) < len(best.Data) {
+		best = encoded(out)
+		best.Action = Repacked
+	}
+	return best.finish()
+}
+
 // smallest returns the smallest file that keeps what matters: the source, its shorter version or the result of a conversion.
 func (e *Engine) smallest(ctx context.Context, file []byte, kind Format, s settings) (*Image, error) {
+	if kind == SVG {
+		return e.smallestDrawing(ctx, file, s)
+	}
+	original := &Image{Action: Original, Data: file, Format: kind}
+	// A baseline file has to stay one.
+	packs := kind == JPEG && s.format != BaselineJPEG && s.shows(JPEG)
+	// The numbers of a JPEG file take fewer bytes than its pixels in any lossless file.
+	if packs && lossless[s.ways>>8&3] == Exact && s.width == 0 && s.height == 0 {
+		return e.repacked(ctx, file, original, s, repackAlone)
+	}
+	out, err := e.converted(ctx, file, kind, s, draw)
+	if err != nil && !errors.Is(err, ErrCodec) {
+		return nil, err
+	}
+	// Also keep a picture that is too large to convert.
+	failed := out.status == statusConversion || out.status == statusLimit
+	if out.status != statusSuccess && (!failed || !s.shows(kind)) {
+		return nil, statusError(out.status, errors.Unwrap(err))
+	}
+	best := original
+	if !s.shows(kind) || len(out.data) > 0 && len(out.data) < len(file) {
+		best = encoded(out)
+	}
+	// Repacking hardly ever saves more than a third. If a new encoding is much smaller, it wins.
+	if !packs || best != original && (efforts[s.ways>>4&3] != Small || 2*len(best.Data) < len(file)) {
+		return best.finish()
+	}
+	return e.repacked(ctx, file, best, s, repackAfter)
+}
+
+func (e *Engine) smallestDrawing(ctx context.Context, file []byte, s settings) (*Image, error) {
 	needed := draw | clean
 	if s.format == SVG {
 		needed = clean
 	}
-	out, err := e.attempt(ctx, file, kind, s, needed)
+	out, err := e.converted(ctx, file, SVG, s, needed)
+	// A drawing that needs too much memory can still become a shorter one.
+	if out.status == statusLimit && out.vector == nil && s.shows(SVG) {
+		out, err = e.attempt(ctx, file, SVG, s, clean)
+	}
 	if err != nil && !errors.Is(err, ErrCodec) {
 		return nil, err
 	}
 	var files []*Image
-	original := &Image{Action: Original, Data: file, Format: kind}
-	if kind != SVG {
-		// Also keep a picture that is too large to convert.
-		if out.status == statusConversion || out.status == statusLimit {
-			return original.finish()
-		}
-		files = append(files, original)
-	} else {
-		// A drawing that needs too much memory can still become a shorter one.
-		if out.status == statusLimit && out.vector == nil {
-			if out, err = e.attempt(ctx, file, kind, s, clean); err != nil && !errors.Is(err, ErrCodec) {
-				return nil, err
-			}
-		}
-		// The source may hold scripts or links to other files.
-		if out.safe {
-			files = append(files, original)
-		}
-		if out.vector != nil {
-			files = append(files, &Image{Action: Shorter, Data: out.vector, Format: SVG})
-		}
+	// The source may hold scripts or links to other files.
+	if out.safe && s.shows(SVG) {
+		files = append(files, &Image{Action: Original, Data: file, Format: SVG})
+	}
+	if out.vector != nil && s.shows(SVG) {
+		files = append(files, &Image{Action: Shorter, Data: out.vector, Format: SVG})
 	}
 	if len(out.data) > 0 {
-		files = append(files, encoded(out, s.format))
+		files = append(files, encoded(out))
 	}
-	if len(files) == 0 || kind != SVG && out.status != statusSuccess {
+	if len(files) == 0 {
 		return nil, statusError(out.status, errors.Unwrap(err))
 	}
 	// Of two with the same size, the first one wins.

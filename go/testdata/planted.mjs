@@ -1,8 +1,10 @@
 // node go/testdata/planted.mjs TEST: does the comparison notice when a rule of the JavaScript package changes? TEST is the compiled test of
-// this folder (go test -c). Each mistake is in the files of src/engine for a moment, so don't use them meanwhile.
-import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+// this folder (go test -c). Each mistake is only in the process that makes the results to compare with, see plant.mjs.
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const mistakes = [
     ["policy.mjs", "return i && bytes[i] === 0xd8", "return i === 1 && bytes[i] === 0xd8", "one FF at the start of a JPEG file"],
@@ -36,6 +38,26 @@ const mistakes = [
     ["optimizer.mjs", "files.unshift(original);", "files.push(original);", "the order of the files"],
     ["optimizer.mjs", "p.format === \"svg\" ? CLEAN : DRAW | CLEAN", "DRAW | CLEAN", "drawing when only an SVG file is wanted"],
     ["optimizer.mjs", "shorterVector(output.vector) ?? output.vector", "output.vector", "no shorter drawings"],
+    ["optimizer.mjs", "quickly = 70_000", "quickly = 70_001", "JPEG files that are repacked after a conversion"],
+    ["optimizer.mjs", "alone = 90_000", "alone = 89_999", "JPEG files that are only repacked"],
+    ["optimizer.mjs", "effort === fast || ", "", "no repacking in a hurry"],
+    ["optimizer.mjs", "effort !== small && bytes.length > most", "bytes.length > most", "large files with effort small"],
+    ["optimizer.mjs", "effort === small ? small : 0", "0", "the effort for repacking"],
+    ["optimizer.mjs", "2 * best.data.length", "3 * best.data.length", "a new encoding that is much smaller"],
+    ["optimizer.mjs", ` && p.format !== "baseline-jpeg"`, "", "baseline files"],
+    ["optimizer.mjs", ` && shown("jpeg");`, ";", "repacking for somebody who can't show JPEG files"],
+    ["optimizer.mjs", " && !p.width && !p.height", "", "a smaller picture without losses"],
+    ["optimizer.mjs", "if (!shown(kind) || ", "if (", "an original that nobody can show"],
+    ["optimizer.mjs", "if (p.moving && ", "if (false && ", "another format for animations"],
+    ["optimizer.mjs", `= result.vector && shown("svg")`, "= result.vector", "drawings that nobody can show"],
+    ["pick.mjs", "[80, 68, 76]", "[80, 68, 77]", "a quality for JPEG"],
+    ["pick.mjs", "Math.round(a[column]", "Math.floor(a[column]", "how such a quality is rounded"],
+    ["pick.mjs", "p.quality === 100)", "false)", "format auto at quality 100"],
+    ["pick.mjs", `can("png") ? "simple" : "jpeg"`, `"jpeg"`, "JPEG or PNG"],
+    ["options.mjs", `webp: 80, jpeg: 75, "baseline`, `webp: 80, jpeg: 74, "baseline`, "the quality that is enough"],
+    ["accept.mjs", "(\\.0*)?$/", "$/", "a weight of 0.0"],
+    ["accept.mjs", ".toLowerCase()", "", "large letters in a header"],
+    ["accept.mjs", `format === "webp" || common.has(format))`, "common.has(format))", "WebP without a header"],
     ["vector.mjs", "> 65536", "> 32768", "the longest drawing"],
     ["vector.mjs", "/['&]|", "/[&]|", "apostrophes in drawings"],
     ["vector.mjs", "|circle|ellipse)[", "|circle)[", "ellipses"],
@@ -49,26 +71,23 @@ const mistakes = [
     ["vector.mjs", "amount > saving", "amount >= saving", "the first color of two"],
 ];
 
-const test = resolve(process.argv[2]), folder = resolve(import.meta.dirname, ".."), run = () => {
-    const { status, stdout } = spawnSync(test, ["-test.run", "SameAsJavaScript", "-test.v"], { cwd: folder, encoding: "utf8", env: { ...process.env, KOTSUBU_REFERENCE: "--rules --random=300" }, maxBuffer: 2 ** 28 });
-    return { status, count: stdout.match(/(\d+) of them different/)?.[1] };
-};
-const right = run();
-if (right.status !== 0) throw new Error("There are differences without a mistake.");
+const test = resolve(process.argv[2]), folder = resolve(import.meta.dirname, ".."), hook = pathToFileURL(resolve(import.meta.dirname, "plant.mjs")).href;
+const run = (...plant) => new Promise(done => {
+    const env = { ...process.env, KOTSUBU_REFERENCE: "--rules --random=300", GOMAXPROCS: "1", PLANT: JSON.stringify(plant), NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${hook}` };
+    execFile(test, ["-test.run", "SameAsJavaScript", "-test.v"], { cwd: folder, env, maxBuffer: 2 ** 28 }, (error, stdout) =>
+        done({ right: !error, count: stdout.match(/(\d+) of them different/)?.[1] }));
+});
+if (!(await run()).right) throw new Error("There are differences without a mistake.");
 let missed = 0;
-for (const [name, from, to, what] of mistakes) {
-    const file = resolve(folder, "../src/engine", name), text = readFileSync(file, "utf8");
-    if (text.split(from).length !== 2) throw new Error(`${from} isn't there once in ${name}`);
-    let found;
-    try {
-        writeFileSync(file, text.replace(from, () => to));
-        found = run();
-    } finally {
-        writeFileSync(file, text);
+const waiting = [...mistakes];
+await Promise.all(Array.from({ length: availableParallelism() }, async () => {
+    for (let next; next = waiting.shift();) {
+        const [name, from, to, what] = next;
+        if (readFileSync(resolve(folder, "../src/engine", name), "utf8").split(from).length !== 2) throw new Error(`${from} isn't there once in ${name}`);
+        const { right, count } = await run(name, from, to);
+        missed += right;
+        console.log(`${right ? "MISSED " : "noticed"} ${String(count ?? "it stops").padStart(5)}  ${name}: ${what}`);
     }
-    const noticed = found.status !== 0;
-    missed += !noticed;
-    console.log(`${noticed ? "noticed" : "MISSED "} ${String(found.count ?? "it stops").padStart(5)}  ${name}: ${what}`);
-}
+}));
 console.log(`${mistakes.length} mistakes, ${missed} of them not noticed`);
 process.exitCode = missed ? 1 : 0;

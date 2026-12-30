@@ -1,9 +1,12 @@
 package kotsubu_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"log"
 	"net/http"
@@ -50,6 +53,40 @@ func ExampleOptimize() {
 	}
 	fmt.Println(out.Action, out.ContentType, len(out.Data) <= len(src))
 	// Output: encoded image/webp true
+}
+
+func ExampleOptimize_repacked() {
+	// Most programs don't write JPEG files in the shortest way. This keeps all pixels, and says so.
+	picture := image.NewGray(image.Rect(0, 0, 300, 200))
+	for i := range picture.Pix {
+		picture.Pix[i] = byte(i * i >> 7)
+	}
+	var photo bytes.Buffer
+	if err := jpeg.Encode(&photo, picture, nil); err != nil {
+		log.Fatal(err)
+	}
+	out, err := kotsubu.Optimize(context.Background(), photo.Bytes(), &kotsubu.Options{Lossless: kotsubu.Exact})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(out.Action, out.ContentType, out.Width, out.Height, len(out.Data) < photo.Len())
+	// Output: repacked image/jpeg 300 200 true
+}
+
+func ExampleConvert_auto() {
+	// The format and the quality follow from the picture and from what a browser can show.
+	for _, accept := range []string{"image/avif,image/webp,*/*;q=0.8", "*/*"} {
+		out, err := kotsubu.Convert(context.Background(), src, &kotsubu.Options{
+			Width: 100, Format: kotsubu.AutoFormat, Accept: accept, Quality: kotsubu.AutoQuality,
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(out.ContentType)
+	}
+	// Output:
+	// image/webp
+	// image/png
 }
 
 func ExampleMetadata() {

@@ -65,7 +65,7 @@ if (count) {
     const [{ ownChance }, { fileFor, optionsFor, widthOf, damaged }, { engineOf }] = await Promise.all(["native/test/readers/sources.mjs", "test/properties/inputs.mjs", "test/properties/engine.mjs"].map(path => import("../../" + path)));
     // Only for the files that a library in C has to write. Without it, there are fewer kinds of JPEG files.
     const library = await import("../../native/test/readers/libjpeg.mjs").catch(() => {}), tools = { maker: await engineOf(), library };
-    const wrong = [{ quality: 101 }, { quality: -1 }, { width: 8193 }, { height: -5 }, { format: "gif" }, { format: "avif" }, { effort: "large" }, { colors: "none" }, { format: "jpeg", lossless: true }, { format: "png", lossless: false }];
+    const wrong = [{ quality: 101 }, { quality: -2 }, { width: 8193 }, { height: -5 }, { format: "gif" }, { format: "avif" }, { effort: "large" }, { colors: "none" }, { format: "jpeg", lossless: true }, { format: "png", lossless: false }];
     for (let i = part - 1; i < count; i += parts) {
         const random = ownChance(`go ${seed}`, i), { one, often, some } = random;
         let source;
@@ -78,6 +78,11 @@ if (count) {
         const file = often(20) ? damaged(random, source, source.file).file : often(2) ? source.file.subarray(0, some(40)) : source.file;
         const operation = one(["convert", "convert", "optimize", "metadata"]), options = optionsFor(random, undefined, widthOf(source.file, source.kind));
         if (operation === "optimize" && often(source.kind === "svg" ? 40 : 5)) options.format = "svg", delete options.lossless;
+        if (often(15)) {
+            options.format = "auto";
+            if (often(80)) options.accept = one(["image/webp", "image/avif,image/webp,*/*;q=0.8", "*/*", "image/png;q=0", "image/jpeg;q=0", "image/webp,image/jpeg;q=0", "image/png;q=0,image/jpeg;q=0"]);
+        }
+        if (often(15)) options.quality = "auto";
         if (often(3)) Object.assign(options, one(wrong));
         await add(`${source.kind} ${source.name}, number ${i} of seed ${seed}`, file, operation, operation === "metadata" ? often(98) ? boundsOf(options) : options : options);
     }

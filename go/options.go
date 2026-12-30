@@ -12,6 +12,9 @@ const (
 	// BaselineJPEG is only for Options. It makes a JPEG file that is not progressive, for old programs and devices.
 	// The result has the format JPEG.
 	BaselineJPEG Format = "baseline-jpeg"
+	// AutoFormat is only for Options. It picks the format that is probably the smallest for this picture at the same look: WebP if
+	// Options.Accept allows it, and otherwise JPEG or PNG. Animations then become PNG files.
+	AutoFormat Format = "auto"
 	// SVG as an output is only for Optimize, and only from another SVG file.
 	SVG  Format = "svg"
 	GIF  Format = "gif"
@@ -26,6 +29,10 @@ var contentTypes = map[Format]string{
 	WebP: "image/webp", PNG: "image/png", JPEG: "image/jpeg", SVG: "image/svg+xml", GIF: "image/gif",
 	TIFF: "image/tiff", BMP: "image/bmp", AVIF: "image/avif", HEIC: "image/heic",
 }
+
+// AutoQuality is a value for Options.Quality. It looks at a still picture first, and gives a WebP file the quality that this picture needs,
+// from 50 to 80. Other files get a fixed one, which is enough for nearly all pictures.
+const AutoQuality = -1
 
 // Effort weighs time against bytes, for about the same look.
 type Effort string
@@ -66,10 +73,14 @@ type Options struct {
 	// The picture fits inside of Width and Height, from 1 to 8192, and keeps its proportions. 0 means no bound.
 	// Only SVG files grow.
 	Width, Height int
-	// Format of the result: WebP (the default), PNG, JPEG or BaselineJPEG. Optimize also takes SVG.
+	// Format of the result: WebP (the default), PNG, JPEG, BaselineJPEG or AutoFormat. Optimize also takes SVG.
 	Format Format
+	// Accept is only for AutoFormat: the header Accept of a request, which says what the program at the other end can show. WebP only
+	// counts if it is in there. Without a header, it counts. The answer then depends on that header, so caches need "Vary: Accept".
+	Accept string
 	// Quality from 1 to 100. The default is 90. WebP is lossless at 100, and below that if it takes about as few bytes.
-	// PNG ignores it.
+	// PNG ignores it. With AutoFormat, the result looks about as good as a lossy WebP file with this number. AutoQuality
+	// finds a quality for each picture.
 	Quality  int
 	Effort   Effort
 	Colors   Colors
@@ -86,7 +97,13 @@ type settings struct {
 	ways uint32
 	// Take ways that need less memory, but more time.
 	careful bool
+	// Only with AutoFormat: what somebody can show, and what an animation gets
+	shown  map[Format]bool
+	moving *settings
 }
+
+// look is the bit in ways for a quality that follows from the picture.
+const look = 1 << 10
 
 // The values of an option in the order of native/options.h, where the first one is the default
 var (
@@ -122,16 +139,20 @@ func (o *Options) settings(op operation) (settings, error) {
 	if s.width < 0 || s.width > maxSide || s.height < 0 || s.height > maxSide {
 		return s, invalid("Width and Height must be from 1 to %d, or 0 for no bound.", maxSide)
 	}
-	if s.quality == 0 {
+	auto := s.quality == AutoQuality
+	if s.quality == 0 || auto {
 		s.quality = 90
 	}
 	if s.quality < 1 || s.quality > 100 {
-		return s, invalid("Quality must be from 1 to 100, or 0 for the default.")
+		return s, invalid("Quality must be from 1 to 100, 0 for the default, or AutoQuality.")
+	}
+	if o.Accept != "" && s.format != AutoFormat {
+		return s, invalid("Accept needs the format AutoFormat.")
 	}
 	switch s.format {
 	case "":
 		s.format = WebP
-	case WebP, PNG, JPEG, BaselineJPEG, AVIF:
+	case WebP, PNG, JPEG, BaselineJPEG, AVIF, AutoFormat:
 	case SVG:
 		if op != optimize {
 			return s, invalid("Only Optimize can produce SVG.")
@@ -152,6 +173,20 @@ func (o *Options) settings(op operation) (settings, error) {
 		return s, err
 	}
 	s.ways = effort<<4 | color<<6 | exact<<8
+	if auto {
+		s.ways |= look
+		if n := enough[s.format]; n != 0 {
+			s.quality = n
+		}
+	}
+	if s.format == AutoFormat {
+		s.shown = accepted(o.Accept)
+		s.pick(o.Lossless == Exact || o.Lossless != Lossy && o.Quality == 100)
+		if o.Lossless == Exact && s.format == JPEG {
+			return s, invalid("JPEG files can't have exact pixels, and Accept leaves no other format.")
+		}
+		return s, nil
+	}
 	// Exact pixels are a promise, so formats refuse what they can't keep or what makes no sense. Only WebP has all values.
 	if exact != 0 && s.format != WebP && !(s.format == PNG && o.Lossless == Exact) {
 		return s, invalid("Lossless: %q makes no sense for %s.", o.Lossless, s.format)

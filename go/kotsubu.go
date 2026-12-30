@@ -24,6 +24,8 @@ type Action string
 const (
 	// Encoded is the result of a conversion. Convert always returns it.
 	Encoded Action = "encoded"
+	// Repacked is a JPEG source with exactly the same pixels, but fewer bytes. It can be larger than the bounds.
+	Repacked Action = "repacked"
 	// Original is a copy of the source. It can be larger than the bounds.
 	Original Action = "original"
 	// Shorter is an SVG file without what nobody sees.
@@ -36,7 +38,8 @@ type Image struct {
 	Data        []byte
 	Format      Format
 	ContentType string
-	// The size in pixels, and the number of pictures of an animation. They are 0 unless the Action is Encoded.
+	// The size in pixels, and the number of pictures of an animation. They are 0 unless the Action is Encoded
+	// or Repacked.
 	Width, Height, Frames int
 	Action                Action
 }
@@ -53,11 +56,8 @@ type Info struct {
 }
 
 // encoded describes the result of a conversion.
-func encoded(out result, format Format) *Image {
-	if format == BaselineJPEG {
-		format = JPEG
-	}
-	return &Image{Data: out.data, Format: format, Width: out.width, Height: out.height, Frames: out.frames, Action: Encoded}
+func encoded(out result) *Image {
+	return &Image{Data: out.data, Format: out.format, Width: out.width, Height: out.height, Frames: out.frames, Action: Encoded}
 }
 
 func (i *Image) finish() (*Image, error) {
@@ -101,14 +101,14 @@ func (e *Engine) Convert(ctx context.Context, src []byte, options *Options) (*Im
 	if err != nil {
 		return nil, err
 	}
-	out, err := e.attempt(ctx, src, kind, s, draw)
+	out, err := e.converted(ctx, src, kind, s, draw)
 	if err != nil {
 		return nil, err
 	}
 	if out.status != statusSuccess {
 		return nil, statusError(out.status, nil)
 	}
-	return encoded(out, s.format).finish()
+	return encoded(out).finish()
 }
 
 // Optimize is like the function Optimize.
@@ -188,8 +188,9 @@ func Convert(ctx context.Context, src []byte, options *Options) (*Image, error) 
 	return e.Convert(ctx, src, options)
 }
 
-// Optimize returns the smallest acceptable file: the result of Convert, the original, or for drawings a shorter SVG file.
-// The original can be larger than the bounds. It also comes back if it is too large to convert.
+// Optimize returns the smallest acceptable file: the result of Convert, the original, or for drawings a shorter SVG file. A JPEG source
+// can also come back with the same pixels in fewer bytes: up to 70,000 bytes if the new file isn't smaller, or with Small for all sizes.
+// The original and that one can be larger than the bounds. It also comes back if it is too large to convert.
 func Optimize(ctx context.Context, src []byte, options *Options) (*Image, error) {
 	e, err := common(ctx)
 	if err != nil {

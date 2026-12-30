@@ -1,5 +1,6 @@
 // Files for the rules that random ones rarely reach: how to recognize a format, how to shorten a drawing, which of two files is smaller, and
 // what to do when memory runs out. Each has a name, the file, an operation and its options.
+import sharp from "sharp";
 import { flatJpeg, png, svg } from "../../test/inputs.mjs";
 import { source } from "../../test/memory-cases.mjs";
 
@@ -45,7 +46,32 @@ const sized = [svg, png(1, 1), png(5, 5), png(90, 70, true), small].map((file, i
 // The first ones of these fit into the memory, and the last ones don't.
 const large = [[1500, 1500], [2000, 2000], [2400, 2000], [2800, 2400], [3200, 2400], [3600, 2700], [4000, 3000], [5000, 4000]].map(([w, h]) => [`progressive, ${w} × ${h}`, flatJpeg(w, h, { progressive: true, sampling: [[1, 1], [1, 1], [1, 1]] })]);
 
+// JPEG files with noise and simple codes, so that they can get shorter. Comments of any length fill them up to some size.
+const noise = (w, h, quality) => { let n = 1; return sharp(Buffer.from(Array.from({ length: 3 * w * h }, (_, i) => 90 + i % 97 + (n = n * 48271 % 0x7fffffff) % 30)), { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality, optimizeCoding: false }).toBuffer(); };
+const comment = length => { const part = Buffer.alloc(length); part.writeUInt32BE(0xfffe0000 + length - 2); return part; };
+const filled = (file, size) => { const parts = []; for (let rest = size - file.length; rest; rest -= parts.at(-1).length) parts.push(comment(rest > 65000 ? 60000 : rest)); return Buffer.concat([file.subarray(0, 2), ...parts, file.subarray(2)]); };
+// A new file for `worst` has more than 90,001 bytes for the large one.
+const wasteful = await noise(200, 150, 60), larger = await noise(540, 420, 60), worst = { format: "jpeg", quality: 100 };
+const packed = [wasteful, larger, await noise(340, 260, 60), ...[70_000, 70_001, 90_000, 90_001].map(size => filled(larger, size))].map(file => [`a JPEG file with ${file.length} bytes and simple codes`, file]);
+const efforts = ["balanced", "fast", "small"].map(effort => ({ effort })), exactly = { lossless: true };
+
+// What a header lets through, and what becomes of pictures of each kind
+const headers = [
+    undefined, "*/*", "image/webp", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", " Image/WebP ; Q = 0.1 , */*", "image/webp;q=0", "image/webp;q=0.00", "image/webp;q=0.01", "image/webp;q=0,image/webp", "image/webp;a=b;q=0",
+    "image/jpeg;q=0", "image/png;q=0", "image/png;q=0,image/jpeg;q=0", "image/png;q=0,image/jpeg;q=0,image/webp", "image/jpeg;q=0,image/svg+xml;q=0", "image/webp,image/jpeg;q=0,image/svg+xml;q=0", "image/*;q=0,*/*;q=0", "image", ",;,",
+].map(accept => ({ format: "auto", ...accept !== undefined && { accept } }));
+const movie = await sharp(Buffer.concat([1, 2, 3].map(i => Buffer.alloc(40 * 30 * 3, 70 * i))), { raw: { width: 40, height: 90, channels: 3, pageHeight: 30 } }).gif().toBuffer();
+const kinds = [["a photo", wasteful], ["a large photo", filled(wasteful, 70_001)], ["a small file", sized[3][1]], ["an animation", movie], ["a drawing", drawings[0][1]], ["a drawing that is shorter than its pixels", text(`<svg ${space} width="900" height="700"><circle cx="400" cy="300" r="290" ${red}/><path d="M0 0L900 650" stroke="#0000ff"/></svg>`)], ["a drawing with a script", text(`${open}><script>noop()</script>${again}</svg>`)], ["a file that is too large", large.at(-1)[1]]];
+
 export const rules = [
+    ...packed.flatMap(([name, file]) => efforts.flatMap(effort => [worst, exactly, { ...exactly, width: 100 }, { ...exactly, format: "png" }, { ...worst, format: "baseline-jpeg" }, { quality: 30 }].map(options => [name, file, "optimize", { ...options, ...effort }]))),
+    // How much smaller a new file has to be
+    ...Array.from({ length: 20 }, (_, i) => ["a JPEG file with a long comment", filled(wasteful, 20_000), "optimize", { format: "jpeg", quality: 5 * i + 5, effort: "small" }]),
+    [packed[0][0], wasteful.subarray(0, 9000), "optimize", exactly], [packed[0][0], Buffer.concat([more, wasteful]), "optimize", exactly],
+    ...kinds.flatMap(([name, file]) => headers.flatMap(header => [[name, file, "optimize", header], ...name.includes("too large") ? [] : [[name, file, "convert", { ...header, quality: 80, width: 30 }], [name, file, "optimize", { ...header, quality: "auto" }], [name, file, "optimize", { ...header, ...exactly }], [name, file, "convert", { ...header, quality: 100 }]]])),
+    ...["image/png;q=0", "*/*", "image/webp"].flatMap(accept => Array.from({ length: 100 }, (_, i) => ["each quality", wasteful, "convert", { format: "auto", accept, quality: i + 1, width: 40 }])),
+    ...["webp", "png", "jpeg", "baseline-jpeg", "svg"].flatMap(format => ["convert", "optimize"].flatMap(operation => [["a photo", wasteful], ["a drawing", drawings[0][1]], ["an animation", movie]].map(([name, file]) => [name, file, operation, { format, quality: "auto" }]))),
+    ["options that don't fit", wasteful, "convert", { accept: "image/webp" }], ["options that don't fit", wasteful, "metadata", { accept: "image/webp" }], ["options that don't fit", wasteful, "metadata", { format: "auto" }], ["options that don't fit", wasteful, "metadata", { quality: "auto" }], ["options that don't fit", wasteful, "convert", { format: "simple" }],
     ...[...heads, ...brands, ...jpegs, ...pngs].flatMap(([name, file]) => [[name, file, "metadata", {}], [name, file, "optimize", { format: "svg" }]]),
     ...drawings.flatMap(([name, file]) => [[name, file, "optimize", { format: "svg" }], [name, file, "optimize", { format: "png", quality: 90 }], [name, file, "convert", {}], [name, file, "convert", { quality: 100, width: 90 }], [name, file, "metadata", {}]]),
     ...sized.flatMap(([name, file]) => ["webp", "png", "jpeg"].flatMap(format => [[name, file, "optimize", { format }], [name, file, "optimize", { format, width: 3 }], ...[{}, { width: 1 }, { height: 1 }, { width: 41, height: 7 }, { width: 8192, height: 13 }].map(bounds => [name, file, "metadata", bounds])])),
