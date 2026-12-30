@@ -3,6 +3,15 @@ import { silent, wrong } from "./reasons.mjs";
 
 const draw = "vp8/draw.h", smooth = "vp8/smooth.h";
 export default [
+    ["a missing VP8 mode piece counts as a successful write", "vp8/encoder.c", "lossy_bytes", "const int done = bytes && bytes->size && output_write(", "const int done = !bytes || (bytes->size != 0) && output_write(", wrong, "lossy_bytes(2, 13, 17, 126, 1)"],
+    ["a missing coefficient contributes its size field twice", "vp8/encoder.c", "lossy_bytes", "return bytes && bytes->size ? bytes->size - 1 : 0;", "return bytes && bytes->size ? bytes->size - 1 : 3;", wrong, "lossy_bytes(2, 13, 17, 126, 5)"],
+    ["the writer ignores the absent carry byte of a coefficient", "vp8/encoder.c", "lossy_chunks", "const int done = bytes && bytes->size && output_write(", "const int done = bytes && !bytes->size || bytes && bytes->size && output_write(", wrong, "lossy_chunks(2, 'later', -3)"],
+    ["the VP8 header hides a failed mode write", "webp.c", "lossy_chunks", "&& vp8_write(l->vp8, i, out) &&", "&& (vp8_write(l->vp8, i, out) || 1) &&", wrong, "lossy_chunks(2, 'later', 1)"],
+    ["the frame publishes a payload after a missing partition", "webp.c", "lossy_retry", "return 413;\n\t/* The header of the frame already says", "return 0;\n\t/* The header of the frame already says", wrong, "lossy_retry(0, 1, 1, 0, 0, 1, 0)"],
+    ["a short append is published as a complete frame", "webp.c", "lossy_retry", "if (m->out.size != end)", "if (m->out.size > end)", wrong, "lossy_retry(0, 1, 1, 0, 13, 0, 1)"],
+    ["the first narrow WebP rectangle never marks the transparent margin", "webp.c", "lossy_retry", "q.rect.w < m->width || q.rect.h < m->height", "q.rect.h < m->height", wrong, "lossy_retry(0, 2, 1, 0, 13, 0, 0)"],
+    ["a queued candidate may end one byte past its buffer", "webp.c", "lossy_retry", "q->chunk_size <= all - q->chunk ?", "q->chunk_size <= all - q->chunk + 1 ?", wrong, "lossy_retry(0, 1, 1, 1, 13, 0, 0)"],
+    ["a truncated VP8 append reaches the frame list", "webp.c", "lossy_retry", "if (m->out.size != end)", "if (exact && m->out.size != end)", wrong, "lossy_retry(0, 1, 1, 0, 0, 0, 1)"],
     ["an address can miss the fourth row above the luma plane", "proofs/memory/vp8-placement.h", "lossy_address", "const uint32_t start = above ? 4 * stride", "const uint32_t start = above ? 3 * stride", wrong, "lossy_address(0, 1)"],
     ["a left chroma neighbour aliases the end of the previous plane", "proofs/memory/vp8-placement.h", "lossy_address", "const uint32_t other = above ? 4 * half : left ? 4 : 0;", "const uint32_t other = above ? 4 * half : left ? 3 : 0;", wrong, "lossy_address(1, 0)"],
     ["a plane ends one byte past linear memory", "proofs/memory/vp8-placement.h", "lossy_address", "(1ull << 32);", "(1ull << 32) + 1;", wrong, "lossy_address(0, 0)"],

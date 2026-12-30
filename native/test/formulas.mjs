@@ -2545,25 +2545,45 @@ function payloadPlaces(m, parts, entry) {
     return [entry === "first" ? 0 : index, first, modes];
 }
 
-function readyParts(m, parts) {
+function readyParts(m, parts, lost = 0) {
     m.sizes = many(parts + 1, k => ZeroExt(k ? 8 : 13, m.unknown(`part${k}`, k ? 24 : 19)));
     m.write(IN, m.sizes, 32);
+    m.write(IN + 9 * 4, [word(lost)], 32);
     m.scratch(LAST, 0x20000); // v->frames, v->list and v->parts
 }
 
 // The mode partition, 3 bytes for each coefficient partition except the last,
 // and all partition payloads. Symbolic placements plus three direct runs
 // including the ends of both tables. Sizes vary independently over the entire format ranges.
+// A missing piece contributes zero to the advertised size, but writing
+// stops at that piece. Mode bytes precede the list of coefficient sizes.
+const missingPieces = [1, 2, 3, 5].flatMap(n => [n, -n]);
+function partsUntil(sizes, lost) {
+    const k = Math.abs(lost) - 1, list = 3 * (sizes.length - 2);
+    const total = Sum(sizes.with(k, word(0))).add(10 + list);
+    const written = k ? Sum(sizes.slice(0, k)).add(10 + list) : word(10);
+    return { total, written };
+}
+
 const payloadCases = range(0, 4).flatMap(bits => [[bits, 0, 0, 1 << bits], [bits, 13, 17, 126], [bits, 31, 248, 256], [bits, "all"]]);
-proof("VP8_BYTES", payloadCases, function* lossy_bytes(execute, bits, index, first, modes) {
-    const parts = 1 << bits;
+proof("VP8_BYTES", [...payloadCases, [4, 0, 0, 1], ...missingPieces.map(n => [2, 13, 17, 126, n])],
+function* lossy_bytes(execute, bits, index, first, modes, lost) {
+    const parts = 1 << (bits & 3);
     const prepare = m => {
-        readyParts(m, parts);
+        readyParts(m, parts, lost);
         const [i, at, n] = index === "all" ? payloadPlaces(m, parts) : [index, first, modes];
         return [LAST, i, bits, at, n, IN, OUT];
     };
     for (const m of execute(prepare)) {
         yield* m.addressesOfParts ?? [];
+        if (lost) {
+            const { total, written } = partsUntil(m.sizes, lost);
+            const [size, end] = m.read(OUT, 2, 32);
+            yield [m.returned, 0];
+            yield [size, total];
+            yield [end, written];
+            continue;
+        }
         const total = Sum(m.sizes).add(10 + 3 * (parts - 1));
         yield [m.returned, 1];
         for (const n of m.read(OUT, 2, 32)) yield [n, total];
@@ -2577,14 +2597,19 @@ proof("VP8_BYTES", payloadCases, function* lossy_bytes(execute, bits, index, fir
 // Every picture index has its own entry and (except the first) a prior
 // one in the buffer. Even an end beyond the alpha buffer is considered.
 const withAlpha = range(0, 4).flatMap(bits => ["first", "later"].map(entry => [bits, entry]));
-proof("VP8_BYTES", withAlpha, function* lossy_chunks(execute, bits, entry) {
+proof("VP8_BYTES", [...withAlpha, [1, 32], [1, 33], ...missingPieces.map(n => [2, "later", n])],
+function* lossy_chunks(execute, bits, entry, lost) {
     const parts = 1 << bits;
     const prepare = m => {
-        readyParts(m, parts);
+        readyParts(m, parts, lost);
         const room = limited(ZeroExt(1, m.unknown("buffer", 31)), 0, 1 << 30);
         m.bounds = [room, m.unknown("previous", 32), m.unknown("end", 32), ZeroExt(1, m.unknown("base", 31))];
         m.write(MORE, m.bounds, 32);
         m.scratch(ABOVE, 512);
+        if (typeof entry === "number") {
+            m.addressesOfParts = [];
+            return [LAST, entry, bits, 17, 126, IN, MORE, ABOVE, IN + 256, OUT];
+        }
         const [i, at, n] = payloadPlaces(m, parts, entry);
         return [LAST, i, bits, at, n, IN, MORE, ABOVE, IN + 256, OUT];
     };
@@ -2592,16 +2617,19 @@ proof("VP8_BYTES", withAlpha, function* lossy_chunks(execute, bits, entry) {
         yield* m.addressesOfParts;
         const [room, before, after, base] = m.bounds;
         const clamp = n => If(ULT(n, room), n, room);
-        const start = entry === "first" ? word(0) : clamp(before), stop = clamp(after);
+        const start = entry === "first" ? word(0) : clamp(before), stop = typeof entry === "number" ? word(0) : clamp(after);
         const alpha = If(ULT(start, stop), stop.sub(start), word(0));
-        const payload = Sum(m.sizes).add(10 + 3 * (parts - 1));
+        const problem = lost && partsUntil(m.sizes, lost);
+        const payload = problem ? problem.total : Sum(m.sizes).add(10 + 3 * (parts - 1));
         const chunk = n => n.add(8).add(n.and(1));
-        const total = chunk(payload).add(If(alpha.eq(0), word(0), chunk(alpha)));
+        const prior = If(alpha.eq(0), word(0), chunk(alpha));
+        const total = chunk(payload).add(prior);
+        const written = problem ? prior.add(8).add(problem.written) : total;
         const [used, bytes, end] = m.read(OUT, 3, 32);
-        yield [m.returned, 1];
+        yield [m.returned, lost ? 0 : 1];
         yield [used, alpha];
         yield [bytes, total];
-        yield [ZeroExt(32, end), ZeroExt(32, base).add(ZeroExt(32, total))];
+        yield [ZeroExt(32, end), ZeroExt(32, base).add(ZeroExt(32, written))];
     }
 });
 
@@ -2666,6 +2694,46 @@ proof("VP8_BYTES", withAlpha, function* lossy_frame(execute, bits, entry) {
         yield [written, If(success, past, base), positions];
         yield [saved, If(success, chosen, word(0)), lengths];
         yield [start, If(success, begin, word(0))];
+    }
+});
+
+// Direct calls to the size guard. Two token partitions, their mode
+// partition and the low bits of the exact candidate are independent.
+const retries = [
+    // picture, width, height, start and size of exact chunk, lost piece, short append
+    [0, 2, 1, 0, 13, 0, 0], [0, 1, 2, 0, 13, 0, 0], [0, 1, 1, 0, 13, 0, 0],
+    [0, 1, 1, 1, 13, 0, 0], [0, 1, 1, 14, 0, 0, 0], [0, 1, 1, 0, 14, 0, 0],
+    [0, 1, 1, 0, 0, 1, 0], [0, 1, 1, 0, 0, -3, 0], [0, 1, 1, 0, 13, 0, 1],
+    [0, 1, 1, 0, 0, -1, 0], [0, 1, 1, 0, 0, -2, 0], [0, 1, 1, 0, 0, 0, 1],
+    [32, 1, 1, 0, 0, 0, 0], [33, 1, 1, 0, 0, 0, 0],
+];
+proof("VP8_BYTES", retries, function* lossy_retry(execute, i, w, h, at, n, lost, short) {
+    const prepare = m => {
+        // During the short VP8 write only the ten-byte header can lose a byte.
+        const bits = short ? 3 : 8;
+        m.sizes = many(3, k => ZeroExt(32 - bits, m.unknown("piece" + k, bits)));
+        m.write(IN, m.sizes, 32);
+        m.write(IN + 9 * 4, [word(lost)], 32);
+        m.write(MORE, [w, h, at, n, short], 32);
+        m.hint = m.unknown("hint", 8);
+        m.write(IN + 256, [...many(12, () => 0), m.hint, 0]);
+        m.scratch(LAST, 0x20000);
+        m.scratch(ABOVE - 32768, 65536);
+        return [LAST, ABOVE - 32768, i, IN, MORE, IN + 256, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const exact = n > 0 && at + n <= 13, failed = lost !== 0 || short !== 0;
+        const alpha = i === 0 ? 16 : 0, vp8 = Sum(m.sizes).add(13);
+        const chunk = exact ? word(n) : vp8.add(8 + alpha).add(vp8.and(1));
+        const appended = lost ? partsUntil(m.sizes, lost).written.add(alpha + 8) : chunk.sub(short);
+        const [end, size, start, flags] = m.read(OUT, 4, 32);
+        yield [m.returned, failed ? 413 : 0];
+        yield [end, appended.add(68)];
+        yield [size, failed ? word(0) : chunk];
+        yield [start, failed ? 0 : 68];
+        const header = w > 1 || h > 1 ? word(16) : word(0);
+        const flag = exact ? ZeroExt(24, m.hint.and(16)) : word(alpha);
+        yield [flags, failed ? header : header.or(flag)];
     }
 });
 

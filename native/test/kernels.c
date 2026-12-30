@@ -530,30 +530,33 @@ int
 output_write(Output *out, const void *data, size_t n)
 {
 	(void) data;
-	out->size += n;
+	/* A marked output simulates a short payload in lossy_retry. */
+	out->size += n - (out->first && (n == 10 || n == 13));
 	return 1;
 }
 
 /* For a picture with the indicated mode and coefficient partitions, compare the
  * number before writing with the actual lengths passed to output_write. The
- * unused carry byte is present even in a partition without a payload. */
+ * carry byte is present even in a partition without a payload. A
+ * positive lost names an absent piece, a negative one a piece with no
+ * carry byte. Zero means all are present. Use the two bits of part_bits. */
 static void
-ready_bytes(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *sizes, Piece *bytes, uint8_t *lead)
+ready_bytes(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *sizes, Piece *bytes, uint8_t *lead, int lost)
 {
 	_Static_assert(offsetof(Vp8, frames) == 14276 && sizeof(Frame) == 60 && QUEUE == 32, "layout of the frames");
 	_Static_assert(offsetof(Vp8, list) == 16208 && sizeof(Partition) == 120 && MAX_PARTS == 8, "layout of the partitions");
 	_Static_assert(offsetof(Vp8, parts) == 50768 && sizeof(int) == 4, "layout of the partition count");
 	_Static_assert(offsetof(Vp8, parts) + sizeof(int) <= 0x20000, "room for the frames and partitions");
-	const int parts = 1 << bits;
+	const int parts = 1 << (bits & 3);
 	v->frames[index].width = 1;
 	v->frames[index].height = 1;
 	v->frames[index].first = first;
 	v->frames[index].part_bits = bits;
 	v->parts = modes;
 	for (int i = 0; i <= parts; i++) {
-		bytes[i].size = 1 + (sizes[i] & (i ? 0xffffff : 0x7ffff));
+		bytes[i].size = lost == -1 - i ? 0 : 1 + (sizes[i] & (i ? 0xffffff : 0x7ffff));
 		bytes[i].data = lead;
-		v->list[i ? first + i - 1 : modes + index].bytes = bytes + i;
+		v->list[i ? first + i - 1 : modes + index].bytes = lost == 1 + i ? NULL : bytes + i;
 	}
 }
 
@@ -562,7 +565,7 @@ lossy_bytes(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *s
 {
 	Piece bytes[MAX_PARTS + 1];
 	uint8_t lead;
-	ready_bytes(v, index, bits, first, modes, sizes, bytes, &lead);
+	ready_bytes(v, index, bits, first, modes, sizes, bytes, &lead, (int) sizes[MAX_PARTS + 1]);
 	Output out = { 0 };
 	result[0] = vp8_size(v, index);
 	const int done = vp8_write(v, index, &out);
@@ -594,15 +597,16 @@ lossy_chunks(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *
 {
 	Piece bytes[MAX_PARTS + 1];
 	uint8_t lead;
-	ready_bytes(v, index, bits, first, modes, sizes, bytes, &lead);
+	const int at = index & (QUEUE - 1);
+	ready_bytes(v, at, bits, first, modes, sizes, bytes, &lead, (int) sizes[MAX_PARTS + 1]);
 	_Static_assert(MOST_BUFFER == (1u << 30), "size of a buffer");
 	_Static_assert(offsetof(Lossy, ends) == 36 && sizeof(Lossy) < 512, "layout of queued pictures");
 	l->vp8 = v;
 	l->alpha.data = data;
 	l->alpha.size = bounds[0];
 	/* Element 31 is unused when this is the first picture. */
-	l->ends[(index + QUEUE - 1) % QUEUE] = bounds[1];
-	l->ends[index] = bounds[2];
+	l->ends[(at + QUEUE - 1) % QUEUE] = bounds[1];
+	l->ends[at] = bounds[2];
 	Output out = { .size = bounds[3] };
 	result[0] = alpha_size(l, index);
 	result[1] = lossy_size(l, index);
@@ -636,7 +640,7 @@ lossy_frame(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *s
 	Movie *const m = (Movie *) (area + (32768 - offsetof(Movie, lossy)));
 	Piece bytes[MAX_PARTS + 1];
 	uint8_t lead, head[HEADER] = { 0 };
-	ready_bytes(v, index, bits, first, modes, sizes, bytes, &lead);
+	ready_bytes(v, index, bits, first, modes, sizes, bytes, &lead, 0);
 	m->width = m->height = 1;
 	m->head = head;
 	m->most = m->first = m->later = m->spared = 0;
@@ -656,6 +660,35 @@ lossy_frame(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *s
 	result[0] = m->out.size;
 	result[1] = m->payloads[slot].size;
 	result[2] = m->payloads[slot].start.at;
+	return status;
+}
+
+/* Also test the guard at the end of write_lossy. Only this kernel
+ * can request the faulty append in output_write above. Indices beyond
+ * the queue exercise part_end's check before looking up an alpha end. */
+PROVE int
+lossy_retry(Vp8 *v, uint8_t *area, int i, const uint32_t *sizes, const uint32_t *limits, uint8_t *data, uint32_t *result)
+{
+	Movie *const m = (Movie *) (area + (32768 - offsetof(Movie, lossy)));
+	Piece bytes[MAX_PARTS + 1];
+	uint8_t lead, head[HEADER] = { 0 };
+	ready_bytes(v, i & (QUEUE - 1), 1, 0, 2, sizes, bytes, &lead, (int) sizes[MAX_PARTS + 1]);
+	m->width = limits[0];
+	m->height = limits[1];
+	m->head = head;
+	m->most = m->first = m->later = m->spared = 0;
+	m->lossy = (Lossy) { .vp8 = v, .alpha = { .data = data, .size = 8 }, .ends = { 8 },
+		.exact = { .data = data, .size = 13 } };
+	m->out = (Output) { .first = limits[4] ? bytes : NULL, .size = HEADER };
+	m->profile = 0;
+	m->payloads[0] = (Payload) { 0 };
+	const Rect r = { .w = 1, .h = 1 };
+	const Queued q = { .rect = r, .exact = r, .chunk = limits[2], .chunk_size = limits[3], .sure = 1 };
+	const int status = write_lossy(m, q, 0, i);
+	result[0] = m->out.size;
+	result[1] = m->payloads[0].size;
+	result[2] = m->payloads[0].start.at;
+	result[3] = head[20];
 	return status;
 }
 
