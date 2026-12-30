@@ -175,7 +175,7 @@ def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
    ("the number of frames is right", r.frames = source.steps.length),
    ("each frame has its time", !moving || target.steps.map (·.time) = times.map fun (ms : Nat) => (ms : Rat)),
    ("it plays as often", !moving || target.plays = source.plays.map (min (job.format.mostPlays times.sum))),
-   ("it keeps the color profile", target.profile = job.profile source)]
+   ("it keeps the color profile", keepsProfile target.profile (job.profile source))]
 
 /-- All that has to be true for a result, and for the pictures between both files -/
 def claims (t : Trusted) (job : Job) (source target : Movie) (b : Between) (r : Result) : Claims :=

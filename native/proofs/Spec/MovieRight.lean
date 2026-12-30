@@ -41,7 +41,7 @@ structure Handed (t : Trusted) (job : Job) (source : Movie) (b : Between) (r : R
   reduced : All (reductionClaims job source r.w r.h b)
   times : ms = millis source
   plays : plays = source.plays
-  profile : profile = job.profile source
+  profile : keepsProfile profile (job.profile source) = true
 
 /-- Do the rules for losses hold for this job? A PNG file has none, and another program looks at those of AVIF files. -/
 def Lossy (job : Job) : Prop := job.lossy = true ∧ job.format ≠ .avif
@@ -186,12 +186,15 @@ theorem form_right (kind : job.format = .webp ∨ job.format = .png) (many : 2 �
     · rename_i photo
       rcases kind with k | k <;> simp [k, photo] at this
     · rfl
-  · rw [wrote.profile, handed.profile]
-    unfold Job.profile
+  · rw [wrote.profile]
+    have keeps := handed.profile
+    unfold Job.profile at keeps
     have more : decide (source.steps.length > 1) = true := decide_eq_true (by omega)
-    rw [more]
+    rw [more] at keeps
     cases can : carries source.kind job.format true with
-    | false => simp only [Bool.false_eq_true, ite_false, Option.isNone_none, Bool.true_or]
+    | false =>
+      simp only [can, Bool.false_eq_true, ite_false] at keeps
+      simp only [keepsProfile_none keeps, Option.isNone_none, Bool.true_or]
     | true => simp only [handed.kind, Option.any_some, can, Bool.or_true]
   · exact wrote.quality s inside claim mem
 
@@ -211,7 +214,7 @@ theorem file_right (many : 2 ≤ source.steps.length) (checked : Checked job sou
   · simp only [told.frames, decide_true]
   · simp only [Bool.not_true, Bool.false_or, wrote.times, List.map_map, Function.comp_def, decide_true]
   · simp only [Bool.not_true, Bool.false_or, wrote.plays, handed.plays, decide_true]
-  · simp only [wrote.profile, handed.profile, decide_true]
+  · simp only [wrote.profile, handed.profile]
 
 /-- **An animation is right** if its size was checked, and if the callers, the screens and the writer have kept their part, all
     for the same pictures. -/

@@ -9,6 +9,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
+import { profileWith, saysSame } from "../../../test/properties/profiles.mjs";
 import * as libjpeg from "./libjpeg.mjs";
 import { check, defined, each, encoded, exact, ffmpegPlanes, finish, ours, reason, reasons, turned } from "./programs.mjs";
 import { many, pngFile, readPng } from "./sources.mjs";
@@ -365,12 +366,13 @@ async function testMetadata() {
     cases.forEach(([, orientation, want], i) => {
         const { profile: found, orientation: turn } = movies[i];
         check(turn === orientation && isDeepStrictEqual(found && Buffer.from(found), want ?? null), `metadata ${i}: the definition says ${turn} and ${found?.length} bytes`, files[i]);
-        check(isDeepStrictEqual(kept[i], want), `metadata ${i}: our result has a profile with ${kept[i]?.length} bytes`, files[i]);
+        check(want ? saysSame(kept[i], want) : !kept[i], `metadata ${i}: our result has a profile with ${kept[i]?.length} bytes`, files[i]);
     });
-    // Our own results keep a profile, also if it needs more than one segment.
-    for (const length of [profile.length, 200000]) {
+    // Our own results keep a profile, also if it needs more than one segment. No shorter one says the same as this, with a tag that nobody knows.
+    const long = profileWith({ space: "p3", more: ["zzzz"] });
+    for (const length of [long.length, 200000]) {
         const want = Buffer.alloc(length);
-        profile.copy(want);
+        long.copy(want);
         want.writeUInt32BE(length);
         const source = pngFile({ w: 8, h: 8, frames: [{ x: 0, y: 0, w: 8, h: 8, pixels: Buffer.alloc(256, 255) }], profile: want });
         const [movie] = await defined([Buffer.from((await convert(source, { format: "jpeg" })).data)]);

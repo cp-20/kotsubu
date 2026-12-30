@@ -298,13 +298,16 @@ for (const [name, w, n, held, quality, at, way = {}] of visible) {
     if (way.allowed) continue;
     checks.push({ name: write(job, old.result, await between(job, old.result)), text: `${text}, ${mistake}`, mistake, claim: "^(the errors are small enough for this quality(; |$))+$" });
 }
-// A result has no profile that says the same as sRGB, and has to keep every other one.
+// A result has no profile that says the same as sRGB, and has to keep every other one, or a short one that says the same.
 for (const [name, how] of Object.entries(profiles)) for (const format of ["webp", "png", "jpeg"]) {
     const m = { w: 16, h: 8, frames: [{ x: 0, y: 0, w: 16, h: 8, pixels: Buffer.from(many(128, i => [16 * (i % 16), 90, 200, 255]).flat()), delay: 0, unit: 10, gone: 0, blend: 0 }], plays: 0, orientation: 1 }, profile = profileWith(how);
     const [job, without] = await Promise.all([{ ...m, profile }, m].map(m => complete({ kind: "png", m, options: { format, quality: 80 } }))), ways = await between(job, job.result), data = Buffer.from(without.result.data);
     checks.push({ name: write(job, job.result, ways), text: `the profile ${name}, ${format}` });
     checks.push({ name: write(job, { ...without.result, data: name in srgb ? withProfile(data, profile) : data }, ways), text: `the profile ${name}, ${format}`,
         mistake: name in srgb ? "a needless profile" : "a profile left out", claim: "it keeps the color profile$" });
+    // The one of a screen becomes short. These have other colors, or another curve.
+    if (name === "a screen of a Mac") for (const [mistake, wrong] of [["other colors", profiles["Display P3"]], ["another curve", { ...how, more: [], curve: "power", version: 4 }]])
+        checks.push({ name: write(job, { ...without.result, data: withProfile(data, profileWith(wrong)) }, ways), text: `the profile ${name}, ${format}`, mistake, claim: "it keeps the color profile$" });
 }
 // Nobody sees that these stripes get one level of blue. No frame has losses, and still the second one can leave that out. With colors: "fine", it doesn't.
 if (colors !== "fine") {

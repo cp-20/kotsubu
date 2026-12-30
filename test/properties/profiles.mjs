@@ -51,7 +51,8 @@ export const all = { ...same, ...others };
 /** What a profile with a curve for each channel says: its primary colors, and the light of 256 samples. Or undefined for one with something else in it */
 export function meaningOf(file) {
     const tags = new Map(Array.from({ length: file.readUInt32BE(128) }, (_, i) => 132 + 12 * i).map(at => [file.toString("latin1", at, at + 4), file.readUInt32BE(at + 4)]));
-    const known = "rXYZ gXYZ bXYZ rTRC gTRC bTRC cprt desc wtpt vcgt vcgp ndin mmod aarg aagg aabg flux".split(" ");
+    const known = ("rXYZ gXYZ bXYZ rTRC gTRC bTRC desc cprt wtpt bkpt chad chrm dmnd dmdd vued view lumi meas tech dscm meta " +
+        "vcgt vcgp ndin mmod aarg aagg aabg flux").split(" ");
     if (!known.slice(0, 6).every(name => tags.has(name)) || [...tags.keys()].some(name => !known.includes(name))) return;
     const fixed = at => file.readInt32BE(at) / 65536;
     const curveAt = at => {

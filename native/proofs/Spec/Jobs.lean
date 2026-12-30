@@ -206,12 +206,12 @@ def Request.size (r : Request) (source : Movie) : Nat × Nat := fitted source.si
 
 /- ---- Color profiles ---- -/
 
-/-- Can a result have the color profile of such a source? The one of an AVIF file always says that
-    its colors are those of sRGB, and animated PNG files have no profile. -/
+/-- Can a result have the color profile of such a source? Animated PNG files have none. AVIF and HEIC files can also have numbers for their colors
+    (ITU-T H.273). Whoever reads them gives a profile that says the same. -/
 def carries (source : Kind) (result : Format) (moving : Bool) : Bool :=
-  [.jpeg, .png, .webp, .tiff].contains source && result != .avif && !(moving && result = .png)
+  [.jpeg, .png, .webp, .tiff, .avif, .heic].contains source && !(moving && result = .png)
 
-/-- The color profile that the result keeps. One that says the same as sRGB isn't needed. -/
+/-- The color profile that the result needs. One that says the same as sRGB isn't needed. -/
 def Job.profile (job : Job) (source : Movie) : Option File :=
   if carries source.kind job.format (source.steps.length > 1) then source.profile.filter (fun p => fitsProfile p && !saysSrgb p) else none
 

@@ -392,7 +392,8 @@ This is only tested:
   picture.
 - That the other writers leave out no code and have the right one for each value.
 - That lossless WebP files with fewer colors keep their limits.
-- That each color profile that a result leaves out says the same as sRGB by our definition. [What is
+- That each color profile that a result leaves out says the same as sRGB by our definition, and each short one the same as
+  that of the source. [What is
   proven about profiles](proofs.md#writers) is less.
 - That a file has all the right parts in front of its pixels and behind them.
 

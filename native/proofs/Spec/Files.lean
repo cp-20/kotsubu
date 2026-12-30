@@ -251,7 +251,7 @@ structure Movie where
 
 /-- Is this an ICC profile that a result can have? It describes red, green and blue (ICC.1, 7.2),
     has its table of tags (7.3), and isn't too large for a small picture. Nothing here looks at the
-    tags themselves: a result has the same bytes as its source, whatever they mean. -/
+    tags themselves: see `saysSame` for what they mean. -/
 def fitsProfile (profile : File) : Bool :=
   132 ≤ profile.size && profile.size ≤ 2 ^ 18 && (big profile 0 4).toOption = some profile.size &&
   hasAt profile 16 (ascii "RGB ") && hasAt profile 36 (ascii "acsp") &&
@@ -259,7 +259,7 @@ def fitsProfile (profile : File) : Bool :=
   -- Since version 4, zeros fill up the last four bytes.
   (profile.size % 4 = 0 || (byte profile 8).toOption.any (· < 4))
 
-/- ---- Profiles that say the same as sRGB ---- -/
+/- ---- Profiles that say the same as sRGB, or as a longer one ---- -/
 
 /-- The light of a sample from 0 to 255 in sRGB, from 0 to 1 (IEC 61966-2-1) -/
 def srgbLight (v : Nat) : Float :=
@@ -309,11 +309,12 @@ def curveLights (profile : File) (at' size : Nat) : Option (List Float) := do
 def harmlessTags : List String :=
   ["desc", "cprt", "wtpt", "bkpt", "chad", "chrm", "dmnd", "dmdd", "vued", "view", "lumi", "meas", "tech", "dscm", "meta"]
 
-/-- Do all colors with 8 bits look the same with this profile as with sRGB? Only what it does counts, not its names. It
-    has three primary colors with a curve each and no other tag that could change colors, each tag is there once and inside
-    of the file, and no channel of any color differs by more than one step of 255. The other two channels of a color
-    add at least `least` and at most `most` to a channel. A result has no such profile, because pictures without one are sRGB. -/
-def saysSrgb (profile : File) : Bool := Option.getD (do
+/-- What macOS writes about a screen, for its hardware and not for pictures, such as the table of the graphics card -/
+def screenTags : List String := ["vcgt", "vcgp", "ndin", "mmod", "aarg", "aagg", "aabg", "flux"]
+
+/-- The three primary colors of a profile, and the place and the size of the curve for each of them. A profile has these if no other tag could
+    change colors, and if each tag is there once and inside of the file. -/
+def primariesOf (profile : File) (harmless : List String) : Option (List (List Float) × List (Nat × Nat)) := do
   let version ← (byte profile 8).toOption
   let count ← (big profile 128 4).toOption
   let tags ← (List.range count).mapM fun i => do
@@ -322,26 +323,57 @@ def saysSrgb (profile : File) : Bool := Option.getD (do
   let name (text : String) : Nat := (ascii text).foldl (256 * · + ·) 0
   let find (text : String) : Option (Nat × Nat) := (tags.find? (·.1 = name text)).map (·.2)
   let channels := ["r", "g", "b"]
-  let known := (channels.flatMap fun c => [c ++ "XYZ", c ++ "TRC"]) ++ harmlessTags
-  let changes ← channels.mapM fun c => do
+  let known := (channels.flatMap fun c => [c ++ "XYZ", c ++ "TRC"]) ++ harmless
+  let colors ← channels.mapM fun c => do
     let (at', size) ← find (c ++ "XYZ")
     if size < 20 || !hasAt profile at' (ascii "XYZ ") then none
     [0, 1, 2].mapM fun i => fixedAt profile (at' + 8 + 4 * i)
-  let lights ← channels.mapM fun c => do
-    let (at', size) ← find (c ++ "TRC")
-    curveLights profile at' size
+  let curves ← channels.mapM fun c => find (c ++ "TRC")
+  if (version = 2 || version = 4) && hasAt profile 20 (ascii "XYZ ") && ["mntr", "scnr", "spac"].any (hasAt profile 12 <| ascii ·) &&
+      tags.all (fun (tag, at', size) => known.any (name · = tag) && at' + size ≤ profile.size) && (tags.map (·.1)).Nodup then
+    some (colors, curves)
+  else none
+
+/-- Do all colors with 8 bits look the same with this profile as with sRGB? Only what it does counts, not its names: no
+    channel of any color differs by more than one step of 255. The other two channels of a color
+    add at least `least` and at most `most` to a channel. A result has no such profile, because pictures without one are sRGB. -/
+def saysSrgb (profile : File) : Bool := Option.getD (do
+  let (colors, curves) ← primariesOf profile harmlessTags
+  let lights ← curves.mapM fun (at', size) => curveLights profile at' size
   -- How much more light of a channel each primary color has than in sRGB
-  let more := srgbAmounts.map fun amounts => (changes.zip srgbPrimaries).map fun (color, wanted) =>
+  let more := srgbAmounts.map fun amounts => (colors.zip srgbPrimaries).map fun (color, wanted) =>
     (amounts.zip (color.zip wanted)).foldl (fun sum (a, x, y) => sum + a * (x - y / 65536)) 0
-  return (version = 2 || version = 4) && hasAt profile 20 (ascii "XYZ ") && ["mntr", "scnr", "spac"].any (hasAt profile 12 <| ascii ·) &&
-    tags.all (fun (tag, at', size) => known.any (name · = tag) && at' + size ≤ profile.size) && (tags.map (·.1)).Nodup &&
-    ((more.zip lights).zipIdx.all fun ((row, light), channel) =>
+  return ((more.zip lights).zipIdx.all fun ((row, light), channel) =>
       let others := row.eraseIdx channel
       let least := others.foldl (fun sum x => sum + min x 0) 0
       let most := others.foldl (fun sum x => sum + max x 0) 0
       light.zipIdx.all fun (y, v) =>
         let y := y * (1 + row.getD channel 0)
         (v = 0 || y + least ≥ srgbLight (v - 1)) && (v = 255 || y + most ≤ srgbLight (v + 1)))) false
+
+/-- Does a short profile say the same as this longer one, which often is full of facts about a screen? It has exactly the same primary colors. Each
+    curve has the same bytes, or no sample gets more or less light than a quarter of the way to the next one in sRGB. The
+    numbers of a profile are rounded, which adds up to a hundredth. -/
+def saysSame (short long : File) : Bool := Option.getD (do
+  let (colors, curves) ← primariesOf short harmlessTags
+  let (wanted, others) ← primariesOf long (harmlessTags ++ screenTags)
+  let same ← (curves.zip others).mapM fun ((at', size), (from', length)) => do
+    if short.extract at' (at' + size) = long.extract from' (from' + length) then return true
+    let lights := (← curveLights short at' size).zip (← curveLights long from' length)
+    return lights.zipIdx.all fun ((x, y), v) =>
+      (v = 0 || x - y ≤ 0.26 * (srgbLight v - srgbLight (v - 1))) && (v = 255 || y - x ≤ 0.26 * (srgbLight (v + 1) - srgbLight v))
+  return short.size < 400 && colors == wanted && same.all id) false
+
+/-- Has a result the profile that it needs, or a short one that says the same? -/
+def keepsProfile : (found wanted : Option File) → Bool
+  | none, none => true
+  | some found, some wanted => found = wanted || saysSame found wanted
+  | _, _ => false
+
+theorem keepsProfile_none {found : Option File} (keeps : keepsProfile found none = true) : found = none := by
+  cases found with
+  | none => rfl
+  | some _ => simp only [keepsProfile, Bool.false_eq_true] at keeps
 
 /- ---- Complete descriptions ---- -/
 
