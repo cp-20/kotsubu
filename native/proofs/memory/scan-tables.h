@@ -3,6 +3,7 @@
 /* What the header says is about any two parts. */
 anything(any_scan_part);
 anything(any_other_part);
+anything(any_scan_channel);
 
 /* These tables are right, and so are the codes that they are for. */
 #define TABLES_THERE(t, first, others, had) (!(had) || (CODES_READY(first) && CODES_READY(others) && (!((had) & NEEDS_DC) || DC_RIGHT((t)->dc, first)) && \
@@ -178,12 +179,52 @@ PROMISE(
 	(PART_AT(s, k).dc << 4 | (PART_AT(s, k).ac - AC)) == (p)[2 + 2 * PART_AT(s, k).slot])
 #define PARTS_NAMED(s, p, n) (whichever(any_scan_part, (s)->parts, PART_NAMED(s, any_scan_part, p, n)) && whichever(any_other_part, (s)->parts, PART_NAMED(s, any_other_part, p, n)))
 /* These are the parts of a component, behind those that were there. */
-#define PART_STAYS(s, k) (PART_AT(s, k).dc == before(PART_AT(s, k).dc) && PART_AT(s, k).ac == before(PART_AT(s, k).ac) && PART_AT(s, k).slot == before(PART_AT(s, k).slot))
-#define PART_STILL(s, k) (PART_AT(s, k).dc == entered(PART_AT(s, k).dc) && PART_AT(s, k).ac == entered(PART_AT(s, k).ac) && PART_AT(s, k).slot == entered(PART_AT(s, k).slot))
-#define PARTS_STILL(s, n) (whichever(any_scan_part, n, PART_STILL(s, any_scan_part)) && whichever(any_other_part, n, PART_STILL(s, any_other_part)))
+#define CODES_STAY(b, was) ((b).dc == was((b).dc) && (b).ac == was((b).ac) && (b).slot == was((b).slot))
+#define PLACE_STAYS(b, was) ((b).component == was((b).component) && (b).scale == was((b).scale) && (b).step == was((b).step) && \
+	(b).x == was((b).x) && (b).y == was((b).y) && (b).blocks == was((b).blocks) && (b).stride == was((b).stride) && (b).row_bytes == was((b).row_bytes))
+#define EARLIER_PARTS(s, n, was) (whichever(any_scan_part, n, CODES_STAY(PART_AT(s, any_scan_part), was) && PLACE_STAYS(PART_AT(s, any_scan_part), was)) && \
+	whichever(any_other_part, n, CODES_STAY(PART_AT(s, any_other_part), was)))
+#define PARTS_STILL(s, n) EARLIER_PARTS(s, n, entered)
+#define PARTS_STAY(s) EARLIER_PARTS(s, before((s)->parts), before)
 #define PART_ADDED(s, k, dc_, ac_, slot_, was) ((k) < (was) || (PART_AT(s, k).slot == (slot_) && PART_AT(s, k).dc == (dc_) && PART_AT(s, k).ac == AC + (ac_)))
 #define PARTS_ADDED(s, dc_, ac_, slot_, was) (whichever(any_scan_part, (s)->parts, PART_ADDED(s, any_scan_part, dc_, ac_, slot_, was)) && \
 	whichever(any_other_part, (s)->parts, PART_ADDED(s, any_other_part, dc_, ac_, slot_, was)))
+/* A component occupies a rectangle of blocks in each MCU, in row order.
+ * A scan of a single component has one block per MCU, whatever its sampling. */
+#define BLOCK_PLACE(b, c, k, wide, high, i) ((b).component == (k) && (b).scale == (uint8_t) (c)->scale && (b).step == (wide) && \
+	(b).x == (i) % (wide) && (b).y == (i) / (wide) && (b).blocks == (wide) * (high) - (i) && (b).stride == (c)->stride && (b).row_bytes == (c)->row_bytes)
+#define NEW_PLACES(s, c, k, wide, high, from) whichever(any_scan_part, (s)->parts, any_scan_part < (from) || \
+	BLOCK_PLACE(PART_AT(s, any_scan_part), c, k, wide, high, any_scan_part - (from)))
+#define PART_RECT(s, c, k, wide, high, from, end) ((wide) >= 1 && (wide) <= 4 && (high) >= 1 && (high) <= 4 && \
+	(end) == (from) + (wide) * (high) && (any_scan_part >= (end) || NEW_PLACES(s, c, k, wide, high, from)))
+#define COMPONENT_RECT(r, s, k, alone, from, end) PART_RECT(s, &(r)->component[(k) & 3], k, \
+	(alone) ? 1 : (r)->component[(k) & 3].h, (alone) ? 1 : (r)->component[(k) & 3].v, from, end)
+/* first[j] and first[j+1] delimit the blocks of SOS component j. channel[j]
+ * is its index in the frame. Equal selectors can share a slot without sharing
+ * their component, coordinates or predictor. */
+typedef struct { int first[5], channel[4]; } PartOrder;
+
+/* Only the new entry changes. In particular the two integers copied from the
+ * scan do not give this record any way to write through a pointer to the scan. */
+static void
+says_part_order(PartOrder *order, int i, int channel, int end)
+PROMISE(
+	needs(object(order, sizeof(*order)) && i >= 0 && i < 4)
+	writes(order->channel[i], order->first[i + 1])
+	gives(order->channel[i] == channel && order->first[i + 1] == end)
+)
+{
+	order->channel[i] = channel;
+	order->first[i + 1] = end;
+}
+
+#define ORDERED_GROUP(r, s, p, n, j, k, from, end) ((from) >= 0 && (from) < (end) && (end) <= (s)->parts && (k) >= 0 && (k) < (r)->components && \
+	(r)->component[(k) & 3].id == (p)[1 + 2 * (j)] && COMPONENT_RECT(r, s, k, (n) == 1, from, end) && \
+	(any_scan_part < (from) || any_scan_part >= (end) || (PART_AT(s, any_scan_part).dc == (p)[2 + 2 * (j)] >> 4 && \
+	PART_AT(s, any_scan_part).ac == AC + ((p)[2 + 2 * (j)] & 15))))
+#define ORDERED_PARTS(r, s, p, n, i, order) ((order)->first[0] == 0 && (order)->first[i] == (s)->parts && \
+	whichever(any_scan_channel, i, ORDERED_GROUP(r, s, p, n, (any_scan_channel & 3), (order)->channel[any_scan_channel & 3], \
+	(order)->first[any_scan_channel & 3], (order)->first[1 + (any_scan_channel & 3)])))
 /* A component with these codes can have this slot: all other parts there have the same. */
 #define SLOT_FREE(s, k, slot_, codes) (PART_AT(s, k).slot != (slot_) || (PART_AT(s, k).dc == (codes) >> 4 && PART_AT(s, k).ac == AC + ((codes) & 15)))
 #define SLOT_FITS(s, slot_, codes) (whichever(any_scan_part, (s)->parts, SLOT_FREE(s, any_scan_part, slot_, codes)) && whichever(any_other_part, (s)->parts, SLOT_FREE(s, any_other_part, slot_, codes)))
@@ -199,7 +240,6 @@ PROMISE(
 	(void) s, (void) codes;
 }
 #define SAYS_NO_PARTS(s, codes) says_no_parts(s, codes)
-#define PARTS_STAY(s) (whichever(any_scan_part, before((s)->parts), PART_STAYS(s, any_scan_part)) && whichever(any_other_part, before((s)->parts), PART_STAYS(s, any_other_part)))
 #define SAYS_CHECKED(is) (said_checked = (is))
 #define SAYS_NO_TABLES(s) says_no_tables(s)
 #define SAYS_SLOT(s, i, usual) says_slot(s, i, usual)

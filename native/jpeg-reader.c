@@ -4355,6 +4355,7 @@ PROMISE(
 	writes(s->parts, bytes(s->part, sizeof(s->part)))
 	gives(s->part[before(s->parts)].component == k)
 	gives(s->parts == before(s->parts) + h * v && PARTS_STAY(s) && PARTS_ADDED(s, dc, ac, slot, before(s->parts)))
+	gives(NEW_PLACES(s, c, k, h, v, before(s->parts)))
 )
 {
 	for (int i = 0; i < h * v; i++)
@@ -4363,6 +4364,7 @@ PROMISE(
 		keeps(i >= 0 && i <= h * v && s->parts == entered(s->parts) + i)
 		keeps(!i || s->part[entered(s->parts)].component == k)
 		keeps(PARTS_ADDED(s, dc, ac, slot, entered(s->parts))) keeps(PARTS_STILL(s, entered(s->parts)))
+		keeps(NEW_PLACES(s, c, k, h, v, entered(s->parts)))
 		lessens(h * v - i)
 	)
 		s->part[s->parts++] = (Part) { .component = k, .scale = c->scale, .step = h, .x = i % h, .y = i / h, .blocks = h * v - i,
@@ -4387,6 +4389,7 @@ PROMISE(
 	gives(returned || !USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || NAMED_PART(r, s, id, before(s->parts)))
+	gives(returned || COMPONENT_RECT(r, s, s->part[before(s->parts)].component, alone, before(s->parts), s->parts))
 )
 {
 	int k = 0;
@@ -4419,24 +4422,28 @@ PROMISE(
 
 /* Add all components of a scan to its MCUs, as in its header. Proof: closed-tables */
 INLINE int
-add_components(JpegReader *r, Scan *s, const uint8_t *p, int count)
+add_components(JpegReader *r, Scan *s, const uint8_t *p, int count only_proof(, const uint8_t *payload, PartOrder *order))
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && object(s, sizeof(*s)) && KIND(s) && !s->parts)
 	needs(count >= 1 && count <= 4 && object(p, 4 + 2 * count)) needs(HEADER_KNOWN(r->codes)) needs(QUANT_SAID(r) && s->number)
-	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt ALSO(coded_say))
+	needs(points(payload, p) && count == p[0] && object(order, sizeof(*order)))
+	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt, *order ALSO(coded_say))
 	gives(!NO_SUMS_THEN(s, before) || NO_SUMS(s))
 	gives(returned || (s->parts >= count && s->parts <= MOST_PARTS))
+	gives(returned || (PARTS_NAMED(s, p, count) && ORDERED_PARTS(r, s, p, count, count, order)))
 	gives(returned || !USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	SAYS_NO_PARTS(s, r->codes);
+	only_proof(order->first[0] = 0;)
 	for (int i = 0; i < count; i++)
 	LOOP(
-		writes(i, ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt ALSO(coded_say))
+		writes(i, ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt, *order ALSO(coded_say))
 		keeps(!NO_SUMS_THEN(s, entered) || NO_SUMS(s))
 		keeps(i >= 0 && i <= count && s->parts >= i && s->parts <= MOST_PARTS)
 		keeps(PARTS_NAMED(s, p, i))
+		keeps(ORDERED_PARTS(r, s, p, count, i, order))
 		keeps(!USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
 		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(count - i)
@@ -4452,6 +4459,7 @@ PROMISE(
 		if (status)
 			return status;
 		only_proof(__CPROVER_assert(NAMED_PART(r, s, p[1 + 2 * i], before_part), "the scan gives its band to the named component");)
+		only_proof(says_part_order(order, i, s->part[before_part].component, s->parts);)
 	}
 	return 0;
 }
@@ -4466,6 +4474,10 @@ PROMISE(
 	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt ALSO(begun_says) ALSO(coded_say))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || NEXT_NUMBER(r))
+	gives(returned || (r->scan->tables == numbers.last && numbers.last == before(numbers.last) + 1u))
+	gives(returned || (r->scan->interval == r->interval && r->scan->left == r->interval))
+	gives(returned || (r->scan->across == (p[0] > 1 ? r->across : r->component[r->scan->part[0].component & 3].across) &&
+		r->scan->down == (p[0] > 1 ? r->down : r->component[r->scan->part[0].component & 3].down)))
 	gives(returned || (r->scan->parts >= p[0] && r->scan->parts <= MOST_PARTS && BAND_READ(r, r->scan, p, n)))
 	gives(returned || !USUAL_SCAN(r->scan, r->progressive) || SCAN_CODED_BY(r->scan, r->codes))
 	gives(returned || !NO_SUMS_THEN(r->scan, before) || CLOSED(begun_says, SCAN_BEGUN(r->scan)))
@@ -4485,7 +4497,8 @@ PROMISE(
 	s->number = ++r->scans;
 	s->parts = 0;
 	s->coding = r->arithmetic ? ARITHMETIC_CODES : r->lossless ? LOSSLESS_CODES : r->deep && !s->first ? PLAIN_CODES : USUAL_CODES;
-	const int status = add_components(r, s, p, count);
+	only_proof(PartOrder order;)
+	const int status = add_components(r, s, p, count only_proof(, payload, &order));
 	if (status)
 		return status;
 	/* first_row() knows only one more table for up to five other blocks. */
@@ -4511,6 +4524,7 @@ PROMISE(
 	memcpy(s->arithmetic.least, r->least, sizeof(r->least));
 	memcpy(s->arithmetic.most, r->most, sizeof(r->most));
 	memcpy(s->arithmetic.low, r->low, sizeof(r->low));
+	only_proof(__CPROVER_assert(ORDERED_PARTS(r, s, p, count, count, &order) && PARTS_NAMED(s, p, count), "every block keeps its place and codes from SOS");)
 	/* A lossless picture has whole rows between restart markers (H.1.1). */
 	return r->lossless && (s->across < 1 || s->interval % s->across) ? 422 : 0;
 }

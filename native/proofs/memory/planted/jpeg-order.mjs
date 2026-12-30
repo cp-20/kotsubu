@@ -1,4 +1,6 @@
 // Mistakes in the order of the blocks of a JPEG scan, in its restart markers, and in which codes and tables they have, see ../planted.mjs
+import { gives, keeps, value } from "./reasons.mjs";
+
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
 export default [
@@ -24,4 +26,20 @@ export default [
     ["a restart marker is needed behind the last MCU, too", reader, "read_scan_row", "\t\tif (s->x == s->across)\n\t\t\tbreak;\n\t\tif (s->x < stop) {\n", "\t\tif (s->x == s->across && (!s->interval || s->left))\n\t\t\tbreak;\n\t\tif (s->x < stop) {\n"],
     ["a file is refused when its last bytes come", reader, "read_scan_row", "\t\t\tif (b->at < b->floor) {\n", "\t\t\tif (b->at < b->floor || b->over) {\n"],
     ["nobody follows a baseline scan", reader, "read_mcus", "\tif (s->averages || progressive)\n\t\tSAYS_NO_WALK();", "\tif (s->averages || progressive || s->parts > 1)\n\t\tSAYS_NO_WALK();"],
+
+    // The order of the blocks of each component, including padding
+    ["a block repeats the horizontal position of its row", "jpeg-reader.c", "add_blocks", ".x = i % h, .y = i / h", ".x = i / h, .y = i / h", value],
+    ["the rows in a component run backwards", "jpeg-reader.c", "add_blocks", ".x = i % h, .y = i / h", ".x = i % h, .y = v - 1 - i / h", value],
+    ["the block count omits the current block", "jpeg-reader.c", "add_blocks", ".blocks = h * v - i,", ".blocks = h * v - 1 - i,", value],
+    ["the second block switches predictors", "jpeg-reader.c", "add_blocks", "(Part) { .component = k, .scale = c->scale", "(Part) { .component = i ? (k + 1) & 3 : k, .scale = c->scale", value],
+    ["the stride is cut to the number of blocks in an MCU", "jpeg-reader.c", "add_blocks", ".stride = c->stride, .row_bytes = c->row_bytes", ".stride = h, .row_bytes = c->row_bytes", value],
+    ["every row of a noninterleaved scan uses the sampling width", "jpeg-reader.c", "add_component", "const int h = alone ? 1 : c->h, v = alone ? 1 : c->v", "const int h = c->h, v = alone ? 1 : c->v", gives],
+    ["a component has the previous one's sampling height", "jpeg-reader.c", "add_component", "v = alone ? 1 : c->v, first = s->parts", "v = alone ? 1 : r->component[k ? k - 1 : k].v, first = s->parts", gives],
+    ["the order program leaves one block behind", "proofs/memory/scan-tables.h", "says_part_order", "order->first[i + 1] = end;", "order->first[i + 1] = end ? end - 1 : 0;", gives],
+    ["a new component reuses the preceding rectangle", "jpeg-reader.c", "add_components", "says_part_order(order, i, s->part[before_part].component, s->parts)", "says_part_order(order, i, s->part[before_part].component, before_part)", keeps],
+    ["the first component always has exactly one block", "jpeg-reader.c", "add_components", "slot, count == 1);", "slot, !i || count == 1);", keeps],
+    ["a scan goes back to the previous table number", "jpeg-reader.c", "start_scan", "s->tables = ++numbers.last;", "s->tables = numbers.last;", gives],
+    ["the scan is one restart interval too long", "jpeg-reader.c", "start_scan", "s->left = s->interval = r->interval;", "s->left = s->interval = r->interval != 2 ? r->interval : 3;", gives],
+    ["a gray scan uses the width of the frame", "jpeg-reader.c", "start_scan", "s->across = count > 1 ? r->across : c->across;", "s->across = r->across;", gives],
+    ["a scan uses the other component's codes after start", "jpeg-reader.c", "start_scan", "const int others = s->part->blocks;", "s->part[0].dc ^= 1;\n\tconst int others = s->part->blocks;", "every block keeps its place and codes from SOS"],
 ];
