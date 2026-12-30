@@ -61,6 +61,7 @@ const programs = [
     { source: "proofs/memory/webp-written.h", knows: "KNOWS_WRITTEN", uses: ["webp_writes_canvas", "webp_writes_profile", "webp_writes_plays", "webp_writes_frame"], target: "WebpWrittenFollowed.lean", space: "Kotsubu.Spec.Webp.WrittenFollowed", what: "webp-written.h", functions: /^webp_writes_/ },
     { source: "apng.c", target: "ApngFollowed.lean", space: "Kotsubu.Spec.Png.FramesFollowed", what: "apng-walk.h", functions: /^apng_says_/ },
     { source: "proofs/memory/vp8l-steps.h", uses: "all", target: "Vp8lStepsFollowed.lean", space: "Kotsubu.Spec.Vp8l.StepsFollowed", what: "vp8l-steps.h", functions: /^steps_/ },
+    { source: "proofs/memory/vp8l-tiles.h", uses: "all", target: "Vp8lTallyFollowed.lean", space: "Kotsubu.Spec.Vp8l.TallyFollowed", what: "vp8l-tiles.h", functions: /^tile_/ },
     { source: "vp8l.c vp8l-writer.c vp8l-any.c", whole: true, given: ["output_write", "output_space", "output_used"], target: "WriterFollowed.lean", space: "Kotsubu.Spec.Writer.Followed", what: "native/vp8l.c, native/vp8l-writer.c and native/vp8l-any.c",
         functions: /^(make_lengths|vp8l_(plan|write)_plain|count_items|write_item_codes|write_token_head|write_tokens|write_index_(head|start)|write_last_items)$/ },
     { source: "vp8l-any.c", knows: "GROUPS_SAYS", uses: ["items_say_count", "items_say_number"], target: "WriterItemsFollowed.lean", space: "Kotsubu.Spec.Writer.ItemsFollowed", what: "vp8l-items.h", functions: /^items_say_(count|number)$/ },
