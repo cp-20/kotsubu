@@ -531,8 +531,10 @@ jpeg-reader.c
     add_bits: 0.25 pixels + 65536
     add_bits_known 1: 8 bytes + 2 pixels + 65536
     add_bits_known 2: 8 bytes + 2 pixels + 65536
-    add_component 1: 65536
-    add_component 2: 65536
+    add_blocks: 65536
+    add_component: 65536
+    add_components 1: 65536
+    add_components 2: 65536
     add_up 1: 65536
     add_up 2: 0.0625 pixels + 65536
     allocate_rows: 65536
@@ -595,8 +597,6 @@ jpeg-reader.c
     plan_scans 2: 65536
     read_band: 65536
     read_bands: 65536 ?
-    read_code_table 1: 64 pixels + 65536
-    read_code_table 2: 8 pixels + 65536
     read_code_tables: 4 pixels + 65536
     read_conditions: 65536 ?
     read_factors: 65536
@@ -607,6 +607,8 @@ jpeg-reader.c
     read_quantization 2: 2 pixels + 65536
     read_scan: 64 bytes + 65536
     read_scan_row: 64 bytes + 65536
+    read_table 1: 64 pixels + 65536
+    read_table 2: 8 pixels + 65536
     refine: 8 bytes + 65536
     rough_block: 32 bytes + 65536
     rough_row: 16 pixels + 65536
@@ -621,9 +623,7 @@ jpeg-reader.c
     start_planes copy: 0.5 pixels + 65536
     start_row: 64 bytes + 65536
     start_row copy: 32 pixels + 262144
-    start_scan 1: 65536
-    start_scan 2: 65536
-    start_scan 3: 65536
+    start_scan: 65536
     store_firsts 1: 0.0625 pixels + 65536
     store_firsts 2: 65536
     store_fours: 65536 ?

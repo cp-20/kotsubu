@@ -3767,6 +3767,7 @@ PROMISE(
 	int count = 0, most = 0;
 	jpeg_says_reads(data, n);
 	for (int i = 1; i <= 16; i++)
+	LOOP() /* Unrolled in the proof, counted in the test. */
 		count += c->counts[i] = data[i];
 	if (count > 256 || n - 17 < count)
 		return 0;
@@ -5121,6 +5122,7 @@ PROMISE(
 {
 	size_t room = 0, samples = 0;
 	for (int i = 0; i < r->components; i++)
+	LOOP() /* Unrolled in the proof, counted in the test. */
 	{
 		Component *const c = &r->component[i];
 		c->begin = room;
