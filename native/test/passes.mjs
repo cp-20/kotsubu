@@ -3,6 +3,7 @@
 // for each loop, linear in file bytes, source and result pixels and the number of frames. That isn't proven,
 // but this looks at files of all kinds, and at those that make as much work as possible. Copying 16 bytes counts like a pass.
 // Loops that always have the same number of passes don't count, because the compiler unrolls most of them.
+// Only loops with LOOP() or COUNTS() behind them can count. unmarked.mjs finds the others, and test/pass-table.test.mjs fails if they have no reason for that.
 //
 //   node passes.mjs RASTER_MJS [--rounds N] [--seed N] [--files FOLDER] [--write] [KIND...]
 //
@@ -31,6 +32,7 @@ const NEVER = new Map([
     ["vp8l.c vp8l_colors copy", "The encoder clears its table after 2^24 pictures. A conversion has at most 1,000 frames."],
     ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
     ["webp-animation.c draw_row copy", "Only the first frame of an animated WebP file inside of an SVG file. SVG files don't come here. test/svg.test.mjs converts one."],
+    ["jpeg-repack.c choose_scans", "The scans are chosen with about 4,096 blocks or a single row, whose symbols always fit into the memory for all of them. This is only to be safe."],
     ["marks.c find_squares copy 3", "A lossy animation has no marks if there is no memory for a copy of its last picture. The C test for hidden squares does without them."],
 ]);
 
@@ -463,7 +465,8 @@ for (const [name, { data, frames, to, options = {}, w = 0, h = 0 }] of Object.en
         // Another module gets the pixels.
         const { originalWidth, originalHeight } = convert(v, data, "", { ...values, format: "png" });
         count(`rare ${name}`, formatOf(data), "rgba", data.length, undefined, () => ({ ...run(v, "other", data, 0, 0, { format: to }), originalWidth, originalHeight, width: originalWidth, height: originalHeight, frames: 6 }));
-    } else if (frames) {
+    } else if (to === "repacked") count(`rare ${name}`, "jpeg", to, data.length, false, () => repack(v, data, options.effort === "small" ? 2 : 0));
+    else if (frames) {
         let i = 0;
         count(`rare ${name}`, "rgba", to, 0, false, () => animation(v, { width: w, height: h, frames: frames.length, loops: 0, orientation: 6, next: () => ({ data: frames[i++], ms: 50 }) }, values));
     } else count(`rare ${name}`, w ? "rgba" : formatOf(data), to, w ? 0 : data.length, false, () => w ? convert(v, data, "rgba", values, { width: w, height: h }) : convert(v, data, "", values));

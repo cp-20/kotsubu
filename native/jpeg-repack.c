@@ -46,7 +46,7 @@ make_code(Code *code, const uint32_t *counts)
 		if (!counts[i])
 			continue;
 		int at = n++;
-		for (; at > 1 && weight[at - 1] >= counts[i]; at--) {
+		for (; at > 1 && weight[at - 1] >= counts[i]; at--) LOOP(lessens(at)) {
 			weight[at] = weight[at - 1];
 			sorted[at] = sorted[at - 1];
 		}
@@ -75,9 +75,9 @@ make_code(Code *code, const uint32_t *counts)
 		of_length[depth[i]]++;
 	/* Codes have up to 16 bits (figure K.3). */
 	for (int i = 256; i > 16; i--)
-		while (of_length[i]) {
+		while (of_length[i]) LOOP(lessens(of_length[i])) {
 			int j = i - 2;
-			while (!of_length[j])
+			while (!of_length[j]) LOOP(lessens(j))
 				j--;
 			of_length[i] -= 2;
 			of_length[i - 1]++;
@@ -91,7 +91,7 @@ make_code(Code *code, const uint32_t *counts)
 	uint32_t next = 0;
 	for (int i = 1, at = n - 1; i <= 16; i++, next <<= 1) {
 		code->count[i] = of_length[i];
-		for (int k = 0; k < of_length[i]; k++, at--) {
+		for (int k = 0; k < of_length[i]; k++, at--) LOOP(lessens(of_length[i] - k)) {
 			const int symbol = sorted[at];
 			code->symbol[n - 1 - at] = symbol;
 			code->code[symbol] = next++ | (uint32_t) i << 16;
@@ -161,7 +161,7 @@ place_of_first(uint64_t all, uint64_t some)
 INLINE uint32_t *
 put_levels(uint32_t *to, Counts *c, const int16_t *levels, uint64_t all, uint64_t found, int *before, int low)
 {
-	for (; found; found &= found - 1) {
+	for (; found; found &= found - 1) LOOP(lessens(__builtin_popcountll(found))) {
 		const int k = __builtin_ctzll(found), level = levels[place_of_first(all, found)], sign = level >> 31;
 		const int size = ((level ^ sign) - sign) >> low, n = bit_length(size);
 		int zeros = k - *before - 1;
@@ -180,10 +180,10 @@ first_tokens(uint32_t *to, Counts *c, const Layer *l, const Plan *p, Rows rows)
 	const uint64_t inside = band(p->first, p->last);
 	const int low = p->low, last = p->last, first = p->first;
 	int ends = 0;
-	for (int y = rows.from; y < rows.to; y += rows.every) {
+	for (int y = rows.from; y < rows.to; y += rows.every) LOOP(lessens(rows.to + rows.every - y)) {
 		const int16_t *levels = l->row[y];
 		const Block *const blocks = l->blocks + (size_t) y * l->across;
-		for (int x = 0; x < l->across; x++) {
+		for (int x = 0; x < l->across; x++) LOOP(lessens(l->across - x)) {
 			const uint64_t all = blocks[x].at_least[0], found = blocks[x].at_least[low] & inside;
 			if (found) {
 				if (ends)
@@ -221,7 +221,7 @@ INLINE uint32_t *
 put_known(uint32_t *to, Counts *c, Plain *p, const int16_t *levels, uint64_t all, uint64_t known, int low)
 {
 	c->plain += __builtin_popcountll(known);
-	for (; known; known &= known - 1) {
+	for (; known; known &= known - 1) LOOP(lessens(__builtin_popcountll(known))) {
 		p->bits = p->bits << 1 | (abs(levels[place_of_first(all, known)]) >> low & 1);
 		if (++p->n == MOST_PLAIN)
 			to = put_plain(to, p);
@@ -239,10 +239,10 @@ later_tokens(uint32_t *to, Counts *c, const Layer *l, const Plan *p, Rows rows)
 	uint32_t *end_token = NULL;
 	Plain plain = { 0 };
 	int ends = 0;
-	for (int y = rows.from; y < rows.to; y += rows.every) {
+	for (int y = rows.from; y < rows.to; y += rows.every) LOOP(lessens(rows.to + rows.every - y)) {
 		const int16_t *levels = l->row[y];
 		const Block *const blocks = l->blocks + (size_t) y * l->across;
-		for (int x = 0; x < l->across; x++) {
+		for (int x = 0; x < l->across; x++) LOOP(lessens(l->across - x)) {
 			const uint64_t all = blocks[x].at_least[0];
 			uint64_t known = blocks[x].at_least[low + 1] & inside, next = blocks[x].at_least[low] & inside & ~known;
 			int before = first - 1;
@@ -252,7 +252,7 @@ later_tokens(uint32_t *to, Counts *c, const Layer *l, const Plan *p, Rows rows)
 					put_ends(end_token, c, ends);
 					ends = 0;
 				}
-				for (; next; next &= next - 1) {
+				for (; next; next &= next - 1) LOOP(lessens(__builtin_popcountll(next))) {
 					const int k = __builtin_ctzll(next);
 					uint64_t between = before + 1 < k ? band(before + 1, k - 1) : 0, zeros = between & ~known;
 					int run = __builtin_popcountll(zeros);
@@ -308,7 +308,7 @@ mean_tokens(uint32_t *to, Counts *c, const Layer *l, Rows rows)
 {
 	const uint32_t from = (uint32_t) rows.from * l->across, end = (uint32_t) rows.to * l->across;
 	int last = from ? l->means[from - 1] : 0;
-	for (uint32_t block = from; block < end; last = l->means[block++])
+	for (uint32_t block = from; block < end; last = l->means[block++]) LOOP(lessens(end - block))
 		to = put_mean(to, c->symbols, l->means[block] - last);
 	return to;
 }
@@ -320,9 +320,9 @@ all_tokens(uint32_t *to, Counts *means, Counts *c, const Layer *l, Rows rows)
 {
 	uint32_t block = (uint32_t) rows.from * l->across;
 	int last = block ? l->means[block - 1] : 0;
-	for (int y = rows.from; y < rows.to; y++) {
+	for (int y = rows.from; y < rows.to; y++) LOOP(lessens(rows.to - y)) {
 		const int16_t *levels = l->row[y];
-		for (int x = 0; x < l->across; last = l->means[block], x++, block++) {
+		for (int x = 0; x < l->across; last = l->means[block], x++, block++) LOOP(lessens(l->across - x)) {
 			const uint64_t all = l->blocks[block].at_least[0];
 			put_mean(to, means->symbols, l->means[block] - last);
 			*to++ += MEAN;
@@ -383,7 +383,7 @@ add_bytes(BitWriter *w, const uint8_t *start)
 	uint8_t *const to = output_space(w->out, 2 * n + 32, &room), *p = to;
 	if (!to)
 		return 0;
-	while (n > 0) {
+	while (n > 0) LOOP(lessens(n)) {
 		const vec v = wasm_i8x16_shuffle(wasm_v128_load(from - 16), wasm_v128_load(from - 16), 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
 		const uint32_t marks = wasm_i8x16_bitmask(wasm_i8x16_eq(v, wasm_i8x16_const_splat(-1)));
 		wasm_v128_store(p, v);
@@ -421,7 +421,7 @@ pack(BitWriter *w, const uint32_t *tokens, int n, const uint32_t *code)
 #define BITS_OF(v, size, t) \
 		const uint32_t v##_code = code[(t) & (SYMBOLS - 1)], v##_more = (t) >> 9 & 31, size = (v##_code >> 16) + v##_more; \
 		const uint64_t v = (uint64_t) (v##_code & 0xffff) << v##_more | (t) >> 14
-	for (; n >= 2; n -= 2, tokens += 2) {
+	for (; n >= 2; n -= 2, tokens += 2) LOOP(lessens(n)) {
 		const uint32_t t0 = tokens[0], t1 = tokens[1];
 		BITS_OF(a, size_a, t0);
 		BITS_OF(b, size_b, t1);
@@ -444,7 +444,7 @@ pack(BitWriter *w, const uint32_t *tokens, int n, const uint32_t *code)
 static int
 write_tokens(BitWriter *w, const uint32_t *tokens, size_t n, const uint32_t *code)
 {
-	for (size_t now; n; n -= now, tokens += now) {
+	for (size_t now; n; n -= now, tokens += now) LOOP(lessens(n)) {
 		now = n < AT_ONCE ? n : AT_ONCE;
 		if (!add_bytes(w, pack(w, tokens, now, code)))
 			return 0;
@@ -549,7 +549,7 @@ tokens_of_part(const Layer *l, int every)
 {
 	const Plan worst = { .last = 63, .later = 1 };
 	size_t all = 0;
-	for (int y = 0; y < l->down; y += every)
+	for (int y = 0; y < l->down; y += every) LOOP(lessens(l->down + every - y))
 		all += most_tokens(l, &worst, y, y + 1);
 	return all;
 }
@@ -560,7 +560,7 @@ choose_scans(const Layer *l, int number, enum Effort effort, Plan *plan, uint32_
 {
 	int every = (uint32_t) l->across * l->down / (effort == EFFORT_SMALL ? LARGE_SAMPLE : SAMPLE);
 	every = every < 1 ? 1 : every > l->down ? l->down : every;
-	while (every < l->down && tokens_of_part(l, every) > room)
+	while (every < l->down && tokens_of_part(l, every) > room) LOOP(lessens(l->down - every))
 		every++;
 	const Look k = { l, number, every, (double) ((l->down + every - 1) / every) / l->down, tokens };
 	const int most = (is_color(number) ? 1 : 2) + (effort == EFFORT_SMALL);
@@ -640,7 +640,7 @@ static Rows
 next_rows(const Repacker *r, const Layer *l, const Plan *p, int y)
 {
 	int to = y + 1;
-	while (to < l->down && most_tokens(l, p, y, to + 1) <= r->part)
+	while (to < l->down && most_tokens(l, p, y, to + 1) <= r->part) LOOP(lessens(l->down - to))
 		to++;
 	return (Rows) { y, to, 1 };
 }
@@ -659,7 +659,7 @@ count_scan(Repacker *r, ScanOut *s, Counts counts[2])
 		return;
 	}
 	s->tokens = NULL;
-	for (Rows rows = { 0 }; rows.to < l->down;) {
+	for (Rows rows = { 0 }; rows.to < l->down;) LOOP(lessens(l->down - rows.to)) {
 		rows = next_rows(r, l, &s->plan, rows.to);
 		make_tokens(r->tokens + r->kept, counts, l, &s->plan, rows);
 	}
@@ -681,7 +681,7 @@ write_scan(Repacker *r, const ScanOut *s, Output *out)
 	/* Nobody needs the tokens of the scans in front of this one any more, but those behind it. */
 	Counts counts[2];
 	uint32_t *const tokens = r->tokens + r->kept;
-	for (Rows rows = { 0 }; rows.to < l->down;) {
+	for (Rows rows = { 0 }; rows.to < l->down;) LOOP(lessens(l->down - rows.to)) {
 		rows = next_rows(r, l, &s->plan, rows.to);
 		if (!write_tokens(w, tokens, make_tokens(tokens, counts, l, &s->plan, rows) - tokens, code))
 			return 0;
@@ -967,7 +967,7 @@ static int
 contains(const uint8_t *p, size_t n, const char *word)
 {
 	const size_t length = strlen(word);
-	for (size_t i = 0; i + length <= n; i++) {
+	for (size_t i = 0; i + length <= n; i++) LOOP(lessens(n - i)) {
 		const uint8_t *const found = memchr(p + i, word[0], n - length - i + 1);
 		if (!found)
 			return 0;
@@ -984,7 +984,7 @@ static int
 has_more_pictures(const uint8_t *file, size_t size)
 {
 	size_t at = 2;
-	while (size - at >= 4 && at < size && file[at] == 0xff && file[at + 1] != 0xda) {
+	while (size - at >= 4 && at < size && file[at] == 0xff && file[at + 1] != 0xda) LOOP(lessens(size - at)) {
 		const int marker = file[at + 1], n = file[at + 2] << 8 | file[at + 3];
 		if (marker == 0xff) {
 			at++;

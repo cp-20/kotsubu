@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { boundFor, parseTable, readTable } from "../native/test/pass-table.mjs";
+import { FEW, filesOfModule, loopsWithoutMark, markingMacros, unmarkedIn } from "../native/test/unmarked.mjs";
 
 test("a new loop in a partly exempt function still needs its own bound", () => {
     const table = "reader.c\n    row 2: 0.5 bytes + 3 frames + 65536\n";
@@ -52,4 +53,25 @@ test("each file whose loops count has bounds in the table", () => {
     const without = files.filter(name => /^\s*(\}\s*)?(LOOP|COUNTS)\(/m.test(readFileSync(join("native", name), "utf8")) && !table.includes(name));
     // The module that counts takes another way to get memory. The two headers are only for proofs.
     assert.deepEqual(without, ["grow.c", "zlib-codes.h", "zlib-says.h"]);
+});
+
+// passes.mjs counts only loops with a mark, so nothing else would say that a new file has none.
+test("each loop of the common module has a mark, or a reason why it needs none", () => {
+    const loops = loopsWithoutMark().map(({ file, line, name, head }) => ({ line, name: `${file} ${name}: ${head}` })), found = new Set(loops.map(({ name }) => name));
+    assert.deepEqual(loops.filter(({ name }) => !FEW.has(name)).map(({ line, name }) => `line ${line}: ${name}`), [],
+        "Add LOOP(lessens(...)) behind these loops, and their bounds to native/test/passes.txt. If they never have many passes, native/test/unmarked.mjs has a list for them");
+    assert.deepEqual([...FEW.keys()].filter(name => !found.has(name)), [], "These reasons are for loops that are gone");
+    const files = filesOfModule();
+    for (const name of ["look.c", "jpeg-repack.c", "jpeg-levels.h", "vp8/coder.h", "svg/text.c", "complete/codec.c"]) assert(files.includes(name), name);
+});
+
+test("only loops with a constant number of passes need no mark", () => {
+    const macros = markingMacros(["#define EACH(n) \\\n    LOOP(lessens(n - i))\n#define ROW(n) EACH(n)\n#define OTHER(n) n\n"]);
+    const missing = code => unmarkedIn(`static int\nwork(int n)\n{\n${code}\n}\n`, macros).map(({ name, head }) => `${name}: ${head}`);
+    for (const code of ["for (int i = 0; i < 16; i++) x++;", "for (int i = 0; i < MOST && n; ++i) x++;", "for (int i = 0; i < sizeof(a) / sizeof(*a); i += 2) x++;", "for (int i = 15; i >= 0; i--) x++;",
+        "for (int i = 1; i < 1 << 4; i <<= 1) x++;", "for (int i = 0; i < n; i++) LOOP(lessens(n - i)) x++;", "for (int i = 0; i < n; i++)\n\tROW(n)\n\tx++;", "while (n--) EACH(n) x++;", "do LOOP() {\n} while (n--);",
+        "do {\n\tx++;\n} while (0);", "/* for (;;) */ x = \"while (n)\";"]) assert.deepEqual(missing(code), [], code);
+    for (const [code, head = code.slice(0, code.lastIndexOf(")") + 1)] of [["for (int i = 0; i < n; i++) x++;"], ["for (;;) x++;"], ["while (n--) x++;"], ["for (; n > 0; n--) x++;"], ["for (int i = n; i >= 0; i--) x++;"],
+        ["for (int i = 0; i < 16; i += n) x++;"], ["for (int i = 0; i < 16 || n; i++) x++;"], ["for (int i = 0; i < n; i++) OTHER(n);", "for (int i = 0; i < n; i++)"], ["do {\n\tx++;\n} while (n--);", "do while (n--)"],
+        ["do {\n\twhile (n) LOOP() n--;\n} while (x);", "do while (x)"]]) assert.deepEqual(missing(code), [`work: ${head}`], code);
 });

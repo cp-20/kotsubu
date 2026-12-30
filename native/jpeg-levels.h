@@ -75,7 +75,7 @@ block_levels(const uint8_t *input, Cursor *in, const uint32_t *table, const Code
 		if (left <= 0) \
 			goto end; \
 		STORE(VALUE_OF(e))
-	for (;;) {
+	for (;;) LOOP(lessens(left)) {
 		/* Three codes from the table also fit behind a first coefficient. */
 		TAKE_ONE();
 		TAKE_ONE();
@@ -149,7 +149,7 @@ level_row(Scan *s, int stop, Target *target)
 		blocks[k] = (Blocks) { .dc = table_of[s->part[k].slot].dc, .ac = table_of[s->part[k].slot].ac, .component = s->part[k].component };
 	int16_t behind[SQUARE];
 	Block none;
-	for (; x < stop && in.at >= floor && fine; x++)
+	for (; x < stop && in.at >= floor && fine; x++) LOOP(lessens(stop - x))
 		for (int k = 0; k < parts; k++) {
 			const Target *const t = &target[k];
 			int16_t **const list = &target[t->row].end;
@@ -176,7 +176,7 @@ static int
 read_level_row(Scan *s, const Image *img, Target *target)
 {
 	Bits *const b = &s->bits;
-	while (s->x < s->across) {
+	while (s->x < s->across) LOOP() {
 		if (s->interval && !s->left) {
 			if (at_marker(s, img) || (img->src[s->pos] & 0xf8) != 0xd0)
 				return 422;
@@ -208,7 +208,7 @@ read_only_scan(JpegReader *r, const Image *img, Layer *layers)
 	s->codes = r->codes;
 	s->bits.bytes = r->input;
 	build_tables(s, 0);
-	for (s->y = 0; s->y < s->down; s->y++) {
+	for (s->y = 0; s->y < s->down; s->y++) LOOP(lessens(s->down - s->y)) {
 		int16_t *start = NULL;
 		for (int k = 0; k < s->parts; k++) {
 			const Part *const p = &s->part[k];
@@ -246,7 +246,7 @@ row_to_layer(Layer *l, const int16_t *in, int y)
 	int most = 0, fine = 1;
 	if (!to)
 		return 413;
-	for (int x = 0; x < l->across; x++, in += SQUARE) {
+	for (int x = 0; x < l->across; x++, in += SQUARE) LOOP(lessens(l->across - x)) {
 		Block b = { 0 };
 		/* Eight at a time, because most of them are 0 */
 		uint64_t found = 0;
@@ -255,9 +255,9 @@ row_to_layer(Layer *l, const int16_t *in, int y)
 			found |= (uint64_t) (uint16_t) ~wasm_i8x16_bitmask(wasm_i8x16_eq(pair, wasm_i8x16_const_splat(0))) << i;
 		}
 		uint64_t numbers = 0;
-		for (found &= ~1ull; found; found &= found - 1)
+		for (found &= ~1ull; found; found &= found - 1) LOOP(lessens(__builtin_popcountll(found)))
 			numbers |= 1ull << numbers_in_file[__builtin_ctzll(found)];
-		for (; numbers; numbers &= numbers - 1) {
+		for (; numbers; numbers &= numbers - 1) LOOP(lessens(__builtin_popcountll(numbers))) {
 			const int k = __builtin_ctzll(numbers), level = in[jpeg_places[k]];
 			most |= abs(level);
 			note_level(&b, k, level);
@@ -275,7 +275,7 @@ row_to_layer(Layer *l, const int16_t *in, int y)
 static int
 blocks_until(JpegReader *r, const Image *img, int row)
 {
-	while (row >= r->filled) {
+	while (row >= r->filled) LOOP(lessens(r->down - r->filled)) {
 		r->base = r->filled;
 		const int stop = r->band < r->down - r->base ? r->base + r->band : r->down;
 		if (stop == r->down)
@@ -293,13 +293,13 @@ blocks_to_layers(JpegReader *r, const Image *img, Layer *layers)
 {
 	r->base = 0;
 	r->filled = reads_bands(r) ? 0 : r->down;
-	for (int row = 0; row < r->down; row++) {
+	for (int row = 0; row < r->down; row++) LOOP(lessens(r->down - row)) {
 		const int status = blocks_until(r, img, row);
 		if (status)
 			return status;
 		for (int i = 0; i < r->components; i++) {
 			const Component *const c = &r->component[i];
-			for (int y = row * c->v; y < (row + 1) * c->v && y < c->down; y++) {
+			for (int y = row * c->v; y < (row + 1) * c->v && y < c->down; y++) LOOP(lessens(c->down - y)) {
 				const uint8_t *const blocks = r->coefficients + row_at(r->room, c->begin, c->row_bytes, (size_t) y - (size_t) r->base * c->v);
 				const int wrong = row_to_layer(&layers[i], (const int16_t *) blocks, y);
 				if (wrong)
@@ -406,7 +406,7 @@ jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers,
 {
 	const Image img = { .src = (uint8_t *) file, .len = size };
 	int status = 0;
-	while (!status)
+	while (!status) LOOP()
 		status = read_segment(r, &img);
 	if (status != SCAN_STARTS)
 		return status > 0 ? status : 422;
@@ -415,7 +415,7 @@ jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers,
 	/* pass_header() leaves out what a smaller picture doesn't need. This needs all. */
 	r->skipping = 0;
 	status = r->buffered ? read_one_of_scans(r, &img) : read_only_scan(r, &img, layers);
-	while (!status)
+	while (!status) LOOP()
 		if ((status = read_segment(r, &img)) == SCAN_STARTS && !(status = next_scan(r, &img))) {
 			r->skipping = 0;
 			status = read_one_of_scans(r, &img);
@@ -438,7 +438,7 @@ jpeg_layers_free(Layer *layers)
 		free(layers[i].blocks);
 		free(layers[i].row);
 		free(layers[i].so_far);
-		for (Chunk *c = layers[i].chunk, *next; c; c = next) {
+		for (Chunk *c = layers[i].chunk, *next; c; c = next) LOOP() {
 			next = c->next;
 			free(c);
 		}

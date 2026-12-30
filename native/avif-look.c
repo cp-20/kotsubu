@@ -24,7 +24,7 @@ avif_quality(const Looks *l, int halved, int most)
 		return most;
 	find_look(&look, l);
 	int quality = LEAST_AVIF;
-	while (look.known && quality < most && avif_points(&look, halved, quality) < LOOK_TARGET + (halved ? 0 : MORE_FOR_WHOLE))
+	while (look.known && quality < most && avif_points(&look, halved, quality) < LOOK_TARGET + (halved ? 0 : MORE_FOR_WHOLE)) LOOP(lessens(most - quality))
 		quality++;
 	return look.known ? quality : most;
 }

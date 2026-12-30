@@ -483,7 +483,20 @@ jpeg-lanes.h
     sum_changes: 0.03125 pixels + 65536
 jpeg-levels.h
     allocate_layers copy: 65536
+    block_levels: 4 bytes + 65536
+    blocks_to_layers 1: 65536
+    blocks_to_layers 2: 65536
+    blocks_until: 65536
+    jpeg_layers_free: 65536
+    jpeg_layers_read 1: 1 bytes + 65536
+    jpeg_layers_read 2: 65536
+    level_row: 0.0625 pixels + 65536
+    read_level_row: 65536
+    read_only_scan: 65536
     row_ends copy: 1 pixels + 65536
+    row_to_layer 1: 0.125 pixels + 65536
+    row_to_layer 2: 8 bytes + 65536
+    row_to_layer 3: 8 bytes + 65536
 jpeg-pixels.h
     color_row 1: 16 pixels + 262144
     color_row 2: 0.5 pixels + 65536
@@ -648,15 +661,38 @@ jpeg-reader.c
     strong_row 3: 128 bytes + 65536
     worth_lanes: 65536
 jpeg-repack.c
+    add_bytes: 0.25 bytes + 65536
+    all_tokens 1: 65536
+    all_tokens 2: 0.125 pixels + 65536
+    contains: 1 bytes + 65536
     contains copy: 1 bytes + 65536
+    count_scan: 65536 ?
     count_scan copy: 65536
+    first_tokens 1: 2 pixels + 65536
+    first_tokens 2: 4 pixels + 65536
+    has_more_pictures: 4 bytes + 65536
     jpeg_repack copy: 65536
+    later_tokens 1: 65536
+    later_tokens 2: 0.25 pixels + 65536
+    later_tokens 3: 8 bytes + 65536
+    make_code 1: 65536
+    make_code 2: 65536 ?
+    make_code 3: 65536 ?
+    make_code 4: 65536
     make_code copy: 65536
     make_scans copy 1: 65536
     make_scans copy 2: 65536
+    mean_tokens: 0.25 pixels + 65536
+    next_rows: 65536 ?
+    pack: 8 bytes + 65536
+    put_known: 8 bytes + 65536
+    put_levels: 64 bytes + 65536
+    tokens_of_part: 65536
     write_file copy: 65536
     write_profile copy: 1 bytes + 65536
+    write_scan: 65536 ?
     write_scan_header copy: 65536
+    write_tokens: 65536
 jpeg-samples.h
     colors_row: 4 pixels + 65536
     deep_samples 1: 65536 ?
@@ -844,6 +880,10 @@ lanczos.c
     weigh_samples 1: 65536
     weigh_samples 2: 1 result + 65536
     weigh_samples 3: 2 pixels + 65536
+look.c
+    look_around 1: 65536
+    look_around 2: 65536
+    webp_quality: 65536
 marks.c
     add_colors: 0.015625 result + 65536
     add_colors copy: 0.015625 result + 65536
@@ -1415,7 +1455,8 @@ vp8/encoder.c
     add_picture: 0.015625 result + 65536
     add_runs copy: 0.015625 result + 65536
     begin_all_modes: 65536
-    begin_batch: 65536
+    begin_batch 1: 65536
+    begin_batch 2: 65536
     begin_modes_of: 65536
     begin_modes_with: 256 frames + 65536
     begin_tokens 1: 0.015625 result + 65536
@@ -1463,6 +1504,8 @@ vp8/encoder.c
     large_edges 2: 0.5 result + 4096 frames + 65536
     large_errors 1: 0.5 result + 4096 frames + 65536
     large_errors 2: 1 result + 65536 frames + 65536
+    leave_out_steps 1: 65536
+    leave_out_steps 2: 0.25 result + 65536
     make_table 1: 16 frames + 65536
     make_table 2: 16 frames + 65536
     make_table 3: 65536
@@ -1509,6 +1552,7 @@ vp8/symbols.h
     mode_tables 1: 65536 ?
     mode_tables 2: 65536 ?
     mode_tables 3: 65536 ?
+    mode_tables 4: 65536 ?
     submode_tables 1: 65536 ?
     submode_tables 2: 65536 ?
     submode_tables 3: 65536 ?

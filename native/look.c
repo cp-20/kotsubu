@@ -234,8 +234,8 @@ look_around(const Looks *l, Sums *s)
 	const int moved = apart < 3 ? 1 : (382 * apart + 500) / 1000;
 	float mean[4][4][4] = { 0 };
 	*s = (Sums) { 0 };
-	for (int row = 0; row < down; row++) {
-		for (int column = (int) ((int64_t) (apart - moved % apart) * row % apart); column < across; column += apart) {
+	for (int row = 0; row < down; row++) LOOP(lessens(down - row)) {
+		for (int column = (int) ((int64_t) (apart - moved % apart) * row % apart); column < across; column += apart) LOOP(lessens(across + apart - column)) {
 			Square q;
 			if (l->input <= LOOK_RGBA)
 				load_pixels(&q, l->data + 4 * ((size_t) row * 16 * l->width + 16 * column), 4 * l->width, l->input == LOOK_RGBA);
@@ -303,7 +303,7 @@ webp_quality(const Looks *l, int most)
 		return most;
 	find_look(&look, l);
 	int quality = LEAST_WEBP;
-	while (look.known && quality < most && webp_points(&look, quality) < LOOK_TARGET)
+	while (look.known && quality < most && webp_points(&look, quality) < LOOK_TARGET) LOOP(lessens(most - quality))
 		quality++;
 	return look.known ? quality : most;
 }

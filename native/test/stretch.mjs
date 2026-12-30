@@ -2,6 +2,7 @@
 // two sizes, and follows the line through both to the largest size that a file can have. So it sees that the limit of a loop lacks
 // something, even if small inputs are still far from that limit.
 import sharp from "sharp";
+import { chosen, look } from "../../src/engine/options.mjs";
 import { chunk, flatMovie, riff } from "../../test/inputs.mjs";
 import { addNoise, source } from "../../test/memory-cases.mjs";
 import { profileWith, withProfile } from "../../test/properties/profiles.mjs";
@@ -135,6 +136,10 @@ export async function* stretches(v) {
     // JPEG files with the same pixels in fewer bytes, see jpeg-repack.c
     for (const field of ["23 colors", "a slope with noise", "a circle"]) for (const [quantity, sides, sizes] of shapes) for (const saver of ["jpeg", "progressive"])
         yield { name: `the ${quantity} of a repacked file with ${field}, ${saver}`, from: "jpeg", to: "repacked", options: {}, sizes, make: n => save(saver, ...sides(n), paint(...sides(n), fields[field])) };
+    // quality: "auto" looks at some macroblocks, and at least at one of each row.
+    for (const [quantity, sides, sizes] of shapes) for (const from of ["png", "jpeg"]) yield {
+        name: `the ${quantity} of a picture whose quality is found, ${from}`, from, to: "webp", options: { quality: 80, ways: look | chosen({ lossless: false }) }, sizes, make: n => save(from, ...sides(n), paint(...sides(n), fields["a slope with noise"])),
+    };
     // Files of all kinds
     const [stills, movies] = await addNoise(() => v, []);
     for (const kind of [...stills, ...movies]) for (const [quantity, sides, sizes] of movieShapes) {

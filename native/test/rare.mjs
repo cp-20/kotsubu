@@ -1,7 +1,7 @@
 // Files and pictures for loops that hardly any others reach: { NAME: { data, to, options, w, h } }. With w and h, the data are pixels. passes.mjs counts them.
 import { deflateSync } from "node:zlib";
 import sharp from "sharp";
-import { animated, apngOf, squares } from "../../test/inputs.mjs";
+import { animated, apngOf, squares, flatJpeg } from "../../test/inputs.mjs";
 import { chance, many } from "./readers/sources.mjs";
 import { tiffFile } from "./readers/writers/worst.mjs";
 import { Bits, chunk as part, Code, normal, only, riff, writeStream } from "./readers/writers/webp.mjs";
@@ -41,6 +41,25 @@ function halves(w, h, predicted) {
     return tiffFile(data, [[256, w], [257, h], [258, 16], [259, predicted ? 8 : 1], [262, 1], [273, 8], [277, 1], [278, h], [279, data.length], ...predicted ? [[317, 3]] : [], [339, 3]]);
 }
 
+// A gray JPEG file whose blocks have one level each. There are 20 kinds of them, and each kind is as frequent as the two before it together. So the best
+// code for them would have more than 16 bits. All levels are so high that none of them waits for a later scan.
+function rareLevels() {
+    const kinds = many(20, i => ({ place: 1 + i % 4, size: 5 + (i >> 2) })).reverse(), often = [1, 1];
+    while (often.length < kinds.length) often.push(often.at(-1) + often.at(-2));
+    const blocks = kinds.flatMap(({ place, size }, i) => many(often[i], () => [place, size])), side = Math.ceil(Math.sqrt(blocks.length));
+    // The code of each symbol is its place in the list, with 8 bits. The end of a block is the first one.
+    const symbols = [0, ...kinds.map(({ place, size }) => place - 1 << 4 | size)], code = symbol => symbols.indexOf(symbol).toString(2).padStart(8, "0");
+    const bits = many(side * side, i => {
+        // Mixed, and the most frequent kind for those that are left: others would no longer be as rare as they have to be.
+        const [place, size] = i < blocks.length ? blocks[i * 7919 % blocks.length] : blocks.at(-1);
+        return "0" + code(place - 1 << 4 | size) + "1".padEnd(size, "0") + code(0);
+    }).join("");
+    const segment = (marker, bytes) => [255, marker, bytes.length + 2 >> 8, bytes.length + 2 & 255, ...bytes], pixels = [8 * side >> 8, 8 * side & 255];
+    return Buffer.from([255, 0xd8, ...segment(0xdb, [0, ...Array(64).fill(1)]), ...segment(0xc0, [8, ...pixels, ...pixels, 1, 1, 0x11, 0]),
+        ...segment(0xc4, [0, 1, ...Array(15).fill(0), 0]), ...segment(0xc4, [16, ...many(16, i => i === 7 ? symbols.length : 0), ...symbols]), ...segment(0xda, [1, 1, 0, 0, 63, 0]),
+        ...bits.match(/.{1,8}/g).flatMap(x => { const byte = parseInt(x.padEnd(8, "1"), 2); return byte === 255 ? [255, 0] : [byte]; }), 255, 0xd9]);
+}
+
 export async function rareFiles(seed = 1) {
     const { some, noise } = chance(seed), few = neighbors(24), names = {};
     // The first frame of an animation is smaller than the canvas, and the only one.
@@ -70,5 +89,8 @@ export async function rareFiles(seed = 1) {
     names["an unwritten color of the cache"] = { data: unwrittenColor(64, 64), to: "png", options: {} };
     for (const [name, colors, samples] of [["inks", 5, 5], ["L*a*b*", 8, 4], ["L*", 8, 2]]) names[`${name} with multiplied opacity`] = { data: associated(20, 12, colors, samples), to: "png", options: {} };
     for (const predicted of [false, true]) names[`numbers with 16 bits, ${predicted ? "differences" : "as they are"}`] = { data: halves(20, 12, predicted), to: "png", options: {} };
+    // Repacking keeps the symbols of all scans until each one has its code, but not of those that take too much memory.
+    names["codes with more than 16 bits"] = { data: rareLevels(), to: "repacked" };
+    names["many blocks"] = { data: flatJpeg(5120, 5120, {}), to: "repacked", options: { effort: "small" } };
     return names;
 }
