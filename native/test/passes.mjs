@@ -54,6 +54,9 @@ const reading = {
 // take up to 190,000 passes, which is less than half a millisecond. With effort: "small", frames of PNG files took up to about 110 passes for each pixel.
 const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 120, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000], repacked: [0, 3, 100000] };
 
+// Only JPEG files can be repacked, and they have conversions of their own here.
+const formats = Object.keys(writing).filter(to => to !== "repacked");
+
 const whole = side => Math.ceil(side / 16) * 16;
 const inSquares = ({ x, y, w, h, gone }) => ({ x: x & ~15, y: y & ~15, w: whole(x + w) - (x & ~15), h: whole(y + h) - (y & ~15), gone });
 const linear = ([each, pixel, start, again = 0], n, pixels, frames) => each * n + pixel * pixels + start + again * (frames - 1);
@@ -212,7 +215,7 @@ const random = chance(+seed), pictures = {
     noise: (w, h) => random.noise(4 * w * h), "opaque noise": (w, h) => random.noise(4 * w * h).map((x, i) => i % 4 === 3 ? 255 : x),
     "two colors": (w, h) => Buffer.concat(many(w * h, () => Buffer.alloc(4, random.some(2) ? 255 : 0))), "random kinds": (w, h) => pixels(random, w, h),
 };
-for (const [name, make] of Object.entries(pictures)) for (const [w, h] of [[512, 512], [8192, 1], [1, 8192], [3, 3]]) for (const to of Object.keys(writing)) for (const quality of [60, 90, 100])
+for (const [name, make] of Object.entries(pictures)) for (const [w, h] of [[512, 512], [8192, 1], [1, 8192], [3, 3]]) for (const to of formats) for (const quality of [60, 90, 100])
     if (wants("only " + name)) {
         const data = make(w, h);
         count(`only ${name}, ${w} × ${h}, quality ${quality}`, "rgba", to, 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: to, quality }, { width: w, height: h }));
@@ -270,7 +273,7 @@ for (let i = 0; i < rounds && kinds.length; i++) {
     let w, h;
     do [w, h] = [0, 0].map(() => 1 + some(2 ** (1 + some(13))));
     while (w * h > (moving ? 1 << 18 : 1 << 20) || w * h < 16 || w < leastW || h < leastH);
-    cases.push([kind, w, h, { format: one(moving ? ["webp", "png"] : Object.keys(writing)), quality: one([60, 90, 100]), width: some(3) && 1 + some(w), height: some(3) ? 0 : 1 + some(h) }]);
+    cases.push([kind, w, h, { format: one(moving ? ["webp", "png"] : formats), quality: one([60, 90, 100]), width: some(3) && 1 + some(w), height: some(3) ? 0 : 1 + some(h) }]);
 }
 // Two of three have some options.
 const own = chance(+seed + 1);
