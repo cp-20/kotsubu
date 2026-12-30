@@ -12,8 +12,9 @@ export interface OptimizeOptions extends Omit<ConvertOptions, "format"> {
 export type ImageMetadata = Full.ImageMetadata<ImageFormat>;
 export type EncodedImage<F extends OutputFormat = OutputFormat> = Full.EncodedImage<F>;
 export type OriginalImage = Full.OriginalImage<ImageFormat>;
+export type RepackedImage = Full.RepackedImage;
 export type CompactSvg = Full.CompactSvg;
-export type OptimizedImage = EncodedImage | OriginalImage | CompactSvg;
+export type OptimizedImage = EncodedImage | OriginalImage | RepackedImage | CompactSvg;
 
 /** Encode as the smallest of the accepted formats. There is no AVIF here. */
 export function convert<const A extends Full.Accept = undefined>(

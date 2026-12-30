@@ -51,7 +51,7 @@ for SVG files.
 | Function | Use it when | Result |
 | --- | --- | --- |
 | `convert(input, options)` | You need a specific format and bounds. | A new file in this format, even if it is larger than the source, or an error. |
-| `optimize(input, options)` | You want to minimize transferred bytes. | The smallest of the original, a new encoding and, for SVG, a compact vector. The original wins ties. An SVG with scripts never comes back as it is. |
+| `optimize(input, options)` | You want to minimize transferred bytes. | The smallest of the original, a new encoding, a JPEG source with the same pixels in fewer bytes and, for SVG, a compact vector. The original wins ties. An SVG with scripts never comes back as it is. |
 | `metadata(input, bounds)` | You need source and fitted dimensions. | Dimensions and frame count. This takes as long as a conversion to a tiny picture. |
 
 ```js

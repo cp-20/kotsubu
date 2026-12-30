@@ -68,7 +68,7 @@ smaller, one side fills its bound, and the other one is rounded down to a whole
 pixel, with a minimum of one pixel. Either bound can be omitted. Raster images never
 grow. An SVG with only a `viewBox` and no explicit size can render above its
 intrinsic size. There is no crop option. The bounds don't apply if `optimize`
-returns the original or a vector.
+returns the original, a repacked JPEG file or a vector.
 
 ### Which option to change
 
@@ -173,7 +173,8 @@ subsequent calls.
 
 Returns a `Promise<OptimizedImage>` with the smallest of the original, the
 specified encoding and, for SVG sources, a compact vector. It uses your
-options, and doesn't try others. The original wins ties.
+options, and doesn't try others. The original wins ties. A JPEG source can also
+come back [repacked](#repacked-jpeg-files).
 
 The result never has more bytes than the input, with one exception. The original
 of an SVG file only counts if Kotsubu has nothing to change or remove in it, such as
@@ -198,6 +199,7 @@ Narrow on `action` before reading dimensions.
 | --- | --- |
 | `"encoded"` | You get the new encoding. Dimensions and frame count are available. |
 | `"original"` | You get a copy of the input, including any embedded metadata. |
+| `"repacked"` | You get the JPEG source with the same pixels in fewer bytes. Its dimensions, which can be larger than yours, are available. |
 | `"svg"` | You get a compact SVG. It can keep its intrinsic dimensions. |
 
 The original also comes back if it has [too many pixels](#resource-bounds) to
@@ -205,6 +207,23 @@ convert, or if the requested format cannot hold its animation. An input above th
 limit for bytes is still an error. So are most unsupported files, and damaged ones
 that cannot be read. But a returned original can be damaged or unsupported, too:
 Kotsubu can stop decoding when it knows that the image is too large.
+
+### Repacked JPEG files
+
+A JPEG file is a list of numbers, and most programs don't store them in the shortest way. `optimize` can write the
+same numbers again with other codes and in another order, as a progressive file. All pixels stay exactly the
+same, and so do the orientation, the color profile and the colors of a CMYK file. Metadata such as the camera and the place
+are left out. For public JPEG files, this saves about 20 % up to 110 KB, and 9 % above.
+
+| You ask for | When Kotsubu repacks a JPEG source |
+| --- | --- |
+| `lossless: true` without `width` and `height` | Always, whatever its size. It makes no WebP file, because one without losses was larger for 283 of 284 files. |
+| `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. |
+| `effort: "balanced"` | If the source has up to 70,000 bytes, and the new encoding isn't smaller. This takes about 2 ms. |
+| `effort: "fast"` or `format: "baseline-jpeg"` | Never, except that `lossless: true` counts more than `effort`. |
+
+The original comes back if it cannot get smaller, if it holds more pictures, such as the gain map of an HDR photo, or if
+it uses a rare kind of JPEG, such as one with 12 bits or arithmetic codes. A large file takes a while: about 4 ms for each 100 KB.
 
 ## metadata(input, bounds?)
 
@@ -276,7 +295,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | Part | After gzip | Also needs |
 | --- | ---: | --- |
 | `kotsubu/custom`, always there, reads BMP files | 81 KB | |
-| `kotsubu/read/jpeg` | 50 KB | |
+| `kotsubu/read/jpeg` | 60 KB | |
 | `kotsubu/read/png`, with animated PNG files | 25 KB | |
 | `kotsubu/read/gif` | 23 KB | |
 | `kotsubu/read/webp` | 38 KB | |

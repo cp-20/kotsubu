@@ -60,6 +60,8 @@ const best = await lite.optimize(bytes);
 const owned: Uint8Array<ArrayBuffer> = best.data;
 if (best.action === "encoded") {
     const raster: "jpeg" | "png" | "webp" = best.format;
+} else if (best.action === "repacked") {
+    const size: [number, number, number] = [best.width, best.height, best.frames], jpeg: "image/jpeg" = best.contentType;
 } else {
     // @ts-expect-error Neither a retained source nor a compact vector has measured dimensions.
     best.frames;

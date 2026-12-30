@@ -41,6 +41,7 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
      * For WebP. true: exactly the same pixels. false: a still picture only becomes a lossless file if there is too little memory for a lossy one.
      * Frames of an animation can still be lossless if that makes them smaller. Default "auto": the smaller kind, and exact pixels at quality 100.
      * PNG also takes true, because it never has losses. All other combinations are INVALID_OPTIONS.
+     * With true and without a size, optimize() writes a JPEG source as a JPEG file again, or returns it.
      */
     lossless?: "auto" | boolean;
 }
@@ -70,7 +71,7 @@ export interface OriginalImage<F extends ImageFormat = ImageFormat> extends Imag
     action: "original";
 }
 
-/** A JPEG source with exactly the same pixels, but fewer bytes, and without data such as the camera. It never has the size of a request. */
+/** A JPEG source with the same pixels in fewer bytes, and without data such as the camera. It keeps its size, whatever the options say. */
 export interface RepackedImage extends ImageBytes<"jpeg">, Dimensions {
     action: "repacked";
 }
