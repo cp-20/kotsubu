@@ -38,4 +38,4 @@ export function metadata(input: Full.ImageInput, options?: Full.ResizeOptions): 
  * count towards the CPU limit of a request: `await warmUp();`
  * It covers JPEG, PNG, WebP, GIF and SVG input with WebP output.
  */
-export function warmUp(): Promise<void>;
+export function warmUp(options?: Full.WarmUpOptions<OutputFormat>): Promise<void>;

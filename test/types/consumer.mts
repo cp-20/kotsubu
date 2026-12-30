@@ -33,6 +33,13 @@ async function thumbnail(request: Request) {
 const ready: Promise<void>[] = [warmUp(), lite.warmUp()];
 // @ts-expect-error The pictures are built in.
 await warmUp(new Uint8Array());
+await warmUp({ format: "auto" });
+await warmUp({ format: "avif" });
+await lite.warmUp({ format: "auto" });
+// @ts-expect-error The lite entry has no writer for AVIF.
+await lite.warmUp({ format: "avif" });
+// @ts-expect-error The pictures have their own sizes.
+await warmUp({ width: 9 });
 
 const bytes = new Uint8Array();
 const dimensions = await metadata(bytes, { height: 32 });
@@ -101,6 +108,9 @@ await some.optimize(bytes, { quality: "auto" });
 await some.optimize(bytes, { quality: "best" });
 await some.optimize(bytes, { format: "svg" });
 await some.warmUp();
+await some.warmUp({ format: "jpeg" });
+// @ts-expect-error There is no writer for AVIF.
+await some.warmUp({ format: "avif" });
 const avifOnly: Kotsubu<"avif"> = createKotsubu([readJpeg, writeAvif]);
 const someAvif: "avif" = (await avifOnly.convert(bytes)).format;
 await avifOnly.optimize(bytes, { width: 9 });

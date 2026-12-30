@@ -14,12 +14,13 @@ function invalid(message) {
     throw new KotsubuError("INVALID_OPTIONS", message);
 }
 
-function options(input = {}, operation, usual) {
+/** The numbers that the engine takes for these options, or an error. The tests of the C functions use this, too. */
+export function options(input = {}, operation, usual) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
-        if (key !== "width" && key !== "height" &&
-            (operation === "metadata" || (key !== "format" && key !== "quality" && key !== "accept" && !Object.hasOwn(choices, key))))
+        const size = key === "width" || key === "height", known = size || key === "format" || key === "quality" || key === "accept" || Object.hasOwn(choices, key);
+        if (operation === "metadata" ? !size : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
     const { width, height, format = usual, quality = 90, accept, lossless } = input;
@@ -95,10 +96,16 @@ export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
         return { action: "encoded", data: result.data, format, contentType, width, height, frames };
     }
     const convert = (input, options) => run(input, options, "convert");
+    async function prepare(settings) {
+        const { format } = options(settings, "warmUp", usual);
+        if (format !== "auto" && format !== usual && !writes.has(format)) throw missing("This output", "kotsubu/write/" + format.replace("baseline-", ""));
+        await warmUp(convert, { reads, writes, usual, format });
+        await pool.touch();
+    }
     return {
         convert,
         optimize: (input, options) => run(input, options, "optimize"),
         metadata: (input, options) => run(input, options, "metadata"),
-        warmUp: () => warmUp(convert, { reads, writes, usual }).then(pool.touch),
+        warmUp: prepare,
     };
 }

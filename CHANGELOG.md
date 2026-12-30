@@ -40,6 +40,7 @@ become AVIF, drawings lossless WebP, and old browsers get JPEG or PNG. Kotsubu d
 two files. [How it works, and what a cache needs](docs/api.md#the-smallest-format)
 
 - `accepted()` turns such a header into a short list, for the key of a cache.
+- `warmUp({ format: "auto" })` also prepares the code for AVIF. The start takes about 6 ms more, and the first photo at 360 pixels 10 ms instead of 13.
 - `kotsubu/write/avif` has 81 KB after gzip instead of 77, and `kotsubu/write/webp` 119 instead of 115.
 
 **`optimize()` can make a JPEG file smaller without changing a single pixel.** It writes the same numbers with better codes. For public

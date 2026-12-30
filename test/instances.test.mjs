@@ -51,6 +51,26 @@ test("the modules that read and write AVIF stay, also after animations", async (
     assert.deepEqual(had, ["1 0", "1 0", "1 1", "1 1", "1 1", "1 1", "1 1", "1 1"]);
 });
 
+test("warmUp only makes an instance for AVIF if somebody wants such files, and that one stays", async () => {
+    const made = { core: [], avif: [] }, own = core(create => {
+        made.core.push(create());
+        return made.core.at(-1);
+    }), make = codec("avif-write");
+    const api = createAPI({ core: own, avif: () => {
+        const v = make();
+        if (!(v instanceof Promise)) made.avif.push(v);
+        return v;
+    } });
+    await api.warmUp();
+    await api.warmUp({ format: "webp" });
+    assert.deepEqual([made.core.length, made.avif.length], [1, 0]);
+    for (const format of ["auto", "avif"]) await api.warmUp({ format });
+    await api.convert(small, { format: "avif" });
+    assert.deepEqual([made.core.length, made.avif.length], [1, 1]);
+    // As if both had to stay next to the largest instance that reads, see the sums below
+    assert(made.core[0].HEAPU8.length <= 16 * MiB && made.avif[0].HEAPU8.length <= 16 * MiB);
+});
+
 test("the modules for AVIF don't work next to a large instance", async () => {
     const { data } = await createAPI({ core: core(), ...forAvif() }).convert(small, { format: "avif" });
     // To write a file, the common module works first. To read one, both work together.

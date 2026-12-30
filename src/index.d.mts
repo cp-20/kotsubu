@@ -45,6 +45,10 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
      */
     lossless?: "auto" | boolean;
 }
+/** What most requests will ask for. Without a format, AVIF files are slower at first. */
+export interface WarmUpOptions<F extends OutputFormat = OutputFormat> {
+    format?: F | "auto";
+}
 export interface OptimizeOptions extends Omit<ConvertOptions, "format"> {
     /** Use "svg" to consider only vector output for an SVG source. */
     format?: OutputFormat | "svg";
@@ -127,5 +131,6 @@ export function metadata(input: ImageInput, options?: ResizeOptions): Promise<Im
  * Call it once in the global scope of a Worker, where the time does not
  * count towards the CPU limit of a request: `await warmUp();`
  * It covers JPEG, PNG, WebP, GIF and SVG input with WebP output.
+ * With the format "auto" or "avif", it also makes AVIF files.
  */
-export function warmUp(): Promise<void>;
+export function warmUp(options?: WarmUpOptions): Promise<void>;

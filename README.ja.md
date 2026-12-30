@@ -85,6 +85,8 @@ export default {
 };
 ```
 
+`format: "auto"` か `"avif"` を使うなら、AVIFを書き出せるエントリーポイントで `warmUp({ format: "auto" })` と呼んでください。起動の時間が約6ms延びる代わりに、最初のAVIFが早くできます。
+
 [Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` はそのまま渡せます。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。本番で扱う画像でも測定してください。
 
 ## 読み込む機能を選ぶ

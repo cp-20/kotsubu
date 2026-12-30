@@ -1,9 +1,8 @@
-import type * as Full from "./index.mjs";
-import type { Accept, AcceptedFormat, AutoOptions, ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions } from "./index.mjs";
+import type { Accept, AcceptedFormat, AutoOptions, ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions, WarmUpOptions } from "./index.mjs";
 
 export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
 export type { Accept, AcceptedFormat, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode } from "./index.mjs";
-export type { ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions };
+export type { ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions, WarmUpOptions };
 
 /** The default export of kotsubu/read/jpeg and so on */
 export interface Reader<F extends ImageFormat = ImageFormat> {
@@ -30,7 +29,7 @@ export interface Kotsubu<O extends OutputFormat = OutputFormat> {
     /** Inspect source and fitted dimensions. This needs a writer, too: the one for WebP, for an animation. */
     metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
     /** Convert a few pictures so that later calls find compiled code. Call it once in the global scope of a Worker. */
-    warmUp: typeof Full.warmUp;
+    warmUp(options?: WarmUpOptions<O>): Promise<void>;
 }
 
 /**

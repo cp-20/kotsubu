@@ -274,6 +274,10 @@ second. The pictures cover JPEG, PNG, WebP, GIF and SVG input with WebP output,
 and JPEG and PNG output. The code for other formats, such as TIFF, AVIF and HEIC,
 still compiles on its first use.
 
+If you use `format: "auto"` or `"avif"`, say so: `await warmUp({ format: "auto" });`. Then it also makes a few AVIF files. This adds
+about 6 ms to the start, and the first photo that becomes AVIF with 360 pixels takes 10 ms of CPU time instead of 13 (medians in
+workerd on an AMD EPYC 9V74). In `kotsubu/avif`, `warmUp()` does that anyway. `format` is the only option, and the other formats change nothing.
+
 A program that converts one picture and ends is faster without this call. In our
 measurement, a new process of Node.js took 55 ms for that, and 147 ms with `warmUp()`.
 

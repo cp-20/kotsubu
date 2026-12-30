@@ -106,6 +106,9 @@ export default {
 };
 ```
 
+With `format: "auto"` or `"avif"`, call `warmUp({ format: "auto" })` from an entry that writes AVIF. The start takes about 6 ms more
+then, and the first AVIF file is ready sooner.
+
 The [complete Worker example](https://github.com/cp-20/kotsubu/tree/main/examples/worker)
 also maps decoder errors to HTTP responses. You can pass `request.body` as it is, so
 there is no need for `arrayBuffer()`. The conversion starts when the whole file is
