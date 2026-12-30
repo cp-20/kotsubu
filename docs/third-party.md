@@ -12,8 +12,7 @@ Worker bundler does not copy documentation into the runtime module graph.
 | `read-webp.wasm` and `write-webp.wasm` | Tables of the VP8 format from libwebp 1.6.0 | [Copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS) |
 | `read-tiff.wasm` | Table of the colors in SGI LogLuv data from libtiff 4.7.2 | [License](../licenses/libtiff/LICENSE.md) |
 | `read-svg.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/svg/font.sh), [conversion](../native/svg/font.mjs) |
-| `avif-write.wasm` and `avif-read.wasm`, full entry | Tables from the text of the AV1 specification | [License](../licenses/av1-spec/LICENSE) |
-| `avif-library.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
+| `avif-write.wasm` and `avif-read.wasm`, full entry | Tables from the text of the AV1 specification | [License](../licenses/av1-spec/LICENSE) and [patents](../licenses/aom/PATENTS) |
 | `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources](../native/complete/heic-deps.sh) and [changes](../native/complete/heic.patch), [relinking instructions](relink.md) |
 
 The benchmark pages in this directory contain a few letters of Bricolage Grotesque
@@ -28,10 +27,7 @@ The npm archive includes them for both entry points. The Go package has [those f
 ## Adapted code
 
 [A patch](../native/emmalloc-grow.patch) lets the memory allocator of
-Emscripten use free space at the end of its memory, and [one for
-libavif](../native/complete/avif-memory.patch) selects an encoder mode that
-needs less of it. A [second libavif patch](../native/complete/avif-track.patch)
-reads rotations and reflections from the display matrix of a track.
+Emscripten use free space at the end of its memory.
 The [tables of the VP8
 format](../native/vp8/tables.h) are copied from libwebp by [a
 script](../native/vp8/tables.mjs), and the [table of the colors in SGI
@@ -43,10 +39,9 @@ keeps their filters. Pinned
 archives and SHA-256 checks make the starting sources identifiable.
 
 The readers for WebP, GIF, PNG, JPEG, TIFF and BMP files, the SVG renderer, the
-resizers, the writers for WebP, JPEG and PNG, and the code that writes AVIF files and reads still ones are new and under
+resizers, the writers for WebP, JPEG and PNG, and the reader and writer for AVIF files are new and under
 Kotsubu's license. [Tests](../native/test/references.sh) compare
-them with libjpeg-turbo, libwebp, libpng, zlib-ng and libtiff, which aren't in any module. libavif and libaom
-still read animated AVIF files, and a few rare kinds of still ones.
+them with libjpeg-turbo, libwebp, libpng, zlib-ng, libtiff, libaom and libavif, which aren't in any module.
 
 ## HEIC
 

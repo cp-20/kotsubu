@@ -639,7 +639,6 @@
 84 packbits_rows (tiff-rows.c)
 84 set_property (svg/style.c)
 83 look_up_at (png-reader.c) PNG_WHOLE_16=1
-83 orient (complete/avif.c)
 83 read_png (png-reader.c)
 82 build_steps (jpeg-steps.h) WIDE_TABLE=1
 82 decide_sample (jpeg-rare.h)

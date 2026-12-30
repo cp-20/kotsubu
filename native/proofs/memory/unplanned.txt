@@ -1,4 +1,3 @@
-complete/avif.c: av_open av_writer open_reader
 deflate-paths.c: make_paths
 deflate.c: deflate_new deflate_thoroughly
 jpeg-reader.c: allocate_lanes allocate_rows jpeg_reader_new start_kept start_pixels

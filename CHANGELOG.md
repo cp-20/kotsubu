@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0
+
+**AVIF animations are several times as fast, and a Worker with everything has 1.1 MB instead of 1.7.** Kotsubu now reads and
+writes all AVIF files with code of its own. The two libraries for them are gone. Your code can stay as it is.
+
+| Conversion | 0.6.0 | Now |
+| --- | ---: | ---: |
+| GIF animation to AVIF, 360 pixels | 866 ms | 89 ms |
+| AVIF animation to WebP, 360 pixels | 620 ms | 118 ms |
+
+These are means for public recordings, on an AMD EPYC 9V74. A Worker needs about twice as long.
+
+- **Smaller AVIF files:** For the same score of SSIMULACRA2, photos take 3 % fewer bytes, pictures with transparency
+  13 %, and animations 38 %. Photos take 3 % more time for that. With `effort: "fast"`, they take less than before.
+- **Larger results:** A still AVIF result can have 6,000,000 pixels instead of 1,200,000, or 2,400,000 at Q100. An animated one can
+  have 2,400,000 instead of about 580,000.
+- **AVIF animations in small Workers:** `kotsubu/write/avif` and `kotsubu/avif` write them now, and `kotsubu/read/avif` reads them. These parts
+  have 68 and 155 KB after gzip, and `kotsubu` no longer has `avif-library.wasm`.
+- `colors` and `quality` now mean the same for animations as for still AVIF files. Their transparency has no losses, as before.
+- Nothing about this code is proven. [This is how we test it](docs/correctness.md#avif-files).
+
 ## 0.6.0
 
 **Choose the formats, and your Worker gets much smaller.** Kotsubu is now one small module and one for each format that it

@@ -64,7 +64,7 @@ try {
     // What both READMEs say about the size of a Worker, for each entry
     const said = (file, entry) => Number(readFileSync(file, "utf8").match(new RegExp(`^\\| \`${entry}\` \\|[^|]*\\|[^|]*\\| ([\\d,]+) KB \\|$`, "m"))?.[1].replace(",", "") ?? assert.fail(`${file} doesn't give the size of a Worker with ${entry}`));
 
-    for (const [entry, modules] of [["kotsubu/webp", 7], ["kotsubu/lite", 11], ["kotsubu", 15]]) {
+    for (const [entry, modules] of [["kotsubu/webp", 7], ["kotsubu/lite", 11], ["kotsubu", 14]]) {
         const source = readFileSync("examples/worker/src/index.ts", "utf8");
         writeFileSync(join(cwd, "index.ts"), source.replace("kotsubu/lite", entry));
         const build = bundle(cwd, "index.ts");

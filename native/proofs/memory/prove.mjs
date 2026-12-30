@@ -118,8 +118,7 @@ import { Source, mentioned, plain, separated, withoutResults } from "./slice.mjs
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
 const hidden = "only_with_open_steps", end = "the end is within reach", some = "some result is of this kind", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
-const compile = ["goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), ...[here, native,
-    ...["avif/prefix/include", "font"].map(f => join(build, f))].flatMap(f => ["-I", f])];
+const compile = ["goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), ...[here, native, join(build, "font")].flatMap(f => ["-I", f])];
 // What has to be true about all code. goto-instrument adds this before the promises. What they read
 // themselves isn't checked: if something isn't there, its value is unknown, so nobody can prove or
 // learn anything from it. These checks would take most of the time.

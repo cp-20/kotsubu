@@ -117,9 +117,9 @@ smallest entry that has your formats:
 | Import | Reads | Writes | Worker, after gzip |
 | --- | --- | --- | ---: |
 | `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP | 331 KB |
-| `kotsubu/avif` | JPEG, PNG, WebP | AVIF | 248 KB |
+| `kotsubu/avif` | JPEG, PNG, WebP | AVIF | 261 KB |
 | `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller | 543 KB |
-| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF | 1,669 KB |
+| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF | 1,062 KB |
 | `kotsubu/custom` | The formats that you choose | The formats that you choose | 270 KB for JPEG and PNG to WebP |
 
 All of them make the same files, and also read BMP. GIF, PNG and WebP input can be animated. Format
@@ -157,7 +157,7 @@ Images from strangers can be rare, very large or broken. Kotsubu is made for tha
 We test this with millions of random and damaged files. Computers have also checked proofs
 of most of the C code for the second point, for the memory that a conversion needs, and for
 many steps of our readers. All these proofs passed for this version. No proof covers a whole
-conversion, and there is none for our code for AVIF or the libraries for AVIF and HEIC.
+conversion, and there is none for our code for AVIF or the library for HEIC.
 [Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 

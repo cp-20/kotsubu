@@ -484,12 +484,6 @@ pieces that are still in use. [output.c](../native/test/output.c) tests that wit
 | `pieces_left` | There are never more pieces than its limit | A chain of 128 pieces with empty ones, which is copied, cut and used again |
 | `fits_memory` | The bytes that are there and the new ones fit into the memory together | The sum of all pieces after each step |
 
-The proofs of [our code for AVIF](../native/complete/avif.c) use the types of libavif, and [a
-model](../native/proofs/memory/avif-model.h) of its functions. Each call can fail there. If it doesn't, a picture is there, and a
-part that was cut out of it lies inside of it. For every such part and orientation, each pixel that we read and write
-is in its place in memory. A finished file has at most 12 MiB, and is never empty. These proofs say nothing about libavif itself, the
-JavaScript that calls this code, or the colors.
-
 These proofs also say a few things that are about more than memory:
 
 - **Equal rows.** If a picture gets smaller, the filter for areas looks for rows that are the

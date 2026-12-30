@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const { BUILD_DIR: build, HEIC_BUILD_DIR: heic, AVIF_BUILD_DIR: avif, OUT_DIR: out } = process.env;
+const { BUILD_DIR: build, HEIC_BUILD_DIR: heic, OUT_DIR: out } = process.env;
 const emscripten = dirname(realpathSync(execFileSync("which", ["emcc"], { encoding: "utf8" }).trim()));
 const licenses = join(import.meta.dirname, "../licenses");
 const clean = text => text.replace(/[^\S\n]+$/gm, "").trim();
@@ -32,10 +32,8 @@ changes to the LGPL libraries is intended.`,
     notice("libheif 1.23.7", heic, "libheif-1.23.7/COPYING"),
     notice("libde265 1.1.3", heic, "libde265-1.1.3/COPYING"),
     notice("libde265 authors", heic, "libde265-1.1.3/AUTHORS"),
-    notice("libavif 1.4.2", avif, "avif/LICENSE"),
-    notice("libaom 3.15.3", avif, "aom/LICENSE"),
-    notice("libaom patents", avif, "aom/PATENTS"),
     notice("AV1 specification (tables of the AV1 format)", licenses, "av1-spec/LICENSE"),
+    notice("AV1 patents", licenses, "aom/PATENTS"),
     notice("Abel Regular", build, "src/Abel-OFL.txt"),
     ...["compiler-rt", "libcxx", "libcxxabi", "libunwind"].map(name => notice(name, emscripten, "system/lib", name, "LICENSE.TXT")),
 ].join("\n\n") + "\n");

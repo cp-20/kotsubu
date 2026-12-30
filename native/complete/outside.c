@@ -1,4 +1,4 @@
-/* The libraries for AVIF and HEIC can use files and a clock. Here is neither, and
+/* The library for HEIC can use files and a clock. Here is neither, and
  * without these functions, JavaScript would have to say so. Their types have to be those
  * of wasi/api.h: with others, the linker takes each call for one that never happens. */
 #include <stdint.h>
@@ -6,7 +6,7 @@
 
 enum { NOT_THERE = 52 }; /* ENOSYS of WASI */
 
-/* No file depends on it: av_writer() in avif.c gives a time of its own to each. */
+/* No result depends on it. */
 uint16_t
 __wasi_clock_time_get(uint32_t clock, uint64_t precision, uint64_t *time)
 PROMISE(needs(object(time, sizeof(*time))) writes(*time))

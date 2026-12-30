@@ -17,14 +17,13 @@ This page tells what you can expect from it, and what that is based on.
   longer than a Worker allows.
 - **The proofs are about version 0.6.0.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
-- **AVIF and HEIC** are different, because there are only [tests](#avif-files). Our own code writes AVIF files and reads still ones,
-  and has no proof. Libraries of other projects read HEIC files and animated AVIF files. The code between
-  the ones for AVIF and JavaScript has [proofs](#memory-safety), but only about memory.
+- **AVIF and HEIC** are different, because there are only [tests](#avif-files). Our own code reads and writes AVIF files,
+  and has no proof. A library of another project reads HEIC files.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 838 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
-| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code and the libraries for AVIF, the one for HEIC, and that no earlier picture shows up |
+| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
 | [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | Everything about AVIF files, the structure of JPEG, PNG and WebP files, and whether results show their source |
@@ -210,8 +209,7 @@ file on each computer. That isn't proven.
 
 The model checker [CBMC](https://github.com/diffblue/cbmc) looks at the C code of
 the common module. That is what reads and writes all formats but AVIF and HEIC. The npm package has a part of it for each
-format, and all parts share one memory. CBMC also looks at [our
-code](../native/complete/avif.c) around the library for AVIF. Whatever a file contains, it has proven for [version 0.6.0](#which-code-the-proofs-are-about) that
+format, and all parts share one memory. Whatever a file contains, CBMC has proven for [version 0.6.0](#which-code-the-proofs-are-about) that
 
 - each read and write stays within its data, and only living memory is used,
 - no signed integer overflows, and nothing is divided by zero,
@@ -235,9 +233,8 @@ These things are not covered:
   and isn't in [this list](../native/proofs/memory/unproven.txt).
 - **Our [reader](../native/avif-reader.c) and [writer](../native/avif-writer.c) for AVIF.** Each of them works in a module of
   its own, and has [only tests](#avif-files).
-- **The libraries for AVIF and HEIC,** and [our code](../native/complete/heic.cpp) around the one for HEIC. They work in modules of their own, and can't write
-  into the memory of the common one. The proofs of our code for AVIF take as given that libavif does
-  what [a model](../native/proofs/memory/avif-model.h) says.
+- **The library for HEIC,** and [our code](../native/complete/heic.cpp) around it. They work in a module of their own, and can't write
+  into the memory of the common one.
 - **[The Go package](../go/README.md).** Its module comes from the same C code, but has [other
   instructions](../native/simd.h) in place of four kinds of relaxed SIMD. For one of them, the sum of
   products, CBMC proves that the C code is right. No proof covers the others, or the compiled module.
@@ -402,16 +399,16 @@ their sources, by [the rules above](#a-correct-result).
 
 ### AVIF files
 
-[Our reader](../native/avif-reader.c) is for still pictures, and [our writer](../native/avif-writer.c) also for animations. Nothing about them is
+Nothing about [our reader](../native/avif-reader.c) and [our writer](../native/avif-writer.c) is
 proven, not even that they stay in their memory. Their modules have memories of their own, so a mistake there can't change data
 of the common one. These tests run for each change, with sanitizers:
 
 - Frames with random settings and random data go through [the decoder](../native/test/av1-decoder.c), and through libaom. Each
   sample has to be the same, for 8, 10 and 12 bits, all kinds of filters and film grain. Only frames with impossible numbers
-  can be different, because decoders may do anything then. Then both get damaged data.
+  can be different, because decoders may do anything then. Then both get damaged data. [Another
+  test](../native/test/av1-movie.c) does the same with frames that refer to others.
 - [Files that libavif writes](../native/test/avif-reader.c) have to look the same as in libavif: with tiles, transparency,
-  turns, any size and any meaning of the colors. A level can be off by one. Then the files get damaged.
-
+  turns, animations, any size and any meaning of the colors. A level can be off by one. Then the files get damaged.
 - Random pictures of up to 20,000 pixels and with every quality go through [the encoder](../native/test/av1-encoder.c). libaom has to
   decode each file, and get exactly the pixels that the encoder expected. Some have settings
   that no conversion uses. In animations, parts of the picture change completely, a little or not at all.
@@ -422,9 +419,6 @@ of the common one. These tests run for each change, with sanitizers:
 
 A picture that gets at most half as wide and high is decoded without the filters that smooth it. In 15 photos with a very low to
 usual quality, that changed the result by 0.4 points of SSIMULACRA2 or less.
-
-Libraries read animated files. They also read a few rare kinds of still ones, such as pictures in layers, or with
-transparency in another size. There are only tests for them.
 
 ## Random tests
 
