@@ -4434,7 +4434,7 @@ PROMISE(
 	return 0;
 }
 
-/* Add all components of a scan to its MCUs, as in its header. Proof: closed-tables */
+/* Add all components of a scan to its MCUs, as in its header. Proof: closed-tables; separate */
 INLINE int
 add_components(JpegReader *r, Scan *s, const uint8_t *p, int count only_proof(, const uint8_t *payload, PartOrder *order))
 PROMISE(
