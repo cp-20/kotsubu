@@ -1,5 +1,5 @@
-/* AV1 for AVIF files: pictures of which every pixel is predicted from its
- * neighbours, section 5 of https://aomediacodec.github.io/av1-spec/ */
+/* AV1 for AVIF files: every pixel is predicted from its neighbours, or from the same one of the last picture in an
+ * animation. Section 5 of https://aomediacodec.github.io/av1-spec/ */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -15,6 +15,7 @@ typedef struct {
 	int halved;                  /* one color for 2 x 2 pixels, unless it is without loss */
 	int alpha;                   /* the transparency of the pixels instead of their colors */
 	int fast;                    /* without slanted predictions, which take time and save bytes */
+	int animated;                /* More than one picture follows. */
 } Av1Settings;
 
 /* The parts of an AV1 header that a container repeats */
@@ -29,11 +30,13 @@ typedef struct {
 	const uint8_t *rgba;
 	const uint8_t *planes[3];
 	int stride;
+	/* For all pictures of an animation but the first one: the pixels of the one before. They are never planes. */
+	const uint8_t *before;
 } Av1Picture;
 
 Av1 *av1_new(const Av1Settings *settings);
 void av1_free(Av1 *a);
 Av1Format av1_format(const Av1Settings *settings);
-/* Code a picture, and append it to an output. Returns 0 if memory
+/* Code the next picture, and append it to an output. Returns 0 if memory
  * runs out. */
 int av1_picture(Av1 *a, const Av1Picture *p, Output *out);

@@ -57,7 +57,7 @@ async function sanitized(folder) {
 }
 
 // Instead of the module for AVIF: a place for each frame, and nothing else
-const nowhere = { HEAPU8: new Uint8Array(1 << 24), HEAPU32: new Uint32Array(8), _malloc: () => 8, _free() {}, _av_writer: (w, h) => +(4 * w * h <= 1 << 24), _av_writer_close() {}, _av_pixels: () => 0, _av_push: () => 0, _av_finish: () => 0 };
+const nowhere = { HEAPU8: new Uint8Array(1 << 24), HEAPU32: new Uint32Array(8), _moving_start: (w, h) => +(4 * w * h <= 1 << 24), _moving_pixels: () => 0, _moving_add: () => 1, _moving_finish: () => 8, _moving_free() {} };
 
 /** One conversion as in optimizer.mjs, or another way into the module: what comes out, and its status */
 function through(v, file, kind, { way = "convert", careful = 0, ...options }) {

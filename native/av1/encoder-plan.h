@@ -246,15 +246,22 @@ late_waves(const vec waves[32])
 	return sum;
 }
 
+/* What the errors cost that come from both kinds, by the waves of a block and its quarters */
+STEP int
+cost_of_lost(const vec *whole, const vec quarters[4][32], const Quantizer *q)
+{
+	vec lost = wasm_i32x4_shl(late_waves(whole), 2);
+	for (int i = 0; i < 4; i++)
+		lost = wasm_i32x4_add(lost, fast_waves(quarters[i]));
+	const float most = 1 << 20, cost = q->lost * (float) total(lost);
+	return (int) (cost < most ? cost : most);
+}
+
 STEP int
 plan32(Plan *p, const uint8_t *at, int x, int y, const Quantizer *q)
 {
 	forward32(at, p->of32);
-	vec lost = wasm_i32x4_shl(late_waves(p->of32), 2);
-	for (int quarter = 0; quarter < 4; quarter++)
-		lost = wasm_i32x4_add(lost, fast_waves(p->of16[quarter]));
-	const float most = 1 << 20, cost = q->lost * (float) total(lost);
-	return plan_large(at, p->of32, 5, p->has_above || y, p->has_left || x, q) + (int) (cost < most ? cost : most) + COST_OF_32 + COST_OF_BLOCK;
+	return plan_large(at, p->of32, 5, p->has_above || y, p->has_left || x, q) + cost_of_lost(p->of32, p->of16, q) + COST_OF_32 + COST_OF_BLOCK;
 }
 
 /* Whether the largest blocks keep the colors of an area: no pixel is far from

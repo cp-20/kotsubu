@@ -43,10 +43,10 @@ keeps their filters. Pinned
 archives and SHA-256 checks make the starting sources identifiable.
 
 The readers for WebP, GIF, PNG, JPEG, TIFF and BMP files, the SVG renderer, the
-resizers, the writers for WebP, JPEG and PNG, and the code for still AVIF files are new and under
+resizers, the writers for WebP, JPEG and PNG, and the code that writes AVIF files and reads still ones are new and under
 Kotsubu's license. [Tests](../native/test/references.sh) compare
 them with libjpeg-turbo, libwebp, libpng, zlib-ng and libtiff, which aren't in any module. libavif and libaom
-still read and write animated AVIF files, and read a few rare kinds of still ones.
+still read animated AVIF files, and a few rare kinds of still ones.
 
 ## HEIC
 

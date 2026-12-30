@@ -17,8 +17,8 @@ This page tells what you can expect from it, and what that is based on.
   longer than a Worker allows.
 - **The proofs are about version 0.6.0.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
-- **AVIF and HEIC** are different, because there are only [tests](#avif-files). Our own code reads and writes still AVIF files,
-  and has no proof. Libraries of other projects read HEIC files and animated AVIF files, and write the latter. The code between
+- **AVIF and HEIC** are different, because there are only [tests](#avif-files). Our own code writes AVIF files and reads still ones,
+  and has no proof. Libraries of other projects read HEIC files and animated AVIF files. The code between
   the ones for AVIF and JavaScript has [proofs](#memory-safety), but only about memory.
 
 | Question | Proven for 0.6.0 | Only tested |
@@ -402,7 +402,7 @@ their sources, by [the rules above](#a-correct-result).
 
 ### AVIF files
 
-[Our reader](../native/avif-reader.c) and [our writer](../native/avif-writer.c) are for still pictures. Nothing about them is
+[Our reader](../native/avif-reader.c) is for still pictures, and [our writer](../native/avif-writer.c) also for animations. Nothing about them is
 proven, not even that they stay in their memory. Their modules have memories of their own, so a mistake there can't change data
 of the common one. These tests run for each change, with sanitizers:
 
@@ -414,7 +414,7 @@ of the common one. These tests run for each change, with sanitizers:
 
 - Random pictures of up to 20,000 pixels and with every quality go through [the encoder](../native/test/av1-encoder.c). libaom has to
   decode each file, and get exactly the pixels that the encoder expected. Some have settings
-  that no conversion uses.
+  that no conversion uses. In animations, parts of the picture change completely, a little or not at all.
 - [Whole files](../native/test/avif-writer.c) go through libavif with its strict rules. The result can't be too far from the
   source, and has to be the same at quality 100.
 - [Results of whole conversions](../native/test/readers/heif.mjs) have to look right in FFmpeg and libvips.
@@ -423,7 +423,7 @@ of the common one. These tests run for each change, with sanitizers:
 A picture that gets at most half as wide and high is decoded without the filters that smooth it. In 15 photos with a very low to
 usual quality, that changed the result by 0.4 points of SSIMULACRA2 or less.
 
-Libraries read and write animated files. They also read a few rare kinds of still ones, such as pictures in layers, or with
+Libraries read animated files. They also read a few rare kinds of still ones, such as pictures in layers, or with
 transparency in another size. There are only tests for them.
 
 ## Random tests

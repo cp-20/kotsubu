@@ -66,16 +66,13 @@ is_faint(const uint8_t *rgba, int width, int height, int x, int y, int half)
 	return 0;
 }
 
-/* Compare a decoded picture with its source. */
+/* Compare a decoded picture with its source. `opaque` is whether nothing in the file is transparent. */
 static void
-compare(const char *name, const avifImage *im, const uint8_t *rgba, int quality)
+compare(const char *name, const avifImage *im, const uint8_t *rgba, int quality, int opaque)
 {
 	const int half = im->yuvFormat == AVIF_PIXEL_FORMAT_YUV420;
 	const int width = im->width, height = im->height, exact = quality == 100;
 	double errors[4] = { 0 };
-	int opaque = 1;
-	for (int i = 0; i < width * height; i++)
-		opaque &= rgba[4 * i + 3] == 255;
 	if ((im->alphaPlane == NULL) != opaque) {
 		fail("%s: %s alpha channel", name, opaque ? "an" : "no");
 		return;
@@ -137,22 +134,30 @@ check(int frames)
 {
 	const int most = frames > 1 ? 100 : 200, width = 1 + some(most), height = 1 + some(most);
 	const int quality = some(4) ? 1 + some(99) : 100, alpha = some(KINDS_OF_ALPHA);
-	const enum AvifInput input = quality == 100 || alpha ? AVIF_PIXELS : some(3);
+	const enum AvifInput input = quality == 100 || alpha || frames > 1 ? AVIF_PIXELS : some(3);
 	const int halved = input == AVIF_HALVED || (input == AVIF_PIXELS && some(2));
 	const unsigned plays = some(3) ? some(5) : (unsigned) some(-1);
 	char name[100];
 	snprintf(name, sizeof(name), "%d x %d, quality %d, alpha %d, input %d, halved %d, %d frames, %u plays", width, height, quality, alpha, input, halved, frames, plays);
-	uint8_t *const rgba = malloc((size_t) 4 * width * height * frames);
+	const size_t size = (size_t) 4 * width * height;
+	uint8_t *const rgba = malloc(size * frames);
 	unsigned durations[1000];
 	AvifWriter *const w = avif_new(&(AvifSettings) { .width = width, .height = height, .quality = quality, .input = input, .halved = halved, .frames = frames, .plays = plays });
 	for (int i = 0; i < frames; i++) {
+		uint8_t *const now = rgba + size * i, *const before = i ? now - size : NULL;
 		durations[i] = some(4) ? 100 : some(4) ? some(1000) : some(0x1000000);
-		paint(rgba + (size_t) 4 * width * height * i, width, height, alpha);
-		uint8_t *const planes = input == AVIF_PIXELS ? NULL : planes_of(rgba + (size_t) 4 * width * height * i, width, height, input);
-		if (!avif_add(w, planes ? planes : rgba + (size_t) 4 * width * height * i, durations[i]))
+		/* Some frames stay completely or in part, and transparency can begin later. */
+		paint(now, width, height, frames > 1 && some(2) ? 0 : alpha);
+		if (i && some(2))
+			memcpy(now, before, size / 4 / height * some(height + 1) * 4);
+		uint8_t *const planes = input == AVIF_PIXELS ? NULL : planes_of(now, width, height, input);
+		if (!avif_add(w, planes ? planes : now, before, durations[i]))
 			fail("%s: can't add frame %d", name, i);
 		free(planes);
 	}
+	int opaque = 1;
+	for (size_t i = 0; i < size * frames; i += 4)
+		opaque &= rgba[i + 3] == 255;
 	Output out = { 0 };
 	if (!avif_finish(w, &out))
 		fail("%s: can't finish", name);
@@ -180,7 +185,7 @@ check(int frames)
 			}
 			if (frames > 1 && (d->timescale != 1000 || d->imageTiming.durationInTimescales != (durations[i] ? durations[i] : 1)))
 				fail("%s: frame %d takes %d", name, i, (int) d->imageTiming.durationInTimescales);
-			compare(name, d->image, rgba + (size_t) 4 * width * height * i, quality);
+			compare(name, d->image, rgba + size * i, quality, opaque);
 		}
 	}
 	avifDecoderDestroy(d);
@@ -195,7 +200,7 @@ main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 200);
 	for (int i = 0; i < n; i++)
-		check(1);
+		check(some(2) ? 1 : 2 + some(6));
 	printf("AVIF: %d files\n", n);
 	return finish();
 }

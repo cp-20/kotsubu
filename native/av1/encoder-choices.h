@@ -32,6 +32,12 @@
 #define COST_OF_EXACT_OTHER 28
 #endif
 
+/* For blocks of an animation that are the same as in the last frame, and those with a difference */
+#ifndef COST_OF_SAME
+#define COST_OF_SAME 8
+#define COST_OF_CHANGE 24
+#endif
+
 /* Lines are clear if this part of all changes of brightness goes in one direction. */
 #ifndef CLEAR_LINES
 #define CLEAR_LINES 0.8f

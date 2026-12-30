@@ -4,9 +4,10 @@ import { animation, convert } from "./core.mjs";
 import { encodeMovie } from "./sequence.mjs";
 export { writeAvif } from "./sequence.mjs";
 
+// Without `av`, the module that writes AVIF files, the status is 409 if an animation needs it.
 function readFrames(v, reader, p, av) {
-    if (reader.frames > 1) return p.format === "avif"
-        ? encodeMovie(v, reader, p, av) : animation(v, reader, p);
+    if (reader.frames > 1 && p.format === "avif") return av ? encodeMovie(v, reader, p, av) : { status: 409 };
+    if (reader.frames > 1) return animation(v, reader, p);
     const frame = reader.next();
     return frame.status ? frame : convert(v, frame.data, "rgba", p, reader);
 }
@@ -26,30 +27,33 @@ export function readAvif(v, av, bytes, p) {
     }
 }
 
-// An animation, layers, or whatever else our own decoder leaves to the libraries. They also write animations.
-export function readRareAvif(v, av, bytes, p) {
-    const ptr = av._malloc(24 + bytes.length);
+// While the library reads an animation, there are three modules. Up to here, the one that writes needs at most 16 MiB.
+const mostNextToLibrary = 500000;
+
+// An animation, layers, or whatever else our own decoder leaves to the library
+export function readRareAvif(v, lib, bytes, p, av) {
+    const ptr = lib._malloc(24 + bytes.length);
     if (!ptr) return { status: 413 };
     let handle;
     try {
-        av.HEAPU8.set(bytes, ptr + 24);
-        handle = av._av_open(ptr + 24, bytes.length, ptr);
+        lib.HEAPU8.set(bytes, ptr + 24);
+        handle = lib._av_open(ptr + 24, bytes.length, ptr);
         const i = ptr >>> 2;
-        const [width, height, frames, loops, pixels] = av.HEAPU32.subarray(i, i + 5);
+        const [width, height, frames, loops, pixels] = lib.HEAPU32.subarray(i, i + 5);
         if (!handle) return { status: width };
         return readFrames(v, {
-            width, height, frames, loops,
+            width, height, frames, loops, most: mostNextToLibrary,
             next() {
-                const status = av._av_next(handle, ptr);
+                const status = lib._av_next(handle, ptr);
                 return status ? { status } : {
-                    data: av.HEAPU8.subarray(pixels, pixels + width * height * 4),
-                    ms: av.HEAPU32[i + 5],
+                    data: lib.HEAPU8.subarray(pixels, pixels + width * height * 4),
+                    ms: lib.HEAPU32[i + 5],
                 };
             },
         }, p, av);
     } finally {
-        if (handle) av._av_close(handle);
-        av._free(ptr);
+        if (handle) lib._av_close(handle);
+        lib._free(ptr);
     }
 }
 

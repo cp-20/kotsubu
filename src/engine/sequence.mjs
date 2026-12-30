@@ -3,7 +3,7 @@
 import { convert, join } from "./core.mjs";
 import { mostFrameResults } from "./geometry.mjs";
 
-// A still picture. Our own encoder writes it, and a library writes animations. `planes` is 0 for RGBA pixels, 1 if there are
+// A still picture. `planes` is 0 for RGBA pixels, 1 if there are
 // planes with one color for 2 x 2 pixels, and 2 if they have a color for each one.
 export function writeAvif(av, raw, { quality, ways }) {
     const pixels = av._still_pixels(raw.width, raw.height, raw.planes);
@@ -14,39 +14,30 @@ export function writeAvif(av, raw, { quality, ways }) {
     return out ? { ...raw, data, kind: "avif" } : { status: 413 };
 }
 
-function encodeAvif(av, image, q, loops, next) {
+function encodeAvif(av, image, { quality, ways }, loops, next) {
     const { width, height, frames } = image;
-    const n = width * height * 4;
-    const handle = av._av_writer(width, height, q, frames, loops);
-    if (!handle) return { status: 413 };
-    const ptr = av._malloc(8);
     try {
-        if (!ptr) return { status: 413 };
+        if (!av._moving_start(width, height, quality, ways, frames, loops)) return { status: 413 };
         for (let i = 0; i < frames; i++) {
             const f = next();
-            if (f.data?.length !== n) return { status: f.status || 422 };
-            // libavif shows every frame for at least a millisecond.
-            av.HEAPU8.set(f.data, av._av_pixels(handle));
-            const status = av._av_push(handle, f.ms);
-            if (status) return { status };
+            if (f.data?.length !== width * height * 4) return { status: f.status || 422 };
+            av.HEAPU8.set(f.data, av._moving_pixels());
+            if (!av._moving_add(f.ms)) return { status: 413 };
         }
-        const status = av._av_finish(handle, ptr);
-        if (status) return { status };
-        const out = av.HEAPU32[ptr >>> 2], len = av.HEAPU32[(ptr >>> 2) + 1];
-        return { ...image, data: av.HEAPU8.slice(out, out + len), kind: "avif", path: "general" };
+        const out = av._moving_finish();
+        return out ? { ...image, data: join(av, out >>> 2), kind: "avif", path: "general" } : { status: 413 };
     } finally {
-        av._av_writer_close(handle);
-        av._free(ptr);
+        av._moving_free();
     }
 }
 
 export function encodeMovie(v, reader, p, av) {
     let initial;
-    const pixels = { ...p, format: "rgba" };
+    const options = { ...p, format: "rgba" };
     function resize() {
         const f = reader.next();
         if (f.status) return f;
-        const out = convert(v, f.data, "rgba", pixels, reader);
+        const out = convert(v, f.data, "rgba", options, reader);
         out.ms = f.ms;
         return out;
     }
@@ -56,14 +47,15 @@ export function encodeMovie(v, reader, p, av) {
         width: initial.width, height: initial.height, frames: reader.frames,
         originalWidth: initial.originalWidth, originalHeight: initial.originalHeight,
     };
-    if (image.width * image.height * image.frames > mostFrameResults) return { status: 413 };
+    const pixels = image.width * image.height;
+    if (pixels > reader.most || pixels * image.frames > mostFrameResults) return { status: 413 };
     function next() {
         if (!initial) return resize();
         const f = initial;
         initial = undefined;
         return f;
     }
-    return encodeAvif(av, image, p.quality, reader.loops, next);
+    return encodeAvif(av, image, p, reader.loops, next);
 }
 
 export function nativeMovie(v, bytes, kind, p, av) {

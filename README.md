@@ -123,8 +123,7 @@ smallest entry that has your formats:
 | `kotsubu/custom` | The formats that you choose | The formats that you choose | 270 KB for JPEG and PNG to WebP |
 
 All of them make the same files, and also read BMP. GIF, PNG and WebP input can be animated. Format
-support has limits. For example, a multi-frame image cannot be converted to a still JPEG, and only
-`kotsubu` writes an animated AVIF file.
+support has limits. For example, a multi-frame image cannot be converted to a still JPEG.
 
 With `kotsubu/custom`, you put the formats together yourself:
 

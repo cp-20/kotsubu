@@ -103,6 +103,20 @@ fill_tables(uint16_t *tables, int quantizer)
 	}
 }
 
+/* and at the start of a later frame, which goes on with those of the last one */
+STEP void
+start_counters(uint16_t *tables)
+{
+	uint16_t *to = tables + 8 * AT_SPLIT8;
+	for (int i = 0; i < GROUPS; i++) {
+		const int n = probability_groups[i].symbols, size = n < 8 ? 8 : (n + 16) & ~15;
+		if (n > 7)
+			to += (to - tables) & 8;
+		for (int j = probability_groups[i].tables; j > 0; j--, to += size)
+			to[0] = COUNTER;
+	}
+}
+
 /* A table after a symbol: numbers move closer to 32768 before it, and closer to
  * 0 from there on, which is -1 in `rest`. The `goal` of the counter stays so
  * close above it that it doesn't move. */

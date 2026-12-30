@@ -18,16 +18,19 @@ export function createOptimizer(m, writes) {
             if (output.vector) output.vector = shorterVector(output.vector) ?? output.vector;
         } else if (kind === "avif") {
             output = await run(["core", "avifRead"], ({ core, avifRead }) => readAvif(core, avifRead, bytes, p));
-            if (output.status === 415 && m.has("avifLibrary"))
+            if (output.status === 415 && m.has("avifLibrary")) {
                 output = await run(["core", "avifLibrary"], ({ core, avifLibrary }) => readRareAvif(core, avifLibrary, bytes, p));
+                if (output.status === 409 && p.format === "avif")
+                    output = await run(["core", "avifLibrary", "avif"], ({ core, avifLibrary, avif }) => readRareAvif(core, avifLibrary, bytes, p, avif));
+            }
         } else if (kind === "heic") {
             output = await run(["core", "heic"], ({ core, heic }) => readHeic(core, heic, bytes, p));
         } else {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
             output = await run(["core"], ({ core }) => convert(core, file, kind, p));
-            if (output.status === 409 && p.format === "avif" && m.has("avifLibrary"))
-                output = await run(["core", "avifLibrary"], ({ core, avifLibrary }) => nativeMovie(core, bytes, kind, p, avifLibrary));
+            if (output.status === 409 && p.format === "avif")
+                output = await run(["core", "avif"], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
         if (output.kind === "rgba") {
             const encoded = await run(["avif"], ({ avif }) => writeAvif(avif, output, p));

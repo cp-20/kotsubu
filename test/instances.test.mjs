@@ -39,19 +39,19 @@ test("an instance with more than 32 MiB doesn't stay", async () => {
     assert.deepEqual(had, [0, 1, 1]);
 });
 
-test("the module that writes AVIF stays, and the libraries only come for an animation", async () => {
+test("the module that writes AVIF stays, and the library only comes to read an animation", async () => {
     const counts = { avif: 0, avifRead: 0, avifLibrary: 0 }, had = [], api = createAPI({ core: core(), ...Object.fromEntries(Object.entries(forAvif()).map(([name, make]) => [name, () => {
         const v = make();
         if (!(v instanceof Promise)) counts[name]++;
         return v;
     }])) });
-    const { data } = await api.convert(small, { format: "avif" });
-    for (const [file, options] of [[large, { width: 1000 }], [small, {}], [data, {}], [flat.movie(400, 400, 3), {}], [small, {}], [flat.movie(40, 40, 3), {}]]) {
+    const { data } = await api.convert(small, { format: "avif" }), { data: movie } = await api.convert(flat.movie(40, 40, 3), { format: "avif" });
+    for (const [file, options] of [[large, { width: 1000 }], [small, {}], [data, {}], [flat.movie(400, 400, 3), {}], [small, {}], [movie, {}], [small, {}], [movie, {}]]) {
         await api.convert(file, { ...options, format: "avif" });
         had.push(Object.values(counts).join(" "));
     }
-    // The libraries can take 64 MiB, so nothing else waits next to them.
-    assert.deepEqual(had, ["1 0 0", "1 0 0", "1 1 0", "1 1 1", "2 1 1", "2 1 2"]);
+    // The library can take 64 MiB, so nothing else waits next to it. The module that writes comes back when the library has found an animation.
+    assert.deepEqual(had, ["1 0 0", "1 0 0", "1 1 0", "1 1 0", "1 1 0", "2 1 1", "2 1 1", "3 2 2"]);
 });
 
 test("the modules for AVIF don't work next to a large instance", async () => {
@@ -105,9 +105,11 @@ test("all instances together never have more memory than these sums", async () =
         const all = await pool.use(["core", name], found => size(found.core) + grow(found[name], to));
         count(kind, all + await waiting("avif") + (name === "avifRead" ? 0 : await waiting("avifRead")));
     };
+    // From one animated AVIF file to another one, whose size has a limit for that
+    const both = async () => count("with AVIF", await pool.use(["core", "avifLibrary", "avif"], found => size(found.core) + grow(found.avifLibrary, 64) + grow(found.avif, 16)) + await waiting("avifRead"));
     const steps = [
         ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3, 16), write(20, 17), write(64, 64), read("avifRead", "with AVIF"), read("avifRead", "with AVIF", 16),
-        read("avifLibrary", "with AVIF"), read("heic", "with HEIC"),
+        read("avifLibrary", "with AVIF"), both, read("heic", "with HEIC"),
     ];
     for (let order = 0; order < steps.length ** 4; order++) {
         pool = modules({ core: make, avif: make, avifRead: make, avifLibrary: make, heic: make });

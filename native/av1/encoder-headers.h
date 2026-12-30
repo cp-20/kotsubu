@@ -67,20 +67,22 @@ weights_for(int quantizer, int halved)
 }
 
 /* The index of the quantizer for a quality from 1 to 99. The points have the same mean score (SSIMULACRA2) as files from
- * libavif 1.4.2 with libaom at speed 9, over many pictures. With halved colors, only photos were compared. */
+ * libavif 1.4.2 with libaom at speed 9, over many pictures: for all colors, halved ones and animations. With halved colors,
+ * only photos were compared, and for animations, 42 GIF files with all colors. */
 static int
-quantizer_for(int quality, int halved)
+quantizer_for(int quality, int halved, int animated)
 {
-	static const uint8_t points[][3] = {
-		{ 1, 223, 222 }, { 10, 200, 199 }, { 20, 171, 170 }, { 30, 144, 142 }, { 40, 125, 122 }, { 50, 116, 113 }, { 60, 90, 84 },
-		{ 70, 63, 57 }, { 80, 44, 38 }, { 90, 22, 10 }, { 95, 12, 4 }, { 99, 2, 1 },
+	static const uint8_t points[][4] = {
+		{ 1, 223, 222, 220 }, { 10, 200, 199, 198 }, { 20, 171, 170, 169 }, { 30, 144, 142, 145 }, { 40, 125, 122, 124 }, { 50, 116, 113, 103 },
+		{ 60, 90, 84, 77 }, { 70, 63, 57, 53 }, { 80, 44, 38, 32 }, { 90, 22, 10, 14 }, { 95, 12, 4, 6 }, { 99, 2, 1, 1 },
 	};
+	const int kind = animated ? 3 : 1 + halved;
 	int i = 1;
 	while (points[i][0] < quality)
 		i++;
 	const uint8_t *const a = points[i - 1], *const b = points[i];
 	const int length = b[0] - a[0];
-	return a[1 + halved] - ((a[1 + halved] - b[1 + halved]) * (quality - a[0]) + length / 2) / length;
+	return a[kind] - ((a[kind] - b[kind]) * (quality - a[0]) + length / 2) / length;
 }
 
 /* The smallest level whose limits the picture keeps, section A.3 */
@@ -129,9 +131,18 @@ sequence_header(const Av1Settings *s)
 {
 	const Av1Format format = av1_format(s);
 	Bits b = { 0 };
+	const int level = format.configuration[1] & 31;
 	add_bits(&b, format.configuration[1] >> 5, 3);
-	add_bits(&b, 3, 2);          /* a still picture with a short header */
-	add_bits(&b, format.configuration[1] & 31, 5);
+	if (s->animated) {
+		add_bits(&b, 0, 2 + 2 + 5 + 12); /* no still picture. Nothing about times or layers */
+		add_bits(&b, level, 5);
+		if (level > 7)
+			add_bits(&b, 0, 1);
+	}
+	else {
+		add_bits(&b, 3, 2);  /* a still picture with a short header */
+		add_bits(&b, level, 5);
+	}
 	const int across = bits_for(s->width - 1), down = bits_for(s->height - 1);
 	add_bits(&b, across - 1, 4);
 	add_bits(&b, down - 1, 4);
@@ -139,7 +150,15 @@ sequence_header(const Av1Settings *s)
 	add_bits(&b, s->height - 1, down);
 	/* No superblocks of 128 pixels, filters inside of predictions, filters
 	 * of edges and scaling, but the filter along lines. No restoration. */
-	add_bits(&b, 2, 6);
+	if (s->animated) {
+		/* The same, and nothing that mixes several predictions, moves them or has a filter for each direction. Frames say
+		 * whether they have palettes and only whole vectors. None has a filter, because the next one comes from it. */
+		add_bits(&b, 0, 1 + 3 + 5);
+		add_bits(&b, 3, 2);
+		add_bits(&b, 0, 3);
+	}
+	else
+		add_bits(&b, 2, 6);
 	add_bits(&b, 0, 1);          /* 8 bits */
 	if (s->alpha || is_halved(s))
 		add_bits(&b, s->alpha, 1); /* only brightness */
@@ -168,15 +187,68 @@ tile_side(int width)
 	return width <= 4096 ? width : (width + 2 * SIDE - 1) / (2 * SIDE) * SIDE;
 }
 
+/* The kinds of blocks in a later frame, see encoder-later.h: which segments are like the next one for these features */
+static void
+add_segments(Bits *b, int second)
+{
+	add_bits(b, 1, 1);
+	if (!second) {
+		add_bits(b, 4, 3);   /* A map follows, but the kinds are those of the frame before. */
+		return;
+	}
+	add_bits(b, 5, 3);
+	add_bits(b, 0, 5);
+	add_bits(b, 8, 4);           /* always from the same frame */
+	add_bits(b, 0, 2);
+	add_bits(b, 0, 5);
+	add_bits(b, 9, 4);           /* from the last one, */
+	add_bits(b, 1, 2);           /* and the same place */
+	add_bits(b, 0, 5);
+	add_bits(b, 9, 4);
+	add_bits(b, 3, 2);           /* without a difference */
+	for (int i = 3; i < 8; i++)
+		add_bits(b, 0, 8);
+}
+
+/* The start of a header if there is more than one frame. `number` counts them. */
+static void
+add_place(Bits *b, int number)
+{
+	add_bits(b, 0, 1);           /* not one of the frames before */
+	add_bits(b, number > 0, 2);
+	add_bits(b, 1, 1);           /* it is shown, */
+	if (number)
+		add_bits(b, 0, 1);   /* and needs others. */
+	add_bits(b, 0, 1);           /* Probabilities adapt. */
+	add_bits(b, 3, 2);           /* with palettes and only whole vectors */
+	add_bits(b, 0, 1);           /* in the size of the sequence */
+	if (!number) {
+		add_bits(b, 0, 2);   /* The same when it is shown. No copies of other blocks */
+		return;
+	}
+	add_bits(b, 0, 3);           /* with the probabilities of the last frame, */
+	add_bits(b, 1, 8);           /* which this one replaces */
+	add_bits(b, 0, 7 * 3);
+	add_bits(b, 0, 1);           /* the same size when it is shown */
+	add_bits(b, 0, 1 + 2 + 1);   /* no filters for vectors */
+}
+
+/* `number` is 0 for a still picture and the first one of an animation. */
 static Bits
-frame_header(const Av1Settings *s, int quantizer, const Weights *w, const Filters *f)
+frame_header(const Av1Settings *s, int number, int quantizer, const Weights *w, const Filters *f)
 {
 	Bits b = { 0 };
 	const int colors = !s->alpha;
-	add_bits(&b, 0, 1);          /* probabilities adapt */
-	add_bits(&b, 2, 2);          /* with palettes, and no whole vectors, which there aren't */
-	add_bits(&b, 0, 1);          /* it is shown in its own size */
-	add_bits(&b, 0, 1);          /* no copies of other blocks */
+	if (s->animated) {
+		add_place(&b, number);
+		add_bits(&b, 0, 1);  /* The next frame goes on with these probabilities. */
+	}
+	else {
+		add_bits(&b, 0, 1);  /* probabilities adapt */
+		add_bits(&b, 2, 2);  /* with palettes, and no whole vectors, which there aren't */
+		add_bits(&b, 0, 1);  /* it is shown in its own size */
+		add_bits(&b, 0, 1);  /* no copies of other blocks */
+	}
 	const int across = (s->width + SIDE - 1) / SIDE, down = (s->height + SIDE - 1) / SIDE;
 	const int tiles = tile_side(s->width) < s->width;
 	add_bits(&b, 1, 1);          /* as few tiles as possible, with the same width */
@@ -198,7 +270,10 @@ frame_header(const Av1Settings *s, int quantizer, const Weights *w, const Filter
 		add_bits(&b, w->luma, 4);
 		add_bits(&b, w->colors, 4);
 	}
-	add_bits(&b, 0, 1);          /* no segments */
+	if (number)
+		add_segments(&b, number == 1);
+	else
+		add_bits(&b, 0, 1);  /* no segments */
 	if (quantizer) {
 		add_bits(&b, 1, 1);      /* superblocks have quantizers of their own, */
 		add_bits(&b, LOG_OF_STEP, 2);
@@ -210,14 +285,20 @@ frame_header(const Av1Settings *s, int quantizer, const Weights *w, const Filter
 			add_bits(&b, f->edges, 6);
 		}
 		add_bits(&b, 0, 4);      /* not sharper, and the same for all modes */
-		add_bits(&b, f->damping - 3, 2);
-		add_bits(&b, 0, 2);      /* the same everywhere */
-		add_bits(&b, f->luma, 6);
-		if (colors)
-			add_bits(&b, f->colors, 6);
+		if (!s->animated) {
+			add_bits(&b, f->damping - 3, 2);
+			add_bits(&b, 0, 2); /* the same everywhere */
+			add_bits(&b, f->luma, 6);
+			if (colors)
+				add_bits(&b, f->colors, 6);
+		}
 		add_bits(&b, 1, 1);      /* blocks choose the size of their transforms */
 	}
+	if (number)
+		add_bits(&b, 0, 1);  /* one frame for each prediction */
 	add_bits(&b, 0, 1);          /* all types of transforms */
+	if (number)
+		add_bits(&b, 0, 7);  /* The whole picture doesn't move. */
 	b.count = (b.count + 7) & ~7;
 	return b;
 }

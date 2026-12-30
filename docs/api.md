@@ -200,7 +200,7 @@ A Worker contains every module that it imports, used or not. Two entries have th
 | Import | Reads, and BMP | Writes |
 | --- | --- | --- |
 | `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP |
-| `kotsubu/avif` | JPEG, PNG, WebP | AVIF, which is the default there. No animations |
+| `kotsubu/avif` | JPEG, PNG, WebP | AVIF, which is the default there |
 
 For other formats, `createKotsubu` from `kotsubu/custom` takes an
 array of parts, and returns `{ convert, optimize, metadata, warmUp }` for their formats. Each part has an import of its
@@ -254,7 +254,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | HEIC | — | Yes | Primary HEVC image only. No HEIC encoder. |
 
 **Animations.** WebP is the default for them. PNG results are APNG files then, and
-the full entry can also write AVIF sequences. JPEG cannot hold an animation, so
+AVIF results are image sequences. JPEG cannot hold an animation, so
 `convert` reports an error. The result has all frames. The times at which they end
 are rounded to whole milliseconds, so these errors don't add up. A frame lasts at
 most 16,777,215 ms, about 4 hours and 39 minutes, and at least one millisecond in
@@ -341,11 +341,12 @@ and a change of the format before that can still lose details. The color of a fu
 transparent pixel isn't kept.
 
 **AVIF.** With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
-the next. Pictures that get smaller also have the shorter filter. `"small"` changes nothing. At Q100, a still picture keeps the exact pixels.
+the next. Pictures that get smaller also have the shorter filter. `"small"` changes nothing. At Q100, all pixels stay exact. The transparency of an
+animation always does.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,
-and the file larger. `colors` decides that for JPEG and still AVIF files, and how a GIF animation becomes WebP:
+and the file larger. `colors` decides that for JPEG and AVIF files, and how a GIF animation becomes WebP:
 
 | Value | JPEG | AVIF | GIF animations as WebP |
 | --- | --- | --- | --- |
@@ -503,7 +504,7 @@ A result has limits too. Use `width` and `height` to stay below them.
 | WebP, JPEG, PNG | 6,000,000 |
 | WebP with `lossless: true`, or with `"auto"` at Q100 | 2,400,000 |
 | AVIF | 6,000,000, or 2,400,000 at Q100 |
-| Animated AVIF | 1,200,000, with both sides rounded up to multiples of 64. There is always enough memory up to 512 × 512. |
+| Animated AVIF | 2,400,000, or 500,000 from an AVIF animation |
 
 An animation can have 1000 frames. All of them together can have 67,108,864 pixels
 before and 16,777,216 after resizing. They count like this:

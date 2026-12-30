@@ -82,8 +82,13 @@ const MODES = [
     ]),
     ["SEGMENT", 8, ["Segment_Id"]],
     ["CHANGE", 4, ["Delta_Q"]],
-    ["INTER", 2, ["Is_Inter"]],
+    // In frames of an animation after the first one: modes, transforms of the difference from the last one, and whether
+    // it is split. These depend on the size: 4, 8, 16 and 32, but the latter are never split.
     ["MODE_LATER", 13, ["Y_Mode"]],
+    ["TYPE_LATER", 16, ["Inter_Tx_Type_Set1"]],
+    ["TYPE_LATER16", 12, ["Inter_Tx_Type_Set2"]],
+    ["TYPE_LATER32", 2, ["Inter_Tx_Type_Set3"], (i) => i === 3],
+    ["PARTS_LATER", 2, ["Txfm_Split"], (i) => i > 5 && i % 6 < 3],
 ];
 // Name, number of symbols, name in the specification, and which tables of each quantizer are needed:
 // those of square transforms up to 32 x 32, and no contexts of transforms along one direction only

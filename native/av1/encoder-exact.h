@@ -141,12 +141,42 @@ exact_waves(const uint8_t *at, enum Mode mode, int has_above, int has_left, vec 
 	return sum16(sum);
 }
 
+/* The levels and the ends of four transforms from their waves */
+INLINE void
+keep_exact(const vec *waves, int16_t *levels, int *ends)
+{
+	const vec zero = wasm_i16x8_const_splat(0);
+	for (int i = 0; i < 4; i++) {
+		const vec a = waves[2 * i], b = waves[2 * i + 1];
+		wasm_v128_store(levels + 16 * i, a);
+		wasm_v128_store(levels + 16 * i + 8, b);
+		ends[i] = largest(wasm_i16x8_max(wasm_v128_andnot(wasm_v128_load(order4), wasm_i16x8_eq(a, zero)),
+			wasm_v128_andnot(wasm_v128_load(order4 + 8), wasm_i16x8_eq(b, zero))));
+	}
+}
+
+/* The waves of the difference from the last frame, and about what they cost */
+STEP int
+exact_change(const uint8_t *at, const uint8_t *before, vec *waves)
+{
+	vec sum = wasm_i16x8_const_splat(0);
+	for (int i = 0; i < 2; i++, at += 4 * PITCH, before += 4 * PITCH) {
+#define ROW(y) wasm_i16x8_sub(load_low16(at + y * PITCH), load_low16(before + y * PITCH))
+		forward_exact(ROW(0), ROW(1), ROW(2), ROW(3), waves + 4 * i);
+#undef ROW
+		for (int k = 0; k < 4; k += 2)
+			sum = wasm_i16x8_add(sum, wasm_u16x8_extadd_pairwise_u8x16(exact_costs(waves[4 * i + k], waves[4 * i + k + 1])));
+	}
+	return sum16(sum);
+}
+
 /* Find the cheapest mode for 8 x 8 pixels of one or two planes. Returns -1 if
  * all of them cost at least as much as a limit, otherwise the mode, with the
- * levels and the end of each transform. */
+ * levels and the end of each transform. The limit becomes its cost. */
 STEP int
-code_exactly(uint8_t *const *at, int planes, int has_above, int has_left, int least, int16_t (*levels)[256], int (*ends)[4])
+code_exactly(uint8_t *const *at, int planes, int has_above, int has_left, int *limit, int16_t (*levels)[256], int (*ends)[4])
 {
+	int least = *limit;
 	vec waves[MODES_TO_TRY][2][8];
 	int best = -1;
 	for (int mode = 0; mode < MODES_TO_TRY; mode++) {
@@ -165,15 +195,8 @@ code_exactly(uint8_t *const *at, int planes, int has_above, int has_left, int le
 	}
 	if (best < 0)
 		return best;
-	const vec zero = wasm_i16x8_const_splat(0);
-	for (int k = 0; k < planes; k++) {
-		for (int i = 0; i < 4; i++) {
-			const vec a = waves[best][k][2 * i], b = waves[best][k][2 * i + 1];
-			wasm_v128_store(levels[k] + 16 * i, a);
-			wasm_v128_store(levels[k] + 16 * i + 8, b);
-			ends[k][i] = largest(wasm_i16x8_max(wasm_v128_andnot(wasm_v128_load(order4), wasm_i16x8_eq(a, zero)),
-				wasm_v128_andnot(wasm_v128_load(order4 + 8), wasm_i16x8_eq(b, zero))));
-		}
-	}
+	for (int k = 0; k < planes; k++)
+		keep_exact(waves[best][k], levels[k], ends[k]);
+	*limit = least;
 	return best;
 }

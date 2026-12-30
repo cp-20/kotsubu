@@ -44,8 +44,8 @@ for (const reader of readers) for (const writer of writers) test(`only ${reader}
     await warmUp();
     const run = api => api.convert(files[reader], options).then(({ data, frames }) => [frames, Buffer.from(data)], ({ code }) => code);
     const found = await run({ convert });
-    // An animated PNG file also needs the writer for WebP. An animation cannot become a JPEG file, or an AVIF file without the full entry.
-    if (reader === "gif" && writer !== "webp") return assert.equal(found, writer === "png" ? "UNSUPPORTED_FORMAT" : "UNSUPPORTED_CONVERSION");
+    // An animated PNG file also needs the writer for WebP. An animation cannot become a JPEG file.
+    if (reader === "gif" && (writer === "png" || writer === "jpeg")) return assert.equal(found, writer === "png" ? "UNSUPPORTED_FORMAT" : "UNSUPPORTED_CONVERSION");
     assert.equal(found[0], reader === "gif" ? 3 : 1);
     assert.deepEqual(found, await run(full));
 });

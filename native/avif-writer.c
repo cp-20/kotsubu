@@ -123,8 +123,10 @@ static const char alpha_name[] = "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha";
 static Av1Settings
 settings_for(const AvifSettings *s, int track)
 {
-	return (Av1Settings) { .width = s->width, .height = s->height, .quality = s->quality, .halved = s->halved, .alpha = track == ALPHA,
-		.fast = s->fast };
+	const int animated = s->frames > 1, alpha = track == ALPHA;
+	/* Transparency nearly always is all or nothing in animations, and without a loss that takes few bytes. */
+	return (Av1Settings) { .width = s->width, .height = s->height, .quality = animated && alpha ? 100 : s->quality, .halved = s->halved, .alpha = alpha,
+		.animated = animated, .fast = s->fast };
 }
 
 /* The still picture, or the first one of an animation. `offsets` say where the
@@ -457,40 +459,57 @@ is_opaque(const uint8_t *rgba, size_t pixels)
 	return rest == 255 && !wasm_v128_any_true(wasm_u32x4_shr(wasm_v128_not(all), 24));
 }
 
+/* Code a picture for the frame with a number. */
 static int
-add_track(AvifWriter *w, int track, const uint8_t *data)
+add_track(AvifWriter *w, int track, int frame, const uint8_t *data, const uint8_t *before)
 {
 	Output *const out = &w->data[track];
-	const size_t before = out->size;
+	const size_t start = out->size;
 	const AvifSettings *const s = &w->settings;
 	const int across = (s->width + 15) & ~15, down = (s->height + 15) & ~15, halved = s->input == AVIF_HALVED;
-	Av1Picture p = { .rgba = data, .stride = 4 * s->width };
+	Av1Picture p = { .rgba = data, .stride = 4 * s->width, .before = before };
 	if (s->input != AVIF_PIXELS) {
 		const size_t size = (size_t) (across >> halved) * (down >> halved);
 		p = (Av1Picture) { .planes = { data, data + (size_t) across * down, data + (size_t) across * down + size }, .stride = across };
 	}
 	if (!av1_picture(w->av1[track], &p, out))
 		return 0;
-	w->sizes[track][w->frames] = out->size - before;
+	w->sizes[track][frame] = out->size - start;
 	return 1;
 }
 
+/* The alpha channel starts when a pixel is transparent. All frames before that one were opaque. */
+static int
+start_alpha(AvifWriter *w, const uint8_t *before)
+{
+	const Av1Settings alpha = settings_for(&w->settings, ALPHA);
+	w->av1[ALPHA] = av1_new(&alpha);
+	for (int i = 0; w->av1[ALPHA] && i < w->frames; i++) {
+		if (!add_track(w, ALPHA, i, before, i ? before : NULL))
+			return 0;
+	}
+	return w->av1[ALPHA] != NULL;
+}
+
 int
-avif_add(AvifWriter *w, const uint8_t *rgba, unsigned duration)
+avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, unsigned duration)
 {
 	const AvifSettings *const s = &w->settings;
 	if (w->frames == s->frames)
 		return 0;
 	w->durations[w->frames] = duration ? duration : 1;
-	if (!w->frames && s->input == AVIF_PIXELS && !is_opaque(rgba, (size_t) s->width * s->height)) {
-		const Av1Settings alpha = settings_for(s, ALPHA);
-		if (!(w->av1[ALPHA] = av1_new(&alpha)))
-			return 0;
-	}
-	if (!add_track(w, COLORS, rgba) || (w->av1[ALPHA] && !add_track(w, ALPHA, rgba)))
+	if (!w->av1[ALPHA] && s->input == AVIF_PIXELS && !is_opaque(data, (size_t) s->width * s->height) && !start_alpha(w, before))
+		return 0;
+	if (!add_track(w, COLORS, w->frames, data, before) || (w->av1[ALPHA] && !add_track(w, ALPHA, w->frames, data, before)))
 		return 0;
 	w->frames++;
 	return 1;
+}
+
+size_t
+avif_size(const AvifWriter *w)
+{
+	return w->data[COLORS].size + w->data[ALPHA].size;
 }
 
 int

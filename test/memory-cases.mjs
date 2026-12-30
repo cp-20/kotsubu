@@ -335,16 +335,14 @@ export const source = (kind, w, h) => (stills[kind] ?? movies[kind])[0](w, h);
 // In place of the module that writes AVIF files, which has a memory of its own
 const nowhere = {
     HEAPU32: new Uint32Array(4),
-    _malloc: () => 8,
-    _free() {},
-    _av_writer(w, h) {
+    _moving_start(w, h) {
         this.HEAPU8 = new Uint8Array(4 * w * h);
         return 1;
     },
-    _av_pixels: () => 0,
-    _av_push: () => 0,
-    _av_finish: () => 0,
-    _av_writer_close() {},
+    _moving_pixels: () => 0,
+    _moving_add: () => 1,
+    _moving_finish: () => 8,
+    _moving_free() {},
 };
 
 // Convert a file with an instance of the common module.

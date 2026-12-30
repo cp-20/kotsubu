@@ -1,4 +1,4 @@
-/* Decode pictures of the AV1 encoder with libaom, and compare them with the
+/* Decode pictures and animations of the AV1 encoder with libaom, and compare them with the
  * pixels that the encoder expects. */
 #include <aom/aom_decoder.h>
 #include <aom/aomdx.h>
@@ -12,6 +12,8 @@ static int wild;
 #define COST_OF_16 COST(40)
 #define COST_OF_32 COST(48)
 #define COST_OF_DIRECTION COST(20)
+#define COST_OF_SAME COST(8)
+#define COST_OF_CHANGE COST(24)
 #define COST_OF_FACTORS COST(56)
 #define COST_OF_SLANTED (wild ? (int) some(100) : 70)
 #define CLEAR_LINES (wild ? some(5) / 5.0f : 0.7f)
@@ -101,37 +103,32 @@ paint(uint8_t *rgba, int width, int height, int kind)
 	}
 }
 
+/* The next picture of an animation: some areas change completely, others a little, and most stay. */
 static void
-check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, int alpha, int kind)
+change(uint8_t *rgba, const uint8_t *before, int width, int height)
 {
-	char name[100];
-	const int fast = !some(4);
-	snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, fast %d, kind %d, wild %d", width, height, quality, halved, alpha, fast, kind, wild);
-	uint8_t *const rgba = malloc((size_t) 4 * width * height);
-	paint(rgba, width, height, kind);
-	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .fast = fast });
-	/* The encoder doesn't know the pixels after the filters. */
-	const int filtered = !a->lossless && some(8) == 0;
-	if (!filtered)
-		a->filters = (Filters) { .damping = 3 };
-	Output out = { 0 };
-	const int complete = av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width }, &out);
-	uint8_t *const data = malloc(out.size);
-	size_t size = 0;
-	for (const Piece *p = out.first; p; size += p->size, p = p->next)
-		memcpy(data + size, p->data, p->size);
-	if (!complete || size != out.size || aom_codec_decode(decoder, data, size, NULL)) {
-		fail("%s: %zu bytes, %s", name, size, aom_codec_error(decoder));
-		goto done;
+	memcpy(rgba, before, (size_t) 4 * width * height);
+	uint8_t *const other = malloc((size_t) 4 * width * height);
+	for (int i = some(4); i > 0; i--) {
+		const int w = 1 + some(width), h = 1 + some(height), left = some(width - w + 1), top = some(height - h + 1), little = some(2), noise = 1 + some(40);
+		paint(other, width, height, some(KINDS));
+		for (int y = top; y < top + h; y++) {
+			for (int x = 4 * left; x < 4 * (left + w); x++) {
+				uint8_t *const to = rgba + 4 * y * width + x;
+				const int value = *to + (int) some(noise) - noise / 2;
+				*to = !little ? other[4 * y * width + x] : value < 0 ? 0 : value > 255 ? 255 : value;
+			}
+		}
 	}
-	aom_codec_iter_t next = NULL;
-	const aom_image_t *const image = aom_codec_get_frame(decoder, &next);
-	if (!image || (int) image->d_w != width || (int) image->d_h != height || image->monochrome != alpha ||
-		(!alpha && image->fmt != (a->scene.halved ? AOM_IMG_FMT_I420 : AOM_IMG_FMT_I444))) {
-		fail("%s: no picture", name);
-		goto done;
-	}
-	for (int plane = 0; plane < a->planes && !filtered; plane++) {
+	free(other);
+}
+
+/* Compare what libaom shows with the pixels that the encoder expects, and with the source. Returns 0 if they are different. */
+static int
+same_picture(const char *name, const Av1 *a, const aom_image_t *image, const uint8_t *rgba)
+{
+	const int width = a->settings.width, height = a->settings.height, alpha = a->settings.alpha;
+	for (int plane = 0; plane < a->planes; plane++) {
 		double errors = 0;
 		int seen = 0;
 		const int half = plane ? a->scene.halved : 0;
@@ -156,7 +153,7 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 				}
 				if (is != expected || (a->lossless && is != p[alpha ? 3 : plane == 0 ? 1 : plane == 1 ? 2 : 0])) {
 					fail("%s: plane %d is %d instead of %d at %d, %d", name, plane, is, expected, x, y);
-					goto done;
+					return 0;
 				}
 			}
 		}
@@ -165,11 +162,54 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 		if (!a->lossless && !wild && seen >= 256 >> 2 * half && mean > step * step + 2)
 			fail("%s: the mean squared error of plane %d is %.1f, with steps of %.1f", name, plane, mean, step);
 	}
-done:
-	output_clear(&out);
-	free(data);
+	return 1;
+}
+
+static void
+check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, int alpha, int kind, int frames)
+{
+	uint8_t *rgba = malloc((size_t) 4 * width * height), *before = malloc((size_t) 4 * width * height);
+	paint(rgba, width, height, kind);
+	const int fast = !some(4);
+	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .fast = fast, .animated = frames > 1 });
+	/* The encoder doesn't know the pixels after the filters. */
+	const int filtered = frames == 1 && !a->lossless && some(8) == 0;
+	if (!filtered)
+		a->filters = (Filters) { .damping = 3 };
+	for (int i = 0, right = 1; i < frames && right; i++) {
+		char name[120];
+		snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, fast %d, kind %d, wild %d, picture %d of %d", width, height, quality, halved, alpha, fast, kind, wild, i, frames);
+		if (i) {
+			uint8_t *const last = rgba;
+			rgba = before;
+			before = last;
+			change(rgba, before, width, height);
+		}
+		Output out = { 0 };
+		const int complete = av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .before = i ? before : NULL }, &out);
+		uint8_t *const data = malloc(out.size);
+		size_t size = 0;
+		for (const Piece *p = out.first; p; size += p->size, p = p->next)
+			memcpy(data + size, p->data, p->size);
+		aom_codec_iter_t next = NULL;
+		const aom_image_t *image = NULL;
+		if (!complete || size != out.size || aom_codec_decode(decoder, data, size, NULL)) {
+			fail("%s: %zu bytes, %s, %s", name, size, aom_codec_error(decoder), aom_codec_error_detail(decoder) ? aom_codec_error_detail(decoder) : "");
+			right = 0;
+		}
+		else if (!(image = aom_codec_get_frame(decoder, &next)) || (int) image->d_w != width || (int) image->d_h != height || image->monochrome != alpha ||
+			(!alpha && image->fmt != (a->scene.halved ? AOM_IMG_FMT_I420 : AOM_IMG_FMT_I444))) {
+			fail("%s: no picture", name);
+			right = 0;
+		}
+		else if (!filtered)
+			right = same_picture(name, a, image, rgba);
+		output_clear(&out);
+		free(data);
+	}
 	av1_free(a);
 	free(rgba);
+	free(before);
 }
 
 /* The inverse transforms have to be exactly those of the specification for all
@@ -303,7 +343,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < n; i++) {
 		wild = i % 4 != 0;
 		const int most = i % 16 ? 100 : 300, wide = i % 20 == 0 ? 4000 + some(4193) : 1 + some(most);
-		check(&decoder, wide, 1 + some(most), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS));
+		check(&decoder, wide, 1 + some(most), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS), some(2) ? 1 : 2 + some(5));
 	}
 	aom_codec_destroy(&decoder);
 	printf("AV1: %d pictures\n", n);
