@@ -226,6 +226,6 @@ export default [
     ["a block that begins behind one with all coefficients is listed one bit too late", lanes, "lane_listed_again", "number_at(lane_to[i] + index_of(x)) = listed(x);", "number_at(lane_to[i] + index_of(x)) = listed(x - at_place(1));"],
     ["a value that isn't plain changes where its block begins", lanes, "lane_value", "*item &= ~from_low(PLAIN);", "*item &= ~from_low(PLAIN) - at_place(1);"],
     ["a piece has a block that isn't complete", lanes, "lane_event", "a->n = zero + k;", "a->n = zero + k + 1;"],
-    ["a block that begins after a turn is listed where the last one was", lanes, "lane_continues", "a->list + ++a->n) = listed(x);", "a->list + a->n++) = listed(x);"],
+    ["a block that begins after a turn is listed where the last one was", lanes, "lane_continues", "a->list + ++a->n) = listed(x);", "a->list + a->n++) = listed(x);", calls("says_began")],
     ["a block that begins after a turn is listed one bit too late", lanes, "lane_starts", "a->list + a->n) = listed(x);", "a->list + a->n) = listed(x - at_place(1));"],
 ];

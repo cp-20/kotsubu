@@ -1943,11 +1943,11 @@ PROMISE(needs(LANE_CODES && LANE_LISTS && LANE_SLOTS) writes(said_here))
 
 /* Go on with the last block, where x is. If the tables don't know its next code,
  * read that one alone. bit, next: where this block starts, and what follows it.
- * Returns 0 if the lane can't go on here. Proof: open-steps; separate; no-tables; parts 6 */
+ * Returns 0 if the lane can't go on here. Proof: open-steps; separate; no-tables; cases WIDE_TABLE; parts 8 */
 static int
 lane_continues(int i, uint64_t x, uint32_t bit, uint32_t next)
 PROMISE(
-	FOR_LANE(i) needs(LANE_CODES && LANE_SLOTS && OWN_BEFORE(i))
+	FOR_LANE(i) needs(ONE_LANES_WIDTH && LANE_CODES && LANE_SLOTS && OWN_BEFORE(i))
 	needs(!IS_OWN(i) || (said_lane == i && LANE_ACTIVE(i) && CODES_KNOWN(LANES_WIDE) && CONTINUES(x) && lane_part[X_BLOCK(x, LANES_WIDE)] == X_BLOCK(x, LANES_WIDE) && X_BLOCK(x, LANES_WIDE) < MCU_BLOCKS))
 	needs(PIECE_FITS(i, MORE_BLOCKS - 1) && X_BLOCK(x, LANES_WIDE) <= OWN_PIECE(i).n)
 	needs(lane_to[i] <= OWN_PIECE(i).list + OWN_PIECE(i).n - X_BLOCK(x, LANES_WIDE))
