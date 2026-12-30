@@ -61,6 +61,7 @@ const programs = [
     { source: "proofs/memory/jpeg-tables.h", uses: "all", target: "JpegTablesFollowed.lean", space: "Kotsubu.Spec.Jpeg.TablesFollowed", what: "jpeg-tables.h", functions: /^jpeg_says_(file|tables?|frame|component|again|segment_codes|codes|typical|typical_byte|same_codes)$/ },
     { source: "webp-file.c", target: "WebpFollowed.lean", space: "Kotsubu.Spec.Webp.Followed", what: "webp-walk.h", functions: /^webp_says_/ },
     { source: "proofs/memory/webp-written.h", knows: "KNOWS_WRITTEN", uses: ["webp_writes_canvas", "webp_writes_profile", "webp_writes_plays", "webp_writes_frame"], target: "WebpWrittenFollowed.lean", space: "Kotsubu.Spec.Webp.WrittenFollowed", what: "webp-written.h", functions: /^webp_writes_/ },
+    { source: "proofs/memory/webp-cost.h", knows: "WEBP_COUNT_SIZES", uses: "all", target: "WebpCostFollowed.lean", space: "Kotsubu.Spec.Webp.CostFollowed", what: "webp-cost.h", functions: /^webp_cost_/ },
     { source: "apng.c", target: "ApngFollowed.lean", space: "Kotsubu.Spec.Png.FramesFollowed", what: "apng-walk.h", functions: /^apng_says_/ },
     { source: "proofs/memory/vp8l-steps.h", uses: "all", target: "Vp8lStepsFollowed.lean", space: "Kotsubu.Spec.Vp8l.StepsFollowed", what: "vp8l-steps.h", functions: /^steps_/ },
     { source: "proofs/memory/vp8l-tiles.h", uses: "all", target: "Vp8lTallyFollowed.lean", space: "Kotsubu.Spec.Vp8l.TallyFollowed", what: "vp8l-tiles.h", functions: /^tile_/ },
