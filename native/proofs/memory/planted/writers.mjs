@@ -364,6 +364,22 @@ export default [
 ];
 
 export const programs = [
+    ["the new parent takes its children's length", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "es.Perm ((i - 1) ::", "es.Perm (i ::"],
+    ["one of the split leaves is two levels lower", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "(j + 1) :: (j + 1) :: rest", "(j + 1) :: (j + 2) :: rest"],
+    ["the split yields only one leaf", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "(j + 1) :: (j + 1) :: rest", "(j + 1) :: rest"],
+    ["the split uses a third deepest leaf instead of the shorter one", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "i :: i :: j :: rest", "i :: i :: i :: rest"],
+    ["the split may also use the parent level", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "1 ≤ j → j + 1 < i", "1 ≤ j → j + 1 ≤ i"],
+    ["a depth of 64 fits into the temporary tree", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "1 ≤ d ∧ d ≤ 63", "1 ≤ d ∧ d ≤ 64"],
+    ["occupancy is allowed one unit of slack", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "full : space63 ds = 2 ^ 63", "full : space63 ds ≤ 2 ^ 63"],
+    ["a pair may require three shallower levels", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "16 < i → 1 ≤ j →", "16 < i → 3 ≤ j →"],
+    ["the shortened tree must be smaller by a whole leaf", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "Tree es ∧ es.length = ds.length ∧", "Tree es ∧ es.length + 1 = ds.length ∧"],
+    ["a step must cut the total depth by two", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "es.sum < ds.sum", "es.sum + 1 < ds.sum"],
+    ["the complete deepest row is allowed to be a singleton", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "top : ∀ k ∈ rest, k ≤ i", "top : ∀ k ∈ rest, k ≤ i + 1"],
+    ["the nearest shorter level can be an empty root", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "(tree : Tree (i :: i :: rest)) (tall : 16 < i)", "(tree : Tree (i :: i :: rest)) (tall : 1 < i)"],
+    ["the tree can have every length-sixteen leaf", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "ds.length ≤ 257", "ds.length ≤ 65536"],
+    ["the last pass keeps a seventeen-bit code", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "(small : d ≤ 16)", "(small : d ≤ 17)"],
+    ["removing the spare leaf removes a second one as well", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "t.length + 1 = ds.length", "t.length + 2 = ds.length"],
+    ["the final tree contains only codes below length sixteen", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "∀ k ∈ es, k ≤ 16", "∀ k ∈ es, k < 16"],
     ["a code of depth zero can reserve the root", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "1 ≤ d ∧ d ≤ 16", "0 ≤ d ∧ d ≤ 16"],
     ["a JPEG code can have depth seventeen", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "1 ≤ d ∧ d ≤ 16", "1 ≤ d ∧ d ≤ 17"],
     ["the removed leaf has twice its real weight", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "units ds + 2 ^ (16 - d) = 2 ^ 16", "units ds + 2 ^ (17 - d) = 2 ^ 16"],
