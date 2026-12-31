@@ -495,6 +495,21 @@ export default [
 ];
 
 export const programs = [
+    ["the 16 corrections use the unreversed lane order", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "(15 - i % 16) = ACWindow.bit", "(i % 16) = ACWindow.bit"],
+    ["the mask is taken one entry too late", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "= ACWindow.bit (xs i)", "= ACWindow.bit (xs (i + 1))"],
+    ["the interval loses its final correction", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "(start + n) = ACWindow.raw xs start n", "(start + n) = ACWindow.raw xs start (n - 1)"],
+    ["the masks are written on the other side of the word", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "Last.checked t start (start + n) i = (string (i / 16)).testBit (15 - i % 16)", "Last.checked t start (start + n) i = (string (i / 16)).testBit (i % 16)"],
+    ["the checked correction bits belong to the following slot", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "Last.checked t start (start + n) i", "Last.checked t start (start + n) (i + 1)"],
+    ["the kept ending has the preceding width", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "ACSlot.packed xs (start + n) n 0 none", "ACSlot.packed xs (start + n) (n - 1) 0 none"],
+    ["the kept token carries a positive sign", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", " n 0 none", " n 0 (some true)"],
+    ["the second pass tests only the old mark", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "(ACUpdates.visit (change 2) k v (notes (beginAt run) (left ++ b :: right))).odd", "(ACUpdates.visit (change 2) k v (notes (beginAt run) (left ++ b :: right))).odd && v.odd"],
+    ["the note lookup starts from the following rank", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "rebuilt v k (notes", "rebuilt v (k + 1) (notes"],
+    ["the backed up words stop one entry early", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "physical t start (start + n)", "physical t start (start + n - 1)"],
+    ["a preceding block receives the correction string", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "let state := ACNotes.walk (beginAt run) left", "let state := ACNotes.walk (beginAt run) (left.drop 1)"],
+    ["the cursor absorbs another end after the bits", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "(c.bit + count))", "(c.bit + count + 1))"],
+    ["the restored square has corrections in reverse order", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "state (path xs start n) (c.bit", "state (path xs start n).reverse (c.bit"],
+    ["the stored run drops its first word at conversion", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "ACFinish.file s a z out w", "ACFinish.file s a z out.tail w"],
+    ["the block gains a place for the end itself", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "(path xs start n).length = n", "(path xs start n).length = n + 1"],
     ["a covered end resets the reader count", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "if s.pending = 0 then c.ends else", "if s.pending = 0 then 0 else"],
     ["a stored run includes the old pending blocks", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "then c.ends else s.pending", "then c.ends else s.pending + c.ends"],
     ["the correction scan advances a place at the copy boundary", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "Valid scan { c with ends := n } path", "Valid scan { c with ends := n, k := c.k + 1 } path"],
