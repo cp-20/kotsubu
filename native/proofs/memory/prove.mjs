@@ -76,6 +76,8 @@
 //   "cases X Y" one for each combination. That is much faster if promises tell kinds of data
 //   apart. X stands for a condition that doesn't change during the function, and all parts of
 //   these promises have to say themselves which kind they are for.
+// - "batch 32" asks CBMC about at most 32 ordinary checks at once within each part, for large tables. It does not
+//   change which checks belong to the part. Those about reaching the end still go together.
 // - "separate" gives CBMC each condition of a promise on its own: "x || (a && b)" as "x || a" and
 //   "x || b". That is much faster for some functions with many conditions, and slower for others.
 // - "parts 3" makes three proofs, each for a third of the checks. That is for functions that take
@@ -149,7 +151,7 @@ const edition = 1, prover = ["prove.mjs", "slice.mjs", "properties.mjs"].map(f =
 
 // Options without a value, which the code can see as ANY_LOADS and so on
 const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables", "closed-tables", "closed-input", "any-tails", "own-tables", "open-steps"];
-const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", "floats", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
+const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "batch", "separate", "conversions", "z3", "floats", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -449,6 +451,8 @@ class Unit {
                 // Other files only see the comment next to the promise, and they have to know these, see checks().
                 const promised = this.promises.get(name)?.file ?? place.file;
                 if (["cases", "trusted"].includes(key) && place.file !== promised) throw new Stop(`${name}: "${key}" has to stand next to the promise in ${relative(native, promised)}, where other files see it`);
+                if (key === "batch" && (values.length !== 1 || !Number.isSafeInteger(Number(values[0])) || Number(values[0]) < 1 ||
+                    found.batch && found.batch[0] !== values[0])) throw new Stop(`${name}: batch needs one positive integer`);
                 found[key] = [...new Set([...found[key] ?? [], ...values])];
             }
         }
@@ -604,6 +608,16 @@ function groups(checks, z3, part, parts) {
     return z3 || !mine.length ? mine : [mine.flat()];
 }
 
+/** Smaller CBMC calls within one part. Keep the questions about reachability together. They need a witness, and it is
+ *  the same run of the program that has to account for all its outcomes. The other checks each stand on their own. */
+function batches(group, size) {
+    if (!size || group.length <= size) return [group];
+    const own = group.filter(check => check.startsWith("harness.")), others = group.filter(check => !check.startsWith("harness."));
+    const result = own.length ? [own] : [];
+    for (let at = 0; at < others.length; at += size) result.push(others.slice(at, at + size));
+    return result;
+}
+
 /** z3 gets what is about calculations with pointers apart from what is about accesses, and what the called functions need apart from the rest. For
  *  read_prefix_code() (vp8l-codes.c), the first two take 20 s, but more than 400 s together. For deflate_push() (deflate.c), the other two take less than two
  *  minutes, and more than 15 together. This doesn't change what a part has, so older results still count. */
@@ -749,11 +763,13 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         const { text } = await solve(["--property", options.trace, "--trace", "--trace-show-function-calls"]);
         return result(false, text.split("\n").filter(l => !/__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library/.test(l)).slice(-options.lines).join("\n"));
     }
+    const batch = Number(extra.batch?.[0] ?? 0);
     if (expect) {
         const { code, text } = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = listed(text);
         if (code || !all.length) return failed({ text });
         const like = all.filter(({ check, text }) => !check.startsWith("harness.") && new RegExp(expect).test(text)), names = like.map(({ check }) => check);
-        const todo = !names.length ? [] : "z3" in extra ? groups(names, true, 1, 1).flatMap(questions) : [names];
+        const matching = !names.length ? [] : "z3" in extra ? groups(names, true, 1, 1).flatMap(questions) : [names];
+        const todo = matching.flatMap(group => batches(group, batch));
         while (todo.length) {
             const group = todo.shift(), together = "z3" in extra && group.length > 1, done = await solve(["--stop-on-fail", ...group.flatMap(check => ["--property", check])], together);
             if (together && done.late) {
@@ -770,7 +786,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         return definite(true, `none of ${names.length} checks like that`);
     }
     let asked = [[]];
-    if ("z3" in extra || ieee || parts > 1) {
+    if ("z3" in extra || ieee || parts > 1 || batch) {
         const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], { ...limits, names: true }), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
         if (done.code || !all.includes("harness.assertion.1")) return failed(done);
         asked = groups(all, "z3" in extra, part, parts);
@@ -780,7 +796,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
     }
     const found = [];
     let right = 0;
-    for (const todo = [...asked]; todo.length;) {
+    for (const todo = asked.flatMap(group => batches(group, batch)); todo.length;) {
         const group = todo.shift(), together = "z3" in extra && group.length > 1 && !group[0].startsWith("harness.");
         const done = await solve(group.flatMap(check => ["--property", check]), together, ieee && !group[0].startsWith("harness."));
         if (together && done.late) {

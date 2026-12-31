@@ -554,6 +554,57 @@ test("the parts of a proof share its checks, even if there are more parts than c
     assert.deepEqual([checks("parts 4", 4), checks("z3", 1), checks("z3; parts 2", 2), checks("z3; parts 9", 9)], [all, all, all, all]);
 });
 
+test("smaller batches still prove every check and refuse a wrong answer", cbmc, t => {
+    const checks = option => {
+        const { status, stdout } = tree(t, next(option))("next");
+        assert.equal(status, 0, stdout);
+        return [...stdout.matchAll(/^proven next .*: (\d+) checks /gm)].reduce((sum, [, n]) => sum + Number(n), 0);
+    };
+    const all = checks("no-tables");
+    assert.ok(all > 9);
+    for (const option of ["no-tables; batch 3", "parts 4; batch 2", "z3; batch 2"]) assert.equal(checks(option), all);
+    const wrong = next("parts 2; batch 1");
+    wrong["next.c"] = wrong["next.c"].replace("returned == 1", "returned == 2");
+    const prove = tree(t, wrong);
+    for (const args of [[], ["--expect", "gives"]]) {
+        const { status, stdout } = prove("next", "", "", ...args);
+        assert.equal(status, 1, stdout);
+        assert.match(stdout, /this gives\(\) isn't true at the end/);
+    }
+});
+
+test("batch sizes are positive integers and the end of the function must remain reachable", cbmc, t => {
+    for (const n of ["", "0", "-2", "2.5", "1 2"]) {
+        const { status, stderr } = tree(t, next("batch " + n))("next");
+        assert.equal(status, 1, stderr);
+        assert.match(stderr, /batch needs one positive integer/);
+    }
+    const blocked = next("batch 1");
+    blocked["next.c"] = blocked["next.c"].replace("i == 1", "i == 1 && i == 2");
+    const { status, stdout } = tree(t, blocked)("next");
+    assert.equal(status, 1, stdout);
+    assert.match(stdout, /Nothing gets to the end/);
+});
+
+test("batch keeps reachability together and bounds the other questions", cbmc, t => {
+    const prove = tree(t, next("no-tables; batch 2"));
+    const path = process.env.PATH, real = spawnSync("sh", ["-c", "command -v cbmc"], { encoding: "utf8" }).stdout.trim(), log = join(prove.root, "questions");
+    writeFileSync(join(prove.root, "cbmc"), `#!/bin/sh
+n=0; own=0
+for x; do case "$x" in harness.*) own=1 ;; --property) n=$((n + 1)) ;; esac; done
+if [ "$n" -gt 0 ]; then echo "$own $n" >> "${log}"; fi
+exec "${real}" "$@"
+`, { mode: 0o755 });
+    process.env.PATH = `${prove.root}:${path}`;
+    t.after(() => { process.env.PATH = path; });
+    const { status, stdout } = prove("next");
+    assert.equal(status, 0, stdout);
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(calls.filter(s => s.startsWith("1 ")).length, 1);
+    const ordinary = calls.filter(s => s.startsWith("0 "));
+    assert.ok(ordinary.length >= 4 && ordinary.every(s => /^0 [12]$/.test(s)), calls.join(", "));
+});
+
 test("z3 gets a question again if it doesn't answer", cbmc, t => {
     const prove = tree(t, next("z3")), path = process.env.PATH, real = spawnSync("sh", ["-c", "command -v z3"], { encoding: "utf8" }).stdout.trim(), first = join(prove.root, "first");
     // The first question to this z3 never has an answer.
