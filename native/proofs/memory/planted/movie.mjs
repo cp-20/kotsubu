@@ -84,6 +84,8 @@ export default [
     ["the lossless frame has no encoder", "webp.c", "add_picked_lossless", "add_lossless(m, m->vp8l, p->q, pixels, stride)", "add_lossless(m, NULL, p->q, pixels, stride)", calls("add_lossless")],
     ["the encoders can stay closed", "webp.c", "start_lossy", "const int status = open_encoders(m);", "const int status = 0;", value],
     ["the queued picture has overlapping rows", "webp.c", "add_picked_exact", "add_behind_queue(m, p->q, pixels, stride);", "add_behind_queue(m, p->q, pixels, 0);", calls("add_behind_queue")],
+    ["an explicit alpha plane starts at the next pixel", "webp.c", "add_pixels", "vp8_add(l->vp8, pixels, stride, w, h, visible, 1)", "vp8_add(l->vp8, pixels, stride, w, h, visible + 1, 1)", calls("vp8_add")],
+    ["a hidden square is left out of the visibility map", "webp.c", "add_pixels", "lossy_add(l, pixels, stride, w, h, hidden, 1)", "lossy_add(l, pixels, stride, w, h, hidden ? hidden + 1 : NULL, 1)", calls("lossy_add")],
     ["the lossy picture has overlapping rows", "webp.c", "add_picked_pixels", "add_pixels(m, p->q, pixels, stride,", "add_pixels(m, p->q, pixels, 0,", calls("add_pixels")],
     ["the full picture has overlapping rows", "webp.c", "add_in_full", "q.same == PICTURE ? add_plain(m, q, pixels, stride)", "q.same == PICTURE ? add_plain(m, q, pixels, 0)", calls("add_plain")],
     ["a failed start can leave out a frame", "webp.c", "add_picked_lossy", "else if (m->careful)\n\t\tstatus = TOO_LARGE;", "else if (m->careful)\n\t\tstatus = 0;", value],

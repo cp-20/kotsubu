@@ -2030,9 +2030,17 @@ PROMISE(
 	return status;
 }
 
+/* Two cases cover the optional alpha of a picture. A repeated frame
+ * needs no such buffer in either case. */
+#ifdef FRAME_ALPHA
+#define FRAME_PLANE(p, n) (FRAME_ALPHA ? object(p, n) : missing(p))
+#else
+#define FRAME_PLANE(p, n) (missing(p) || object(p, n))
+#endif
+
 /* A frame of pixels. It keeps what is in the hidden squares, if there are any. With `visible`, that
  * is the alpha of the frame. A large one stays in the queue until write_alone(), because it can still be
- * smaller without losses. Proof: parts 2 */
+ * smaller without losses. Proof: cases FRAME_ALPHA; separate; parts 3 */
 static int
 add_pixels(Movie *m, Queued q, const uint8_t *pixels, int stride, const Unseen *hidden, uint8_t *visible)
 PROMISE(
@@ -2040,7 +2048,7 @@ PROMISE(
 	needs(OWES(m, q) && (!m->careful || m->waiting == 0))
 	needs(QUEUED(q) && (q.same != PICTURE || PIXELS(pixels, stride, q.rect.w, q.rect.h)))
 	needs(q.same != PICTURE || UNSEEN_MAP(hidden, q.rect.w, q.rect.h))
-	needs(q.same != PICTURE || missing(visible) || object(visible, PRODUCT(q.rect.h, q.rect.w)))
+	needs(q.same != PICTURE || FRAME_PLANE(visible, PRODUCT(q.rect.h, q.rect.w)))
 	writes(WRITES_FRAME(m), m->waiting, m->alone, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m); q.same == PICTURE && visible != NULL: whole(visible))
 	frees(FREES_LOSSY(m))
 	LOSSY_STAYS(m)
