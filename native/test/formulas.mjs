@@ -2088,6 +2088,33 @@ proof("MAKE_JPEG", [[0], [1], [8], [11], [16], [8, "ends"], ...range(1, 16).filt
     }
 });
 
+// A gray DC scan can begin partway through a row, and its final vector can have
+// any number of unused lanes. The next call uses the last real mean. The two
+// color predictors are unrelated to the scan and must retain all their bits.
+proof("MAKE_JPEG", [...range(1, 17).map(n => [7, n]), [0, 1], [0, 8], [0, 17], [13, 25]],
+    relies("jpeg-writer.c", "MEAN_PLAIN = 11"), function* jpeg_gray_means(execute, first, n) {
+    const prepare = m => {
+        m.margin(IN, 2 * first);
+        m.means = samples(m, "mean", IN + 2 * first, n, 16, { used: 11, margin: 14 });
+        m.last = samples(m, "last", ABOVE, 3, 32);
+        m.assumed = [within(m.last[0], -1024, 1023)];
+        m.scratch(OUT + 2 * n, 14);
+        return [IN, first, n, OUT, ABOVE];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, n];
+        let prior = m.last[0];
+        const tokens = m.read(OUT, n, 16);
+        for (const [i, mean] of m.means.map(signed).entries()) {
+            const change = mean.sub(prior), size = bitsFor(magnitude(change), 11);
+            yield [whole(tokens[i]), size.shl(11).add(plainBits(change, size))];
+            yield fits(whole(tokens[i]), 11);
+            prior = mean;
+        }
+        yield* zip(m.read(ABOVE, 3, 32), [prior, m.last[1], m.last[2]]);
+    }
+});
+
 // T.81, F.1.2.1: the mean of a block is written as the change since the block of the same component before it. An MCU has one or
 // four blocks of brightness, and one of each color. A token has the size of the change in front of its 11 bits, and the highest
 // bit for colors.

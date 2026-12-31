@@ -2060,6 +2060,18 @@ jpeg_last(const uint16_t *own, const uint16_t *last_bits, int count, uint32_t *t
 	return found;
 }
 
+/* A gray scan can continue at a nonzero block of the current row. */
+PROVE int
+jpeg_gray_means(int16_t *means, int first, int n, uint16_t *tokens, int *last)
+{
+	const Writer w = { .blocks = { .means = means }, .tokens = tokens };
+	Scan s;
+	memcpy(s.before, last, sizeof(s.before));
+	const int count = gray_means(&w, &s, first, n);
+	memcpy(last, s.before, sizeof(s.before));
+	return count;
+}
+
 /* The means of n MCUs with 3 or 6 blocks, the first ones of this row */
 PROVE int
 jpeg_means(int16_t *means, int mcus, int n, int per, uint16_t *tokens, int *last)

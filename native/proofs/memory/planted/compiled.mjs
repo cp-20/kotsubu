@@ -4,6 +4,15 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["a later gray vector starts one block too early", "jpeg-writer.c", "jpeg_gray_means", "const vec now = wasm_v128_load(means + i);", "const vec now = wasm_v128_load(means + (i ? i - 1 : 0));", wrong, "jpeg_gray_means(7, 9)"],
+    ["a new gray vector resets the predictor", "jpeg-writer.c", "jpeg_gray_means", "vec last = wasm_i16x8_splat(s->before[0]);", "vec last = wasm_i16x8_splat(0);", wrong, "jpeg_gray_means(0, 1)"],
+    ["a gray vector carries the first mean instead of the last", "jpeg-writer.c", "jpeg_gray_means", "w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14)", "w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 0, 8, 9, 10, 11, 12, 13, 14)", wrong, "jpeg_gray_means(7, 9)"],
+    ["the fourth gray prediction uses the second block", "jpeg-writer.c", "jpeg_gray_means", "w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14)", "w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 9, 11, 12, 13, 14)", wrong, "jpeg_gray_means(7, 4)"],
+    ["the first partially filled gray vector loses negative changes", "jpeg-writer.c", "jpeg_gray_means", "wasm_i16x8_shr(change, 15), wasm_v128_or(pick(k->ones, size)", "wasm_i16x8_shr(change, 15), wasm_v128_or(pick(k->ones, k->nibble)", wrong, "jpeg_gray_means(7, 3)"],
+    ["a gray difference puts the size at bit ten", "jpeg-writer.c", "jpeg_gray_means", "wasm_i16x8_shl(size, MEAN_PLAIN),", "wasm_i16x8_shl(size, 10),", wrong, "jpeg_gray_means(7, 8)"],
+    ["the incoming color predictor changes in a gray scan", "jpeg-writer.c", "jpeg_gray_means", "s->before[0] = means[n - 1];", "s->before[0] = means[n - 1]; s->before[2] = 0;", wrong, "jpeg_gray_means(7, 5)"],
+    ["the gray prediction at the next row uses the first mean", "jpeg-writer.c", "jpeg_gray_means", "s->before[0] = means[n - 1];", "s->before[0] = means[0];", wrong, "jpeg_gray_means(7, 2)"],
+    ["the number of gray DC words rounds up to a vector", "jpeg-writer.c", "jpeg_gray_means", "s->before[0] = means[n - 1];\n\treturn n;", "s->before[0] = means[n - 1];\n\treturn (n + 7) & ~7;", wrong, "jpeg_gray_means(0, 17)"],
     ["a signed level uses the group's complement", "jpeg-writer.c", "jpeg_groups", "pick(wasm_v128_load64_zero(levels + 8 * number), order)", "wasm_v128_not(pick(wasm_v128_load64_zero(levels + 8 * number), order))", wrong, "jpeg_groups(255)"],
     ["a full group reverses the selection bits", "jpeg-writer.c", "jpeg_groups", "const unsigned some = mask[number];", "const unsigned some = mask[number] ^ 255;", wrong, "jpeg_groups(7)"],
     ["the coefficient source wraps with the byte position", "jpeg-writer.c", "jpeg_groups", "levels + 8 * number), order), 0);", "levels + (uint8_t) (8 * number)), order), 0);", wrong, "jpeg_groups(31, 255)"],
