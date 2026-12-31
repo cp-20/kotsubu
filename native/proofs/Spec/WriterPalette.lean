@@ -135,8 +135,11 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
     (table : Selected e.table (WriteIndexStart.run fuel c).table) (items : ∀ i < e.n, e.items i = 8 * item i) (steps : e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     -- What the items, the indices and the colors mean
     (records : Notes item value c.uses (Vp8l.divRoundUp w (2 ^ widthBits n)) h e.n e.items)
-    (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255)
-    (draw : Indexed n w h stride pixels a.colors a.ranks value)
+    (draw : Indexed n w h stride pixels a.colors a.ranks value) (seen : draw.origins)
+    -- sort_colors supplies the flag before padding the palette with repeat_last().
+    {alpha : Nat} (bit : a.opaque = if alpha = 255 then 1 else 0)
+    (forward : (∀ i < draw.used, draw.original i >>> 24 = 255) → alpha = 255)
+    (back : alpha = 255 → ∀ i < draw.used, draw.original i >>> 24 = 255)
     (success : (WriteLastItems.run fuel e).result ≠ 2 ^ 32 - 1) :
       Holding (pictureOf pixels stride w h) (fileOf (fun i => (WriteLastItems.run fuel e).memory start''.block (start''.place + (i : Int))) ((e.to.place - start''.place).toNat + (WriteLastItems.run fuel e).result)) := by
   have small := draw.bytes few.2
@@ -144,6 +147,6 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
   have fits := goes.fits sizes.2.1 sizes.2.2.2
   exact (table_file enough width height count sizes few words bits (draw.small few.2) before used
     block place next same symbols (counts (by omega)) block' place' next' same' table.kind items records.positive
-    ⟨fits, steps⟩ room goes hint small (draw.pixel few.2)).resolve_left success
+    ⟨fits, steps⟩ room goes (draw.flag seen bit forward back) small (draw.pixel few.2)).resolve_left success
 
 end Kotsubu.Spec.Writer.Followed

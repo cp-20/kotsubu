@@ -3,6 +3,14 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the reverse palette lookup skips its last occupied slot", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "∀ i < p.used, ∃ y < h", "∀ i < p.used - 1, ∃ y < h"],
+    ["the source of a palette entry can lie in the right padding", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "∃ y < h, ∃ x < w, ∃ offset", "∃ y < h, ∃ x < w + 1, ∃ offset"],
+    ["the reverse color lookup advances by the packed width", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "∃ offset, offset = y * stride ∧", "∃ offset, offset = y * w ∧"],
+    ["one direction of the opacity test uses the adjacent column", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "p.original i = pixels (offset + x)", "p.original i = pixels (offset + x + 1)"],
+    ["the flag accepts one translucent alpha level", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "mark = if alpha = 255 then 1 else 0", "mark = if alpha ≥ 254 then 1 else 0"],
+    ["a sorted table need not preserve the alpha of slot zero", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "(back : alpha = 255 → ∀ i < p.used, p.original i >>> 24 = 255)", "(back : alpha = 255 → ∀ i < p.used, p.original (i + 1) >>> 24 = 255)"],
+    ["the writer gives the opaque bit the opposite meaning", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "a.opaque = if alpha = 255 then 1 else 0", "a.opaque = if alpha = 255 then 0 else 1"],
+    ["the file uses only the red channel to prove the palette opaque", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "(forward : (∀ i < draw.used, draw.original i >>> 24 = 255)", "(forward : (∀ i < draw.used, draw.original i >>> 16 = 255)"],
     ["the completed suffix returns an arbitrary pixel from the start", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "Resumed any c behind f s d.word last", "Resumed any c behind f s a.word last"],
     ["an early return claims the first unwritten pixel", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "∧ ∀ k, k < c.w * c.h → k < b.done →", "∧ ∀ k, k < c.w * c.h → k < b.done + 1 →"],
     ["calls can preserve a later pixel in the same slot", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "b.word k = d.word k ∧ d.word k = argb", "b.word k = d.word (k + 1) ∧ d.word k = argb"],

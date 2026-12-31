@@ -135,6 +135,38 @@ structure Indexed (n w h stride : Nat) (pixels colors ranks value : Nat → Nat)
 
 variable {n w h stride : Nat} {pixels colors ranks value : Nat → Nat}
 
+/-- Each occupied slot has a source pixel. With an initially empty
+    palette the index_pixels observer covers all slots, even the one
+    installed before the row loop. The offset is in the input stride. -/
+def Indexed.origins (p : Indexed n w h stride pixels colors ranks value) : Prop :=
+  ∀ i < p.used, ∃ y < h, ∃ x < w, ∃ offset, offset = y * stride ∧
+    p.original i = pixels (offset + x)
+
+/-- Check the entries before sorting, before any repetition of the
+    last entry to pad the palette in the file. -/
+theorem Indexed.alphas (p : Indexed n w h stride pixels colors ranks value) (seen : p.origins) :
+    (∀ i < p.used, p.original i >>> 24 = 255) ↔
+    ∀ y < h, ∀ x < w, pixels (y * stride + x) >>> 24 = 255 := by
+  constructor
+  · intro slots y hy x hx
+    obtain ⟨lt, same⟩ := p.index y hy x hx
+    rw [← same]
+    exact slots _ lt
+  · intro picture i hi
+    obtain ⟨y, hy, x, hx, offset, place, same⟩ := seen i hi
+    rw [same, place]
+    exact picture y hy x hx
+
+/-- sort_colors returns the bitwise intersection of the alpha bytes.
+    The caller compares that value with 255 when it writes the header. -/
+theorem Indexed.flag (p : Indexed n w h stride pixels colors ranks value) (seen : p.origins)
+    {mark : Int} {alpha : Nat} (bit : mark = if alpha = 255 then 1 else 0)
+    (forward : (∀ i < p.used, p.original i >>> 24 = 255) → alpha = 255)
+    (back : alpha = 255 → ∀ i < p.used, p.original i >>> 24 = 255) :
+    mark ≠ 0 ↔ ∀ y < h, ∀ x < w, pixels (y * stride + x) >>> 24 = 255 := by
+  rw [← p.alphas seen, ← (show (alpha = 255) ↔ _ from ⟨back, forward⟩), bit]
+  split <;> omega
+
 private theorem capacity (few : n ≤ 256) :
     n ≤ 2 ^ (8 / 2 ^ widthBits n) ∧ 2 ^ (8 / 2 ^ widthBits n) ≤ 256 := by
   unfold widthBits
