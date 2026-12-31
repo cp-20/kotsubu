@@ -343,6 +343,23 @@ export default [
 ];
 
 export const programs = [
+    ["a header can append one unrelated name", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "names.length = rows.length ∧", "names.length = rows.length + 1 ∧"],
+    ["a header can drop the first weighted name", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "rows[i]? = some s", "rows[i + 1]? = some s"],
+    ["the symbol reversal keeps a different name at the recorded place", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "names[j]? = some s", "names[j]? = some (s + 1)"],
+    ["the table may omit its final weighted row", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "tracked rows (a.table.map Prod.fst)", "tracked rows.dropLast (a.table.map Prod.fst)"],
+    ["only the preceding kind contributed to this header", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "rows m.symbol count sum ∧", "rows m.symbol (count - 1) sum ∧"],
+    ["a JPEG scan accepts the symbol list of the next header", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "tables[m.code]? = some a", "tables[m.code + 1]? = some a"],
+    ["a combined weight can exceed the largest counter by one", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "sum < 2 ^ 32 ∧ tracked", "sum ≤ 2 ^ 32 ∧ tracked"],
+    ["a coded field can grow to the length of a raw field", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "m.symbol < 256 ∧ m.plain ≤ 14", "m.symbol < 256 ∧ m.plain ≤ 16"],
+    ["a JPEG header can request one more raw bit than supplied", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "m.code = 4 then m.plain ≤ 16", "m.code = 4 then m.plain ≤ 17"],
+    ["the selected books use the opposite sharing decisions", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "Sharing.selected s.dc s.ac s.apart", "Sharing.selected s.ac s.dc s.apart"],
+    ["the lookup uses the original books after a sharing trial", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "s.kind s.value s.apart s.together", "s.kind s.value s.apart s.apart"],
+    ["a scan loses the first counted token", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "Tally.Batches (items.map Input.kind)", "Tally.Batches (items.tail.map Input.kind)"],
+    ["the table of a token is taken from a neighboring kind", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "s.mode t.kind t.meaning.code", "s.mode (t.kind + 1) t.meaning.code"],
+    ["the field is allowed a bit above the kind boundary", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "t.meaning.plain ≤ Passes.shift s.mode", "t.meaning.plain ≤ Passes.shift s.mode + 1"],
+    ["a stored token changes its least significant bit", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "Passes.shift s.mode + t.payload)", "Passes.shift s.mode + t.payload + 1)"],
+    ["the bit reader consumes the scan in reverse order", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "(items.map s.packed).flatMap", "(items.reverse.map s.packed).flatMap"],
+    ["the final bit count includes the following marker", "proofs/Spec/JpegHeaderNames.lean", "Spec.JpegHeaderNames", "start + (s.stream items).length)", "start + (s.stream items).length + 8)"],
     ["a list with 255 entries is called full", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "filled : rows.length = 256", "filled : rows.length = 255"],
     ["a row beyond the alphabet can fill the list", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "byte : ∀ x ∈ rows, x < 256", "byte : ∀ x ∈ rows, x ≤ 256"],
     ["a duplicated final row is allowed in a full table", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "distinct : rows.Nodup", "distinct : (rows.take 255).Nodup"],
