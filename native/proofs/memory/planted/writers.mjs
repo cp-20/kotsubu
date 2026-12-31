@@ -439,6 +439,20 @@ export default [
 ];
 
 export const programs = [
+    ["a raw correction word begins with a one even if empty", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "| [] => ⟨0, 0⟩", "| [] => ⟨0, 1⟩"],
+    ["a raw correction string is folded from the wrong end", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "(RefineWords.digit b).join .jpeg (word bs)", "(word bs).join .jpeg (RefineWords.digit b)"],
+    ["the first correction is inverted when building the word", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "(RefineWords.digit b).join", "(RefineWords.digit (!b)).join"],
+    ["a final empty group emits an extra raw word", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "| _ + 1, [] => []", "| _ + 1, [] => [Fragments.raw ⟨1, 0⟩]"],
+    ["the leading bit of the first raw group is omitted", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "Fragments.raw (word (b :: bs.take 15))", "Fragments.raw (word (bs.take 15))"],
+    ["a group of correction bits has seventeen positions", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "Fragments.raw (word (b :: bs.take 15))", "Fragments.raw (word (b :: bs.take 16))"],
+    ["the sixteenth correction appears in two words", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", ":: put n (bs.drop 15)", ":: put n (bs.drop 14)"],
+    ["the seventeenth correction disappears between groups", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", ":: put n (bs.drop 15)", ":: put n (bs.drop 16)"],
+    ["a partial correction group is silently discarded", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "tokens (bs : List Bool) := put ((bs.length + 15) / 16) bs", "tokens (bs : List Bool) := put (bs.length / 16) bs"],
+    ["the count omits the first bit of each partial group", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "min n ((bs.length + 15) / 16)", "min n ((bs.length + 14) / 16)"],
+    ["a raw group of length zero may enter the bitstream", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "(pos : 0 < bs.length)", "(pos : 0 ≤ bs.length)"],
+    ["a raw correction token can hold seventeen bits", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "(small : bs.length ≤ 16)", "(small : bs.length ≤ 17)"],
+    ["the stream of raw bits has one extra padding bit", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "s.stream (put n bs) = bs := by", "s.stream (put n bs) = bs ++ [true] := by"],
+    ["the grouping proof ignores one unavailable correction", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "(room : bs.length ≤ n * 16)", "(room : bs.length ≤ n * 16 + 1)"],
     ["the refinement reader interprets a zero sign as positive", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "if positive then 2 ^ low else -(2 ^ low)", "if positive then -(2 ^ low) else 2 ^ low"],
     ["a first refinement level has twice the right magnitude", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "if positive then 2 ^ low else -(2 ^ low)", "if positive then 2 ^ (low + 1) else -(2 ^ low)"],
     ["the refinement skip token uses the code of fourteen zeros", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "token 240 240 ⟨0, 0⟩", "token 224 224 ⟨0, 0⟩"],
