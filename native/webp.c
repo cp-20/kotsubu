@@ -782,12 +782,12 @@ PROMISE(
 	return output_take(out, b.data, b.size) ? 0 : 413;
 }
 
-/* What a conversion takes, for the choice of files. A small file is worth any time, and a fast one none. */
+/* What a conversion takes, for the choice of files. A fast one has no time for more of them. */
 static Took
 time_so_far(const Image *img)
 PROMISE(needs(object(img, sizeof(Image))) writes())
 {
-	return img->effort == EFFORT_SMALL ? (Took) { .ms = 1000 } : img->effort == EFFORT_FAST ? (Took) { 0 } : img->took;
+	return img->effort == EFFORT_FAST ? (Took) { 0 } : img->took;
 }
 
 /* Whether a file with these fewer colors is worth its time next to those with so many bytes, or before there is any */

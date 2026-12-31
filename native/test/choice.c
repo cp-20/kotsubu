@@ -54,6 +54,9 @@ fewer_colors(void)
 		fail("no fewer colors, although there is time");
 	if (may_simplify(&g, late, 0, 0) || may_simplify(&g, unknown, 0, 0) || may_simplify(&g, late, 9000, 8000) || may_simplify(&g, unknown, 9000, 8000))
 		fail("fewer colors next to a small file, without time for them");
+	const Took patient = { .ms = 4, .more = 1 }, endless = { .more = INFINITY }, hasty = { .ms = 1, .more = -0.5f };
+	if (!may_simplify(&g, patient, 0, 0) || !may_simplify(&g, endless, 0, 0) || !may_simplify(&g, endless, 9000, 8000) || may_simplify(&g, hasty, 0, 0))
+		fail("the choice of fewer colors doesn't depend on how long a conversion may take");
 	if (!simpler_is_smaller(&g, &half, 0, 0) || simpler_is_smaller(&g, &same, 0, 0) || !simpler_is_smaller(&g, &half, 9000, 0) || simpler_is_smaller(&g, &same, 6000, 0))
 		fail("a wrong comparison of guesses");
 	const Guess instead = { .lossless = 9500, .lossy = 9000, .area = 360 * 360 };

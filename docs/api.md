@@ -233,6 +233,8 @@ A number is a limit, like `cpu_ms` in the settings of a Worker. If only WebP wou
 | The same with 1000 pixels | +0.1 % | +1.8 % | 0 % | 15.6 → 15.6 ms |
 | 318 screenshots, icons, charts and drawings with 1000 pixels, `accept` | +2.8 % | -2.9 % | -3.1 % | 4.1 → 4.4 ms |
 | 81 recordings of screens with 360 pixels, `accept` | +12 % | +27 % | -11 % | 19 → 23 ms |
+| 764 pictures with 1000 pixels that aren't JPEG files, `format: "webp"` | -1.4 % | -1.5 % | -1.5 % | 3.0 → 3.2 ms |
+| The same with `quality: 90` | -1.8 % | -3.2 % | -3.2 % | |
 | The 318 screenshots and drawings, `lossless: true` | -0.5 % | -0.7 % | -0.7 % | 2.7 → 2.9 ms |
 | The 140 photos, `optimize` with `lossless: true` | -0.2 % | -0.9 % | -6.4 % | 0.2 → 37 ms |
 
@@ -243,8 +245,8 @@ The times are for a quarter of these pictures, in Node.js on an AMD EPYC 9V74. C
 - **It's about estimates, not a clock.** Workers have none while they calculate. So the same options always give the same file, and a single conversion can take
   longer than its number. These are milliseconds on Cloudflare: a fast server, such as one with an AMD EPYC 9V74, needs about half of them.
 - **What it decides:** whether a picture or an opaque animation can become AVIF with [`format: "auto"`](#the-smallest-format), up to which size `optimize` [repacks a
-  JPEG file](#repacked-jpeg-files), and how long the encoder looks for copies in lossless WebP files. All of these limits grow by the same factor. With a
-  fixed `format`, only lossless files can change.
+  JPEG file](#repacked-jpeg-files), how long the encoder looks for copies in lossless WebP files, and whether a still picture is also tried as a [lossless WebP file with
+  fewer colors](#formats). All of these limits grow by the same factor. With a fixed `format`, only WebP files can change, and photos hardly ever do.
 - **`effort` is something else:** it decides how hard the encoder tries at each step, whatever time there is. `effort: "small"` also means `cpuMs: Infinity`, unless you
   set a number.
 - With less than 10, more becomes WebP, and fewer files are repacked.
@@ -457,7 +459,8 @@ write the pixels:
   3. A lossy one, which is usual for photos.
 
   Kotsubu often estimates the sizes instead of making all files. So another kind would
-  sometimes be smaller. It also estimates the time: near the 10 ms of Workers Free, it tries fewer files.
+  sometimes be smaller. It also estimates the time: near the end of [what a conversion should take](#how-long-a-conversion-should-take),
+  it tries fewer files.
 - **`false`:** a still picture gets a lossy file, also at Q100. Only if there is too little memory
   for that, it becomes lossless.
 

@@ -134,12 +134,12 @@ fewer_colors_pay(const Guess *g, size_t lossy, size_t exact)
 	return !g->huge && !g->smooth && (all + START) * lossy < WORTH * (lossy - SIMPLER * all);
 }
 
-/* A Worker's 10 ms are about 4.4 on an EPYC 9V74. How long does a conversion take there until now, and with fewer colors and one more
+/* How long does a conversion take on an EPYC 9V74 until now, and with fewer colors and one more
  * file? From 225 screenshots and drawings: half of the estimates are off by less than 0.4 ms, but some by 2 ms. So this counts more for
  * the new work than its mean. More work must not end too late, and what takes longer anyway is late without it. If the new file is
  * made `instead` of an exact one, that would have taken about ONE_FILE. */
-#define ENOUGH_TIME 3.6f
-#define LATE 5
+#define ENOUGH_TIME (TIME_LIMIT - 0.8f)
+#define LATE (TIME_LIMIT + 0.6f)
 #define ONE_FILE 0.8f
 static int
 has_time(const Guess *g, Took took, size_t lossy, size_t exact, int instead)
@@ -148,7 +148,8 @@ has_time(const Guess *g, Took took, size_t lossy, size_t exact, int instead)
 	const float until = 0.5f + 0.73f * took.ms + (lossy ? 0.9f * area + 4e-5f * lossy : 0) + (exact ? 1.5f * area + 6.3e-5f * exact : 0);
 	const float more = 0.3f + 5 * area + 8e-5f * g->lossless - (instead ? ONE_FILE : 0);
 	/* A picture this small never takes long. So its file doesn't depend on that of the source. */
-	return g->area <= LOOK || (took.ms > 0 && (until + more < ENOUGH_TIME || until > LATE));
+	const float room = TIMES_USUAL(took.more);
+	return g->area <= LOOK || room == INFINITY || (took.ms > 0 && (until + more < ENOUGH_TIME * room || until > LATE * room));
 }
 
 /* The guess with fewer colors has to be so much smaller than the one before to do without the exact file, */
