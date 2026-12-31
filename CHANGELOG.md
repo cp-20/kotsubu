@@ -32,11 +32,11 @@ got some points to spare, or Q69. Now a later frame can raise the quality from t
 
 | | Animations | Bytes, on average | Frames below 71 points | With one quality for all and the same bytes |
 | --- | ---: | ---: | ---: | ---: |
-| 360 pixels | 236 | -4.6 % | 11 → 5 of 2,600 | 38 |
-| 1000 pixels | 118 | -4.2 % | 19 → 11 of 1,278 | 94 |
+| 360 pixels | 238 | -4.6 % | 11 → 5 of 2,624 | 38 |
+| 1000 pixels | 160 | -4.2 % | 22 → 11 of 1,782 | 111 |
 
 - These frames have 82 points on average instead of 83, and 81 instead of 82.
-- 25 and 16 of the files are more than 1 % larger, by up to 22 % and 37 %.
+- 25 and 21 of the files are more than 1 % larger, by up to 22 % and 42 %.
 - It takes 0.3 ms longer at 360 pixels and 0.1 at 1000 (medians, of 34 and 69 ms).
 - With a `quality`, these animations stay the same, too.
 
