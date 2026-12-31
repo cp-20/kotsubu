@@ -3,6 +3,13 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the watched word in an uncached strip is one slot late", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "restore (b.note i)}", "restore (b.note (i + 1))}"],
+    ["a later whole strip only compares its last pixel", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "restore (b.note i) = picture i", "restore (b.note b.done) = picture i"],
+    ["the whole strip starts at the next packed color", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "(logical b).word (start + k)", "(logical b).word (start + k + 1)"],
+    ["an uncached strip uses the byte before its blue component", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "(pos + 4 * k + lane) = channel ((logical", "(pos + 4 * k + (if lane = 2 then 1 else lane)) = channel ((logical"],
+    ["a returned whole strip has a three-byte stride", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "(pos + 4 * k + lane) = channel (argb", "(pos + 3 * k + lane) = channel (argb"],
+    ["a whole strip reads from the start of the next row", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "g.values[y * c.w + k]!", "g.values[(y + 1) * c.w + k]!"],
+    ["the last bit of the picture is reported as its start", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "last = j ∧ ∀ k", "last = i ∧ ∀ k"],
     ["the alpha mask stops before the highest bit of a WebP pixel", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "v &&& 0xff000000 = channel", "v &&& 0x7f000000 = channel"],
     ["a WebP whole word loses the top bit of red", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "v &&& 0xffff) <<< 8", "v &&& 0x7fff) <<< 8"],
     ["the blue byte of a whole color is taken from red", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "v >>> 16) &&& 255) |||", "v >>> 8) &&& 255) |||"],
