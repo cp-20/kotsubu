@@ -459,6 +459,20 @@ export default [
 ];
 
 export const programs = [
+    ["an end gets no refinement token", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", ".blank | .first _ => true", ".blank | .first _ => false"],
+    ["a previously known coefficient consumes a new sign", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", ".old _ _ => false", ".old _ _ => true"],
+    ["the first old magnitude gets a token too", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "= true ↔ n < 2", "= true ↔ n ≤ 2"],
+    ["the first token has index one", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "def rank (own : Mask) : Nat → Nat\n  | 0 => 0", "def rank (own : Mask) : Nat → Nat\n  | 0 => 1"],
+    ["token indices count empty entries", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "rank own i + (own i).toNat", "rank own i + (!own i).toNat"],
+    ["a group starts with a phantom sign", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "def population (own : Mask) (start : Nat) : Nat → Nat\n  | 0 => 0", "def population (own : Mask) (start : Nat) : Nat → Nat\n  | 0 => 1"],
+    ["the group count ignores its offset", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "(own (start + n)).toNat", "(own n).toNat"],
+    ["a later mask starts at the second entry", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "population own start n + (own (start + n)).toNat", "population own start n + (own (start + n + 1)).toNat"],
+    ["a slot is selected at an unset bit", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "if own start then", "if !own start then"],
+    ["the first bit is selected for the second token too", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "if k = 0 then start", "if k ≤ 1 then start"],
+    ["the sign is one position past the selected bit", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "then start else select own n", "then start + 1 else select own n"],
+    ["a consumed sign leaves its rank unchanged", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "select own n (start + 1) (k - 1)", "select own n (start + 1) k"],
+    ["an unset bit consumes a rank", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "else select own n (start + 1) k", "else select own n (start + 1) (k - 1)"],
+    ["the last position no longer has to be selected", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "select own n start (rank own i - rank own start) = i", "select own n start (rank own i - rank own start) = i + 1"],
     ["a DC scan enters the AC refinement proof", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "band scan ∧ 0 < scan.first", "band scan ∧ 0 ≤ scan.first"],
     ["the refinement precision may be that of an initial scan", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "scan.high = scan.low + 1", "scan.high = scan.low"],
     ["the next scan may use the sequential mode", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "∧ scan.progressive = true", "∧ scan.progressive = false"],
