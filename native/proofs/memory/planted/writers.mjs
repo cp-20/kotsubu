@@ -531,6 +531,17 @@ export default [
 ];
 
 export const programs = [
+    ["a plain slot contributes no word", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "| .plain t => [t]", "| .plain t => []"],
+    ["the head of a replacement level is omitted", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "t :: extra", "extra"],
+    ["an empty initial slot consults the next rank", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "ACEndSlot.write 1 odd k ws", "ACEndSlot.write 1 odd (k + 1) ws"],
+    ["an empty refinement uses the next record", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "cell k ws raw\n\ntheorem initial", "cell (k + 1) ws raw\n\ntheorem initial"],
+    ["an initial slot disappears at one pending block", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "ACEndSlot.write 1 marked k ws = []) :\n    (query k ws).1 = 0", "ACEndSlot.write 1 marked k ws = []) :\n    (query k ws).1 = 1"],
+    ["a refinement slot disappears despite trailing corrections", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "(query k ws).1 = 0 ∧ raw = []", "(query k ws).1 = 0 ∧ raw ≠ []"],
+    ["the first slot of the rest reuses the previous rank", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "write ws k x :: expand ws (k + 1) xs", "write ws k x :: expand ws k xs"],
+    ["the last empty list includes a dummy slot", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "| _, [] => []", "| _, [] => [[]]"],
+    ["the second interval starts with the end after its own first slot", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "k + left.length) right", "k + left.length + 1) right"],
+    ["an output slot gets the preceding end record", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "write ws k x :: expand ws", "write ws (k - 1) x :: expand ws"],
+    ["a prefix must fit without any budget for missing ends", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "(left ++ right)).flatten.length + ws.length", "(left ++ right)).flatten.length"],
     ["the pending count is replaced by the number of entries", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "xs) n run t).1", "xs) n n t).1"],
     ["the physical suffix is stored backwards", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "xs) n run t).1 w tail back", "xs) n run t).1.reverse w tail back"],
     ["the tail overwrites the tokens of the next block", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "ACFinish.file s a z", "ACFinish.file s a []"],
