@@ -689,6 +689,14 @@ export default [
 ];
 
 export const programs = [
+    ["the group suffix precedes its nonzero levels", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "g.stored.flatten ++ g.suffix", "g.suffix ++ g.stored.flatten"],
+    ["the last word of an initial run is missing", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "g.stored.flatten ++ g.suffix", "g.stored.flatten ++ g.suffix.dropLast"],
+    ["the run length in the field list counts an extra block", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "s.mode g.blocks scan", "s.mode (g.blocks + 1) scan"],
+    ["the AC levels are shifted by an extra bit", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "InitialWords.levels scan.low g.levels", "InitialWords.levels (scan.low + 1) g.levels"],
+    ["the physical interval begins before the spectral band", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "InitialWords.Sequence scan.low scan.first", "InitialWords.Sequence scan.low 0"],
+    ["the first group is exempt from checking", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "∀ g ∈ gs, checked scan g", "∀ g ∈ gs.tail, checked scan g"],
+    ["the measured histogram omits the first word of the scan", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "PhysicalCounts.Measured s (gs.flatMap raw)) :\n    PhysicalValues", "PhysicalCounts.Measured s (gs.flatMap raw).tail) :\n    PhysicalValues"],
+    ["the inverse uses the groups in reverse order", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "PhysicalLookup.recover s (gs.flatMap raw)", "PhysicalLookup.recover s (gs.reverse.flatMap raw)"],
     ["the inverse search omits the last directory slot", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "List.range s.n).find? (fun j => s.kind j == high s.mode x)\n\ndef", "List.range (s.n - 1)).find? (fun j => s.kind j == high s.mode x)\n\ndef"],
     ["the inverse search compares payload bits", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "s.kind j == high s.mode x)\n\ndef", "s.kind j == low s.mode x)\n\ndef"],
     ["the inverse swaps two neighboring words", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "(find s x).map (unpack s x)", "(find s (x + 1)).map (unpack s x)"],
