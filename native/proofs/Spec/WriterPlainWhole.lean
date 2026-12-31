@@ -46,7 +46,7 @@ structure Holding (p : Picture) (f : File) : Prop where
   clean : ∃ stop, readImage f 0 = .ok (p, stop) ∧ f.size = (stop + 7) / 8 ∧ ∀ i, stop ≤ i → i < 8 * f.size → lowBit f i = .ok 0
 
 /-- The bit in the head says whether any pixel isn't opaque. -/
-theorem alpha_shown {pixels : Nat → Nat} {stride w h alpha : Nat} (words : ∀ j, pixels j < 2 ^ 32) (hint : alpha = 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : alpha ≤ 1) :
+theorem alpha_shown_in {pixels : Nat → Nat} {stride w h alpha : Nat} (words : ∀ r < h, ∀ x < w, pixels (r * stride + x) < 2 ^ 32) (hint : alpha = 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : alpha ≤ 1) :
     (if (pictureOf pixels stride w h).values.any (fun c => c.a ≠ 255) then 1 else 0) = alpha := by
   have value : ∀ x, ((colorOf x).a = 255) = (x >>> 24 % 256 = 255) := fun x => by
     apply propext
@@ -78,8 +78,12 @@ theorem alpha_shown {pixels : Nat → Nat} {stride w h alpha : Nat} (words : ∀
     obtain ⟨down, across⟩ := place_of (y := r) hx
     refine ⟨r * w + x, by simp only [pictureOf, Grid.make, Array.size_ofFn]; exact inside, ?_⟩
     simp only [pictureOf, Grid.make, Array.getElem_ofFn, ne_eq, value, decide_eq_true_eq, down, across]
-    have few := words (r * stride + x)
+    have few := words r hr x hx
     rw [Nat.mod_eq_of_lt (by rw [Nat.shiftRight_eq_div_pow]; omega)]; exact no
+
+theorem alpha_shown {pixels : Nat → Nat} {stride w h alpha : Nat} (words : ∀ j, pixels j < 2 ^ 32) (hint : alpha = 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : alpha ≤ 1) :
+    (if (pictureOf pixels stride w h).values.any (fun c => c.a ≠ 255) then 1 else 0) = alpha := by
+  exact alpha_shown_in (fun _ _ _ _ => words _) hint small
 
 namespace Vp8lWritePlain
 

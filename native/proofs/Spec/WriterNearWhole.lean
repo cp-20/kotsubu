@@ -187,7 +187,7 @@ theorem near_lossless {a : WriteTokenHead.State} {start start' out : Pointer} {w
     by_cases z : a.opaque = 0
     · simp [z]
     · simp [z]
-  obtain ⟨back, rules, bit⟩ := table_reads (value := fun k => newNumber a.ranks b (value k)) (pixels := pixels) (stride := stride) file (there.head.agree old) sizes few low words (by omega) codes.1 codes.2 image (fun k => by
+  obtain ⟨back, rules, bit⟩ := table_reads (value := fun k => newNumber a.ranks b (value k)) (pixels := pixels) (stride := stride) file (there.head.agree old) sizes few low (fun i _ => words i) (by omega) codes.1 codes.2 image (fun k => by
     obtain ⟨x, -, is⟩ := (newNumber_is which small (value k)).1 (bytes k)
     show newNumber a.ranks b (value k) < 256
     omega) colors

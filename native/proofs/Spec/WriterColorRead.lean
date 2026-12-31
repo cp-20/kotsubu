@@ -74,12 +74,12 @@ theorem byte_add {p x : Nat} (hp : p ≤ 2 ^ 32) : (p % 256).toUInt8 + (((x + (2
   omega
 
 /-- A difference leads from the color before to this one. -/
-theorem add_difference {colors : Nat → Nat} (words : ∀ i, colors i < 2 ^ 32) (i : Nat) : Vp8l.add (colorOf (previous colors i)) (colorOf (differenceAt colors i)) = colorOf (colors i) := by
+theorem add_difference {colors : Nat → Nat} {n : Nat} (words : ∀ i < n, colors i < 2 ^ 32) (i : Nat) (inside : i < n) : Vp8l.add (colorOf (previous colors i)) (colorOf (differenceAt colors i)) = colorOf (colors i) := by
   obtain ⟨p0, p1, p2, p3⟩ := difference_parts colors i
   simp only [byte_shift] at p0 p1 p2 p3
   have before : previous colors i < 2 ^ 32 := by cases i with
     | zero => show 0 < 2 ^ 32; decide
-    | succ i => exact words i
+    | succ i => exact words i (by omega)
   have mask : ∀ y, y &&& 255 = y % 256 := fun y => Nat.and_two_pow_sub_one_eq_mod y 8
   have shift : channelShift[0]! = 8 ∧ channelShift[1]! = 16 ∧ channelShift[2]! = 0 ∧ channelShift[3]! = 24 := ⟨rfl, rfl, rfl, rfl⟩
   obtain ⟨s0, s1, s2, s3⟩ := shift
@@ -99,20 +99,20 @@ theorem add_difference {colors : Nat → Nat} (words : ∀ i, colors i < 2 ^ 32)
   · exact byte_add (Nat.le_of_lt before)
   · exact byte_add (Nat.le_trans (Nat.div_le_self _ _) (Nat.le_of_lt before))
 
-theorem sums {colors : Nat → Nat} (words : ∀ i, colors i < 2 ^ 32) : ∀ m k, ((List.range' k m).map fun j => colorOf (differenceAt colors j)).scanl Vp8l.add (colorOf (previous colors k)) =
+theorem sums {colors : Nat → Nat} {n : Nat} (words : ∀ i < n, colors i < 2 ^ 32) : ∀ m k, k + m ≤ n → ((List.range' k m).map fun j => colorOf (differenceAt colors j)).scanl Vp8l.add (colorOf (previous colors k)) =
     colorOf (previous colors k) :: (List.range' k m).map fun j => colorOf (colors j) := by
   intro m
   induction m with
-  | zero => intro k; rfl
+  | zero => intro k _; rfl
   | succ m ih =>
-    intro k
-    rw [List.range'_succ, List.map_cons, List.map_cons, List.scanl_cons, add_difference words]
-    have := ih (k + 1)
+    intro k span
+    rw [List.range'_succ, List.map_cons, List.map_cons, List.scanl_cons, add_difference words k (by omega)]
+    have := ih (k + 1) (by omega)
     rw [show previous colors (k + 1) = colors k from rfl] at this
     rw [this]
 
 /-- **Adding the differences up gives the colors.** -/
-theorem table_is {colors : Nat → Nat} (words : ∀ i, colors i < 2 ^ 32) (n : Nat) :
+theorem table_is {colors : Nat → Nat} {n : Nat} (words : ∀ i < n, colors i < 2 ^ 32) :
     Vp8l.colorTable (Grid.make n 1 fun x y => colorOf (differenceAt colors (y * n + x))).values.toList = ((List.range' 0 n).map fun j => colorOf (colors j)).toArray := by
   have list : (Grid.make n 1 fun x y => colorOf (differenceAt colors (y * n + x))).values.toList = (List.range' 0 n).map fun j => colorOf (differenceAt colors j) := by
     apply List.ext_getElem
@@ -123,7 +123,7 @@ theorem table_is {colors : Nat → Nat} (words : ∀ i, colors i < 2 ^ 32) (n : 
       simp
   unfold Vp8l.colorTable
   rw [list]
-  have := sums words n 0
+  have := sums words n 0 (by omega)
   rw [show colorOf (previous colors 0) = ⟨0, 0, 0, 0⟩ by show colorOf 0 = _; simp [colorOf]] at this
   rw [this]; rfl
 

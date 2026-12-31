@@ -104,7 +104,7 @@ theorem Goes.fits {item value : Nat → Nat} {w h n colors : Nat}
     tokens and their frequency counters. -/
 theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : WriteLastItems.State} {start start' start'' out : Pointer} {w h n stride fuel : Nat} {v : Nat → Bool} {item value pixels : Nat → Nat} (enough : 2000 ≤ fuel)
     -- write_index_head() gets a table of n colors, and the new place of each one.
-    (width : a.w = w) (height : a.h = h) (count : a.count = n) (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (few : 1 ≤ n ∧ n ≤ 256) (words : ∀ i, a.colors i < 2 ^ 32) (bits : a.bits = ((8 / 2 ^ widthBits n : Nat) : Int))
+    (width : a.w = w) (height : a.h = h) (count : a.count = n) (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (few : 1 ≤ n ∧ n ≤ 256) (words : ∀ i < n, a.colors i < 2 ^ 32) (bits : a.bits = ((8 / 2 ^ widthBits n : Nat) : Int))
     (bytes : ∀ i, a.symbols i < 256) (before : Wrote start a.memory a.b 0 v) (used : a.b.used = 0)
     -- write_index_start() goes on behind it, perhaps at another place.
     (block : out.block = start'.block) (place : out.place - start'.place = (WriteIndexHead.run fuel a).b.out.place - start.place) (next : c.b = { (WriteIndexHead.run fuel a).b with out := out })
@@ -118,13 +118,13 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
     -- What the items, the indices and the colors mean
     (records : Notes item value c.uses (Vp8l.divRoundUp w (2 ^ widthBits n)) h e.n)
     (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255)
-    (draw : Indexed n w h stride pixels a.colors a.ranks value) (words' : ∀ j, pixels j < 2 ^ 32)
+    (draw : Indexed n w h stride pixels a.colors a.ranks value)
     (success : (WriteLastItems.run fuel e).result ≠ 2 ^ 32 - 1) :
       Holding (pictureOf pixels stride w h) (fileOf (fun i => (WriteLastItems.run fuel e).memory start''.block (start''.place + (i : Int))) ((e.to.place - start''.place).toNat + (WriteLastItems.run fuel e).result)) := by
   have small := draw.bytes few.2
   obtain ⟨goes, counts⟩ := records.list small
   exact (table_file enough width height count sizes few words bits (draw.small few.2) bytes before used
     block place next same symbols counts block' place' next' same' table.kind items records.positive
-    ⟨goes.fits sizes.2.1 sizes.2.2.2, steps⟩ room goes hint small (draw.pixel few.2) words').resolve_left success
+    ⟨goes.fits sizes.2.1 sizes.2.2.2, steps⟩ room goes hint small (draw.pixel few.2)).resolve_left success
 
 end Kotsubu.Spec.Writer.Followed

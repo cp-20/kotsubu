@@ -3,6 +3,15 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the alpha check only bounds the first pixel of each row", "proofs/Spec/WriterPlainWhole.lean", "Spec.WriterPlainWhole", "(words : ∀ r < h, ∀ x < w, pixels (r * stride + x) < 2 ^ 32)", "(words : ∀ r < h, ∀ x < w, pixels (r * stride) < 2 ^ 32)"],
+    ["the transparency hint ignores the last row of the rectangle", "proofs/Spec/WriterPlainWhole.lean", "Spec.WriterPlainWhole", "(words : ∀ r < h, ∀ x < w, pixels (r * stride + x) < 2 ^ 32)", "(words : ∀ r < h - 1, ∀ x < w, pixels (r * stride + x) < 2 ^ 32)"],
+    ["a WebP difference checks the next color instead of the previous one", "proofs/Spec/WriterColorRead.lean", "Spec.WriterColorRead", "(words : ∀ i < n, colors i < 2 ^ 32) (i : Nat) (inside : i < n)", "(words : ∀ i < n, colors (i + 1) < 2 ^ 32) (i : Nat) (inside : i < n)"],
+    ["a scan of palette differences starts one entry late", "proofs/Spec/WriterColorRead.lean", "Spec.WriterColorRead", "scanl Vp8l.add (colorOf (previous colors k))", "scanl Vp8l.add (colorOf (previous colors (k + 1)))"],
+    ["a WebP palette restores one color beyond its stated size", "proofs/Spec/WriterColorRead.lean", "Spec.WriterColorRead", "Vp8l.colorTable (Grid.make n 1 fun", "Vp8l.colorTable (Grid.make (n + 1) 1 fun"],
+    ["the table reader gets the bounds for every color except the first", "proofs/Spec/WriterTableRead.lean", "Spec.WriterTableRead", "(words : ∀ i < n, colors i < 2 ^ 32)", "(words : ∀ i < n, colors (i + 1) < 2 ^ 32)"],
+    ["the last palette color may exceed four bytes", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "(words : ∀ i < n, a.colors i < 2 ^ 32)", "(words : ∀ i < n - 1, a.colors i < 2 ^ 32)"],
+    ["each color in the index header can have 33 bits", "proofs/Spec/WriterTableFile.lean", "Spec.WriterTableFile", "(words : ∀ i < n, a.colors i < 2 ^ 32)", "(words : ∀ i < n, a.colors i < 2 ^ 33)"],
+    ["a palette with copies gives the bound for a different code", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "(words : ∀ i < n, a.colors i < 2 ^ 32)", "(words : ∀ i < n, a.colors (i + 1) < 2 ^ 32)"],
     ["a WebP distance can never need a third raw item", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", ":\n    countOf x ≤ 4 ∧", ":\n    countOf x ≤ 3 ∧"],
     ["a one-byte WebP length has a separate raw field", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "x = 1 → countOf x = 1", "x = 1 → countOf x = 2"],
     ["a single copied index always fits in four items", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", ": n ≤ 5 * span := by", ": n ≤ 4 * span := by"],

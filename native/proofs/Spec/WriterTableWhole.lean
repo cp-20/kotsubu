@@ -143,7 +143,7 @@ theorem table_head {a : WriteTableHead.State} {start start' out : Pointer} {memo
 theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r : FillRaw.State} {e : WriteItems.State} {start start' start'' out out' : Pointer} {w h n stride fuel : Nat} {v : Nat → Bool} {s : Memory × Bits}
     {item value pixels : Nat → Nat} (enough : 2000 ≤ fuel)
     -- The head
-    (width : a.w = w) (height : a.h = h) (count : a.count = n) (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (few : 1 ≤ n ∧ n ≤ 256) (words : ∀ i, a.colors i < 2 ^ 32)
+    (width : a.w = w) (height : a.h = h) (count : a.count = n) (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (few : 1 ≤ n ∧ n ≤ 256) (words : ∀ i < n, a.colors i < 2 ^ 32)
     (before : Wrote start a.memory a.b 0 v) (used : a.b.used = 0) (is : spill (WriteTableHead.run fuel a).memory (put (WriteTableHead.run fuel a).b 0 2) = s)
     -- The codes, perhaps at another place
     (block : out.block = start'.block) (place : out.place - start'.place = s.2.out.place - start.place) (bits : c.b = put { s.2 with out := out } 0 1)
@@ -156,7 +156,7 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
     (counted : ∀ i < e.n, item i < 280 → c.uses (item i) ≠ 0) (counted' : ∀ i < e.n, 2072 ≤ item i → item i < 2112 → c.fars (item i - 2072) ≠ 0)
     -- What the items and the colors mean
     (goes : Goes item value (Vp8l.divRoundUp w (2 ^ widthBits n)) e.n (Vp8l.divRoundUp w (2 ^ widthBits n) * h)) (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255)
-    (says : ∀ y < h, ∀ x < w, indexAt n w (fun k => c.symbols (value k)) x y < n ∧ a.colors (indexAt n w (fun k => c.symbols (value k)) x y) = pixels (y * stride + x)) (words' : ∀ j, pixels j < 2 ^ 32) :
+    (says : ∀ y < h, ∀ x < w, indexAt n w (fun k => c.symbols (value k)) x y < n ∧ a.colors (indexAt n w (fun k => c.symbols (value k)) x y) = pixels (y * stride + x)) :
     (WriteItems.run fuel e).result = 0 ∨ ((WriteItems.run fuel e).result = 1 ∧ (WriteItems.run fuel e).to.used ≤ 7 ∧ start''.place ≤ out'.place ∧ out'.place ≤ (WriteItems.run fuel e).to.out.place ∧
       (WriteItems.run fuel e).to.out.place + 8 ≤ out'.place + (e.room : Int) ∧
       Holding (pictureOf pixels stride w h) (fileOf (fun i => zeroed (WriteItems.run fuel e).memory (WriteItems.run fuel e).to start''.block (start''.place + (i : Int))) (bytesOf start'' (WriteItems.run fuel e).to))) := by
@@ -246,7 +246,12 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
     rw [values i h2, decide_eq_false (by omega), Bool.false_and]; rfl
   refine ⟨?_, ?_, _, back, stop.symm, zeros⟩
   · simp only [readVp8l, back, bind, Except.bind, pure, Except.pure]
-  · have shown := alpha_shown words' hint' small
+  · have inputs : ∀ y < h, ∀ x < w, pixels (y * stride + x) < 2 ^ 32 := by
+      intro y hy x hx
+      obtain ⟨inside, atPixel⟩ := says y hy x hx
+      rw [← atPixel]
+      exact words _ inside
+    have shown := alpha_shown_in inputs hint' small
     have rest := zero_bits (f := f) (i := stop1 + sumTo (fun i => (p i).1) e.n) (n := 8 * f.size - (stop1 + sumTo (fun i => (p i).1) e.n)) fun j hj => zeros _ (by omega) (by omega)
     simp only [Webp.strictVp8l, back, bind, Except.bind, pure, Except.pure, show (pictureOf pixels stride w h).h = h from rfl, show (pictureOf pixels stride w h).w = w from rfl, rules, bit, shown, rule, decide_true, if_true, stop, rest]
 

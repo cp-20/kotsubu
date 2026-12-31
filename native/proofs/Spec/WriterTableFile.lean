@@ -183,7 +183,7 @@ theorem times_parts (key : Nat → Nat) (n m j : Nat) : timesOf key (n + m) j = 
 /-- **The three functions write a file with the given picture**, or the last one says that there is no room. -/
 theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : WriteLastItems.State} {start start' start'' out : Pointer} {w h n stride fuel : Nat} {v : Nat → Bool} {item value pixels : Nat → Nat} (enough : 2000 ≤ fuel)
     -- write_index_head() gets a table of n colors, and the new place of each one.
-    (width : a.w = w) (height : a.h = h) (count : a.count = n) (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (few : 1 ≤ n ∧ n ≤ 256) (words : ∀ i, a.colors i < 2 ^ 32) (bits : a.bits = ((8 / 2 ^ widthBits n : Nat) : Int))
+    (width : a.w = w) (height : a.h = h) (count : a.count = n) (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (few : 1 ≤ n ∧ n ≤ 256) (words : ∀ i < n, a.colors i < 2 ^ 32) (bits : a.bits = ((8 / 2 ^ widthBits n : Nat) : Int))
     (ranks : ∀ i < 2 ^ (8 / 2 ^ widthBits n), a.ranks i < 2 ^ (8 / 2 ^ widthBits n)) (bytes : ∀ i, a.symbols i < 256) (before : Wrote start a.memory a.b 0 v) (used : a.b.used = 0)
     -- write_index_start() goes on behind it, perhaps at another place.
     (block : out.block = start'.block) (place : out.place - start'.place = (WriteIndexHead.run fuel a).b.out.place - start.place) (next : c.b = { (WriteIndexHead.run fuel a).b with out := out })
@@ -196,7 +196,7 @@ theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : W
     (table : ∀ j, Kind j → e.table j = (WriteIndexStart.run fuel c).table j) (items : ∀ i < e.n, e.items i = 8 * item i) (some : 0 < e.n) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     -- What the items, the indices and the colors mean
     (goes : Goes item value (Vp8l.divRoundUp w (2 ^ widthBits n)) e.n (Vp8l.divRoundUp w (2 ^ widthBits n) * h)) (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : ∀ k < Vp8l.divRoundUp w (2 ^ widthBits n) * h, value k < 256)
-    (says : ∀ y < h, ∀ x < w, a.ranks (indexAt n w value x y) < n ∧ a.colors (a.ranks (indexAt n w value x y)) = pixels (y * stride + x)) (words' : ∀ j, pixels j < 2 ^ 32) :
+    (says : ∀ y < h, ∀ x < w, a.ranks (indexAt n w value x y) < n ∧ a.colors (a.ranks (indexAt n w value x y)) = pixels (y * stride + x)) :
     (WriteLastItems.run fuel e).result = 2 ^ 32 - 1 ∨
       Holding (pictureOf pixels stride w h) (fileOf (fun i => (WriteLastItems.run fuel e).memory start''.block (start''.place + (i : Int))) ((e.to.place - start''.place).toNat + (WriteLastItems.run fuel e).result)) := by
   have which : 8 / 2 ^ widthBits n = 1 ∨ 8 / 2 ^ widthBits n = 2 ∨ 8 / 2 ^ widthBits n = 4 ∨ 8 / 2 ^ widthBits n = 8 := by
@@ -252,7 +252,7 @@ theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : W
     goes hint (fun y hy x hx => by
       have := says y hy x hx
       show indexAt n w (fun k => c.symbols (value k)) x y < n ∧ a.colors (indexAt n w (fun k => c.symbols (value k)) x y) = _
-      rw [index y hy x hx]; exact this) words'
+      rw [index y hy x hx]; exact this)
   rw [run]
   generalize WriteItems.run fuel (WriteLastItems.itemsOf e) = t at whole ⊢
   rcases whole with zero | ⟨one, used7, p1, p2, p3, holding⟩

@@ -81,7 +81,7 @@ theorem TableHead.agree {v v' : Nat → Bool} {colors : Nat → Nat} {w h alpha 
 
 /-- **From these parts, the definition of the format reads the picture.** The reader stops behind the last index. -/
 theorem table_reads {f : File} {v : Nat → Bool} {colors value pixels : Nat → Nat} {w h stride alpha n q next stop : Nat} {g : Group} (file : InFile f 0 0 stop v) (head : TableHead v colors w h alpha n q)
-    (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (count : 1 ≤ n ∧ n ≤ 256) (hint : alpha ≤ 1) (words : ∀ i, colors i < 2 ^ 32) (inside : q + 3 ≤ stop)
+    (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (count : 1 ≤ n ∧ n ≤ 256) (hint : alpha ≤ 1) (words : ∀ i < n, colors i < 2 ^ 32) (inside : q + 3 ≤ stop)
     (group : Vp8l.readGroup 0 f (q + 3) = .ok (g, next)) (strict : Vp8l.strictGroup f 0 (q + 3) = .ok next)
     (main : Vp8l.readPixels { w := Vp8l.divRoundUp w (2 ^ widthBits n), h, cacheBits := 0, group := fun _ _ => g } f next = .ok (.make (Vp8l.divRoundUp w (2 ^ widthBits n)) h fun x y => indexColor (value (y * Vp8l.divRoundUp w (2 ^ widthBits n) + x)), stop))
     (small : ∀ k, value k < 256) (says : ∀ y < h, ∀ x < w, indexAt n w value x y < n ∧ colors (indexAt n w value x y) = pixels (y * stride + x)) :
