@@ -364,6 +364,19 @@ export default [
 ];
 
 export const programs = [
+    ["a code of depth zero can reserve the root", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "1 ≤ d ∧ d ≤ 16", "0 ≤ d ∧ d ≤ 16"],
+    ["a JPEG code can have depth seventeen", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "1 ≤ d ∧ d ≤ 16", "1 ≤ d ∧ d ≤ 17"],
+    ["the removed leaf has twice its real weight", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "units ds + 2 ^ (16 - d) = 2 ^ 16", "units ds + 2 ^ (17 - d) = 2 ^ 16"],
+    ["the counts are allowed one excess slot of width sixteen", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "units ds + 2 ^ (16 - d) = 2 ^ 16", "units ds + 2 ^ (16 - d) = 2 ^ 16 + 1"],
+    ["the final row need contain only the preceding length", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "tree : complete ds d) : d ∈ ds", "tree : complete ds d) : d - 1 ∈ ds"],
+    ["a table may give one more name than bytes allow", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "few : ds.length ≤ 256", "few : ds.length ≤ 257"],
+    ["the largest possible row is rejected", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "ds.count n < 256", "ds.count n < 255"],
+    ["the all-ones leaf leaves the previous depth at the end", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "t.getLast? = some (s, d)", "t.getLast? = some (s, d - 1)"],
+    ["the deepest width can appear anywhere in a shorter last row", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "(order : (t.map Prod.snd).Pairwise (· ≤ ·))\n    (found", "(order : (t.map Prod.snd).Pairwise (· ≥ ·))\n    (found"],
+    ["a header accepts repeated first and final symbol names", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "distinct : rows.Nodup", "distinct : rows.tail.Nodup"],
+    ["one header name can equal 256", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "x ∈ rows, x < 256", "x ∈ rows, x ≤ 256"],
+    ["a depth list with the first element out of order is adequate", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "(order : (t.map Prod.snd).Pairwise (· ≤ ·)) (tree", "(order : (t.map Prod.snd).tail.Pairwise (· ≤ ·)) (tree"],
+    ["a byte can be declared in an alphabet one position too short", "proofs/Spec/JpegReserve.lean", "Spec.JpegReserve", "valid .jpeg 256 t", "valid .jpeg 255 t"],
     ["a batch begins with a phantom token", "proofs/Spec/JpegWeights.lean", "Spec.JpegWeights", "Hits k [] 0", "Hits k [] 1"],
     ["each matching token adds two to its kind", "proofs/Spec/JpegWeights.lean", "Spec.JpegWeights", "k = x then 1 else 0", "k = x then 2 else 0"],
     ["the extra token is charged to every other kind", "proofs/Spec/JpegWeights.lean", "Spec.JpegWeights", "if k = x then 1", "if k ≠ x then 1"],
