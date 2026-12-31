@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the expansion starts before reserving room for the chunk", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "all (input n) p.squares", "all n p.squares"],
+    ["the expansion skips the first stored square", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "all (input n) p.squares", "all (input n) p.squares.tail"],
+    ["the final words of the chunk use a cleared counter", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "src (input n) p.call.stored", "src 0 p.call.stored"],
+    ["the forced run is written after the first signs", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "RefinementReserve.raw n ++ pieces", "pieces ++ RefinementReserve.raw n"],
+    ["the last string is missing its final word", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "pieces ++ last.1", "pieces ++ last.1.dropLast"],
+    ["the next chunk has one extra pending square", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "last.1, last.2)", "last.1, last.2 + 1)"],
+    ["the intended input omits the first source square", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", ") [] p.call.src ++", ") [] p.call.src.tail ++"],
+    ["the intended end adds the previous run again", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "(ending s scan old p.call)", "(old ++ ending s scan old p.call)"],
     ["the slot expansion begins one token late", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "(RefinementChunk.records run dst) 0", "(RefinementChunk.records run dst) 1"],
     ["the expansion ignores the first square's slots", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "RefinementList.slots [] dst", "RefinementList.slots [] dst.tail"],
     ["the final end record is omitted", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "(RefinementChunk.records run dst) 0", "(RefinementChunk.records run dst).dropLast 0"],
