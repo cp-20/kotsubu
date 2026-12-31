@@ -439,6 +439,20 @@ export default [
 ];
 
 export const programs = [
+    ["the refinement reader interprets a zero sign as positive", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "if positive then 2 ^ low else -(2 ^ low)", "if positive then -(2 ^ low) else 2 ^ low"],
+    ["a first refinement level has twice the right magnitude", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "if positive then 2 ^ low else -(2 ^ low)", "if positive then 2 ^ (low + 1) else -(2 ^ low)"],
+    ["the refinement skip token uses the code of fourteen zeros", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "token 240 240 ⟨0, 0⟩", "token 224 224 ⟨0, 0⟩"],
+    ["the refinement skip has a spurious sign", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "token 240 240 ⟨0, 0⟩", "token 240 240 ⟨1, 1⟩"],
+    ["the skip token is written in the 16-bit layout", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "skip = 240 <<< 23", "skip = 240 <<< 8"],
+    ["a fresh level advances after an extra payload bit", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "(c.bit + input.length)).put v", "(c.bit + input.length + 1)).put v"],
+    ["a refinement run leaves the current position unused", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "(atBit (walk scan c xs) (c.bit + input.length)).put v", "(atBit (walk scan c xs) (c.bit + input.length))"],
+    ["the new sign uses corrections placed before its own word", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "w.bits .jpeg ++ tail = bits xs", "tail ++ w.bits .jpeg = bits xs"],
+    ["the new sign can exceed the scan width by a bit", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "width : 1 + scan.low ≤ scan.bits + 2", "width : scan.low ≤ scan.bits + 2"],
+    ["a full run can end on the very last coefficient", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "(inside : (walk scan c xs).k < scan.last)", "(inside : (walk scan c xs).k ≤ scan.last)"],
+    ["a skip consumes only fourteen extra zeros", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "(full : zeros xs = 15)", "(full : zeros xs = 14)"],
+    ["the sixteenth skipped position becomes positive", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "after scan c xs 0 (s.stream [skip]", "after scan c xs 1 (s.stream [skip]"],
+    ["the level data is read from a DC table", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "scan.laterAc (book s 2) file c = .ok (after scan c xs (value", "scan.laterAc (book s 0) file c = .ok (after scan c xs (value"],
+    ["the last corrections before the next skip take no bits", "proofs/Spec/JpegRefineStep.lean", "Spec.JpegRefineStep", "after scan c xs 0 (s.stream [skip] ++ bits xs)", "after scan c xs 0 (s.stream [skip])"],
     ["the bit offset of a correction path is one too early", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "{ c with bit := i }", "{ c with bit := i - 1 }"],
     ["moving the bit origin erases the coefficient array", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "{ c with bit := i }", "{ c with bit := i, levels := blank }"],
     ["moving to the signs changes the position in the band", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "{ c with bit := i }", "{ c with bit := i, k := c.k + 1 }"],
