@@ -302,6 +302,18 @@ export default [
 ];
 
 export const programs = [
+    ["a batch uses a signed half range", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "(y + 2 ^ 32 - x) % 2 ^ 32", "(y + 2 ^ 32 - x) % 2 ^ 31"],
+    ["the change of a frequency misses the last increment", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "(y + 2 ^ 32 - x)", "(y + 2 ^ 32 - x - 1)"],
+    ["a frequency can count one extra token", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "(after k) ≤ batch.length ∧", "(after k) ≤ batch.length + 1 ∧"],
+    ["an absent kind has frequency one in an empty slot", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "(after k) = 0\n      else", "(after k) = 1\n      else"],
+    ["a positive increment is credited to a different kind", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "batch[last.toNat]? = some k", "batch[last.toNat]? = some (k + 1)"],
+    ["a selected token is allowed to follow the last occurrence", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "last ≥ i", "last + 1 ≥ i"],
+    ["the first token is omitted from the tally test", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "batch[i]? = some k →", "batch[i + 1]? = some k →"],
+    ["the first batch starts with an old frequency", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "Batches [] (fun _ => 0)", "Batches [] (fun _ => 1)"],
+    ["a tally drops the final batch of the scan", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "Batches (earlier ++ batch) after", "Batches (earlier ++ batch) before"],
+    ["a full turn of the frequency counter is allowed", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "before k + batch.length < 2 ^ 32", "before k + batch.length ≤ 2 ^ 32"],
+    ["a repeated kind gets the following slot as well", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "kind j = k → j = i", "kind j = k → j = i + 1"],
+    ["each registered slot describes a different token", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "kind i ∈ ks) := by", "kind i + 1 ∈ ks) := by"],
     ["the coded symbol of a JPEG request names its table", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "some (t.meaning.code, t.meaning.symbol), field t", "some (t.meaning.code, t.meaning.code), field t"],
     ["a raw request asks for a code", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "t.meaning.code = 4 then none", "t.meaning.code = 3 then none"],
     ["a JPEG payload loses its last bit before the reader", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "⟨t.meaning.plain, t.payload⟩", "⟨t.meaning.plain, t.payload / 2⟩"],
