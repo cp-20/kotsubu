@@ -657,6 +657,15 @@ export default [
 ];
 
 export const programs = [
+    ["a bound on the first AC value replaces a bound on brightness", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "range (b.q 0)", "range (b.q 1)"],
+    ["a DC prefix may extend past the observed row", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "y w) (left : x ≤ w) :\n    within (last p (MeanChunk", "y w) (left : x ≤ w + 1) :\n    within (last p (MeanChunk"],
+    ["a DC prefix takes the next row's levels", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "MeanChunk.row r per w 0 y x", "MeanChunk.row r per w 0 (y + 1) x"],
+    ["the gray prefix takes the next column", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "MeanGray.row r 0 y x", "MeanGray.row r 1 y x"],
+    ["the initial gray bounds stop a column too soon", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "MeanPlain.bounded r 0 y w) (left", "MeanPlain.bounded r 0 y (w - 1)) (left"],
+    ["the color range is taken relative to an extra MCU", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "per w (MeanPartition.start 512 k) y", "per w (MeanPartition.start 512 k + 1) y"],
+    ["a short group includes an extra mean at its right edge", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "(MeanPartition.count 512 w k)", "(MeanPartition.count 512 w k + 1)"],
+    ["the gray start ignores its full preceding calls", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "r (MeanPartition.start 1024 k) y", "r (MeanPartition.start 1024 k + 1) y"],
+    ["a gray vector checks another row's mean bounds", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "(active : MeanPartition.start 1024 k < w) :\n    MeanPlain.bounded r (MeanPartition.start 1024 k) y", "(active : MeanPartition.start 1024 k < w) :\n    MeanPlain.bounded r (MeanPartition.start 1024 k) (y + 1)"],
     ["the first gray word subtracts the saved red component", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "MeanAddress.half (p 0)", "MeanAddress.half (p 2)"],
     ["a later gray word subtracts the first value from the current group", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "(x + (i - 1))", "(x + 0)"],
     ["the gray width bound skips the last observed sample", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "i < n → range", "i + 1 < n → range"],
