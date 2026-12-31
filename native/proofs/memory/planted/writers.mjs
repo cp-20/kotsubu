@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["the lower edge of the scan is left at its old scale", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "if scan.first ≤ i ∧ i ≤ scan.last then approx", "if scan.first < i ∧ i ≤ scan.last then approx"],
+    ["the last frequency is treated as already final", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "if scan.first ≤ i ∧ i ≤ scan.last then entry", "if scan.first ≤ i ∧ i < scan.last then entry"],
+    ["the target array uses the preceding frequency", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "then approx low (q i) else q i", "then approx low (q (i - 1)) else q i"],
+    ["the scale inside the band is doubled", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "then entry scan.low (q i)", "then entry (scan.low + 1) (q i)"],
+    ["a stored level outside the scan is changed", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "else .old (q i) false", "else .old (q i) true"],
+    ["a blank outside the scan introduces a sign", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "if q i = 0 then .blank", "if q i = 0 then .first false"],
+    ["the initial array is already at the final precision", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "array scan q (scan.low + 1)⟩", "array scan q scan.low⟩"],
+    ["the initial array begins after the first position", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "⟨bit, 0, scan.first,", "⟨bit, 0, scan.first + 1,"],
+    ["the scan includes the previous coefficient in its range", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "i < scan.first ∨ scan.last < i", "i ≤ scan.first ∨ scan.last < i"],
+    ["the final correction is not required", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "endHere : c.k = scan.last + 1", "endHere : c.k = scan.last"],
+    ["the final array returns the coarser values", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "c.levels = array scan q scan.low", "c.levels = array scan q (scan.low + 1)"],
+    ["the last bit of every target level is lost", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "array scan q 0 = Dense.array q", "array scan q 1 = Dense.array q"],
     ["the long path tries to store corrections in a split word", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "short && decide", "short || decide"],
     ["the largest inline correction is needlessly split", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "decide ((bits path).length ≤ 13)", "decide ((bits path).length < 13)"],
     ["the zero-length suffix loses all pending corrections", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "| 0, _, path, _ => finish path blocks", "| 0, _, path, _ => finish [] blocks"],
