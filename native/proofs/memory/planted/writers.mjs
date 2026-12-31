@@ -432,6 +432,22 @@ export default [
 ];
 
 export const programs = [
+    ["the schedule adds a correction even when there is none", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "a.corrections = 0 then []", "a.corrections = 0 then [.plain 1]"],
+    ["the schedule is missing the final correction bit", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "else [.plain a.corrections]", "else [.plain (a.corrections - 1)]"],
+    ["the reader expects the wrong raw length", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "then .plain t.meaning.plain", "then .plain (t.meaning.plain + 1)"],
+    ["the parser chooses the other table", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "else .coded t.meaning.code", "else .coded (t.meaning.code + 1)"],
+    ["the fourth Huffman table is considered raw", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "if t.meaning.code = 4 then .plain", "if t.meaning.code = 3 then .plain"],
+    ["the schedule attaches the following count of corrections", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "(action (s.item t) n :: rest)", "(action (s.item t) (n + 1) :: rest)"],
+    ["one correction bit is not counted", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "(Separated.rest s.mode (s.item t)).size = n := by", "(Separated.rest s.mode (s.item t)).size = n + 1 := by"],
+    ["a single trailing bit is not collected", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "if n = 0 then some (first, tail)", "if n ≤ 1 then some (first, tail)"],
+    ["the second token is consumed even without corrections", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "then some (first, tail) else", "then some (first, tail.tail) else"],
+    ["the collector expects a correction of a different width", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "if w.size = n then some", "if w.size = n + 1 then some"],
+    ["reconstruction exchanges the prefix field and the corrections", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "first.extra.join .jpeg w", "w.join .jpeg first.extra"],
+    ["joining two fields loses the coded symbol", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "⟨first.code, first.extra.join", "⟨none, first.extra.join"],
+    ["the reconstructed payload is repeated", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "return v :: (← collect plan more)", "return v :: v :: (← collect plan more)"],
+    ["the reader starts one bit later than requested", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "file start (plan.flatMap steps)", "file (start + 1) (plan.flatMap steps)"],
+    ["the final read begins with the second action", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "let some result := collect plan parts", "let some result := collect plan.tail parts"],
+    ["decoding consumes one extra trailing bit", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "return (result, stop)", "return (result, stop + 1)"],
     ["duplicate names are allowed in the first position", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "(unique : names.Nodup)", "(unique : names.tail.Nodup)"],
     ["the claimed occurrence belongs to the adjacent kind", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "s.kind i = t.kind ∧ s.value i", "s.kind i = t.kind + 1 ∧ s.value i"],
     ["the value of the following mask entry is used", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "s.value i = t.meaning ∧", "s.value (i + 1) = t.meaning ∧"],
