@@ -2,6 +2,18 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["an intervening known coefficient is counted as a zero", "jpeg-writer.c", "put_new_level", "place[to] - place[from - 1] - (to - from + 1)", "place[to] - place[from - 1] - (to - from)", "only zeros between entries count in the run"],
+    ["the refinement run begins after its first gap", "jpeg-writer.c", "put_new_level", "place[to] - place[from - 1] - (to - from + 1)", "place[to] - place[from] - (to - from + 1)", "only zeros between entries count in the run"],
+    ["a full run of sixteen is left in the last symbol", "jpeg-writer.c", "put_new_level", "passed = 0; zeros > 15; zeros -= 16", "passed = 0; zeros > 16; zeros -= 16", "only the remainder precedes the new coefficient"],
+    ["a run skips fifteen zeros but claims sixteen", "jpeg-writer.c", "put_new_level", "zeros -= 16, passed -= smaller(passed, 16)", "zeros -= 17, passed -= smaller(passed, 16)", "only the remainder precedes the new coefficient"],
+    ["one zero of a long gap is paid twice", "jpeg-writer.c", "put_new_level", "zeros -= 16, passed -= smaller(passed, 16)", "zeros -= 16, passed -= smaller(passed, 15)", "a long gap begins with its unused zeros"],
+    ["a new level starts with the run count of a previous block", "jpeg-writer.c", "put_new_level", "for (int next = from, passed = 0;", "for (int next = from, passed = 1;", "a long gap begins with its unused zeros"],
+    ["the new coefficient loses its sign", "jpeg-writer.c", "put_new_level", "(zeros << 4 | 1) << MORE_KIND | (l->level[to] > 0);", "(zeros << 4 | 1) << MORE_KIND | (l->level[to] < 0);", "the next group of last bits follows its run or sign"],
+    ["the run before a new sign becomes an end", "jpeg-writer.c", "put_new_level", "t[n++] = (uint32_t) ZEROS << MORE_KIND;", "t[n++] = 0;", "the next group of last bits follows its run or sign"],
+    ["the bit string before a new negative level consumes its sign", "jpeg-writer.c", "put_new_level", "n += put_last_bits(t + n, l, from, next - 1);", "n += put_last_bits(t + n, l, from, next);", "the next group of last bits follows its run or sign"],
+    ["a long gap discards the intervening corrections", "jpeg-writer.c", "put_new_level", "n += put_last_bits(t + n, l, from, next - 1);", "n += put_last_bits(t + n, l, from, from);", "the next group of last bits follows its run or sign"],
+    ["the final raw payload starts one level early", "jpeg-writer.c", "put_new_level", "return n + put_last_bits(t + n, l, from, to);", "return n + put_last_bits(t + n, l, from ? from - 1 : 0, to);", "the next group of last bits follows its run or sign"],
+    ["the last sign token does not count toward the size", "jpeg-writer.c", "put_new_level", "return n + put_last_bits(t + n, l, from, to);", "return n - 1 + put_last_bits(t + n, l, from, to);", gives],
     ["a known coefficient counts as another skipped zero", "jpeg-writer.c", "pass_zeros", "*passed += (uint8_t) (place[i] - place[i - 1] - 1);", "*passed += (uint8_t) (place[i] - place[i - 1]);", "one entry adds the byte gap before its own position"],
     ["the gap before a known coefficient is read backwards", "jpeg-writer.c", "pass_zeros", "*passed += (uint8_t) (place[i] - place[i - 1] - 1);", "*passed += (uint8_t) (place[i - 1] - place[i] - 1);", "one entry adds the byte gap before its own position"],
     ["an AC run stops after fifteen zeros", "jpeg-writer.c", "pass_zeros", "for (; *passed < 16 && i <= to; i++)", "for (; *passed < 15 && i <= to; i++)", gives],

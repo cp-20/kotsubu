@@ -2214,29 +2214,53 @@ PROMISE(
 	return i;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-new.h"
+#endif
+
 /* A new level, and everything between it and the entry before the first one.
  * Returns the number of tokens. */
-/* Proof: unwind put_new_level.0:4 */
+/* Proof: values; separate; unwind put_new_level.0:4; parts 4 */
 static int
-put_new_level(uint32_t *t, const List *l, int from, int to)
+put_new_level(uint32_t *t, const List *l, int from, int to only_proof(, NewPart *record))
 PROMISE(
 	needs(object(l, sizeof(List)) && from >= 0 && from <= to && to < ENTRIES && object(t, 4 * AT_MOST))
-	writes(whole(t))
-	gives(returned >= 0 && returned <= AT_MOST)
+	needs(object(record, sizeof(*record)))
+	writes(bytes(t, 4 * AT_MOST), *record)
+	gives(returned >= 1 && returned <= AT_MOST)
+	LAST_GIVES(NEW_SECTION(t, l, from, to, returned, *record))
 )
 {
 	const uint8_t *const place = l->place + FRONT;
 	int zeros = (place[to] - place[from - 1] - (to - from + 1)) & (SQUARE - 1);
 	int n = 0;
+	only_proof(
+		const int start = from;
+		int first_bit = start, last_bit = to, written = 0, part = 0, carry = 0;
+		*record = (NewPart) { 0 };
+		__CPROVER_assert(zeros == NEW_SKIP(l, start, to), "only zeros between entries count in the run");
+	)
 	for (int next = from, passed = 0; zeros > 15; zeros -= 16, passed -= smaller(passed, 16)) {
+		only_proof(__CPROVER_assert(next == first_bit + (part != 0) && passed == carry && part < NEW_RUNS(l, start, to),
+			"a long gap begins with its unused zeros");)
 		next = pass_zeros(l, next, to, &passed);
+		only_proof(last_bit = next - 1; carry = passed < 16 ? 0 : passed - 16;)
 		t[n++] = (uint32_t) ZEROS << MORE_KIND;
 		n += put_last_bits(t + n, l, from, next - 1);
 		from = next - 1;
 	}
+	only_proof(
+		last_bit = to;
+		__CPROVER_assert(part == NEW_RUNS(l, start, to) && zeros == NEW_SKIP(l, start, to) % 16,
+			"only the remainder precedes the new coefficient");
+	)
 	t[n++] = (uint32_t) (zeros << 4 | 1) << MORE_KIND | (l->level[to] > 0);
 	return n + put_last_bits(t + n, l, from, to);
 }
+
+#ifdef CBMC
+#undef put_last_bits
+#endif
 
 /* The number of the entry for a token. *word and *before move on. */
 static int
@@ -2293,7 +2317,8 @@ PROMISE(
 		done = i + 1;
 		const int from = i ? entry_with(l, i - 1, &word, &first) + 1 : 0, to = entry_with(l, i, &word, &first);
 		if (l->level[to]) {
-			n += put_new_level(room + n, l, smaller(from, to), to);
+			only_proof(NewPart record;)
+			n += put_new_level(room + n, l, smaller(from, to), to only_proof(, &record));
 			continue;
 		}
 		const int blocks = blocks_of(l, i, &end);
