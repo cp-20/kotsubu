@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["the progressive mean buffer has the sequential slot width", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "flatMap (TokenBuffer.put 0)", "flatMap (TokenBuffer.put 3)"],
+    ["the progressive mean directory reverses the input sequence", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "(stream p xs).map some", "(stream p xs).reverse.map some"],
+    ["the row has an additional DC word after the last block", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "(stream p xs).length = xs.length", "(stream p xs).length = xs.length + 1"],
+    ["the next DC input owns this directory slot", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "PhysicalWords.atWord s (stream p xs) i x", "PhysicalWords.atWord s (stream p xs) (i + 1) x"],
+    ["a DC scan starts at the first AC coefficient", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "previous ⟨bit, 0, 0, a⟩", "previous ⟨bit, 0, 1, a⟩"],
+    ["a progressive mean predicts from the table number", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "(last p xs b.channel) a", "(last p xs b.side) a"],
+    ["a progressive mean scan forgets its held bits", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "(w.bits .jpeg).length + (s.stream", "0 + (s.stream"],
+    ["a progressive DC square replaces its first AC value", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "a.setIfInBounds 0 (b.q 0)", "a.setIfInBounds 1 (b.q 0)"],
+    ["a progressive mean scan includes the current square in its predictor", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "one (last p xs) b", "one (last p (xs ++ [b])) b"],
+    ["the progressive DC cursor remains on frequency zero", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "(s.stream here).length, 0, 1,", "(s.stream here).length, 0, 0,"],
     ["a marked end is encoded as an ordinary end", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "if marked then RefinementEnd.finish 1 p else p", "if marked then p else RefinementEnd.finish 1 p"],
     ["an end before the adjacent block spans two squares", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "then RefinementEnd.finish 1 p", "then RefinementEnd.finish 2 p"],
     ["the adjacent block has an intervening square", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "valid d ∧ d.between = []", "valid d ∧ d.between.length = 1"],
