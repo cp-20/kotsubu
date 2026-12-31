@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the completed suffix returns an arbitrary pixel from the start", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "Resumed any c behind f s d.word last", "Resumed any c behind f s a.word last"],
+    ["an early return claims the first unwritten pixel", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "∧ ∀ k, k < c.w * c.h → k < b.done →", "∧ ∀ k, k < c.w * c.h → k < b.done + 1 →"],
+    ["calls can preserve a later pixel in the same slot", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "b.word k = d.word k ∧ d.word k = argb", "b.word k = d.word (k + 1) ∧ d.word k = argb"],
+    ["the green sample was read from the previous lap", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "b.data (k - b.gone) <<< 8", "b.data (k - b.gone + b.lap) <<< 8"],
+    ["a retained color is one pixel closer to the next row", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "else ∀ lane < 4, b.data (4 * (k - b.gone) + lane)", "else ∀ lane < 4, b.data (4 * (k + 1 - b.gone) + lane)"],
+    ["the retained whole color ignores the order of its channels", "proofs/Spec/Vp8lRetained.lean", "Spec.Vp8lRetained", "(WholeWord.source lane) := by", "lane := by"],
     ["one active counter can wrap when the next symbol arrives", "proofs/Spec/WriterSymbols.lean", "Spec.WriterSymbols", "(room : ∀ j < 4096, base j + n < 2 ^ 32)", "(room : ∀ j < 4095, base j + n < 2 ^ 32)"],
     ["the last count has no capacity guarantee", "proofs/Spec/WriterSymbols.lean", "Spec.WriterSymbols", "(room : ∀ j < 4096, a.uses j + a.n < 2 ^ 32)", "(room : ∀ j < 4095, a.uses j + a.n < 2 ^ 32)"],
     ["a fresh frequency table can have one unseen counter", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(zero : ∀ j < 4096, uses j = 0)", "(zero : ∀ j < 4095, uses j = 0)"],
