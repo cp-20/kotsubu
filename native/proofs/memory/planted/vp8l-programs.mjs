@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a run of 4096 groups fits in nine additional bits", "proofs/Spec/WriterGroupLength.lean", "Spec.WriterGroupLength", "(small : y < 4096) : followBits y ≤ 10", "(small : y < 4096) : followBits y ≤ 9"],
+    ["the length routine stores its bit count one slot away", "proofs/Spec/WriterGroupLength.lean", "Spec.WriterGroupLength", "(PrefixOf.run fuel s).more 0 = followBits y", "(PrefixOf.run fuel s).more 1 = followBits y"],
+    ["a group run masks the length before subtracting one", "proofs/Spec/WriterGroupLength.lean", "Spec.WriterGroupLength", "((run - 1) % 2 ^ 32).toNat &&&", "(run % 2 ^ 32).toNat &&&"],
+    ["the mask of a group length keeps one additional bit", "proofs/Spec/WriterGroupLength.lean", "Spec.WriterGroupLength", "1 <<< more) % 2 ^ 32", "1 <<< (more + 1)) % 2 ^ 32"],
+    ["a reader drops one of the group length bits", "proofs/Spec/WriterGroupLength.lean", "Spec.WriterGroupLength", "i + (PrefixOf.run fuel s).more 0) := by", "i + (PrefixOf.run fuel s).more 0 - 1) := by"],
+    ["prefix_of returns the code length in the prefix field", "vp8l-any.c", "Spec.WriterGroupLength", "return x < 2 ? x : 2 * bits + (x >> bits);", "return x < 2 ? x : bits + (x >> bits);"],
     ["the group search reports the saved end as its length", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "(SameGroups.run fuel s).result =", "(SameGroups.run fuel s).«end» 0 ="],
     ["the latest above endpoint replaces both endpoints", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "if k = 1 then b.1 else if k = 0 then a.1", "if k = 1 then a.1 else if k = 0 then a.1"],
     ["a tie of left and above prefers left", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "decide (a.2 < b.2), if best", "decide (a.2 ≤ b.2), if best"],
