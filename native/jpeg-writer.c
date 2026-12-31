@@ -1972,21 +1972,37 @@ PROMISE(
 }
 
 /* Go on to the block which has entry i. *end is the first entry behind it. */
+/* Proof: separate; z3 */
 static int
 block_with(const List *l, int i, int block, int *end)
 PROMISE(
 	needs(object(l, sizeof(List)) && block >= 0 && block < CHUNK && object(end, sizeof(int)) && *end >= 0 && *end <= SQUARE * (block + 1))
 	writes(*end)
 	gives(returned >= block && returned < CHUNK && *end >= 0 && *end <= SQUARE * (returned + 1))
+	gives(*end >= before(*end) && *end - before(*end) <= SQUARE * (returned - block))
+	gives(*end > i || returned == CHUNK - 1)
+	gives(returned == block || (before(*end) <= i && *end - __builtin_popcountll(l->mask[returned]) <= i))
 )
 {
+	only_proof(int square = block, stop = *end;)
 	while (i >= *end && block < CHUNK - 1)
 	LOOP(
-		writes(*end, block)
+		writes(*end, block, square, stop)
+		keeps(block == square && *end == stop)
+		keeps(*end >= entered(*end) && *end - entered(*end) <= SQUARE * (block - entered(block)))
+		keeps(block == entered(block) || (entered(*end) <= i && *end - __builtin_popcountll(l->mask[block]) <= i))
 		keeps(block >= entered(block) && block >= 0 && block < CHUNK && *end >= 0 && *end <= SQUARE * (block + 1))
 		lessens(CHUNK - block)
 	)
+	{
 		*end += __builtin_popcountll(l->mask[++block]);
+		only_proof(
+			__CPROVER_assert(stop <= i && block == square + 1 && *end == stop + __builtin_popcountll(l->mask[square + 1]),
+				"advance by precisely the population of the next square");
+			square++;
+			stop = *end;
+		)
+	}
 	return block;
 }
 

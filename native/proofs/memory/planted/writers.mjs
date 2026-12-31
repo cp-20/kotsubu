@@ -2,6 +2,14 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the square search keeps a slot on its old right boundary", "jpeg-writer.c", "block_with", "while (i >= *end && block < CHUNK - 1)", "while (i > *end && block < CHUNK - 1)", gives],
+    ["the square cursor stops before the final block", "jpeg-writer.c", "block_with", "while (i >= *end && block < CHUNK - 1)", "while (i >= *end && block < CHUNK - 2)", gives],
+    ["a block starts a slot too early", "jpeg-writer.c", "block_with", "while (i >= *end && block < CHUNK - 1)", "while (i >= *end - 1 && block < CHUNK - 1)", "advance by precisely the population of the next square"],
+    ["each square contributes one empty place", "jpeg-writer.c", "block_with", "*end += __builtin_popcountll(l->mask[++block]);", "*end += 1 + __builtin_popcountll(l->mask[++block]);", "advance by precisely the population of the next square"],
+    ["an initial square counts the following one by the previous mask", "jpeg-writer.c", "block_with", "*end += __builtin_popcountll(l->mask[++block]);", "*end += __builtin_popcountll(l->mask[block++]);", "advance by precisely the population of the next square"],
+    ["a sparse square contributes only the low half of its levels", "jpeg-writer.c", "block_with", "*end += __builtin_popcountll(l->mask[++block]);", "*end += __builtin_popcount((unsigned) l->mask[++block]);", "advance by precisely the population of the next square"],
+    ["the cursor never visits a later square", "jpeg-writer.c", "block_with", "*end += __builtin_popcountll(l->mask[++block]);", "*end += __builtin_popcountll(l->mask[block]);", "advance by precisely the population of the next square"],
+    ["the selected square is replaced with the first full square", "jpeg-writer.c", "block_with", "return block;\n}\n\n#ifdef CBMC\n#include \"proofs/memory/jpeg-first-join.h\"", "return 0;\n}\n\n#ifdef CBMC\n#include \"proofs/memory/jpeg-first-join.h\"", gives],
     ["a refinement search starts from the first slot again", "jpeg-writer.c", "last_join", "i = next_odd(l, done, l->own_count)", "i = next_odd(l, 0, l->own_count)", "each search starts after the last replaced token and stops at the number of slots"],
     ["the search counts old levels as signs", "jpeg-writer.c", "last_join", "i = next_odd(l, done, l->own_count)", "i = next_odd(l, done, l->count)", "each search starts after the last replaced token and stops at the number of slots"],
     ["an ordinary refinement interval overwrites the preceding run", "jpeg-writer.c", "last_join", "memcpy(room + n, l->tokens + done, (i - done) * sizeof(*room));", "memcpy(room, l->tokens + done, (i - done) * sizeof(*room));", "copy just the unchanged refinement tokens in their original order"],
