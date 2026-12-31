@@ -307,6 +307,19 @@ export default [
 ];
 
 export const programs = [
+    ["a list with 255 entries is called full", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "filled : rows.length = 256", "filled : rows.length = 255"],
+    ["a row beyond the alphabet can fill the list", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "byte : ∀ x ∈ rows, x < 256", "byte : ∀ x ∈ rows, x ≤ 256"],
+    ["a duplicated final row is allowed in a full table", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "distinct : rows.Nodup", "distinct : (rows.take 255).Nodup"],
+    ["the bound only checks the first 255 symbols", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "rows.Nodup ∧ (∀ x ∈ rows", "(rows.take 255).Nodup ∧ (∀ x ∈ rows"],
+    ["a symbol can have one fewer use than its first kind", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "∧ count ≤ sum ∧", "∧ count ≤ sum + 1 ∧"],
+    ["a 32-bit frequency may wrap once", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "(room : sum < 2 ^ 32) : s ∈ rows", "(room : sum ≤ 2 ^ 32) : s ∈ rows"],
+    ["only a second occurrence requires a row", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "sum % 2 ^ 32 ≠ 0 →", "sum % 2 ^ 32 > 1 →"],
+    ["an omitted symbol is allowed if the list is one row short", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "s ∈ rows ∨ rows.length = 256", "s ∈ rows ∨ rows.length = 255"],
+    ["the list registers a neighboring symbol", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "s ∈ rows ∨ rows.length", "s + 1 ∈ rows ∨ rows.length"],
+    ["the header need only contain the tail of the list", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "(table.map Prod.fst).Perm rows", "(table.map Prod.fst).Perm rows.tail"],
+    ["a zero frequency requests a numbered header", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "(used : 0 < count) (room : sum < 2 ^ 32) : s ∈ rows", "(used : 0 ≤ count) (room : sum < 2 ^ 32) : s ∈ rows"],
+    ["the header records the following kind as the symbol", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "kept : included rows m.symbol count sum", "kept : included rows (m.symbol + 1) count sum"],
+    ["a symbol may read the assigned codes of the next table", "proofs/Spec/JpegFrequencies.lean", "Spec.JpegFrequencies", "Assigned .jpeg a.table (out m.code)", "Assigned .jpeg a.table (out (m.code + 1))"],
     ["a JPEG trial renames both AC tables to DC", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "{ m with code := first }", "{ m with code := 0 }"],
     ["a JPEG trial keeps the second code number", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "m.code = first + 1 then", "m.code = first then"],
     ["a shared DC table changes its symbol", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "{ m with code := 0 }\n  else if ac", "{ m with code := 0, symbol := 0 }\n  else if ac"],
