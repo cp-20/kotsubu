@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,8 +68,12 @@ for (const entry of ["kotsubu/lite", "kotsubu/webp"]) test(`after warmUp, common
             console.log("=== " + name);
             await convert(file, name.startsWith("icon-") ? {} : { width: 300, quality: name === "recording" ? 90 : 80 });
         }`;
-    const output = execFileSync(process.execPath, ["--trace-wasm-compilation-times", "--input-type=module", "-e", code],
-        { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 1 << 26 });
+    // Into a file. After its first console.log, a child doesn't wait any more when a pipe is full, which happens at 64 KB if this process is slow to
+    // read. Then lines of V8 get lost, and the names of the files come too late: on a busy machine, one of them had 6 more functions.
+    const said = join(folder, "said.txt"), to = openSync(said, "w");
+    execFileSync(process.execPath, ["--trace-wasm-compilation-times", "--input-type=module", "-e", code], { cwd: import.meta.dirname, stdio: ["ignore", to, "inherit"] });
+    closeSync(to);
+    const output = readFileSync(said, "utf8");
     const [before, ...parts] = output.split("=== ");
     const compiled = text => text.match(/using Liftoff/g)?.length ?? 0;
     assert.ok(compiled(before) > 100, "V8 has to tell which functions it compiles, or this test sees nothing");
