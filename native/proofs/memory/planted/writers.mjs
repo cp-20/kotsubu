@@ -439,6 +439,20 @@ export default [
 ];
 
 export const programs = [
+    ["the mean scan also consumes the first AC value", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "first := 0, last := 0", "first := 0, last := 1"],
+    ["the progressive DC scan omits its low bit", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "high := 0, low := 0, parts", "high := 0, low := 1, parts"],
+    ["the mean token encodes the previous value minus the current value", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "Events.dc 0 side (value - previous)", "Events.dc 0 side (previous - value)"],
+    ["the mean token sends a sequential DC field", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "Events.dc 0 side (value - previous)", "Events.dc 3 side (value - previous)"],
+    ["the mean component flag enters the category", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "side <<< 15", "side <<< 14"],
+    ["the eleven low payload bits in a mean shrink to ten", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "Signed.width change <<< 11", "Signed.width change <<< 10"],
+    ["the mean payload negates the difference before masking", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "+ Signed.masked change", "+ Signed.masked (-change)"],
+    ["the negative predictor adjustment is one bit too large", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "((2 ^ n : Nat) : Int) - 1 else 0", "((2 ^ n : Nat) : Int) else 0"],
+    ["the mean adjustment is applied to positive changes", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "if d < 0 then", "if d > 0 then"],
+    ["a mean token overwrites an AC coefficient", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "(words side previous value)).length, 0, 1, a.setIfInBounds 0 value⟩ := by", "(words side previous value)).length, 0, 1, a.setIfInBounds 1 value⟩ := by"],
+    ["the mean token sends the next block one bit ahead", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "i + (s.stream xs).length, 0, 1, a.setIfInBounds", "i + (s.stream xs).length + 1, 0, 1, a.setIfInBounds"],
+    ["a progressive mean inherits another block's end", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "p raw previous ⟨i, 0, 0, a⟩", "p raw previous ⟨i, 1, 0, a⟩"],
+    ["the progressive DC output leaves position zero to be read again", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "i + (s.stream xs).length, 0, 1, a.setIfInBounds", "i + (s.stream xs).length, 0, 0, a.setIfInBounds"],
+    ["a stuffed mean returns the old predictor", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "i + (s.stream xs).length, 0, 1, a.setIfInBounds 0 value", "i + (s.stream xs).length, 0, 1, a.setIfInBounds 0 previous"],
     ["the packed buffer reverses the order of stored tokens", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "TokenBuffer.buffer s.mode xs ++ tail", "TokenBuffer.buffer s.mode xs.reverse ++ tail"],
     ["one extra token is consumed from the unused buffer", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "++ tail) xs.length b", "++ tail) (xs.length + 1) b"],
     ["the JPEG byte reader starts one bit into the predicted difference", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "(b.bits .jpeg).length + (s.stream left).length\n    ready", "(b.bits .jpeg).length + (s.stream left).length + 1\n    ready"],
