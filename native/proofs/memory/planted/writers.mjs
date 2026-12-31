@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the counters use the low payload instead of the kind", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "raw.map (high m)", "raw.map (low m)"],
+    ["the final token does not take part in counting", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "raw.map (high m)", "raw.dropLast.map (high m)"],
+    ["the plain bits are recovered from the wrong end", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "low m x = t.payload", "high m x = t.payload"],
+    ["a counted scan is permitted one extra word", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "room : raw.length < 2 ^ 32", "room : raw.length ≤ 2 ^ 32"],
+    ["the histogram belongs to a shorter format", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "(kinds s.mode raw) s.count", "(kinds 1 raw) s.count"],
+    ["a directory use is assigned to the adjacent slot", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "high s.mode x = s.kind j", "high s.mode x = s.kind (j + 1)"],
+    ["the word selects the high bits plus one", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "let k := high s.mode x", "let k := high s.mode x + 1"],
+    ["the unique index is taken one row later", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "s.kind j = k → j = i", "s.kind j = k → j = i + 1"],
     ["the checks replay the next call with the previous count", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "observed scan (words scan n c).2 cs", "observed scan n cs"],
     ["the stored stream loses its closing run", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "| n, [] => RefinementClose.raw n", "| _, [] => []"],
     ["a physical call repeats its final word before the next batch", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "(words scan n c).1 ++ actual", "(words scan n c).1 ++ (words scan n c).1.take 1 ++ actual"],
