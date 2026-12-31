@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the initial notes ignore the actual count", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "ACNotes.beginAt run", "ACNotes.beginAt 0"],
+    ["markers are checked in reverse level order", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "watched scan b.src b.stored.cells", "watched scan b.src.reverse b.stored.cells"],
+    ["the rows were saved with the pre-guard run count", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "records scan (input n) b", "records scan n b"],
+    ["the compacted traversal starts a level too late", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "(records scan run b) 0", "(records scan run b) 1"],
+    ["a caller reads the rows in reverse order", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "b.src c.packet.squares c.rows", "b.src c.packet.squares c.rows.reverse"],
+    ["the end flush rewrites its first word twice", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "c ++ last.1, last.2", "c ++ last.1.take 1 ++ last.1, last.2"],
+    ["the next batch receives a cleared count", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "c ++ last.1, last.2", "c ++ last.1, 0"],
+    ["the code for the packet uses the short token format", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "(TokenBuffer.value s.mode)", "(TokenBuffer.value 1)"],
     ["a batch omits the final word of every physical row", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "RefinementRow.read o ws pos x r ++", "(RefinementRow.read o ws pos x r).dropLast ++"],
     ["the level cursor advances once per source square", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "(pos + (RefinementSuffix.entries scan a.q).length)", "(pos + 1)"],
     ["the slot is observed at the next level", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "observed o ws (stop scan left) x r", "observed o ws (stop scan left + 1) x r"],
