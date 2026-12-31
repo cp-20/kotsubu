@@ -23,6 +23,22 @@
 	KIND_AC(k, type, m, top, low))
 #define KIND_MATCH(k, type, m) (KIND_READ(k, type, m, KIND_TOP(k), KIND_LOW(k)))
 
+#ifdef KNOWS_KINDS
+/* The field names above and the order of the scan types in Plan. */
+enum { MEANS, FIRST, LAST, EVERYTHING };
+typedef struct {
+	unsigned char code, symbol, plain;
+} Meaning;
+
+static int
+jpeg_kind_match(unsigned kind, unsigned type, const Meaning *m)
+{
+	return KIND_MATCH(kind, type, *m);
+}
+#else
+_Static_assert(MEANS == 0 && FIRST == 1 && LAST == 2 && EVERYTHING == 3,
+	"the order of the scans is part of the meaning of each kind");
+
 /* An occurrence and a kind are chosen independently. The slot of
  * the kind is -1 until it leaves the mask of unprocessed entries.
  * Every occurrence of the watched kind is in that same slot. */
@@ -44,4 +60,5 @@ anything(any_used);
 #define KIND_GIVES(...) gives(__VA_ARGS__)
 #else
 #define KIND_GIVES(...)
+#endif
 #endif
