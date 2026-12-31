@@ -177,6 +177,13 @@ cost_of_slanted_split(const uint8_t *at, const vec *source, int angle, const Aro
 	return sum16(sum) + COST_OF_SLANTED;
 }
 
+/* Whether a block looks for a palette if it's this many blocks since the last one was found */
+INLINE int
+is_palette_likely(const Plan *p, unsigned misses)
+{
+	return misses < MOST_MISSES || !(p->photo ? misses % SELDOM_IN_PHOTO : misses % SELDOM);
+}
+
 /* Returns what the best way to code the 8 x 8 pixels at x, y of the superblock costs. */
 STEP int
 plan8(Plan *p, const uint8_t *at, int number, int x, int y, const Quantizer q[SIZES])
@@ -238,7 +245,7 @@ plan8(Plan *p, const uint8_t *at, int number, int x, int y, const Quantizer q[SI
 	p->angle8[number] = (parts < whole ? slanted_parts : slanted_whole) ? angle : 0;
 	/* Where the last blocks had no palettes, only some are searched. The count is 0 if there are too many colors, also for a larger block. */
 	p->palettes[number].count = 1;
-	if (least > least_for_palette(at, q->usual / 8) && (++p->misses < MOST_MISSES || !(p->misses & 3))) {
+	if (least > least_for_palette(at, q->usual / 8) && is_palette_likely(p, ++p->misses)) {
 		Palette *const palette = &p->palettes[number];
 		find_palette(palette, at, 0);
 		if (!palette->count) {

@@ -470,7 +470,7 @@ code_colors(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y)
 		waves[k][0] = wasm_i16x8_sub(waves[k][0], wasm_i16x8_replace_lane(wasm_i16x8_const_splat(0), 0, flat[k] << (log == 5 ? 7 : 3 + log)));
 	}
 	Palette *const palette = &s->palettes[1];
-	if (log == 3 && !s->halved && cost > COST_OF_PALETTE && (++s->plan.misses_of_pairs < MOST_MISSES || !(s->plan.misses_of_pairs & 3))) {
+	if (log == 3 && !s->halved && cost > COST_OF_PALETTE && is_palette_likely(&s->plan, ++s->plan.misses_of_pairs)) {
 		find_pairs(palette, at[BLUE], at[RED]);
 		if (palette->count > 1 && palette->cost < cost) {
 			s->plan.misses_of_pairs = 0;

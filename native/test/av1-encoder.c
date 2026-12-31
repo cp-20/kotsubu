@@ -37,6 +37,8 @@ static int wild;
 #define LEAST_FOR_PREDICTION COST(100)
 #define MOST_SMALL (wild ? (int) some(5) : 2)
 #define MOST_MISSES (wild ? some(50) : 24u)
+#define SELDOM (wild ? 1 + some(8) : 4u)
+#define SELDOM_IN_PHOTO (wild ? 1 + some(8) : 16u)
 #define COST_OF_EXACT_DIRECTION COST(16)
 #define COST_OF_EXACT_OTHER 28
 #define COST_OF_PALETTE COST(40)

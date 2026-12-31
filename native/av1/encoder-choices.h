@@ -111,11 +111,13 @@
 
 /* What isn't tried, because it hardly ever makes a file smaller: predictions of blocks that cost less than this, blocks of
  * 16 x 16 pixels in place of more small transforms or palettes than this, and palettes in most of the blocks after so many
- * without one */
+ * without one: then only one of 4 blocks looks for them, or of 16 in a photo */
 #ifndef LEAST_FOR_PREDICTION
 #define LEAST_FOR_PREDICTION 100
 #define MOST_SMALL 2
 #define MOST_MISSES 24
+#define SELDOM 4
+#define SELDOM_IN_PHOTO 16
 #endif
 
 /* In drawn pictures, colors change at edges where the brightness may stay. So the plan adds this part of what the colors cost more in
