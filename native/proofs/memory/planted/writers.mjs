@@ -635,6 +635,16 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement skip covers only fifteen empty places", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "16 * x.skips.length", "15 * x.skips.length"],
+    ["the step excludes the sign itself", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "corrections x + 1", "corrections x"],
+    ["a correction is counted as an empty place", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "skipped x + entries", "skipped x + entries + 1"],
+    ["a fourteenth correction still fits beside the sign", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "13 < entries", "14 < entries"],
+    ["a run of sixteen zeros still fits in the high nibble", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "15 < places", "16 < places"],
+    ["the compact kind uses the number of empty places alone", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "16 * (places - entries) + entries", "16 * (places - entries) + 1"],
+    ["the compact sign uses an initial-band shift", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "entries) <<< 23", "entries) <<< 8"],
+    ["the sign displaces the first correction", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "then 1 <<< (entries - 1)", "then 1 <<< (entries - 2)"],
+    ["the payload drops its bottom bit", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "(CorrectionString.word bs).value := by", "(CorrectionString.word bs).value / 2 := by"],
+    ["the ordinary sign takes corrections backwards", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "word (bits x.path)).value]", "word (bits x.path).reverse).value]"],
     ["a batch may begin beyond the range of an end note", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "d.run ≤ 32735", "d.run ≤ 32767"],
     ["the next signed square may be absent", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "0 < d.next.signs", "0 ≤ d.next.signs"],
     ["the intervening blocks precede the prior sign", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "d.left ++ d.prior :: d.between", "d.left ++ d.between ++ [d.prior]"],
