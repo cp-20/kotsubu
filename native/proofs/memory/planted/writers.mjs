@@ -495,6 +495,20 @@ export default [
 ];
 
 export const programs = [
+    ["an empty group writes an end for the next block", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "n = 0 then []", "n = 0 then [input 1]"],
+    ["an initial gap is always encoded as one block", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "else Events.run m n", "else Events.run m 1"],
+    ["the refinement slots use the initial run limit", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "else Events.run m n", "else Events.run 1 n"],
+    ["a plain end is chosen by the initial scan", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "if m = 2 ∧ marked", "if m = 1 ∧ marked"],
+    ["an earlier odd mark is ignored in the plain slot", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "marked = false ∧ needed s", "marked = true ∧ needed s"],
+    ["a recorded slot keeps the plain refinement kind", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "needed s = false then [bare]", "needed s = true then [bare]"],
+    ["the two equivalent ends have the same token number", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "then [bare] else portion", "then [input 1] else portion"],
+    ["a joiner copies the marked end instead of replacing it", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "if v.odd then", "if !v.odd then"],
+    ["a marked end looks one block past the record", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "(portion m n).map (TokenBuffer.value m) else", "(portion m (n + 1)).map (TokenBuffer.value m) else"],
+    ["the plain slot clears the low payload bit", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "else [v.token]", "else [v.token / 2 * 2]"],
+    ["every output slot starts with a forced odd mark", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "visit (change m) k ⟨provisional m, marked⟩", "visit (change m) k ⟨provisional m, true⟩"],
+    ["the joiner skips the current record", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "output m v (query k records).1", "output m v (query (k + 1) records).1"],
+    ["the unmarked end is copied from its neighbour", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "write m marked s.index records", "write m marked (s.index + 1) records"],
+    ["a replaced slot has an extra payload bit", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "[code m n] := by", "[code m n + 1] := by"],
     ["a plain first end uses the refinement tag", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "if m = 1 then 0 else 256", "if m = 1 then 256 else 256"],
     ["an ordinary end takes a correction bit", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "else 256 * 2 ^ 23", "else 257 * 2 ^ 23"],
     ["a provisional refinement word starts one bit early", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "256 * 2 ^ 23", "256 * 2 ^ 22"],
