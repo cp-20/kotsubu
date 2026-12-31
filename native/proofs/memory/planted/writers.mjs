@@ -635,6 +635,15 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement word is placed a byte too late", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "(left.length + i) x)", "(left.length + i + 1) x)"],
+    ["a refinement word searches the table after the tail", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "(left ++ xs ++ right)", "(left ++ right ++ xs)"],
+    ["the final refinement starts on a token boundary instead of a bit boundary", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "(s.stream left).length\n      let data", "left.length\n      let data"],
+    ["the last refinement starts after its own held bits twice", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "      let bit := (out.bits .jpeg).length +", "      let bit := (out.bits .jpeg).length * 2 +"],
+    ["a later square sends just its first word", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "left right raw out tail back", "left right (raw.take 1) out tail back"],
+    ["the last refinement is read with half as many pending squares", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "expected s scan q blocks bit)\n\nattribute", "expected s scan q (blocks / 2) bit)\n\nattribute"],
+    ["the last refinement reads the following square", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "ACBytes.read s scan q bit previous data", "ACBytes.read s scan (fun i => q (i + 64)) bit previous data"],
+    ["the table directory loses the first refinement sign", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "interval records atSlot ys blocks", "interval records atSlot ys.tail blocks"],
+    ["a separately emitted refinement end is charged twice", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "ys blocks b (ACTarget.layout", "ys (blocks * 2) b (ACTarget.layout"],
     ["a run word appears when the final sign already fills the square", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "if tail.isEmpty then []", "if tail.isEmpty then [0]"],
     ["the refinement run claims the next square too", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "ACRunUpdate.code 2 blocks :: ACRebuild.physical b.raw b.first b.stop\n\ndef interval", "ACRunUpdate.code 2 (blocks + 1) :: ACRebuild.physical b.raw b.first b.stop\n\ndef interval"],
     ["the final corrections come from the source string instead of its emitted words", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "else ACRunUpdate.code 2 blocks :: ACRebuild.physical b.raw", "else ACRunUpdate.code 2 blocks :: ACRebuild.physical b.string"],
