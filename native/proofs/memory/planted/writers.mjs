@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["the first signed square is replaced by the next one", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "d.left.map (note scan), note scan d.prior", "d.left.map (note scan), note scan d.next"],
+    ["the intervening notes are recorded in reverse order", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "d.between.map (note scan)", "d.between.reverse.map (note scan)"],
+    ["the right-hand group is missing from the batch record", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "d.right.map (note scan)", "d.right.tail.map (note scan)"],
+    ["the incoming refinement run may exceed the chunk reserve", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "d.run ≤ 32735", "d.run ≤ 32736"],
+    ["a batch admits a thirty-third block", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "(list d).length ≤ 32", "(list d).length ≤ 33"],
+    ["the prior square can be quiet", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "¬ RefinementQuiet.quiet scan d.prior", "RefinementQuiet.quiet scan d.prior"],
+    ["the last intervening square may emit a new sign", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "∀ q ∈ d.between,", "∀ q ∈ d.between.dropLast,"],
+    ["the next signed square is tested at a different precision", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "¬ RefinementQuiet.quiet scan d.next", "¬ RefinementQuiet.quiet {scan with low := 0} d.next"],
+    ["the next sign's tail sets the flag of the previous sign", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "(ACTarget.layout scan d.prior 1).tail.isEmpty", "(ACTarget.layout scan d.next 1).tail.isEmpty"],
+    ["the span includes the following sign", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "= RefinementCases.span (batch scan d) := by", "= RefinementCases.span (batch scan d) + 1 := by"],
     ["a pending tail starts with the next square's approximation", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "RefinementTail.remaining s scan q 1", "RefinementTail.remaining s scan (fun i => q (i + 1)) 1"],
     ["a full signed square includes itself in the pending list", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "then blocks scan qs else first", "then first s scan q :: blocks scan qs else first"],
     ["the end run reverses the following quiet positions", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", ":: blocks scan qs\n", ":: blocks scan qs.reverse\n"],
