@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a repeated green hit uses its successor slot", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "d.push c d.cache[k]!", "d.push c d.cache[k+1]!"],
+    ["the slot holding a green color is one beyond its hash", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "cacheIndex c.cacheBits d.cache[k]! = k :=", "cacheIndex c.cacheBits d.cache[k]! = k + 1 :="],
+    ["the serial green reader repeats a hit twice", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "emitAll c (emit c d k) ks", "emitAll c (emit c (emit c d k) k) ks"],
+    ["the first green occurrence is dropped from the snapshot", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "words d ++ colors d ks", "words d ++ colors d ks.tail"],
+    ["the green color list starts after pixel zero", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "d.pixels.toList.map argb", "d.pixels.toList.tail.map argb"],
+    ["active entries check the padding slot for the first key", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "cache (1 + k) ≠ unwritten\n\ndef emit", "cache k ≠ unwritten\n\ndef emit"],
     ["a physical green store clobbers the fourth byte", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "l.value ++ out.drop 3", "l.value ++ out.drop 4"],
     ["padding advances the output cursor on a short lookup", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "def advance (l : Look) := count l.tag", "def advance (l : Look) := count l.tag + 1"],
     ["the next green lookup overtakes the previous live pixel", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "after.drop (advance l)", "after.drop (advance l - 1)"],
