@@ -84,7 +84,7 @@ struct Av1 {
 	int trying, overfull;
 	int price;                   /* of the last area if both ways were tried there, or -1 */
 	Exact exact;
-	uint32_t words[MOST_WORDS];
+	uint32_t words[MOST_WORDS + 3]; /* price_of_words() reads the last ones, but doesn't use them. */
 };
 
 /* Make room for symbols. A carry changes all bytes after the last one which

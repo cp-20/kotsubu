@@ -74,20 +74,32 @@ price_of_errors(const Scene *s, const Before *source, int first, int planes, int
 	return (int) __builtin_fminf(all * (PRICE_OF_ERROR(8) / 64.0f), 1 << 28);
 }
 
-/* What words cost with the tables of now, in 1 / 8 bits. The bits of a float are about its logarithm. */
+/* What words cost with the tables of now, in 1 / 8 bits. The bits of a float are about its logarithm. This takes four words at a time, and can read
+ * three more after the last one. */
 STEP int
 price_of_words(const uint16_t *tables, const uint32_t *from, const uint32_t *to)
 {
-	int64_t sum = 0;
+	const uint8_t *const t = (const uint8_t *) tables;
+	const vec zero = wasm_i32x4_const_splat(0), one = SPLAT32(1);
+	const int count = to - from;
+	vec sum = zero;
 #pragma clang loop unroll(disable)
-	for (const uint32_t *w = from; w < to; w++) {
-		const unsigned place = *w >> WORD_PLACE;
-		const uint16_t *const t = (const uint16_t *) ((const uint8_t *) tables + place);
-		const int first = !(place & (*w & WORD_LONG ? 31 : 15)), last = !(*w >> WORD_LEAST & 255);
-		const float probability = (float) ((first ? 32768 : t[0]) - (last ? 0 : t[1]) + 1);
-		uint32_t bits;
-		memcpy(&bits, &probability, 4);
-		sum += bits;
+	for (int i = 0; i < count; i += 4) {
+		const vec words = wasm_v128_load(from + i), used = wasm_i32x4_gt(wasm_i32x4_splat(count - i), wasm_i32x4_const(0, 1, 2, 3));
+		const vec places = wasm_v128_and(wasm_u32x4_shr(words, WORD_PLACE), used);
+		/* The probability of each symbol with all after it, and of only those after it, which is 0 for the last one */
+		vec both = wasm_v128_load32_zero(t + wasm_u32x4_extract_lane(places, 0));
+		both = wasm_v128_load32_lane(t + wasm_u32x4_extract_lane(places, 1), both, 1);
+		both = wasm_v128_load32_lane(t + wasm_u32x4_extract_lane(places, 2), both, 2);
+		both = wasm_v128_load32_lane(t + wasm_u32x4_extract_lane(places, 3), both, 3);
+		/* A table begins with its counter in place of the sum of all. */
+		const vec wide = wasm_v128_and(wasm_u32x4_shr(words, 3), SPLAT32(WORD_LONG >> 3));
+		const vec first = wasm_i32x4_eq(wasm_v128_and(places, wasm_v128_or(wide, SPLAT32(15))), zero);
+		const vec all = wasm_v128_bitselect(SPLAT32(32768), wasm_v128_and(both, SPLAT32(0xffff)), first);
+		const vec logs = wasm_f32x4_convert_i32x4(wasm_i32x4_add(wasm_i32x4_sub(all, wasm_u32x4_shr(both, 16)), one));
+		/* 15 minus the logarithm, with 23 bits after the point */
+		const vec price = wasm_v128_and(wasm_i32x4_sub(SPLAT32((127 + 15) << 23), logs), used);
+		sum = wasm_i64x2_add(sum, wasm_i64x2_add(wasm_i64x2_extend_low_i32x4(price), wasm_i64x2_extend_high_i32x4(price)));
 	}
-	return (int) (((int64_t) (to - from) * ((127 + 15) << 23) - sum) >> 20);
+	return (int) ((wasm_i64x2_extract_lane(sum, 0) + wasm_i64x2_extract_lane(sum, 1)) >> 20);
 }

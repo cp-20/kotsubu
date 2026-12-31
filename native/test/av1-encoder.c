@@ -569,6 +569,38 @@ check_colors(void)
 	}
 }
 
+/* What symbols cost, against the logarithm with straight lines between the powers of two */
+static void
+check_prices(void)
+{
+	/* A table has a zero after its last symbol, also with the most symbols. */
+	enum { TABLES = 20, APART = 32 };
+	_Alignas(16) uint16_t tables[APART * TABLES] = { 0 };
+	int symbols[TABLES];
+	for (int k = 0; k < TABLES; k++) {
+		uint16_t *const t = tables + APART * k;
+		symbols[k] = 2 + some(15);
+		for (int i = 1, left = 32768; i < symbols[k]; i++)
+			t[i] = left = some(left + 1);
+		t[0] = some(33);
+	}
+	/* Nothing after the three words that it can read */
+	const int count = some(40);
+	uint32_t *const words = malloc((count + 3) * sizeof *words);
+	double expected = 0;
+	for (int i = 0; i < count + 3; i++) {
+		const int k = some(TABLES), symbol = some(symbols[k]), last = symbol == symbols[k] - 1;
+		int log;
+		words[i] = WORD(APART / 8 * k, symbols[k]) + symbol * NEXT_SYMBOL;
+		const double part = frexp((symbol ? tables[APART * k + symbol] : 32768) - (last ? 0 : tables[APART * k + symbol + 1]) + 1, &log);
+		expected += i < count ? 15 - (log - 2 + 2 * part) : 0;
+	}
+	const int is = price_of_words(tables, words, words + count);
+	if (is != floor(8 * expected))
+		fail("%d symbols cost %d instead of %.3f eighths of a bit", count, is, 8 * expected);
+	free(words);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -581,6 +613,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < 100 * n; i++) {
 		check_transforms();
 		check_forward();
+		check_prices();
 		if (i % 10 == 0)
 			check_colors();
 		if (i % 100 == 0)
