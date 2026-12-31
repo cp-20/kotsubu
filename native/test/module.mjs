@@ -9,7 +9,7 @@ import { animation, belowAvif, convert, convertSvg, DRAW } from "../../src/engin
 import { room } from "../../src/engine/options.mjs";
 import { automatic, longAvif } from "../../test/automatic.mjs";
 import { animated, apngOf, chunk, flat, png } from "../../test/inputs.mjs";
-import { chance, pixels as colorsOf } from "./readers/sources.mjs";
+import { chance, forEachFrame, pixels as colorsOf } from "./readers/sources.mjs";
 
 const [file, most = 20] = process.argv.slice(2);
 const { default: create } = await import(pathToFileURL(file));
@@ -150,8 +150,11 @@ for (const [w, h] of [[1, 1], [2, 3], [7, 5], [16, 16], [17, 33], [64, 48], [200
         const out = run(name, () => animation(v, reader, { ...all, format: "webp", quality, careful }));
         // Lossy frames have less resolution for colors.
         const difference = quality === 100 ? 0 : w * h < 1000 ? 255 : 30;
-        read(out.data, w, h, frames.length).forEach(({ data, ms }, i) => {
-            assert.equal(ms, 20 + i, name);
+        // Some of these frames only make the one before longer.
+        const made = read(out.data, w, h, out.frames), times = frames.map((_, i) => 20 + i);
+        const shown = forEachFrame({ screens: made.map(({ data }) => data), times: made.map(({ ms }) => ms) }, times);
+        assert.deepEqual(shown.times, times, name);
+        shown.screens.forEach((data, i) => {
             const wrong = data.reduce((sum, value, k) => sum + Math.abs(value - frames[i][k]), 0) / data.length;
             assert(wrong <= difference, `${name}: frame ${i} differs by ${wrong}`);
         });

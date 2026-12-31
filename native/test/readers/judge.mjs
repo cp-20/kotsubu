@@ -30,7 +30,7 @@ import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import { all as profiles, profileWith, same as srgb, withoutProfile, withProfile } from "../../../test/properties/profiles.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
 import { compare, compareScreen, planesOf, valuesOf } from "./loss.mjs";
-import { bmpFile, chance, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
+import { bmpFile, chance, during, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, timesOf, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const effort = process.env.EFFORT;
@@ -59,6 +59,8 @@ const u32 = (...values) => Buffer.from(Int32Array.from(values).buffer);
 const list = all => Buffer.concat([u32(all.length), ...all]);
 const picture = ({ w, h, pixels }) => Buffer.concat([u32(w, h), pixels]);
 const shown = async file => readPng(Buffer.from((await convert(file, { format: "png" })).data));
+/** The same during each of these times */
+const shownDuring = async (file, times) => { const { data } = await convert(file, { format: "png" }), png = Buffer.from(data); return during(readPng(png), timesOf(png), times); };
 
 // A block from judge.h
 function take(at) {
@@ -118,10 +120,10 @@ async function between({ input, size, turned, options }, result) {
     const { quality = 80, format } = options, still = result.frames === 1, lossy = jpegs.includes(format) || format === "webp" && quality < 100;
     if (input[0] === 255) return photo(input, options, larger ? own : result, lossy);
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
-    const screens = lossy ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
+    const times = timesOf(input), screens = lossy ? await shownDuring((await convert(input, { ...options, format: "webp", quality: 100 })).data, times) : [];
     return reductions(size, goal, !still).map(weights => {
         const before = Buffer.concat([u32(8, 0, 1), list(frames), weights, list(screens.map(picture))]);
-        return !lossy ? Buffer.concat([before, end()]) : still ? compared(before, screens[0], format, from.length === 1 && from[0].lossy) : { before, screens };
+        return !lossy ? Buffer.concat([before, end()]) : still ? compared(before, screens[0], format, from.length === 1 && from[0].lossy) : { before, screens, times };
     });
 }
 
@@ -222,7 +224,7 @@ const mistakes = {
     "less alpha": [still, job => ["png", "webp"].includes(job.kind) && painted(job, pixels => pixels.map((v, i) => i % 4 < 3 ? v : v >> 1))],
     "a longer time": ["each frame has its time", job => moving(job, ({ frames }) => ({ frames: frames.map((f, i) => i ? f : { ...f, delay: f.delay + f.unit }) }))],
     "another number of repetitions": ["it plays as often", job => moving(job, ({ plays }) => ({ plays: plays + 1 }))],
-    "a missing frame": ["the number of frames is right", job => moving(job, ({ frames }) => ({ frames: frames.slice(1).map((f, i) => i ? f : { ...frames[0], ...f, ...["x", "y", "w", "h", "pixels"].reduce((all, key) => ({ ...all, [key]: frames[0][key] }), {}) }) }))],
+    "a missing frame": ["each frame of the source is there|each frame has its time", job => moving(job, ({ frames }) => ({ frames: frames.slice(1).map((f, i) => i ? f : { ...frames[0], ...f, ...["x", "y", "w", "h", "pixels"].reduce((all, key) => ({ ...all, [key]: frames[0][key] }), {}) }) }))],
     "no profile": ["it keeps the color profile", job => job.m.profile && { ...job, m: { ...job.m, profile: undefined } }],
     "another orientation": [still + "|the size is right", job => ["png", "photo", "rare"].includes(job.kind) && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
     "a smaller size": ["the size is right", (job, { width }) => width > 1 && { ...job, options: { ...job.options, width: width - 1 } }],
@@ -265,8 +267,8 @@ async function isRepacked(best, input, converted) {
 async function agree({ kind, m, options }, { input, turned }, result) {
     const { width, height } = options, about = await metadata(input, { width, height }), best = await optimize(input, options);
     const [originalWidth, originalHeight] = turned ? [m.h, m.w] : [m.w, m.h], { width: w, height: h, frames } = result;
-    const expected = { format: { photo: "jpeg", rare: "jpeg", mixed: "webp", recording: "gif" }[kind] ?? kind, byteLength: input.length, width: w, height: h, frames, originalWidth, originalHeight };
-    if (!Object.entries(expected).every(([name, value]) => about[name] === value)) return false;
+    const expected = { format: { photo: "jpeg", rare: "jpeg", mixed: "webp", recording: "gif" }[kind] ?? kind, byteLength: input.length, width: w, height: h, originalWidth, originalHeight };
+    if (about.frames < frames || !Object.entries(expected).every(([name, value]) => about[name] === value)) return false;
     return Buffer.from(best.data).equals(result.data.length < input.length ? result.data : input) || (expected.format === "jpeg" && await isRepacked(best, input, result.data));
 }
 
@@ -394,12 +396,12 @@ async function each(all, n, work) {
 await each([...new Set(open.map(way => way.result))], 40, files => run(program, ["--values", ...files]));
 const enough = found => found && found.need <= 1;
 const direct = [];   // Those that need more than the limits: maybe they follow the planes of their source.
-for (const { name, result, source, quality, before, want, planes, screens } of open) {
+for (const { name, result, source, quality, before, want, planes, screens, times } of open) {
     const file = valuesOf(readFileSync(`${result}.values`));
     if (screens) {
         // A mistake can have another size, or other frames.
-        const fits = file.screens?.length === screens.length && screens.every(({ w, h }) => w === file.w && h === file.h);
-        writeFileSync(name, Buffer.concat([before, end(fits ? screens.map((screen, i) => compareScreen(screen, file.screens[i], quality).choice) : [])]));
+        const found = file.screens && during(file.screens, timesOf(readFileSync(result)), times), fits = found?.length === screens.length && screens.every(({ w, h }) => w === file.w && h === file.h);
+        writeFileSync(name, Buffer.concat([before, end(fits ? screens.map((screen, i) => compareScreen(screen, found[i], quality).choice) : [])]));
         continue;
     }
     if (!file.kind) ({ pixels: file.pixels } = (await shown(readFileSync(result)))[0]);

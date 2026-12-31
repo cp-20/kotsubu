@@ -6,7 +6,8 @@ import { convert } from "kotsubu";
 import { apngOf, riff } from "./inputs.mjs";
 import { gifOf, gifScreens, pngScreens, random, randomGif } from "./screens.mjs";
 
-const screens = async (file, options) => pngScreens((await convert(file, { format: "png", ...options })).data);
+// The screens of a file, or those at the times of these frames of a GIF file
+const screens = async (file, options, frames) => pngScreens((await convert(file, { format: "png", ...options })).data, frames?.map(f => 10 * f.delay));
 
 // The brightness of a pixel. A lossy file has fewer colors, and can change them where they meet others.
 const light = (data, at) => 0.299 * data[at] + 0.587 * data[at + 1] + 0.114 * data[at + 2];
@@ -39,24 +40,24 @@ const part = (from, to) => test(`random animations ${from} to ${to}`, async () =
     for (let seed = from; seed < to; seed++) {
         const some = random(seed), { w, h, colors, frames } = randomGif(some), file = gifOf(w, h, colors, frames), exact = gifScreens(w, h, colors, frames);
         const name = `seed ${seed}, ${w} × ${h}`;
-        const lossless = await screens((await convert(file, { quality: 100 })).data);
+        const lossless = await screens((await convert(file, { quality: 100 })).data, {}, frames);
         assert(lossless.every((x, k) => x.equals(exact[k])), `${name}: a lossless screen is wrong`);
         // At a high quality, but not without losses
-        compare(await screens((await convert(file, { quality: 89 })).data), exact, w, name);
+        compare(await screens((await convert(file, { quality: 89 })).data, {}, frames), exact, w, name);
         // GIF files take another way at this quality, and many of these frames are stored without losses.
-        compare(await screens((await convert(file, { quality: 95 })).data), exact, w, `${name}, quality 95`);
+        compare(await screens((await convert(file, { quality: 95 })).data, {}, frames), exact, w, `${name}, quality 95`);
         // The same screens in other files, of which only the rectangles say what changes
         const copy = Buffer.from((await convert(file, { quality: seed % 2 ? 100 : 89, format: seed % 2 ? "webp" : "png" })).data);
-        compare(await screens((await convert(copy, { quality: 89 })).data), exact, w, `${name}, from another format`);
-        compare(await screens((await convert(file, { format: "avif", quality: 89 })).data), exact, w, `${name}, AVIF`);
-        const width = 1 + some(w), reduced = await screens(file, { width });
+        compare(await screens((await convert(copy, { quality: 89 })).data, {}, frames), exact, w, `${name}, from another format`);
+        compare(await screens((await convert(file, { format: "avif", quality: 89 })).data, {}, frames), exact, w, `${name}, AVIF`);
+        const width = 1 + some(w), reduced = await screens(file, { width }, frames);
         // The frames of all sources become smaller in the same way for AVIF as for PNG.
-        const other = await screens(copy, { width }), shown = await screens((await convert(copy, { format: "avif", quality: 100, width })).data);
+        const other = await screens(copy, { width }, frames), shown = await screens((await convert(copy, { format: "avif", quality: 100, width })).data, {}, frames);
         assert(shown.length === other.length && shown.every((x, k) => x.equals(other[k])), `${name}: a lossless screen of an AVIF file from another format is wrong, ${width} pixels wide`);
         // Pixels of other files can be partly transparent, so they are reduced in another way.
-        compare(await screens((await convert(copy, { quality: 89, width })).data), await screens(copy, { width }), width, `${name}, from another format, ${width} pixels wide`);
-        compare(await screens((await convert(file, { quality: 89, width })).data), reduced, width, `${name}, ${width} pixels wide`);
-        const moving = await screens((await convert(file, { format: "avif", quality: 100, width })).data);
+        compare(await screens((await convert(copy, { quality: 89, width })).data, {}, frames), await screens(copy, { width }, frames), width, `${name}, from another format, ${width} pixels wide`);
+        compare(await screens((await convert(file, { quality: 89, width })).data, {}, frames), reduced, width, `${name}, ${width} pixels wide`);
+        const moving = await screens((await convert(file, { format: "avif", quality: 100, width })).data, {}, frames);
         assert(moving.length === reduced.length && moving.every((x, k) => x.equals(reduced[k])), `${name}: a lossless screen of an AVIF file is wrong, ${width} pixels wide`);
     }
 });
@@ -143,21 +144,22 @@ test("the last column and the last row change like all others", async () => {
 });
 
 // Such a frame only says "the one before again". The first one can't be shown again, so the second one is a usual one.
-test("a frame of an AVIF animation in which nothing changed needs a few bytes, and keeps its time", async () => {
+// Frames of up to 10 ms stay on their own, because browsers show them for longer. The second frame does, too.
+test("a frame of an AVIF animation in which nothing changed needs a few bytes or none, and keeps its time", async () => {
     const some = random(11), w = 120, h = 80, colors = Array.from({ length: 64 }, () => [some(256), some(256), some(256)]);
-    const pictures = Array.from({ length: 3 }, () => Uint8Array.from({ length: w * h }, () => some(64))), order = [0, 0, 0, 0, 1, 1, 1, 2, 0, 0], delays = [3, 5, 2, 30, 4, 9, 2, 7, 6, 8];
+    const pictures = Array.from({ length: 3 }, () => Uint8Array.from({ length: w * h }, () => some(64))), order = [0, 0, 0, 0, 1, 1, 1, 2, 0, 0], delays = [3, 5, 2, 30, 4, 1, 2, 7, 6, 8], merged = [3, 37, 4, 1, 2, 7, 14];
     const gif = numbers => gifOf(w, h, colors, numbers.map(([n, delay]) => ({ x: 0, y: 0, w, h, indices: pictures[n], gone: 1, delay })));
     const all = gif(order.map((n, i) => [n, delays[i]])), few = gif([[0, 3], [0, 5], [1, 4], [2, 7], [0, 6]]);
     for (const quality of [50, 100]) {
         const [long, short, exact] = [await convert(all, { format: "avif", quality }), await convert(few, { format: "avif", quality }), await convert(all, { quality: 100 })];
-        assert.equal(long.frames, order.length);
-        assert(long.data.length - short.data.length <= 5 * 20, `${long.data.length} bytes, and ${short.data.length} without them`);
+        assert.equal(long.frames, merged.length);
+        assert(long.data.length - short.data.length <= 2 * 20, `${long.data.length} bytes, and ${short.data.length} without them`);
         // As WebP, the times are easy to find.
         const again = Buffer.from((await convert(Buffer.from(long.data), { quality: 100 })).data), times = [];
         for (let i = 12; i < again.length; i += 8 + again.readUInt32LE(i + 4) + 1 & ~1)
             if (again.toString("latin1", i, i + 4) === "ANMF") times.push(again.readUIntLE(i + 20, 3) / 10);
-        assert.deepEqual(times, delays);
-        const shown = await screens(Buffer.from(long.data)), wanted = await screens(Buffer.from(exact.data));
+        assert.deepEqual(times, merged);
+        const moments = delays.map(delay => ({ delay })), shown = await screens(Buffer.from(long.data), {}, moments), wanted = await screens(Buffer.from(exact.data), {}, moments);
         for (const [i, n] of order.entries()) {
             if (quality === 100) assert.deepEqual(shown[i], wanted[i]);
             else if (i && n === order[i - 1] && i > 1) assert.deepEqual(shown[i], shown[i - 1]);

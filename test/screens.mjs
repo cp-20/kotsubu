@@ -80,8 +80,23 @@ function unfilter(data, w, h, samples) {
     return out;
 }
 
-// The pixels of each screen of a PNG file from this package, as RGBA
-export function pngScreens(file) {
+// The screens of a result while the frames of its source are shown, which take so many milliseconds. If nothing changes, a frame can stay for
+// several of them, but not for one of up to 10 ms.
+function atTimes(screens, own, times, all = []) {
+    for (const [k, screen] of screens.entries())
+        for (let time = own[k], more = true; more; time -= times[all.length - 1]) {
+            const next = times[all.length];
+            all.push(screen);
+            more = next > 10 && time - next > 10;
+            // AVIF files have no frame of 0 ms.
+            if (!more && !(Math.abs(time - next) <= (next ? 0 : 1))) throw Error(`frame ${k} takes ${own[k]} ms, but frame ${all.length - 1} of the source should end with it`);
+        }
+    if (all.length !== times.length) throw Error(`${all.length} frames instead of ${times.length}`);
+    return all;
+}
+
+// The pixels of each screen of a PNG file from this package, as RGBA, or of the screens at these times
+export function pngScreens(file, times) {
     file = Buffer.from(file);
     const w = file.readUInt32BE(16), h = file.readUInt32BE(20), type = file[25], samples = [1, 0, 3, 1, 2, 0, 4][type], frames = [];
     let palette, alpha = [], place = { x: 0, y: 0, w, h };
@@ -91,7 +106,7 @@ export function pngScreens(file) {
         if (name === "tRNS") alpha = data;
         if (name === "fcTL") {
             const [fw, fh, x, y] = [4, 8, 12, 16].map(i => data.readUInt32BE(i));
-            place = { x, y, w: fw, h: fh, gone: data[24], blend: data[25] };
+            place = { x, y, w: fw, h: fh, gone: data[24], blend: data[25], time: 1000 * data.readUInt16BE(20) / data.readUInt16BE(22) };
         }
         if (name === "IDAT" || name === "fdAT") {
             if (!place.data) frames.push(Object.assign(place, { data: [] }));
@@ -99,7 +114,7 @@ export function pngScreens(file) {
         }
     }
     const depth = file[24], screen = Buffer.alloc(4 * w * h);
-    return frames.map(f => {
+    const screens = frames.map(f => {
         const all = inflateSync(Buffer.concat(f.data)), before = Buffer.from(screen), line = Math.ceil(f.w * samples * depth / 8);
         const raw = depth === 8 ? unfilter(all, f.w, f.h, samples) : unfilter(all, line, f.h, 1);
         for (let y = 0; y < f.h; y++)
@@ -124,6 +139,7 @@ export function pngScreens(file) {
         if (f.gone === 2) before.copy(screen);
         return shown;
     });
+    return times ? atTimes(screens, frames.map(f => f.time), times) : screens;
 }
 
 // A random animation in which some parts stay the same: its size, colors and frames

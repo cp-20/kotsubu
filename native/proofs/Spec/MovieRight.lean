@@ -211,10 +211,22 @@ theorem file_right (many : 2 ≤ source.steps.length) (checked : Checked job sou
   · exact checked.allowed
   · simp only [told.size, decide_true]
   · simp only [checked.together, Bool.or_true]
-  · simp only [told.frames, decide_true]
+  · simp only [steps_length handed wrote, decide_true]
   · simp only [Bool.not_true, Bool.false_or, wrote.times, List.map_map, Function.comp_def, decide_true]
   · simp only [Bool.not_true, Bool.false_or, wrote.plays, handed.plays, decide_true]
   · simp only [wrote.profile, handed.profile]
+
+/-- If each frame of the source has its own one, nothing gets spread. -/
+theorem spread_same : ∀ (steps : List Step) (times : List Nat), steps.map (·.time) = times.map (fun (n : Nat) => (n : Rat)) → spread steps times = steps
+  | [], [], _ | [], _ :: _, _ => rfl
+  | s :: steps, [], same => by simp at same
+  | s :: steps, ms :: times, same => by
+    simp only [List.map_cons, List.cons.injEq] at same
+    have short : ¬ ((ms : Rat) + briefFrame < s.time) := by
+      rw [same.1]
+      have : (0 : Rat) ≤ (briefFrame : Nat) := by decide
+      grind
+    simp only [spread, short, decide_false, Bool.and_false, Bool.false_eq_true, ite_false, spread_same steps times same.2]
 
 /-- **An animation is right** if its size was checked, and if the callers, the screens and the writer have kept their part, all
     for the same pictures. -/
@@ -226,8 +238,14 @@ theorem movie_right (kind : job.format = .webp ∨ job.format = .png) (read : jo
   rw [read]
   refine ⟨b, ?_⟩
   intro claim mem
-  simp only [claims, List.mem_append] at mem
-  rcases mem with (((form | file) | photo) | reduce) | steps
+  have own : target.during job source = target := by
+    have : spread target.steps (job.format.times source) = target.steps := by
+      apply spread_same
+      rw [wrote.times, handed.times]
+      simp only [Format.times, millis, List.map_map, Function.comp_def]
+    simp only [Movie.during, this, ite_self]
+  simp only [claims, own, List.mem_append] at mem
+  rcases mem with form | (((file | photo) | reduce) | steps)
   · exact form_right kind many checked told handed wrote claim form
   · exact file_right many checked told handed wrote claim file
   · split at photo

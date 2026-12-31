@@ -185,7 +185,7 @@ test("no frame is larger than the proofs say", async () => {
                 (_, i) => i % 4 < 3 ? color[kind]() : alpha ? 1 + some(255) : 255));
             for (const [format, quality, careful] of [["webp", 99, 1], ["webp", 100, 1], ["webp", 100, 0], ["png", 100, 1], ["png", 100, 0]]) {
                 let next = 0;
-                const reader = { width: w, height: h, frames: frames.length, loops: 0, next: () => ({ data: frames[next++].slice(), ms: 50 }) };
+                const reader = { width: w, height: h, frames: frames.length, loops: 0, next: () => ({ data: frames[next++].slice(), ms: 10 }) };
                 const webp = format === "webp", options = { format, quality, careful, width: 0, height: 0 };
                 const { status, data } = animation(v, reader, options);
                 assert(!status, `status ${status}`);

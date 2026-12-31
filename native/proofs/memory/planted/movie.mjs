@@ -1,5 +1,5 @@
 // Mistakes in the file of an animation: see ../planted.mjs
-import { calls, keeps, value } from "./reasons.mjs";
+import { calls, keeps, value, writes } from "./reasons.mjs";
 
 export default [
     ["a new sequence never receives a checked movie", "complete/codec.c", "sequence_open", "s->movie = movie_new(img, config);", "s->movie = movie_new(img, config);\n\tif (s->movie) *(uint8_t *) s->movie = 0;", value],
@@ -20,7 +20,7 @@ export default [
     ["check for losses after giving the header away", "webp.c", "movie_losses", "m->begun && m->lossy.open ? flush", "m->lossy.open ? flush", calls("flush")],
     ["one further frame still fits", "webp.c", "prepare_frame", "else if (m->frames == MOST_FRAMES)", "else if (m->frames > MOST_FRAMES)", value],
     ["the first word of changes is left out", "webp.c", "png_marks", "marks = m->seen;", "marks = m->seen + 1;", value],
-    ["a missing PNG writer can take a frame", "webp.c", "add_png", "const int good = m->has_png && png_movie_add", "const int good = png_movie_add", calls("png_movie_add")],
+    ["a missing PNG writer can take a frame", "webp.c", "add_png", "(m->has_png && !full && png_movie_add", "(png_movie_add", calls("png_movie_add")],
     ["the movie keeps a freed PNG writer", "webp.c", "finish_png", "m->png = NULL;", "", calls("check_movie")],
     ["the screen changes a column outside the image", "webp.c", "update_screen", "check_movie(BETWEEN_CALLS, m);\n\treturn r;", "r.w = w + 1;\n\tcheck_movie(BETWEEN_CALLS, m);\n\treturn r;", value],
     ["WebP pixels are sent to a PNG writer", "webp.c", "movie_add", "if (m->is_png)\n\t\treturn add_png", "if (!m->is_png)\n\t\treturn add_png", calls("add_png")],
@@ -43,15 +43,20 @@ export default [
     ["the borrowed pixels no longer belong to the screen", "webp.c", "pick_pixels", "p->q.same = p->exact ? PICTURE : find_repeated(m, &s, r);", "p->q.same = p->exact ? PICTURE : find_repeated(m, &s, r);\n\tif (img->frame == (const uint8_t *) m->screen)\n\t\tm->leaves = 0;", calls("check_movie")],
     ["the screen comparison returns a second flag", "webp.c", "movie_compares", "return m->leaves && !m->is_png;", "return m->leaves && !m->is_png ? 2 : 0;", value],
     ["a frame that changes nothing is missing", "webp.c", "add_picture", "	const int changed = !rect_empty(r);\n", "	const int changed = !rect_empty(r);\n	if (!changed && m->frames)\n		return 0;\n", value],
-    ["a frame that changes nothing has no time", "webp.c", "add_picture", "unchanged(duration);\n	const int", "unchanged(rect_empty(r) ? 0 : duration);\n	const int", calls("add_picked_lossless")],
+    ["a frame that changes nothing has no time", "webp.c", "add_picture", "unchanged(duration);\n	if (changed)", "unchanged(changed ? duration : 0);\n	if (changed)", calls("add_picked_lossless")],
     ["an animation that plays 65,536 times never ends", "webp.c", "finish_webp", "put16(m->head + HEADER - 2, loops < 65535 ? loops : 65535);", "put16(m->head + HEADER - 2, loops);", value],
     ["the color profile doesn't count", "webp.c", "start_frame", "if ((uint64_t) m->out.size + FRAME_HEAD + size + m->profile > MOST_MOVIE) {", "if ((uint64_t) m->out.size + FRAME_HEAD + size > MOST_MOVIE) {", value],
     ["an animation of 11 MiB is too large", "webp.c", "start_frame", "if ((uint64_t) m->out.size + FRAME_HEAD + size + m->profile > MOST_MOVIE) {", "if ((uint64_t) m->out.size + FRAME_HEAD + size + m->profile > MOST_MOVIE - (1 << 20)) {", value],
     ["the file says that it is eight bytes longer", "webp.c", "finish_webp", "put32(m->head + 4, m->out.size - 8);", "put32(m->head + 4, m->out.size);", value],
     ["there is a zero behind the end of the file", "webp.c", "finish_webp", "		*out = m->out;\n		m->out = (Output) { 0 };\n		m->head = NULL;", "		output_write(&m->out, \"\", 1);\n		*out = m->out;\n		m->out = (Output) { 0 };\n		m->head = NULL;", value],
-    ["the first frame gets a smaller place, and nobody says that there is alpha around it", "webp.c", "start_frame", "ALPHA_FLAG;\n	put_frame(", "0;\n	put_frame(", value],
+    ["the first frame gets a smaller place, and nobody says that there is alpha around it", "webp.c", "start_frame", "ALPHA_FLAG;\n	uint8_t *const head =", "0;\n	uint8_t *const head =", value],
     ["only the first frame can say that there is alpha", "webp.c", "repeat_frame", "	if (p->alpha)\n		m->head[20]", "	if (p->alpha && !index)\n		m->head[20]", value],
-    ["the frames of a queue are written backwards", "webp.c", "flush", "const Queued q = queued(m, i);", "const Queued q = queued(m, count - 1 - i);", keeps],
+    ["the frames of a queue are written backwards", "webp.c", "flush", "write_queued(m, i, first + i, picture);", "write_queued(m, count - 1 - i, first + i, picture);", keeps],
+    ["a longer time goes behind its place in the header", "webp.c", "show_longer", "m->last + FRAME_HEAD - 4;", "m->last + FRAME_HEAD - 2;", writes],
+    ["a frame that became longer leaves the queue too full", "webp.c", "show_longer", "if (queue_full(m, 0))\n\t\t\tstatus = flush(m, m->frames - m->waiting);\n", "", calls("check_movie")],
+    ["a frame that wasn't written is still the last one", "webp.c", "start_frame", "\tm->last = NULL;\n\tm->most +=", "\tm->most +=", value],
+    ["the last frame of a PNG file stays longer than 16 bits can say", "png-writer.c", "png_movie_longer", "longer_time(m->time, duration, UINT16_MAX)", "longer_time(m->time, duration, 0xffffff)", calls("put_time")],
+    ["a longer time isn't the sum", "longer.h", "longer_time", "? time + more : 0", "? more : 0", value],
     ["a large picture has the number of the frame before", "webp.c", "write_alone", "flush(m, m->frames);", "flush(m, m->frames - m->waiting);", calls("flush")],
     ["a color profile takes the flag for alpha away", "webp.c", "add_rgb_profile", "\t\tflags |= old[20];\n", "\t\tflags |= old[20] & ~ALPHA_FLAG;\n", value],
     ["a color profile leaves the size of the old file", "webp.c", "add_rgb_profile", "put_file(p, file->size);", "put_file(p, file->size - chunk_size(profile->size));", value],

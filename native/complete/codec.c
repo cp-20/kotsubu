@@ -617,13 +617,17 @@ static int
 sequence_finish(Sequence *s, Output *out)
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && MOVIE(s->movie) && object(out, sizeof(Output)))
-	writes(whole(s->movie), *out, heap)
+	writes(whole(s->movie), s->index, s->img.frames, *out, heap)
 	gives(MOVIE_CHECKED(s->movie))
+	gives(returned ? s->index == before(s->index) && s->img.frames == before(s->img.frames) : s->index == s->img.frames && s->index >= 0 && s->index <= MOST_FRAMES)
 )
 {
 	if (s->index != s->img.frames)
 		return 422;
-	return movie_finish(s->movie, s->loops, out);
+	const int status = movie_finish(s->movie, s->loops, out);
+	if (!status)
+		s->img.frames = s->index = movie_frames(s->movie);
+	return status;
 }
 
 static void
@@ -1128,7 +1132,7 @@ const Result *
 sequence_output(Sequence *s)
 PROMISE(
 	ANY_SEQUENCE(s)
-	writes(last, whole(s->movie), heap)
+	writes(last, whole(s->movie), s->index, s->img.frames, heap)
 	gives(missing(last.vector))
 )
 {

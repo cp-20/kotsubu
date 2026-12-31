@@ -59,7 +59,10 @@ function encodeMovie(v, av, p, { frames, loops, most, sums }, next) {
                 to += length;
             }
             if (to !== end) return { status: 422 };
-            if (!av._moving_add(ms, ...rows)) return { status: 413 };
+            const added = av._moving_add(ms, ...rows);
+            if (!added) return { status: 413 };
+            // With 2, the last frame got longer instead.
+            if (added > 1) image.frames--;
             last = rows;
         }
         const out = av._moving_finish();

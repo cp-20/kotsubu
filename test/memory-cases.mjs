@@ -90,7 +90,7 @@ function bmp(w, h) {
 // can be another one.
 function pngMovie(w, h, count, { poster, ...more } = {}) {
     const channels = [1, 0, 3, 1, 2, 0, 4][more.type ?? 6], rows = Buffer.alloc(rowBytes(w, h, (more.depth ?? 8) * channels, more.interlaced));
-    return apngOf(w, h, { ...more, poster: poster && rows, frames: Array(count).fill({ x: 0, y: 0, w, h, rows, delay: 1, unit: 10, gone: 2, blend: 0 }) });
+    return apngOf(w, h, { ...more, poster: poster && rows, frames: Array(count).fill({ x: 0, y: 0, w, h, rows, delay: 1, unit: 100, gone: 2, blend: 0 }) });
 }
 
 // A lossless WebP file with a number of groups of codes, whose picture only uses the last one.

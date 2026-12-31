@@ -13,6 +13,7 @@
 #define PNG_MOVIE_DISCARD
 #define PNG_MOVIE_COMPRESS
 #define PNG_MOVIE_COMPLETE
+#define PNG_MOVIE_LONGER
 #endif
 #define PNG_PICTURE(p) (object(p, sizeof(PngPicture)) && (p)->w >= 1 && (p)->w <= 1 << 13 && (p)->h >= 1 && (p)->h <= 1 << 13)
 
@@ -52,6 +53,14 @@ PROMISE(
 	needs(IN_CANVAS(changed, canvas->w, canvas->h))
 	PNG_MOVIE_START PNG_MOVIE_COMPRESS
 	writes(whole(m), *out, heap PNG_VARIABLES)
+	gives(PNG_CHECKED(m))
+);
+/* The last canvas stays for so many milliseconds more. Returns 0 if that takes another frame. */
+int png_movie_longer(PngMovie *m, unsigned duration)
+PROMISE(
+	needs(PNG_MOVIE(m))
+	PNG_MOVIE_START PNG_MOVIE_LONGER
+	writes(whole(m))
 	gives(PNG_CHECKED(m))
 );
 /* Zero loops are for ever. A movie has only one end, so a second one returns 0. */

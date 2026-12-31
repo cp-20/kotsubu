@@ -9,7 +9,7 @@ import { constants, deflateRawSync, inflateSync } from "node:zlib";
 import { chromium, program } from "./chromium.mjs";
 import { bySharp, check, defined, each, exact, ffmpeg, finish, light, lights, near, nearest, oursAsPng, oursMoving, profileOf, reason, right, turned,
     usable } from "./programs.mjs";
-import { many, readPng } from "./sources.mjs";
+import { forEachFrame, many, readPng } from "./sources.mjs";
 import { Bits, chunk, codes, colorChunks, compress, decoding, depths, dynamic, exif, expand, fixed, gamma, icc, iccp, iend, ihdr, inflate, looks,
     pack, pair, random, samplesFor, samplesIn, scanlines, split, stored, types, u16, u32, unpack, zlibStream } from "./writers/png.mjs";
 
@@ -70,20 +70,23 @@ const read = movie => movie.steps ? { ...movie, steps: movie.steps.map(step => (
 // How far a time in an APNG file may be off. It has 16 bits, so its unit has to be larger for long times.
 const apart = time => [[2 ** 16, 0], [655351, 5], [6553501, 50], [Infinity, 500]].find(([end]) => time < end)[1];
 
+// When each step ends, and the times in whole milliseconds that follow from it
+const endsOf = steps => {
+    let end = 0;
+    return [0, ...steps.map(({ time }) => end += exact(time))];
+};
+const rounded = ends => ends.slice(1).map((end, i) => Math.min(2 ** 24 - 1, Math.floor(end + 0.5) - Math.floor(ends[i] + 0.5)));
+
 // Are these the times of the frames in whole milliseconds, without adding up what gets lost? Our package counts with parts
 // of a millisecond. So it can take another one if a time is almost in the middle between two of them.
 function onTime(times, steps, format) {
-    let end = 0;
-    const ends = [0, ...steps.map(({ time }) => end += exact(time))], unsure = ends.map(end => Math.abs(end % 1 - 0.5) < 0.002);
-    return steps.every((_, i) => {
-        const time = Math.min(2 ** 24 - 1, Math.floor(ends[i + 1] + 0.5) - Math.floor(ends[i] + 0.5));
-        return Math.abs(times[i] - time) <= (format === "png" && apart(time)) + (unsure[i] || unsure[i + 1]) + 1e-6;
-    });
+    const ends = endsOf(steps), unsure = ends.map(end => Math.abs(end % 1 - 0.5) < 0.002);
+    return rounded(ends).every((time, i) => Math.abs(times[i] - time) <= (format === "png" && apart(time)) + (unsure[i] || unsure[i + 1]) + 1e-6);
 }
 
 // What is wrong with a result, or nothing
-function wrong(format, found, want, screens) {
-    const { w, h, steps, orientation } = want, [across, down] = orientation > 4 ? [h, w] : [w, h], moving = steps.length > 1;
+function wrong(format, result, want, screens) {
+    const { w, h, steps, orientation } = want, found = forEachFrame(result, rounded(endsOf(steps))), [across, down] = orientation > 4 ? [h, w] : [w, h], moving = steps.length > 1;
     if (found.error) return found.error;
     if (found.w !== across || found.h !== down) return `${found.w} x ${found.h} pixels`;
     if (found.screens.length !== steps.length) return `${found.screens.length} frames`;

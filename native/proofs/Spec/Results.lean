@@ -164,7 +164,24 @@ def formClaims (t : Trusted) (job : Job) (target : Movie) (r : Result) : Claims 
    ("a color profile comes from a file that can have one", target.profile.isNone || from' (carries · job.format moving))] ++
   target.steps.flatMap (·.image.claims job)
 
-/-- What it needs besides the right pixels, if there is a source -/
+/-- Browsers show a frame of up to so many milliseconds for 100 ms. -/
+def briefFrame : Nat := 10
+
+/-- The steps of a file, one for each of these times. If nothing changes, a longer frame can stay for several frames of the source:
+    then this is what it shows for the first time, and for each other time a step with a transparent pixel, which keeps the screen. All of these times
+    are longer than `briefFrame`, so a browser shows each picture at the same moment as with a frame for each time. -/
+def spread : List Step → List Nat → List Step
+  | s :: steps, ms :: times =>
+    if briefFrame < ms && (ms : Rat) + briefFrame < s.time then
+      { s with time := ms } :: spread ({ place := ⟨0, 0, 1, 1⟩, image := .pixels (.make 1 1 fun _ _ => default), front := true, time := s.time - ms } :: steps) times
+    else s :: spread steps times
+  | steps, _ => steps
+
+/-- The result of a job with a step for each frame of the source -/
+def Movie.during (target : Movie) (job : Job) (source : Movie) : Movie :=
+  if source.steps.length > 1 then { target with steps := spread target.steps (job.format.times source) } else target
+
+/-- What it needs besides the right pixels, if there is a source. The steps of `target` are those of `during`. -/
 def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
   let moving := source.steps.length > 1
   let times := job.format.times source
@@ -172,14 +189,16 @@ def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
    ("the source isn't too large", job.allowed source),
    ("the size is right", (r.w, r.h) = job.size source),
    ("all frames together aren't too large", !moving || job.together source),
-   ("the number of frames is right", r.frames = source.steps.length),
+   ("each frame of the source is there", target.steps.length = source.steps.length),
    ("each frame has its time", !moving || target.steps.map (·.time) = times.map fun (ms : Nat) => (ms : Rat)),
    ("it plays as often", !moving || target.plays = source.plays.map (min (job.format.mostPlays times.sum))),
    ("it keeps the color profile", keepsProfile target.profile (job.profile source))]
 
 /-- All that has to be true for a result, and for the pictures between both files -/
 def claims (t : Trusted) (job : Job) (source target : Movie) (b : Between) (r : Result) : Claims :=
-  formClaims t job target r ++ fileClaims job source target r ++
+  formClaims t job target r ++
+  let target := target.during job source
+  fileClaims job source target r ++
   (match source.steps with
     | [{ image := .photo p, .. }] => p.claims job.lossy b
     | _ => [("only photos have samples", b.parts.isEmpty)]) ++

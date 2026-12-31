@@ -197,7 +197,7 @@ def judge (source result : File) (ways : List File) (options answer : String) : 
   for way in ways do
     let ((b, found), rest) ← (evidence way).run 0
     rule "everything in the evidence is used" (rest = way.size)
-    let wrong := ((claims nobody job before after (complete b found before after) r).filter fun (_, holds) => !holds).map (·.1)
+    let wrong := ((claims nobody job before after (complete b found before (after.during job before)) r).filter fun (_, holds) => !holds).map (·.1)
     if wrong.isEmpty then return []
     if best.all (wrong.length < ·.length) then best := some wrong
   match best with

@@ -170,7 +170,7 @@ larger than the source.
 | `format` | Actual format, e.g. `"webp"` or `"jpeg"` |
 | `contentType` | Matching MIME type, e.g. `"image/webp"` |
 | `width`, `height` | Encoded display dimensions in pixels |
-| `frames` | Number of frames, including a single still frame |
+| `frames` | Number of frames in the result, including a single still frame. An animation [can have fewer than its source](#formats) |
 
 All output bytes are independent of the Wasm heap. You can keep them across
 subsequent calls.
@@ -392,7 +392,10 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 
 **Animations.** WebP is the default for them. PNG results are APNG files then, and
 AVIF results are image sequences. JPEG cannot hold an animation, so
-`convert` reports an error. The result has all frames. The times at which they end
+`convert` reports an error. **At each moment, the result shows the picture that the source has then,** but it can
+have fewer frames: if nothing changes on the screen, the frame before stays longer instead. That is also so
+if a change is too small for the quality to keep it. Frames of up to 10 ms always stay, because browsers show them for longer, and so
+do the first two. The times at which frames end
 are rounded to whole milliseconds, so these errors don't add up. A frame lasts at
 most 16,777,215 ms, about 4 hours and 39 minutes, and at least one millisecond in
 AVIF. PNG rounds the time of each frame above 65 seconds to 10 ms or more. This can
@@ -662,7 +665,7 @@ GIF and WebP files that are embedded as data URLs.
 - Nothing is loaded from other files. Scripts, animations of the drawing,
   `foreignObject` and SVG files inside of SVG files are left out, also in an
   optimized SVG.
-- An animated GIF, PNG or WebP file that is embedded keeps all of its frames in an
+- An animated GIF, PNG or WebP file that is embedded stays an animation in an
   optimized SVG, so it can still move in a browser. Pixels show its first frame.
   `optimize()` may choose pixels, which don't move, unless you ask for
   `format: "svg"`.

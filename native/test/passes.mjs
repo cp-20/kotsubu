@@ -14,13 +14,13 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import sharp from "sharp";
-import { animation, belowAvif, convert, repack } from "../../src/engine/core.mjs";
+import { animation, belowAvif, convert as convertFile, repack } from "../../src/engine/core.mjs";
 import { choices, chosen, fits } from "../../src/engine/options.mjs";
 import { automatic, longAvif } from "../../test/automatic.mjs";
 import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
-import { addNoise, run, source } from "../../test/memory-cases.mjs";
+import { addNoise, run as runCase, source } from "../../test/memory-cases.mjs";
 import { boundFor, mostPasses, NEVER, parseTable, readTable, units } from "./pass-table.mjs";
-import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
+import { chance, gifFile, many, ownChance, pixels, timesOf } from "./readers/sources.mjs";
 import { rareFiles } from "./rare.mjs";
 import { stretches } from "./stretch.mjs";
 import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
@@ -118,6 +118,18 @@ function counted() {
     return found;
 }
 
+// How many frames the last source has. The result has fewer if nothing changes in some, but all of them have to be read.
+let drawn = 0;
+function look(file) {
+    try {
+        drawn = timesOf(Buffer.from(file.buffer, file.byteOffset, file.byteLength)).length;
+    }
+    catch {
+        drawn = 0;
+    }
+}
+const convert = (v, file, ...rest) => (look(file), convertFile(v, file, ...rest)), run = (v, kind, file, ...rest) => (look(file), runCase(v, kind, file, ...rest));
+
 // Where the last result is. JavaScript doesn't tell how large a refused picture is, but C does if it knew that before.
 let last = 0;
 for (const name of ["_proxy_convert", "_proxy_repack"]) {
@@ -161,8 +173,8 @@ let counts;
 // a whole.
 function count(name, from, to, n, refused, work, parts) {
     counted();
-    last = 0;
-    const r = work(), found = counted(), { originalWidth: w = 0, originalHeight: h = 0, width = 0, height = 0, frames: known } = sizesOf(r), frames = known || 1;
+    last = drawn = 0;
+    const r = work(), found = counted(), { originalWidth: w = 0, originalHeight: h = 0, width = 0, height = 0, frames: known } = sizesOf(r), frames = known > 1 ? Math.max(known, drawn) : 1;
     const [before, after] = parts ? countFrames(whole(w), whole(h), whole(width), whole(height), parts.map(inSquares)) : [whole(w) * whole(h) * frames, whole(width) * whole(height) * frames];
     const share = compareAll(found, from, to, [n, before, after, frames]).share;
     const about = `${name}, ${from} to ${to}: ${n} bytes, ${w} × ${h} × ${frames} pixels and ${width} × ${height}${parts ? `, which count as ${before} and ${after}` : ""}`;

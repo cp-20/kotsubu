@@ -1,6 +1,7 @@
 /* The container of AVIF files, https://aomediacodec.github.io/av1-avif/. Its boxes
  * are from ISO/IEC 14496-12 and 23008-12. */
 #include "avif-writer.h"
+#include "longer.h"
 #include "simd.h"
 #include <stdlib.h>
 #include <string.h>
@@ -540,6 +541,17 @@ avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, int top, int
 		return 0;
 	w->frames++;
 	return 1;
+}
+
+int
+avif_longer(AvifWriter *w, unsigned duration)
+{
+	uint32_t *const last = w->durations + (w->frames ? w->frames - 1 : 0);
+	/* The format has 32 bits, but a longer frame can't come from a file, either. */
+	const uint32_t all = w->frames >= FEWEST_FRAMES ? longer_time(*last, duration, 0xffffff) : 0;
+	if (all)
+		*last = all;
+	return all > 0;
 }
 
 size_t

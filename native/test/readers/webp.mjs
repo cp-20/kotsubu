@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
 import { bySharp, check, defined, each, ffmpegStills, finish, fromPlanes, levels, light, lights, near, ours, oursAsPng, oursMoving, profileOf, reason, sure, turned, usable } from "./programs.mjs";
 import { decoded } from "./libwebp.mjs";
-import { many, movie as randomMovie, pixels, pngFile, readPng } from "./sources.mjs";
+import { forEachFrame, many, movie as randomMovie, pixels, pngFile, readPng } from "./sources.mjs";
 import { alphaWithGroups, anim, anmf, Bits, bundled, chunk, chunks, Code, distance, emptyCache, exif, flags, icc, normal, only, plain, random,
     randomPicture, riff, smallest, split, use, used, vp8x, withBits, withCodes, withGroups, writeStream } from "./writers/webp.mjs";
 
@@ -84,7 +84,7 @@ async function verdicts(files) {
     return each(files, async (file, i) => {
         const movie = movies[i], { w, h } = movie, pixels = others[i];
         // ffmpeg doesn't say which size a picture has.
-        const found = { libwebp: byLibwebp(file), sharp: demuxed[i], ffmpeg: pixels && { w: pixels.length === 4 * w * h ? w : -1, h, screens: [pixels] }, ours: own[i].error ? null : own[i] };
+        const found = { libwebp: byLibwebp(file), sharp: demuxed[i], ffmpeg: pixels && { w: pixels.length === 4 * w * h ? w : -1, h, screens: [pixels] }, ours: own[i].error ? null : movie.steps ? forEachFrame(own[i], movie.steps.map(({ time }) => time)) : own[i] };
         if (!movie.steps) return { movie, verdict: Object.fromEntries(Object.entries(found).map(([name, some]) => [name, some ? "read" : "refused"])) };
         check(movie.sound, "Movie.sound has to be true", file);
         // These two only read still pictures.

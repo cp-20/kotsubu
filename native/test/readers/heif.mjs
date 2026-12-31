@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { convert, metadata } from "../../../dist/node.mjs";
 import { all as profiles, profileWith } from "../../../test/properties/profiles.mjs";
 import { alike, bySharp, check, compare, distances, each, encoded, ffmpegMovies, ffmpegPlanes, finish, fromPlanes, levels, lights, oursMoving, turned } from "./programs.mjs";
-import { chance, many, movie, ownChance, parts, pixels, pngFile } from "./sources.mjs";
+import { chance, forEachFrame, many, movie, ownChance, parts, pixels, pngFile } from "./sources.mjs";
 import { alpha, colors, cropped, depth, fromAvif, fromStream, grid, heif, mirrored, orientTracks, rotated, size } from "./writers/heif.mjs";
 
 const seed = Number(process.env.SEED ?? 1), random = chance(60 + seed), { one, often, between } = random;
@@ -197,7 +197,8 @@ async function sequences(count) {
     });
     let farthest = 0;
     const oriented = files.map(({ file }, i) => orientTracks(file, 1 + i % 8));
-    for (const [i, { screens, error, times, w, h }] of (await oursMoving(oriented)).entries()) {
+    for (const [i, result] of (await oursMoving(oriented)).entries()) {
+        const { screens, error, times, w, h } = forEachFrame(result, files[i].times);
         const orientation = 1 + i % 8, file = oriented[i], { w: width, h: height, screens: known } = files[i];
         const kind = `${files[i].kind}, orientation ${orientation}`;
         const [across, down] = orientation > 4 ? [height, width] : [width, height];
@@ -250,7 +251,8 @@ async function results(count) {
         // A picture of an AVIF file takes some time.
         const { w, h, plays } = known[i], times = known[i].times.map(time => Math.max(1, time)), programs = frames > 1 ? { ffmpeg: movies.next().value } : { libheif: still[i] };
         const screens = orientation === 1 ? known[i].screens : known[i].screens.map(screen => Buffer.from(turned(parts([...screen], 4), w, h, orientation).flat()));
-        for (const [name, found] of Object.entries({ ...programs, "our package": again[i] })) {
+        for (const [name, result] of Object.entries({ ...programs, "our package": again[i] })) {
+            const found = forEachFrame(result, times);
             const same = found?.screens?.length === frames && screens.every((screen, n) => quality === 100 && !most ? alike([screen], [found.screens[n]]) : screen.every((v, j) => (j % 4 < 3 ? quality < 100 || screen[j | 3] <= most : frames === 1 && quality < 100) || Math.abs(v - found.screens[n][j]) <= most))
                 && (frames > 1 || quality === 100 || meanDistance(screens[0], found.screens[0]) < farthestAlpha(quality));
             check(same, `${name} shows something else for a result with ${frames} pictures, quality ${quality} and orientation ${orientation}: ${found?.error ?? ""}`, file);

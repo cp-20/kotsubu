@@ -90,7 +90,7 @@ test("what a frame of an animation keeps doesn't change the colors next to it", 
         }
         const wanted = gifScreens(SIDE, SIDE, palette, frames), { data } = await convert(gifOf(SIDE, SIDE, palette, frames), { quality: 85 });
         assert(Buffer.from(data).includes("ALPH"), "no frame keeps anything");
-        const shown = pngScreens((await convert(data, { format: "png" })).data);
+        const shown = pngScreens((await convert(data, { format: "png" })).data, frames.map(f => 10 * f.delay));
         changes.forEach((changed, k) => {
             if (changed) add(all, shown[k], wanted[k], changed, (x, y) => Math.floor(frames[k].indices[Math.min(SIDE - 1, y) * SIDE + Math.min(SIDE - 1, x)] / NOISE));
         });

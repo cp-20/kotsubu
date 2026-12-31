@@ -11,6 +11,7 @@
 #include "careful.h"
 #include "format-choice.h"
 #include "geometry.h"
+#include "longer.h"
 #include "look.h"
 #include "marks.h"
 #include "planned.h"
@@ -1180,11 +1181,12 @@ typedef struct {
 	uint32_t duration, begins, ends;
 	int blend, alpha;            /* alpha: does its payload have transparent pixels? */
 	uint32_t next;               /* where the frame behind it begins */
+	uint32_t last;               /* where the last one begins, whose header is at m->last */
 } Written;
-/* The calls of movie_add() and movie_add_planes(). Functions that write frames don't change this. */
+/* The calls of movie_add() and movie_add_planes() that took a frame. Functions that write frames don't change this. */
 typedef struct {
 	int count;
-	uint32_t asked;              /* the time that the one with the number any_frame has asked for */
+	uint32_t asked;              /* the time that the one with the number any_frame has asked for, and those behind it that got none */
 	int inside;                  /* the last one isn't done yet */
 } Calls;
 #endif
@@ -1208,6 +1210,9 @@ struct Movie {
 	Output out;
 	only_proof(Written file; Calls calls;)
 	Payload payloads[MOST_FRAMES];
+	/* The header of the last frame that is written. It is in the output, and stays there. */
+	uint8_t *last;
+	uint32_t time;               /* of this frame */
 	uint64_t most;               /* the sum of largest_frame() for those that are written. 2^30 pixels already need more than 32 bits. */
 	/* If the frames are lossless: the last canvas, and the encoder */
 	int remembers;
@@ -1218,6 +1223,7 @@ struct Movie {
 	Lossy lossy;                 /* opened when it is needed */
 	Queued queue[VP8_QUEUE];
 	int waiting;
+	int longer;                  /* how often the last frame of the queue, or the one before it, got longer instead of another one */
 	/* The squares of the rectangle where a lossy frame keeps what is on
 	 * the screen. There are none between two frames. Without this memory,
 	 * no frame does it. */
@@ -1524,7 +1530,7 @@ static const uint8_t hold[16] = {
 /* In promises: what each function needs that writes to the output, and what
  * changes then */
 #define WRITER(m) (object(m, sizeof(Movie)) && (m)->frames >= 0 && (m)->frames <= MOST_FRAMES && object((m)->head, HEADER) && FRAMES_RIGHT(m))
-#define WRITES_FRAME(m) (m)->most, (m)->first, (m)->later, (m)->spared, (m)->out, (m)->file, bytes((m)->payloads, sizeof((m)->payloads)), bytes((m)->head + 20, 1), heap
+#define WRITES_FRAME(m) (m)->most, pointer((m)->last), (m)->time, (m)->first, (m)->later, (m)->spared, (m)->out, (m)->file, bytes((m)->payloads, sizeof((m)->payloads)), bytes((m)->head + 20, 1), heap
 #define QUEUED(q) VP8L_SIDES((q).rect.w, (q).rect.h)
 
 /* In promises: all frames in this output are complete. The first one follows the head, each other one the end of the one before, and nothing
@@ -1538,10 +1544,21 @@ static const uint8_t hold[16] = {
 	(any_frame > 0 || (f)->begins == HEADER) && ((uint32_t) output_place - (f)->begins >= FRAME_HEAD || (f)->rect.x < 0 || (f)->rect.y < 0 || \
 		(o)->seen == WEBP_FRAME((uint32_t) output_place - (f)->begins, (f)->rect.x, (f)->rect.y, (uint32_t) (f)->rect.w, (uint32_t) (f)->rect.h, \
 			(f)->duration, (f)->blend, (f)->ends - (f)->begins - FRAME_HEAD)))
+/* The header of the last frame can still get another time, see show_longer(). */
+#define LAST_RIGHT(m) (!COMPLETE(&(m)->file) || (m)->file.written == 0 || ((m)->last != NULL && \
+	(any_frame != (m)->file.written - 1 || ((m)->time == (m)->file.duration && (m)->file.last == (m)->file.begins)) && \
+	(any_frame < 0 || any_frame >= (m)->file.written - 1 || (m)->file.last >= (m)->file.ends)))
+/* It is there. A loop can't say that about a pointer which it changes, so only functions do. A frame that can't be written leaves none. */
+#define LAST_THERE(m) ((m)->last == NULL || object((m)->last, FRAME_HEAD))
+/* In gives(): the same if some of these functions leave the last one as it was */
+#define LAST_STAYS(m, size) ((m)->last == NULL || ((m)->last == before((m)->last) ? points((m)->last, before((m)->last)) : object((m)->last, size)))
+#define LAST_WRITTEN(m, status) ((m)->last == NULL ? (status) != 0 : object((m)->last, FRAME_HEAD))
+/* The queue has room for its frames, and for those that made another one longer. */
+#define QUEUE_RIGHT(m) ((m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && (m)->longer >= 0 && (m)->longer <= VP8_QUEUE - (m)->waiting)
 /* The flag for alpha is in the head if a payload has any, or if the canvas is transparent around the first frame. */
 #define NEEDS_ALPHA(f, width, height) (any_frame >= 0 && any_frame < (f)->written && ((f)->alpha || (any_frame == 0 && ((f)->rect.w < (width) || (f)->rect.h < (height)))))
 #define HEAD_FLAGS(m) ((m)->head[20] == ANIMATION_FLAG || (m)->head[20] == (ANIMATION_FLAG | ALPHA_FLAG))
-#define FRAMES_RIGHT(m) (FRAMES_IN(&(m)->file, &(m)->out) && HEAD_FLAGS(m) && \
+#define FRAMES_RIGHT(m) (FRAMES_IN(&(m)->file, &(m)->out) && LAST_RIGHT(m) && HEAD_FLAGS(m) && \
 	(!COMPLETE(&(m)->file) || !NEEDS_ALPHA(&(m)->file, (m)->width, (m)->height) || ((m)->head[20] & ALPHA_FLAG)))
 /* There are n more than before, or a part of one if that can't be written. After that, nothing is right any more. */
 #define WAS_COMPLETE(m) (!before((m)->file.partly) && !before((m)->file.broken))
@@ -1594,7 +1611,7 @@ static int
 start_frame(Movie *m, Queued q, size_t size, Payload *p)
 PROMISE(
 	needs(WRITER(m) && object(p, sizeof(Payload)) && QUEUED(q))
-	writes(m->most, m->out, m->file, *p, bytes(m->head + 20, 1), heap)
+	writes(m->most, pointer(m->last), m->time, m->out, m->file, *p, bytes(m->head + 20, 1), heap)
 	gives(returned == 0 || (returned == 413 && (heap_can_fail || (FRAME_REFUSED(m) && (uint64_t) m->out.size + FRAME_HEAD + size + m->profile > MOST_MOVIE))))
 	gives(returned || (OUTPUT_GROWS(&m->out, FRAME_HEAD) && FRAME_BYTES(&m->out, q, size) && SOURCE_STAYS(&m->out, FRAME_HEAD)))
 	gives(returned || OUTPUT_NEXT(&m->out) < FRAME_HEAD || m->out.seen == before(m->out.seen))
@@ -1602,11 +1619,13 @@ PROMISE(
 	gives(m->file.written == before(m->file.written) && m->file.partly == 1 && m->file.broken == (before(m->file.partly) || before(m->file.broken)))
 	gives(returned || (m->file.written == any_frame ? m->file.begins == before(m->out.size) && WRITTEN_AS(m, q) : FRAME_STAYS(m)))
 	gives(returned || m->file.next == (m->file.written - 1 == any_frame ? before(m->out.size) : before(m->file.next)))
+	gives(LAST_WRITTEN(m, returned))
+	gives(returned || (m->time == q.duration && m->file.last == before(m->out.size)))
 	gives(ALPHA_STAYS(m) && (returned || before(m->out.size) != HEADER || (q.rect.w >= m->width && q.rect.h >= m->height) || (m->head[20] & ALPHA_FLAG)))
 )
 {
-	uint8_t head[FRAME_HEAD];
 	only_proof(m->file.broken = m->file.partly || m->file.broken; m->file.partly = 1;)
+	m->last = NULL;
 	m->most += largest_frame(q.rect.w, q.rect.h);
 	if ((uint64_t) m->out.size + FRAME_HEAD + size + m->profile > MOST_MOVIE) {
 		/* Frames that waited for the encoder can be larger than largest_frame(). Those
@@ -1619,9 +1638,13 @@ PROMISE(
 	 * says so. Its place is only known here, because it can be smaller without losses. */
 	if (m->out.size == HEADER && (q.rect.w < m->width || q.rect.h < m->height))
 		m->head[20] |= ALPHA_FLAG;
-	put_frame(head, q, size);
-	if (!output_write(&m->out, head, FRAME_HEAD))
+	uint8_t *const head = output_add(&m->out, FRAME_HEAD);
+	if (!head)
 		return 413;
+	put_frame(head, q, size);
+	only_proof(output_notes(&m->out, head, FRAME_HEAD);)
+	m->last = head;
+	m->time = q.duration;
 	*p = (Payload) { .start = output_end(&m->out), .size = size };
 	only_proof(
 		if (m->file.written == any_frame) {
@@ -1632,6 +1655,7 @@ PROMISE(
 		}
 		if (m->file.written - 1 == any_frame)
 			m->file.next = m->out.size - FRAME_HEAD;
+		m->file.last = m->out.size - FRAME_HEAD;
 	)
 	return 0;
 }
@@ -1660,6 +1684,7 @@ PROMISE(
 	needs(WRITER(m) && QUEUED(q) && NEXT_IS(m, index))
 	writes(WRITES_FRAME(m))
 	gives(returned >= 0 && FRAMES_MORE(m, returned, 1) && (returned || HAS_TIME(m, q)))
+	gives(LAST_WRITTEN(m, returned))
 	gives(ALPHA_STAYS(m) && (returned || q.same != HOLD || (m->head[20] & ALPHA_FLAG)))
 )
 {
@@ -1697,6 +1722,7 @@ PROMISE(
 	needs(BUFFER(&m->lossy.alpha) && BUFFER(&m->lossy.exact))
 	writes(WRITES_FRAME(m), whole(m->lossy.vp8))
 	gives(returned >= 0 && FRAMES_MORE(m, returned, 1) && (returned || HAS_TIME(m, q)))
+	gives(LAST_WRITTEN(m, returned))
 )
 {
 	const Lossy *const l = &m->lossy;
@@ -1736,7 +1762,7 @@ static void
 clear_queue(Movie *m)
 {
 	m->lossy.count = m->lossy.alpha.size = m->lossy.exact.size = 0;
-	m->waiting = 0;
+	m->waiting = m->longer = 0;
 }
 
 /* The limits of its sides are never reached. */
@@ -1749,17 +1775,34 @@ queued(const Movie *m, int i)
 	return q;
 }
 
+/* Write the frame at this place of the queue. If the encoder has a picture for it, that is this one. */
+static inline int
+write_queued(Movie *m, int i, int index, int picture)
+{
+	const Queued q = queued(m, i);
+	return q.same != PICTURE || !m->lossy.open ? repeat_frame(m, q, index) : write_lossy(m, q, index, picture);
+}
+
+/* Does the encoder have a picture for this frame? */
+static inline int
+has_picture(const Movie *m, int i)
+{
+	const Queued q = queued(m, i);
+	return q.same == PICTURE && !q.only;
+}
+
 /* Code the queued pictures, then write their frames in order. The first one has this number. */
 static int
 flush(Movie *m, int first)
 PROMISE(
-	needs(WRITER(m) && m->waiting >= 0 && m->waiting <= VP8_QUEUE && NUMBERS_RIGHT(m) && NEXT_IS(m, first))
+	needs(WRITER(m) && LAST_THERE(m) && m->waiting >= 0 && m->waiting <= VP8_QUEUE && NUMBERS_RIGHT(m) && NEXT_IS(m, first))
 	needs(first >= -VP8_QUEUE && first <= MOST_FRAMES && NOT_ALONE(m))
 	needs(growing(m->lossy.vp8, m->lossy.open, vp8_bytes))
 	needs(BUFFER(&m->lossy.alpha)) needs(BUFFER(&m->lossy.exact))
-	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size; m->lossy.open: whole(m->lossy.vp8))
-	gives(m->waiting == 0 && m->lossy.count == 0 && m->lossy.alpha.size == 0 && m->lossy.exact.size == 0)
+	writes(WRITES_FRAME(m), m->waiting, m->longer, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size; m->lossy.open: whole(m->lossy.vp8))
+	gives(m->waiting == 0 && m->longer == 0 && m->lossy.count == 0 && m->lossy.alpha.size == 0 && m->lossy.exact.size == 0)
 	gives(returned >= 0 && FRAMES_MORE(m, returned, before(m->waiting)) && NUMBERS_RIGHT(m))
+	gives(LAST_STAYS(m, FRAME_HEAD))
 )
 {
 	const int count = m->waiting;
@@ -1770,24 +1813,28 @@ PROMISE(
 		need_care();
 		status = 413;
 	}
-	for (int i = 0, picture = 0; i < count && !status; i++)
-	LOOP(
-		writes(i, picture, status, WRITES_FRAME(m); m->lossy.open: whole(m->lossy.vp8))
-		keeps(i >= 0 && i <= count && picture >= 0 && picture <= i && status >= 0)
-		keeps(FRAMES_RIGHT(m) && ((entered(m->file.partly) || entered(m->file.broken)) ? !COMPLETE(&m->file) :
-			status || (COMPLETE(&m->file) && m->file.written == entered(m->file.written) + i &&
-				(any_frame < entered(m->file.written) ? m->file.duration == entered(m->file.duration) :
-					any_frame >= m->file.written || m->file.duration == m->queue[any_frame - entered(m->file.written)].duration))))
-		lessens(count - i)
-	)
-	{
-		const Queued q = queued(m, i);
-		if (q.same != PICTURE || !m->lossy.open)
-			status = repeat_frame(m, q, first + i);
-		else
-			status = write_lossy(m, q, first + i, picture);
-		picture += q.same == PICTURE && !q.only;
+	if (count && !status) {
+		int picture = 0;
+		for (int i = 0; i < count - 1 && !status; i++)
+		LOOP(
+			writes(i, picture, status, WRITES_FRAME(m); m->lossy.open: whole(m->lossy.vp8))
+			keeps(i >= 0 && i <= count - 1 && picture >= 0 && picture <= i && status >= 0)
+			keeps(FRAMES_RIGHT(m) && ((entered(m->file.partly) || entered(m->file.broken)) ? !COMPLETE(&m->file) :
+				status || (COMPLETE(&m->file) && m->file.written == entered(m->file.written) + i &&
+					(any_frame < entered(m->file.written) ? m->file.duration == entered(m->file.duration) :
+						any_frame >= m->file.written || m->file.duration == m->queue[any_frame - entered(m->file.written)].duration))))
+			lessens(count - i)
+		)
+		{
+			status = write_queued(m, i, first + i, picture);
+			picture += has_picture(m, i);
+		}
+		/* The last one is on its own, because show_longer() needs its header, see LAST_THERE. */
+		if (!status)
+			status = write_queued(m, count - 1, first + count - 1, picture);
 	}
+	if (status)
+		m->last = NULL;
 	clear_queue(m);
 	only_proof(m->file.broken |= status != 0;)
 	return status;
@@ -1975,6 +2022,7 @@ PROMISE(
 	needs(PIXELS(pixels, stride, q.rect.w, q.rect.h))
 	writes(WRITES_FRAME(m))
 	gives(returned >= 0 && FRAMES_MORE(m, returned, 1))
+	gives(LAST_WRITTEN(m, returned))
 	gives(NUMBERS_RIGHT(m))
 	gives(returned || OWES_NOTHING(m))
 )
@@ -2034,6 +2082,7 @@ PROMISE(
 	frees(v->tokens, v->scratch, v->above, v->left, m->coded.data)
 	LOSSLESS_GIVES(m, v)
 	gives(returned >= 0 && FRAMES_MORE(m, returned, 1))
+	gives(LAST_WRITTEN(m, returned))
 	gives(NUMBERS_RIGHT(m))
 	gives(returned || OWES_NOTHING(m))
 )
@@ -2083,11 +2132,11 @@ enum { MOST_WAITING = 1 << 18 };
 
 /* In promises: the encoders of lossy frames are there, and the queue */
 #define LOSSY_OPEN(m) \
-	needs(WRITER(m) && NUMBERS_RIGHT(m) && (m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && (m)->lossy.open && LOSSY_COUNT(&(m)->lossy)) \
+	needs(WRITER(m) && LAST_THERE(m) && NUMBERS_RIGHT(m) && QUEUE_RIGHT(m) && (m)->lossy.open && LOSSY_COUNT(&(m)->lossy)) \
 	needs(VP8((m)->lossy.vp8)) VP8L_NEEDS((m)->lossy.vp8l) \
 	needs(growing((m)->lossy.plane, (m)->lossy.room, (m)->lossy.room)) needs(BUFFER(&(m)->lossy.alpha)) needs(BUFFER(&(m)->lossy.exact))
 #define LOSSY_STAYS(m) VP8L_GIVES((m)->lossy.vp8l) \
-	gives(LOSSY_COUNT(&(m)->lossy) && (m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && FRAMES_RIGHT(m) && NUMBERS_RIGHT(m)) \
+	gives(LOSSY_COUNT(&(m)->lossy) && QUEUE_RIGHT(m) && FRAMES_RIGHT(m) && NUMBERS_RIGHT(m)) gives(LAST_STAYS(m, FRAME_HEAD)) \
 	gives(WAS_COMPLETE(m) || !COMPLETE(&(m)->file)) \
 	gives(renewed((m)->lossy.plane, (m)->lossy.room, (m)->lossy.room)) gives(BUFFER_THEN(&(m)->lossy.alpha)) gives((m)->lossy.exact.size <= (m)->lossy.exact.room)
 #define WRITES_LOSSY(m) (m)->lossy.opaque, pointer((m)->lossy.plane), (m)->lossy.room, (m)->lossy.alpha, (m)->lossy.count, (m)->lossy.symbols, (m)->lossy.exact.size, \
@@ -2096,32 +2145,47 @@ enum { MOST_WAITING = 1 << 18 };
 #define FREES_LOSSY(m) (m)->lossy.vp8l->tokens, (m)->lossy.vp8l->scratch, (m)->lossy.vp8l->above, (m)->lossy.vp8l->left, \
 	(m)->lossy.plane, (m)->lossy.alpha.data
 
+/* Is there no room in the queue for another picture with so many pixels, or for one without any? A frame that got longer counts like another
+ * one, because it was one before version 0.14.0: so the same pictures are coded together, and they look the same. */
+static int
+queue_full(const Movie *m, size_t area)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && m->waiting >= 0 && m->longer >= 0 && m->longer <= VP8_QUEUE - m->waiting && (!m->lossy.count || VP8(m->lossy.vp8)))
+	writes()
+	gives(returned || (m->waiting + m->longer < VP8_QUEUE && m->lossy.count != VP8_QUEUE))
+)
+{
+	return m->waiting + m->longer == VP8_QUEUE || m->lossy.count == VP8_QUEUE || m->lossy.exact.size > MOST_WAITING ||
+		(m->lossy.count && vp8_symbols(m->lossy.vp8) + area > SYMBOLS);
+}
+
 /* Make room in the queue for a picture with so many pixels, or none. */
 static int
 queue_room(Movie *m, size_t area, int alone)
 PROMISE(
-	needs(WRITER(m) && NUMBERS_RIGHT(m) && (!COMPLETE(&m->file) || (OWED(m) == 1 && UNCOUNTED(m) == 1)) && m->waiting >= 0 && m->waiting <= VP8_QUEUE && m->lossy.open && LOSSY_COUNT(&m->lossy))
+	needs(WRITER(m) && LAST_THERE(m) && NUMBERS_RIGHT(m) && (!COMPLETE(&m->file) || (OWED(m) == 1 && UNCOUNTED(m) == 1)) && QUEUE_RIGHT(m) && m->lossy.open && LOSSY_COUNT(&m->lossy))
 	needs(VP8(m->lossy.vp8))
 	needs(BUFFER(&m->lossy.alpha)) needs(BUFFER(&m->lossy.exact))
-	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, whole(m->lossy.vp8))
-	gives(m->waiting >= 0 && m->waiting < VP8_QUEUE && m->lossy.count >= 0 && m->lossy.count < VP8_QUEUE && m->lossy.alpha.size <= m->lossy.alpha.room && m->lossy.exact.size <= m->lossy.exact.room)
+	writes(WRITES_FRAME(m), m->waiting, m->longer, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, whole(m->lossy.vp8))
+	gives(LAST_STAYS(m, FRAME_HEAD))
+	gives(QUEUE_RIGHT(m) && m->longer < VP8_QUEUE - m->waiting && m->lossy.count >= 0 && m->lossy.count < VP8_QUEUE && m->lossy.alpha.size <= m->lossy.alpha.room && m->lossy.exact.size <= m->lossy.exact.room)
 	gives(returned >= 0 && FRAMES_RIGHT(m) && NUMBERS_RIGHT(m) && (!alone || m->waiting == 0) && (WAS_COMPLETE(m) || !COMPLETE(&m->file)) && (returned || !COMPLETE(&m->file) || OWED(m) == 1))
 )
 {
 	/* A picture is never without its frame. */
-	const int full = m->waiting == VP8_QUEUE || m->lossy.count == VP8_QUEUE || m->lossy.exact.size > MOST_WAITING;
-	return alone || full || (m->lossy.count && vp8_symbols(m->lossy.vp8) + area > SYMBOLS) ? flush(m, m->frames - m->waiting) : 0;
+	return alone || queue_full(m, area) ? flush(m, m->frames - m->waiting) : 0;
 }
 
 /* Queue the frame, or write it if it's alone. */
 static int
 finish_frame(Movie *m, Queued q, int alone)
 PROMISE(
-	needs(WRITER(m) && NUMBERS_RIGHT(m) && OWES(m, q) && (!alone || m->waiting == 0) && QUEUED(q) && m->waiting >= 0 && m->waiting < VP8_QUEUE && m->lossy.open && LOSSY_COUNT(&m->lossy))
+	needs(WRITER(m) && NUMBERS_RIGHT(m) && OWES(m, q) && (!alone || m->waiting == 0) && QUEUED(q) && LAST_THERE(m) && QUEUE_RIGHT(m) && m->longer < VP8_QUEUE - m->waiting && m->lossy.open && LOSSY_COUNT(&m->lossy))
 	needs(VP8(m->lossy.vp8))
 	needs(BUFFER(&m->lossy.alpha)) needs(BUFFER(&m->lossy.exact))
-	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, bytes(m->queue, sizeof(m->queue)), whole(m->lossy.vp8))
-	gives(m->waiting >= 0 && m->waiting <= VP8_QUEUE && m->lossy.count >= 0 && m->lossy.count <= VP8_QUEUE && m->lossy.alpha.size <= m->lossy.alpha.room && m->lossy.exact.size <= m->lossy.exact.room)
+	writes(WRITES_FRAME(m), m->waiting, m->longer, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, bytes(m->queue, sizeof(m->queue)), whole(m->lossy.vp8))
+	gives(LAST_STAYS(m, FRAME_HEAD))
+	gives(QUEUE_RIGHT(m) && m->lossy.count >= 0 && m->lossy.count <= VP8_QUEUE && m->lossy.alpha.size <= m->lossy.alpha.room && m->lossy.exact.size <= m->lossy.exact.room)
 	gives(returned >= 0 && FRAMES_RIGHT(m) && NUMBERS_RIGHT(m) && (returned || OWES_NOTHING(m)))
 	gives(alone ? m->waiting == 0 : !returned && m->waiting == before(m->waiting) + 1)
 	gives(WAS_COMPLETE(m) || !COMPLETE(&m->file))
@@ -2147,7 +2211,7 @@ PROMISE(
 	needs(QUEUED(q) && (q.same != PICTURE || PIXELS(pixels, stride, q.rect.w, q.rect.h)))
 	needs(q.same != PICTURE || UNSEEN_MAP(hidden, q.rect.w, q.rect.h))
 	needs(q.same != PICTURE || missing(visible) || object(visible, PRODUCT(q.rect.h, q.rect.w)))
-	writes(WRITES_FRAME(m), m->waiting, m->alone, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m); q.same == PICTURE && visible != NULL: whole(visible))
+	writes(WRITES_FRAME(m), m->waiting, m->longer, m->alone, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m); q.same == PICTURE && visible != NULL: whole(visible))
 	frees(FREES_LOSSY(m))
 	LOSSY_STAYS(m)
 	gives(returned == TOO_LARGE ? m->waiting == 0 && OWES(m, q) : returned || OWES_NOTHING(m))
@@ -2210,7 +2274,7 @@ PROMISE(
 	needs(OWES(m, q) && (!m->careful || m->waiting == 0))
 	needs(QUEUED(q) && (q.same != PICTURE || CANVAS_PLANES(p, q.rect.w, q.rect.h)))
 	needs(q.same != PICTURE || UNSEEN_MAP(hidden, q.rect.w, q.rect.h))
-	writes(WRITES_FRAME(m), m->waiting, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m))
+	writes(WRITES_FRAME(m), m->waiting, m->longer, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m))
 	frees(FREES_LOSSY(m))
 	LOSSY_STAYS(m)
 	gives(returned || OWES_NOTHING(m))
@@ -2247,7 +2311,7 @@ enum { LEAST_SHARE = 80, MOST_SHARE = 170, MOST_EXACT = 1 << 19, MOST_WORK = 8 *
 /* In promises: what is true between two calls. All buffers belong to the
  * movie. say is needs or gives. */
 #define MOVIE_SIZES(m) (VP8L_SIDES((m)->width, (m)->height) && (m)->frames >= 0 && (m)->frames <= MOST_FRAMES && \
-	(m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && SLOTS_OF(m) && ONE_OR_NONE((m)->begun) && ONE_OR_NONE((m)->remembers) && \
+	QUEUE_RIGHT(m) && SLOTS_OF(m) && ONE_OR_NONE((m)->begun) && ONE_OR_NONE((m)->remembers) && \
 	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && ONE_OR_NONE((m)->leaves) && ONE_OR_NONE((m)->mixes) && ((m)->leaves || !(m)->mixes) && ONE_OR_NONE((m)->has_png) && \
 	(!(m)->begun || !(m)->config.lossless || ((m)->codes && (m)->waiting == 0)) && (!(m)->careful || (m)->waiting == 0) && \
 	((m)->begun ? !(m)->is_png : (m)->waiting == 0) && (m)->step >= 0 && (m)->step <= 1000 && \
@@ -2262,7 +2326,7 @@ enum { MOST_LOOKS = 12, LOOK_AGAIN = 13, MOST_CHANGED = LOOK_AGAIN << MOST_LOOKS
 	say(growing((m)->seen, (m)->leaves, SEEN_BYTES(m)))
 #define MOVIE_STATE(say, m, running) say(MOVIE_SIZES(m)) say(growing((m)->head, (m)->begun, HEADER)) \
 	say(!(m)->begun || (HEAD_RIGHT(m) && HEAD_FLAGS(m))) \
-	say((m)->begun ? FRAMES_RIGHT(m) && NUMBERS_RIGHT(m) && (running || CALL_DONE(m)) : (m)->is_png || (m)->out.size == 0) \
+	say((m)->begun ? FRAMES_RIGHT(m) && LAST_THERE(m) && NUMBERS_RIGHT(m) && (running || CALL_DONE(m)) : (m)->last == NULL && ((m)->is_png || (m)->out.size == 0)) \
 	say(!!(m)->calls.inside == running) \
 	say(growing((m)->before, (m)->remembers, 4 * PRODUCT((m)->height, (m)->width))) \
 	say(growing((m)->vp8l, (m)->codes, sizeof(Vp8l))) VP8L_STATE(say, (m)->codes, (m)->vp8l) \
@@ -3559,10 +3623,11 @@ PROMISE(
 	needs(OWES(m, q))
 	needs(QUEUED(q) && PIXELS(pixels, stride, q.rect.w, q.rect.h))
 	needs(BUFFER(&m->coded))
-	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, whole(m->lossy.vp8), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->coded.data); m->coded)
+	writes(WRITES_FRAME(m), m->waiting, m->longer, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, whole(m->lossy.vp8), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->coded.data); m->coded)
 	frees(m->lossy.vp8l->tokens, m->lossy.vp8l->scratch, m->lossy.vp8l->above, m->lossy.vp8l->left, m->coded.data)
 	LOSSLESS_GIVES(m, m->lossy.vp8l)
-	gives(LOSSY_COUNT(&m->lossy) && m->waiting >= 0 && m->waiting <= VP8_QUEUE)
+	gives(LAST_STAYS(m, FRAME_HEAD))
+	gives(LOSSY_COUNT(&m->lossy) && QUEUE_RIGHT(m))
 	gives(m->lossy.alpha.size <= m->lossy.alpha.room && m->lossy.exact.size <= m->lossy.exact.room)
 	gives(returned >= 0 && FRAMES_RIGHT(m) && NUMBERS_RIGHT(m) && m->waiting == 0 && (returned || OWES_NOTHING(m)))
 )
@@ -3676,6 +3741,86 @@ leave_frame(Movie *m, const Picked *p)
 	m->frames++;
 }
 
+/* Free what the next canvas doesn't need. */
+static void
+save_memory(Movie *m)
+{
+	if (m->brief) {
+		free(m->before);
+		m->before = NULL;
+		m->remembers = 0;
+	}
+	if (m->careful) {
+		/* Leave the memory for the next frame in one piece. */
+		close_encoders(m);
+		if (m->codes)
+			vp8l_trim(m->vp8l);
+		free(m->coded.data);
+		m->coded = (Buffer) { 0 };
+	}
+}
+
+/* The most milliseconds in the header of a frame */
+enum { LONGEST_FRAME = 0xffffff };
+
+/* Nothing changes for so long. How long is the last frame if it stays, or 0 if this takes a frame of its own? */
+static uint32_t
+time_with(const Movie *m, unsigned duration)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && m->waiting >= 0 && m->waiting <= VP8_QUEUE)
+	writes()
+	gives(returned == 0 || (m->frames >= FEWEST_FRAMES && returned == (m->waiting ? m->queue[m->waiting - 1].duration : m->time) + duration))
+)
+{
+	const int last = m->waiting - 1;
+	return m->frames >= FEWEST_FRAMES ? longer_time(last >= 0 ? m->queue[last].duration : m->time, duration, LONGEST_FRAME) : 0;
+}
+
+/* The last frame stays for so long, and not only for its own time. `more` is the difference. */
+static int
+show_longer(Movie *m, uint32_t time, uint32_t more)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && !m->calls.inside && NUMBERS_RIGHT(m) && CALL_DONE(m) && m->begun && m->frames >= FEWEST_FRAMES)
+	needs(m->waiting >= 0 && m->waiting <= VP8_QUEUE && time == (m->waiting ? m->queue[m->waiting - 1].duration : m->time) + more)
+	NEXT_MOVIE(m, BETWEEN_CALLS)
+	INSIDE_MOVIE(writes(m->last != NULL: bytes(m->last + FRAME_HEAD - 4, 3)) FLUSH_MOVIE)
+	INSIDE_MOVIE(writes(m->codes: whole(m->vp8l)) frees(m->before, m->coded.data; m->codes: FREE_LOSSLESS(m->vp8l)) CLOSE_ENCODERS(m))
+	writes(whole(m), heap)
+	gives(!m->calls.inside && CALL_DONE(m))
+)
+{
+	int status = 0;
+	open_movie(BETWEEN_CALLS, m);
+	if (m->lossy.open) {
+		if (queue_full(m, 0))
+			status = flush(m, m->frames - m->waiting);
+		m->longer++;
+	}
+	if (!status && m->waiting)
+		m->queue[m->waiting - 1].duration = time;
+	else if (!status && m->last) {
+		uint8_t *const place = m->last + FRAME_HEAD - 4;
+		m->time = time;
+		put24(place, time);
+		only_proof(
+			if ((uint32_t) output_place - m->file.last - (FRAME_HEAD - 4) < 3)
+				m->out.seen = place[(uint32_t) output_place - m->file.last - (FRAME_HEAD - 4)];
+			if ((uint32_t) output_source - m->file.last - (FRAME_HEAD - 4) < 3)
+				m->out.source = place[(uint32_t) output_source - m->file.last - (FRAME_HEAD - 4)];
+			if (m->file.written - 1 == any_frame)
+				m->file.duration = time;
+		)
+	}
+	only_proof(
+		if ((int64_t) m->calls.count - 1 == any_frame)
+			m->calls.asked += more;
+	)
+	(void) more;
+	save_memory(m);
+	check_movie(BETWEEN_CALLS, m);
+	return status;
+}
+
 /* Prepare for the canvas after this frame. Proof: parts 2 */
 static void
 finish_picked(Movie *m, const Image *img, const Picked *p, int changed)
@@ -3697,19 +3842,7 @@ PROMISE(
 	(void) product(h, w);
 	if (m->remembers && !m->brief && changed)
 		copy_rect(m->before, (const uint32_t *) img->frame, w, h, r);
-	if (m->brief) {
-		free(m->before);
-		m->before = NULL;
-		m->remembers = 0;
-	}
-	if (m->careful) {
-		/* Leave the memory for the next frame in one piece. */
-		close_encoders(m);
-		if (m->codes)
-			vp8l_trim(m->vp8l);
-		free(m->coded.data);
-		m->coded = (Buffer) { 0 };
-	}
+	save_memory(m);
 	leave_frame(m, p);
 	check_movie(IN_CALL, m);
 }
@@ -3768,12 +3901,15 @@ PROMISE(
 	const PngPicture canvas = { .pixels = img->frame, .w = img->width, .h = img->height, .effort = frame_effort(m) };
 	exchanged(img->width, img->height);
 	open_movie(BETWEEN_CALLS, m);
-	if (!m->has_png) {
+	const int full = m->frames == MOST_FRAMES;
+	if (!m->has_png && !full) {
 		place_output(m);
 		m->png = png_movie_new(&canvas);
 		m->has_png = m->png != NULL;
 	}
-	const int good = m->has_png && png_movie_add(m->png, &canvas, duration, r, marks, &m->out);
+	const int same = m->has_png && m->frames >= FEWEST_FRAMES && rect_empty(r) && png_movie_longer(m->png, duration);
+	const int good = same || (m->has_png && !full && png_movie_add(m->png, &canvas, duration, r, marks, &m->out));
+	m->frames += good && !same;
 	/* Leave the memory for the next frame. */
 	if (good && m->careful)
 		png_movie_trim(m->png);
@@ -4086,9 +4222,12 @@ PROMISE(
 	gives(!m->calls.inside && CALL_DONE(m))
 )
 {
+	const int changed = !rect_empty(r);
+	const uint32_t time = changed ? 0 : time_with(m, duration);
+	if (time)
+		return show_longer(m, time, duration);
 	only_proof(call_begins(m, duration);)
 	Picked p = unchanged(duration);
-	const int changed = !rect_empty(r);
 	if (changed) {
 		p.q.rect = r;
 		pick_pixels(m, img, marks, squares, &p);
@@ -4365,6 +4504,9 @@ movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect r, const Vp
 		status = 500;
 	if (status)
 		return status;
+	const uint32_t time = rect_empty(r) ? time_with(m, duration) : 0;
+	if (time)
+		return show_longer(m, time, duration);
 	only_proof(call_begins(m, duration);)
 	Picked p = unchanged(duration);
 	if (!rect_empty(r)) {
@@ -4398,6 +4540,7 @@ PROMISE(
 	open_movie(BETWEEN_CALLS, m);
 	const int status = m->begun ? flush(m, m->frames - m->waiting) : 422;
 	if (!status) {
+		m->last = NULL;
 		put32(m->head + 4, m->out.size - 8);
 		/* There are 16 bits for this number. */
 		put16(m->head + HEADER - 2, loops < 65535 ? loops : 65535);
@@ -4417,6 +4560,13 @@ int
 movie_finish(Movie *m, unsigned loops, Output *out)
 {
 	return m->is_png ? finish_png(m, loops, out) : finish_webp(m, loops, out);
+}
+
+int
+movie_frames(const Movie *m)
+{
+	/* The limits are never reached. */
+	return between(0, m->frames, MOST_FRAMES);
 }
 
 const uint32_t *

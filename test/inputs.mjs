@@ -90,7 +90,7 @@ export function riff(name, data) {
     return Buffer.concat([Buffer.from(name), size, data, Buffer.alloc(data.length & 1)]);
 }
 // An animation of simple WebP files with w × h pixels. The canvas can be larger.
-export function animated(w, h, files, ms = 50, [across, down] = [w, h], [x, y] = [0, 0]) {
+export function animated(w, h, files, ms = 10, [across, down] = [w, h], [x, y] = [0, 0]) {
     const u24 = n => Buffer.from([n, n >> 8, n >> 16]), sides = (w, h) => Buffer.concat([u24(w - 1), u24(h - 1)]);
     return riff("RIFF", Buffer.concat([
         Buffer.from("WEBP"), riff("VP8X", Buffer.concat([Buffer.from([2, 0, 0, 0]), sides(across, down)])), riff("ANIM", Buffer.alloc(6)),
@@ -156,7 +156,7 @@ export function noise(size, most = mostNoise) {
 // upper halves of 16 bits are noise.
 export function fullApng(w, h, { full, type = 2, depth = 8, chunks }) {
     const samples = w * (type === 6 ? 4 : 3), bytes = depth / 8, line = 1 + samples * bytes;
-    const frame = (h, rows) => ({ x: 0, y: 0, w, h, rows, delay: 1, unit: 10, gone: 2, blend: 0 });
+    const frame = (h, rows) => ({ x: 0, y: 0, w, h, rows, delay: 1, unit: 100, gone: 2, blend: 0 });
     const frames = Array(3).fill(frame(h, Buffer.alloc(line * h)));
     const count = Math.min(h, Math.floor(mostNoise / samples)), rows = Buffer.alloc(line * count);
     noise(samples * count).forEach((x, i) => rows[line * Math.floor(i / samples) + 1 + bytes * (i % samples)] = x);
@@ -253,7 +253,7 @@ function flatGif(w, h, frames, disposal = 1) {
     if (count) bytes.push(bits);
     const blocks = [];
     for (let i = 0; i < bytes.length; i += 255) blocks.push(Buffer.from([Math.min(255, bytes.length - i), ...bytes.slice(i, i + 255)]));
-    const frame = Buffer.concat([Buffer.from([33, 249, 4, disposal << 2, 5, 0, 0, 0, 44, 0, 0, 0, 0, w & 255, w >> 8, h & 255, h >> 8, 0, 2]),
+    const frame = Buffer.concat([Buffer.from([33, 249, 4, disposal << 2, 1, 0, 0, 0, 44, 0, 0, 0, 0, w & 255, w >> 8, h & 255, h >> 8, 0, 2]),
         ...blocks, Buffer.from([0])]);
     return Buffer.concat([Buffer.from("GIF89a"), Buffer.from([w & 255, w >> 8, h & 255, h >> 8, 128, 0, 0, 9, 99, 200, 1, 2, 3]),
         ...Array(frames).fill(frame), Buffer.from([59])]);
@@ -316,10 +316,10 @@ export const flatMovie = {
             one[17] = f.other ? 128 : 0;
             return f.other ? Buffer.concat([one.subarray(0, 18), Buffer.from([200, 30, 90, 4, 5, 6]), one.subarray(18)]) : one;
         }), Buffer.from([59])]),
-    png: (w, h, frames) => apngOf(w, h, { depth: 1, type: 0, frames: frames.map(f => ({ ...f, rows: Buffer.concat(Array(f.h).fill(Buffer.from([0, ...Array(Math.ceil(f.w / 8)).fill(f.other ? 255 : 0)]))), delay: 1, unit: 20, gone: f.gone ?? 0, blend: 0 })) }),
+    png: (w, h, frames) => apngOf(w, h, { depth: 1, type: 0, frames: frames.map(f => ({ ...f, rows: Buffer.concat(Array(f.h).fill(Buffer.from([0, ...Array(Math.ceil(f.w / 8)).fill(f.other ? 255 : 0)]))), delay: 1, unit: 100, gone: f.gone ?? 0, blend: 0 })) }),
     webp: (w, h, frames) => riff("RIFF", Buffer.concat([
         Buffer.from("WEBP"), riff("VP8X", Buffer.concat([Buffer.from([2, 0, 0, 0]), three(w - 1), three(h - 1)])), riff("ANIM", Buffer.alloc(6)),
-        ...frames.map(f => riff("ANMF", Buffer.concat([three(f.x / 2), three(f.y / 2), three(f.w - 1), three(f.h - 1), three(50), Buffer.from([2 | !!f.gone]), flatWebp(f.w, f.h, f.other ? 20 : 90).subarray(12)]))),
+        ...frames.map(f => riff("ANMF", Buffer.concat([three(f.x / 2), three(f.y / 2), three(f.w - 1), three(f.h - 1), three(10), Buffer.from([2 | !!f.gone]), flatWebp(f.w, f.h, f.other ? 20 : 90).subarray(12)]))),
     ])),
 };
 

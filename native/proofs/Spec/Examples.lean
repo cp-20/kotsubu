@@ -346,6 +346,21 @@ def held (second : UInt8) : List String :=
 #guard held 5 = []
 #guard held 6 = ["what stays on the screen doesn't change in the source"]
 
+/-- One of its frames can also stay for several frames of the source, if nothing changes in between. -/
+def stays (shades : List UInt8) (before after : List Rat) (kept : List UInt8) : List String :=
+  let made (shades : List UInt8) (times : List Rat) := movie ((shades.zip times).map fun (v, t) => frame (pixel v) false t)
+  let all := shades.map fun v => pixel v
+  faults (webp 100) (made shades before) (made kept after) (frames all all)
+#guard stays [1, 5, 5, 5] [20, 50, 40, 30] [20, 120] [1, 5] = []
+#guard stays [1, 5, 5, 1] [20, 50, 40, 30] [20, 90, 30] [1, 5, 1] = []
+#guard stays [1, 5, 6, 5] [20, 50, 40, 30] [20, 120] [1, 5] = ["what stays on the screen doesn't change in the source", "what stays on the screen doesn't change in the source"]
+-- Not even a millisecond gets lost.
+#guard stays [1, 5, 5, 5] [20, 50, 40, 30] [20, 119] [1, 5] = ["each frame has its time"]
+#guard stays [1, 5, 5, 5] [20, 50, 40, 30] [20, 90] [1, 5] ≠ []
+-- A browser would show the second or the third of these pictures for 100 ms.
+#guard stays [1, 5, 5] [20, 10, 40] [20, 50] [1, 5] ≠ []
+#guard stays [1, 5, 5] [20, 40, 10] [20, 50] [1, 5] ≠ []
+
 /-- An animation with these times, before and after -/
 def timed (format : Format) (before after : List Rat) (plays shown : Option Nat := none) : List String :=
   let p := pixel 0
@@ -364,9 +379,9 @@ def timed (format : Format) (before after : List Rat) (plays shown : Option Nat 
 -- WebP has 24 bits for a time, and APNG 16 with a unit.
 #guard timed .webp [65535000, 1] [16777215, 1] = []
 #guard timed .png [65535000, 1] [16777000, 1] = []
-#guard timed .png [65535000, 1] [16777500, 1] = ["each frame has a time for such a file", "each frame has its time"]
+#guard timed .png [65535000, 1] [16776500, 1] = ["each frame has a time for such a file", "each frame has its time"]
 #guard timed .png [16000000, 1] [16000000, 1] = []
-#guard timed .png [16000000, 1] [16000500, 1] = ["each frame has a time for such a file", "each frame has its time"]
+#guard timed .png [16000000, 1] [15999500, 1] = ["each frame has a time for such a file", "each frame has its time"]
 #guard timed .png [70000, 70000] [70005, 69995] = ["each frame has a time for such a file", "each frame has its time"]
 #guard timed .png [70000, 70000] [70010, 69990] = ["each frame has its time"]
 

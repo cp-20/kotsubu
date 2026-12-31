@@ -88,6 +88,9 @@ PROMISE(
 	gives(MOVIE_CHECKED(m))
 	gives(returned == NULL || BORROW_SCREEN)
 );
+/* How many frames the file has. If the screen stays the same, the frame before can be longer instead of another one. */
+int movie_frames(const Movie *m)
+PROMISE(needs(MOVIE(m)) writes() gives(returned >= 0 && returned <= MOST_FRAMES));
 /* Zero loops are for ever. */
 int movie_finish(Movie *m, unsigned loops, Output *out)
 PROMISE(

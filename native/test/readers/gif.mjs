@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alike, bySharp, check, defined, each, encoded, ffmpeg, finish, oursMoving, reason, table } from "./programs.mjs";
 import { clearsToColor } from "../../../test/properties/shots.mjs";
-import { chanceFor, many } from "./sources.mjs";
+import { chanceFor, forEachFrame, many } from "./sources.mjs";
 import sharp from "sharp";
 
 const { some, one, between, often, noise } = chanceFor(89), build = new URL("../../../build/", import.meta.url).pathname;
@@ -369,8 +369,11 @@ const timed = most => (found, movie) => right(found, movie) && (movie.steps.leng
 const readers = {
     ffmpeg: [async files => (await ffmpeg(files, "gif")).map(pictures => pictures && { screens: pictures.map(({ pixels }) => pixels) }), right],
     sharp: [bySharp, timed(Infinity)],
-    // Our WebP files play at most 65,535 times, and each step is a frame.
-    "our package": [oursMoving, (found, movie) => timed(65535)(found, movie) && found.frames === movie.steps.length],
+    // Our WebP files play at most 65,535 times.
+    "our package": [oursMoving, (result, movie) => {
+        const found = forEachFrame(result, movie.steps.map(({ time }) => time));
+        return timed(65535)(found, movie) && found.frames === movie.steps.length;
+    }],
 };
 
 // The definition shows what the writer says. Other programs do it, too, if none of their habits matter, and each of these

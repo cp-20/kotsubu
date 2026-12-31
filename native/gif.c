@@ -739,17 +739,19 @@ PROMISE(
 }
 
 static int
-finish_gif(const Image *img, GifProgress *d, Output *out)
+finish_gif(Image *img, GifProgress *d, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)) && object(out, sizeof(Output)))
 	NEXT_PROGRESS(img, d)
-	writes(pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie), *out, heap SCAN_VARIABLES, refusals, progress_ready)
+	writes(img->frames, pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie), *out, heap SCAN_VARIABLES, refusals, progress_ready)
 	INSIDE_PROGRESS(writes(IF_ANY(d->movie)))
 	gives(REFUSES(returned))
 )
 {
 	open_progress(img, d);
 	const int status = d->begun ? movie_finish(d->movie, d->scan.plays, out) : 422;
+	if (!status)
+		img->frames = movie_frames(d->movie);
 	refused(MOVIE_REFUSES, status == 413);
 	check_progress(img, d);
 	return status;

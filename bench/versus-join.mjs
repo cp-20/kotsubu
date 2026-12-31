@@ -57,10 +57,11 @@ const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)
         if (width === 360 && a.fast && !a.fast.error) row.fast = [round(a.fast.ms, 3), a.fast.bytes];
         if (a.auto && !a.auto.error) row.auto = [round(a.auto.ms, 3), a.auto.bytes, a.auto.type];
         if (a.avif && !a.avif.error) row.avif = [round(a.avif.ms, 3), a.avif.bytes];
-                // An animated PNG file only tells its number of frames. A single frame has no duration and no repetitions.
+        // An animated PNG file only tells its number of frames. A single frame has no duration and no repetitions. A result can have fewer
+        // frames than its source, because one that changes nothing makes the one before longer.
         for (const id of ["k", "o"]) if (b.moves && b[id].moves && !a[id].error) {
             const wanted = b.moves[0] === 1 ? [1] : b.moves, made = b[id].moves.slice(0, wanted.length);
-            if (String(made) !== String(wanted)) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${made} instead of ${wanted}`);
+            if (made[0] > wanted[0] || (made[0] === 1) !== (wanted[0] === 1) || String(made.slice(1)) !== String(wanted.slice(1))) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${made} instead of ${wanted}`);
         }
     }
     return { id: p.id, kind: p.row ?? p.group, title: p.title, author: p.author, license: p.license, page: page(p), format: p.kind, w: s.w ?? p.width, h: s.h ?? p.height, frames: s[360].moves?.[0] ?? p.frames, bytes: s.input ?? p.bytes,

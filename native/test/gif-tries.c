@@ -49,6 +49,7 @@ int movie_step(const Movie *m) { (void) m; return 20; }
 int movie_losses(Movie *m, int *losses) { *losses = m->losses; return 0; }
 const uint32_t *movie_screen(Movie *m, const Image *img) { (void) m, (void) img; return NULL; }
 int movie_finish(Movie *m, unsigned loops, Output *out) { (void) m, (void) loops, (void) out; return 0; }
+int movie_frames(const Movie *m) { (void) m; return 1; }
 int new_frame(Image *img) { img->frame = calloc((size_t) img->width * img->height, 4); return img->frame ? 0 : 413; }
 int dimensions(Image *img, int w, int h) { img->source_w = w, img->source_h = h, img->width = smaller(w, img->bound_w), img->height = smaller(h, img->bound_h); return 0; }
 int prepare(Image *img, int w, int h, int orientation, int alpha) { (void) img, (void) w, (void) h, (void) orientation, (void) alpha; return 413; }

@@ -376,3 +376,48 @@ export function jpegFile({ w, h, frames: [{ pixels }], orientation = 1 }, { bits
         ...codes.map(table => segment(0xc4, ...table)), segment(0xdd, every >> 8, every & 255), ...data, Buffer.from([255, 0xd9]),
     ]);
 }
+
+/** How many milliseconds each frame of a GIF, PNG or WebP file stays. A PNG file can have fractions of them. */
+export function timesOf(file) {
+    const times = [];
+    if (file[0] === 0x47) {
+        const table = at => file[at] & 128 ? 6 << (file[at] & 7) : 0, blocks = at => { while (file[at]) at += 1 + file[at]; return at + 1; };
+        let delay = 0;
+        for (let at = 13 + table(10); file[at] === 0x21 || file[at] === 0x2c;)
+            if (file[at] === 0x21) {
+                if (file[at + 1] === 0xf9) delay = file.readUInt16LE(at + 4);
+                at = blocks(at + 2);
+            } else {
+                times.push(10 * delay);
+                delay = 0;
+                at = blocks(at + 11 + table(at + 9));
+            }
+    } else if (file[0] === 0x52) {
+        for (let at = 12; at < file.length; at += 8 + file.readUInt32LE(at + 4) + 1 & ~1) if (file.toString("latin1", at, at + 4) === "ANMF") times.push(file.readUIntLE(at + 20, 3));
+    } else for (let at = 8; at < file.length; at += 12 + file.readUInt32BE(at)) if (file.toString("latin1", at + 4, at + 8) === "fcTL") times.push(1000 * file.readUInt16BE(at + 28) / (file.readUInt16BE(at + 30) || 100));
+    return times;
+}
+
+/** Our results show a picture longer if the next frames of the source are the same and all of these times are longer than 10 ms. This is what such a
+ * result shows in each frame of the source. The last one of them gets what is left of the time, so a wrong one stays wrong. */
+export function forEachFrame(found, times) {
+    if (!found?.screens || found.screens.length >= times.length) return found;
+    const screens = [], own = [];
+    for (const [i, screen] of found.screens.entries())
+        for (let time = found.times[i], more = true; more; ) {
+            const next = times[own.length];
+            // A time can be rounded.
+            more = next > 10 && time - next > 9;
+            screens.push(screen);
+            own.push(more ? next : time);
+            time -= next;
+        }
+    return { ...found, screens, times: own, frames: found.frames === found.screens.length ? screens.length : found.frames };
+}
+
+/** The same with the screens only: spread() in native/proofs/Spec/Results.lean. Nothing if the times don't fit. */
+export function during(screens, own, times) {
+    if (times.length < 2) return screens;
+    const found = forEachFrame({ screens, times: own }, times);
+    return found.times.length === times.length && found.times.every((time, i) => Math.abs(time - times[i]) <= 1) ? found.screens : [];
+}

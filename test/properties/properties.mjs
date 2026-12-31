@@ -35,11 +35,12 @@ const isExact = ({ format = "webp", quality = 90 }) => format === "png" || forma
 
 /** Frames that change a little, or a lot, or go back to what was there before */
 function movie(random, most = 1500, count = random.between(2, 6)) {
-    const { some, one, often, between } = random, simple = often(60), [w, h] = sizeFor(random, most), opaque = often(40);
+    const { some, one, often, between } = random, simple = often(60), [w, h] = sizeFor(random, most), opaque = often(40), calm = often(30);
     const own = (size, more = {}) => picture(random, { size, simple, opaque, ...more }), frames = [];
     for (let k = 0; k < count; k++) {
-        const last = frames.findLast(f => f.w === w && f.h === h), kind = k ? some(10) : 0, time = 10 * between(2, 60), rest = { time, gone: one([0, 0, 0, 1, 2]), blend: simple && often(50) };
-        if (kind < 2 || !last) frames.push({ x: 0, y: 0, ...own([w, h]), ...rest });
+        const last = frames.findLast(f => f.w === w && f.h === h), kind = k ? some(10) : 0, time = 10 * (often(10) ? some(2) : between(2, 60)), rest = { time, gone: one([0, 0, 0, 1, 2]), blend: simple && often(50) };
+        if (calm && last && often(60)) frames.push({ ...last, ...rest });
+        else if (kind < 2 || !last) frames.push({ x: 0, y: 0, ...own([w, h]), ...rest });
         else if (kind < 7) {
             // The same picture again, but for a few pixels or an area
             const pixels = (kind === 6 ? frames.find(f => f.w === w && f.h === h) : last).pixels.slice();
@@ -147,13 +148,35 @@ function turning({ some, one, often, between }, most) {
 function shown(result, { w, h, frames, plays }, format) {
     const found = read(result.data, format);
     insist(found.w === w && found.h === h && result.width === w && result.height === h, `the result has ${found.w} × ${found.h} pixels, and says ${result.width} × ${result.height}`);
-    insist(found.frames.length === frames.length && result.frames === frames.length, `the result has ${found.frames.length} frames, and says ${result.frames}`);
+    insist(result.frames === found.frames.length, `the result has ${found.frames.length} frames, and says ${result.frames}`);
     if (frames.length > 1) {
         insist(found.plays === (plays ?? 0), `the result plays ${found.plays} times`);
-        found.frames.forEach((f, i) => insist(Math.abs(f.time - frames[i].time) < 1e-6, `frame ${i} takes ${f.time} ms instead of ${frames[i].time}`));
+        found.frames = atEachTime(found.frames, frames);
     }
+    insist(found.frames.length === frames.length, `the result has ${found.frames.length} frames instead of ${frames.length}`);
     return found;
 }
+
+/** The frame of the result for each frame of the source, and its number as `place`. If nothing changes, one of its frames can stay for several of them. Browsers show frames of up to 10 ms
+ *  for longer, so these stay on their own. */
+function atEachTime(found, frames) {
+    const all = [];
+    for (const [place, f] of found.entries()) {
+        const from = all.length;
+        let time = 0;
+        do {
+            insist(all.length < frames.length, `the frames after ${from} take ${f.time} ms, longer than those of the source`);
+            time += frames[all.length].time;
+            all.push({ ...f, place, time: frames[all.length].time });
+        } while (time < f.time - 1e-6);
+        insist(Math.abs(time - f.time) < 1e-6, `frame ${from} takes ${f.time} ms instead of ${frames[from].time}${all.length > from + 1 ? `, or ${time} with those behind it` : ""}`);
+        insist(all.length === from + 1 || all.slice(from).every(g => g.time > 10), `frame ${from} took the place of others, and one of them is too short`);
+    }
+    return all;
+}
+
+/** From the pixels of all frames of a result, those that it shows during each frame of the source */
+const duringEach = (pixels, stored, size) => { const all = new Uint32Array(stored.length * size); stored.forEach(({ place = 0 }, k) => all.set(pixels.subarray(place * size, (place + 1) * size), k * size)); return all; };
 
 /** Rare colors may become similar ones of the same picture. Alpha stays, no pixel moves by more than 6 levels as one sees it, and no square of 8 x 8 by more than
  *  one on average. The squares of all changes stay below rule 2 of native/proofs/Spec/Loss.lean, which allows less in squares where the picture ends. */
@@ -678,13 +701,14 @@ export const properties = {
             return { ...example, source: often(20) ? { kind: "lossy", quality: one([90, 60]) } : sourceFor(random, true), options: { quality: one([95, 90, 80, 50, 10]), ...often(35) && one([{ width: Math.max(1, w >> 1) }, { width: 1 + some(w) }, { height: 1 + some(h) }]) } };
         },
         async holds(example, engine) {
-            const { options, frames, source } = example, file = source.kind === "lossy" ? Buffer.from(engine.convert(fileOf(example, plain, engine), { quality: source.quality }).data) : fileOf(example, source, engine);
+            const { options, source } = example, lossy = source.kind === "lossy" && engine.convert(fileOf(example, plain, engine), { quality: source.quality }), file = lossy ? Buffer.from(lossy.data) : fileOf(example, source, engine);
             const result = engine.convert(file, options), { data, width: w, height: h } = result, small = w < example.w || h < example.h;
             const { frames: stored } = shown(result, { ...example, w, h }, options.format);
-            const ours = screensOf(readPng(engine.convert(data, { format: "png" }).data)), theirs = await other(data, false, true);
+            const ours = screensOf(shown(engine.convert(data, { format: "png" }), { ...example, w, h }, "png")), all = await other(data, false, true);
+            insist(all.length === w * h * result.frames, "another reader finds all frames");
+            const theirs = duringEach(all, stored, w * h);
             // Without losses, the same file shows what a smaller picture has to be. A file with losses is what another reader finds in it.
-            const wanted = small ? screensOf(readWebp(engine.convert(file, { ...options, quality: 100, lossless: undefined }).data)) : source.kind === "lossy" ? cut(await other(file, false, true), w * h) : screensOf(example);
-            insist(theirs.length === w * h * frames.length && ours.length === frames.length, "another reader finds all frames");
+            const wanted = small ? screensOf(shown(engine.convert(file, { ...options, quality: 100, lossless: undefined }), { ...example, w, h }, "webp")) : lossy ? cut(duringEach(await other(file, false, true), shown(lossy, example, "webp").frames, w * h), w * h) : screensOf(example);
             if (source.kind !== "lossy") {
                 const seen = means => nobodySees(stored, wanted, w, h, stepOf(options.quality), means);
                 try { seen(false); } catch (error) {
@@ -739,7 +763,7 @@ export const properties = {
             return { w, h, frames: frames.map(pixels => ({ x: 0, y: 0, w, h, time: 20, gone: 0, blend: false, pixels })), plays: 0, source: one([{ kind: "png" }, { kind: "gif" }, { kind: "gif", shared: true }]), options: { quality: one([95, 90, 90, 85, 80]) } };
         },
         async holds(example, engine) {
-            const { w, h, source, options, frames } = example, theirs = await other(engine.convert(fileOf(example, source, engine), options).data, false, true);
+            const { w, h, source, options, frames } = example, result = engine.convert(fileOf(example, source, engine), options), theirs = duringEach(await other(result.data, false, true), shown(result, example, options.format).frames, w * h);
             screensOf(example).forEach((screen, k) => {
                 if (screen.some(p => p < 0xff000000)) return; // A smaller example can have transparent pixels.
                 const values = Float64Array.from({ length: 3 * w * h }, (_, i) => theirs[k * w * h + Math.floor(i / 3)] >>> 8 * (i % 3) & 255), { need } = compareScreen({ w, h, pixels: Buffer.from(Uint32Array.from(screen).buffer) }, values, options.quality ?? 90);
@@ -767,7 +791,7 @@ export const properties = {
             // Smaller examples can end with other pictures.
             if (frames.at(-1).pixels.some(p => p !== wanted)) return;
             const most = 0.89 * (step <= 10 ? 4 : step <= 40 ? 8 : 16) + step / (step < 20 ? 4 : 2) + 1;
-            theirs.subarray(w * h * (frames.length - 1), w * h * frames.length).forEach((p, i) => {
+            theirs.subarray(-w * h).forEach((p, i) => {
                 const off = Math.max(...video.slice(1).map(weight => Math.abs(weight.reduce((sum, v, b) => sum + v * ((p >>> 8 * b & 255) - (wanted >>> 8 * b & 255)), 0))));
                 insist(off <= most, `the pixel (${i % w}, ${Math.floor(i / w)}) of the last frame is ${hex(p)}, but everything is ${hex(wanted)}`);
             });

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.14.0
+
+**Frames in which nothing changes don't take a frame of their own any more, in WebP, AVIF and PNG.** The frame before stays longer instead. **This changes a promise: a
+result can have fewer frames than its source.** At each moment, it shows the picture that the source has then, with the losses of its quality. Many recordings
+wait for a while, and get much smaller. For 251 public GIF, PNG and WebP animations with up to 360 pixels:
+
+| | Bytes, on average | At most | Files that change | Frames together |
+| --- | ---: | ---: | ---: | ---: |
+| WebP, Q80 | -1.3 % | -25 % | 82 | 24,596 → 20,087 |
+| WebP, Q95 | -0.6 % | -16 % | 68 | 24,596 → 21,650 |
+| WebP without losses | -0.4 % | -15 % | 49 | 24,596 → 22,363 |
+| PNG | -0.4 % | -14 % | 48 | 22,057 → 19,826 |
+| AVIF, Q60 | -0.2 % | -19 % | 48 | 22,684 → 20,453 |
+
+- `frames` in the result is the number in the file. If you count on as many frames as in the source, use its own [`metadata()`](docs/api.md#metadatainput-bounds).
+- Frames of up to 10 ms stay, because browsers show them for 100 ms. So do the first two frames, and one that would take longer than the format can say.
+- WebP and PNG files show exactly the same pictures as before. AVIF files with losses can differ a little: the encoder remembers earlier pictures by the number of
+  frames since then. For 19 of our 250 animations, the points (SSIMULACRA 2) change by at most 0.12, and one file gets 1.3 % larger.
+- Safari [needs more time for each frame](docs/api.md#formats) the more frames are before it, so these files also play better there.
+
 ## 0.13.0
 
 ### Read this before you update

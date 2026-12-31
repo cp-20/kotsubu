@@ -91,11 +91,14 @@ choose_quality(int rows)
 }
 
 /* The frame there is shown for some milliseconds, at least one. It only differs from the last one in rows from `top` to before
- * `bottom`. Returns 0 if it is refused, the file gets too large or memory runs out. */
+ * `bottom`. Without any, the last one can be longer instead. Returns 2 then, 1 if the file has one more frame, and 0 if this one is refused, the file gets
+ * too large or memory runs out. */
 EMSCRIPTEN_KEEPALIVE
 int
 moving_add(unsigned duration, int top, int bottom)
 {
+	if (moving.number && bottom <= top && avif_longer(moving.writer, duration))
+		return 2;
 	choose_quality(moving.number ? bottom - top : moving.settings.height);
 	if (!moving.number)
 		moving.writer = avif_new(&moving.settings);

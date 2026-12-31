@@ -360,7 +360,8 @@ test("a reduced GIF file shows slow changes as well as if all of its frames were
     const worst = [];
     for (const [quality, colors, turn, far] of [[91, "auto", stripes, [0, 1, 4, 7, 8, 9]], [91, "auto", stripes, [0, 2, 4, 6, 8, 10]], [90, "auto", stripes, [0, 1, 4, 7, 9, 9, 9, 9]], [94, "auto", stripes, [0, 2, 4, 5, 7, 9, 11, 12]],
         [90, "auto", squares, [0, 3, 4, 6, 8, 8, 9]], [90, "simple", stripes, [0, 1, 4, 7, 8, 9]], [95, "simple", stripes, [0, 1, 3, 4, 5, 6, 7]], [99, "simple", squares, [0, 1, 2, 3, 4, 5, 6]]]) for (const own of [false, true]) {
-        const frames = far.map((v, k) => ({ x: 0, y: 0, w, h, gone: 1, delay: 5, ...own && k === 2 && { colors: all }, indices: Uint8Array.from({ length: w * h }, (_, i) => {
+        // Frames of up to 10 ms never stay for others.
+        const frames = far.map((v, k) => ({ x: 0, y: 0, w, h, gone: 1, delay: 1, ...own && k === 2 && { colors: all }, indices: Uint8Array.from({ length: w * h }, (_, i) => {
             const x = i % w, y = Math.floor(i / w);
             return x < 80 ? 60 + 59 * Math.sin(x / 9) + (Math.imul(i, 0x9e3779b1) >>> 0) % 80 : 220 + turn(x, y) * v;
         }) }));

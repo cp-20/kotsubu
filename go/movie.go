@@ -202,7 +202,7 @@ func (m *instance) film(ctx context.Context, f *source, size int, kind Format, s
 		err = m.write(at, meaning)
 	}
 	var last rows
-	for i := 0; err == nil && i < out.frames; i++ {
+	for i, all := 0, out.frames; err == nil && i < all; i++ {
 		at, ms, changed, err := f.next(ctx, i)
 		if err != nil {
 			return out, err
@@ -220,6 +220,10 @@ func (m *instance) film(ctx context.Context, f *source, size int, kind Format, s
 		}
 		if at, err = call(ctx, m.movingAdd, uint64(ms), uint64(changed[0]), uint64(changed[1])); err != nil || at == 0 {
 			return refused, err
+		}
+		// The last frame got longer instead.
+		if at == 2 {
+			out.frames--
 		}
 		last = changed
 	}

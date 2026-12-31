@@ -11,6 +11,7 @@ static int shown;
 #include "color-table.h"
 #include "deflate.h"
 #include "geometry.h"
+#include "longer.h"
 #include "planned.h"
 #include "png-chunks.h"
 #include "simd.h"
@@ -1390,6 +1391,8 @@ png_write(const PngPicture *p, Output *out)
 
 /* ---- Animations ---- */
 
+enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26, CONTROL = EMPTY_CHUNK + FRAME };
+
 struct PngMovie {
 	only_proof(uint8_t ready;)
 	Writer writer;
@@ -1397,12 +1400,12 @@ struct PngMovie {
 	uint8_t *plan;                 /* the acTL chunk, whose numbers are known at the end */
 	unsigned frames;
 	uint32_t number;               /* of the next chunk for a frame */
+	uint8_t *last;                 /* the fcTL chunk of the last frame, or NULL */
+	uint32_t time;                 /* and how many milliseconds that frame stays */
 };
 #ifdef CBMC
 const size_t png_movie_bytes = sizeof(PngMovie);
 #endif
-
-enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 
 /* In promises: what stays the same about an animation */
 #define MOVIE(m) (SIDES(&(m)->canvas) && object((m)->canvas.pixels, 4 * PRODUCT((m)->canvas.h, (m)->canvas.w)) && \
@@ -1412,7 +1415,7 @@ enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 #define MOVIE_STATE(say, m) \
 	say(SIDES(&(m)->canvas) && (m)->writer.stride == 4 * (size_t) (m)->canvas.w) \
 	say((m)->frames == 0 || ((m)->writer.kind == RGBA && (m)->writer.depth == 8)) say((m)->writer.kind != PALETTE) \
-	say((m)->plan == NULL || object((m)->plan, PLAN)) \
+	say((m)->plan == NULL || object((m)->plan, PLAN)) say((m)->last == NULL || object((m)->last, CONTROL)) \
 	say((m)->writer.deflater == NULL || object((m)->writer.deflater, sizeof(Deflater))) \
 	say((m)->writer.deflater == NULL || BUFFERS((m)->writer.deflater)) \
 	say((m)->writer.deflater == NULL || missing((m)->writer.deflater->paths))
@@ -1427,6 +1430,7 @@ enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 #define PNG_MOVIE_DISCARD PNG_MOVIE_RELEASE(m->writer.deflater)
 #define PNG_MOVIE_COMPRESS writes(m->writer.deflater != NULL: ALL_OF(m->writer.deflater))
 #define PNG_MOVIE_COMPLETE writes(m->plan != NULL: bytes(m->plan, PLAN)) gives(m->plan == NULL && (before(m->plan) != NULL || !returned))
+#define PNG_MOVIE_LONGER writes(m->last != NULL: bytes(m->last, CONTROL))
 #include "png-movie.h"
 #endif
 
@@ -1507,16 +1511,29 @@ PROMISE(
 	return m->plan != NULL;
 }
 
+/* A fcTL chunk gets this time, in units of a second, and a new sum. */
+static void
+put_time(uint8_t chunk[CONTROL], unsigned time, unsigned unit)
+PROMISE(
+	needs(object(chunk, CONTROL) && time <= UINT16_MAX && unit <= UINT16_MAX)
+	writes(bytes(chunk, CONTROL))
+)
+{
+	put_big32(chunk + 28, time << 16 | unit);
+	put_big32(chunk + 8 + FRAME, crc_of(0, chunk + 4, 4 + FRAME));
+}
+
 /* Where a frame is and how long it stays. If it is only `over` the last one, that shows through its
  * transparent pixels. */
 static int
 write_control(PngMovie *m, unsigned duration, Rect r, int over)
 PROMISE(
 	needs(object(m, sizeof(PngMovie)) && object(m->writer.out, sizeof(Output)))
-	writes(m->number, *m->writer.out, heap)
+	writes(m->number, pointer(m->last), m->time, *m->writer.out, heap)
+	gives(m->last == NULL || object(m->last, CONTROL))
 )
 {
-	/* Both parts of the fraction have 16 bits. */
+	/* The time is a fraction of a second, of two numbers with 16 bits. */
 	unsigned unit = 1000;
 	while ((uint64_t) duration * unit > 65535 * 1000)
 	LOOP(writes(unit) keeps(unit <= 1000) lessens(unit))
@@ -1524,13 +1541,22 @@ PROMISE(
 	const unsigned time = ((uint64_t) duration * unit + 500) / 1000;
 	/* The frame stays for the next one. Usually it replaces all pixels of its rectangle, also with
 	 * transparent ones. */
-	uint8_t data[FRAME] = { [20] = time >> 8, time, unit >> 8, unit, 0, over };
-	put_big32(data, m->number++);
-	put_big32(data + 4, r.w);
-	put_big32(data + 8, r.h);
-	put_big32(data + 12, r.x);
-	put_big32(data + 16, r.y);
-	return write_chunk(FCTL, data, FRAME, m->writer.out);
+	uint8_t *const p = m->last = output_add(m->writer.out, CONTROL);
+	if (!p)
+		return 0;
+	m->time = duration;
+	put_big32(p, FRAME);
+	put_big32(p + 4, FCTL);
+	put_big32(p + 8, m->number++);
+	put_big32(p + 12, r.w);
+	put_big32(p + 16, r.h);
+	put_big32(p + 20, r.x);
+	put_big32(p + 24, r.y);
+	p[32] = 0;
+	p[33] = over;
+	put_time(p, time, unit);
+	only_proof(output_notes(m->writer.out, p, CONTROL);)
+	return 1;
 }
 
 /* Begin with a frame, and with the chunk for its pixels. From now on, these are the picture of the writer. */
@@ -1598,12 +1624,13 @@ static int
 add_frame(PngMovie *m, unsigned duration, Rect r)
 PROMISE(
 	needs(object(m, sizeof(PngMovie)) && MOVIE(m) && (m->frames == 0 || (m->writer.kind == RGBA && m->writer.depth == 8)) && m->writer.kind != PALETTE)
-	needs(TARGET(&m->writer) && (m->plan == NULL || object(m->plan, PLAN)))
+	needs(TARGET(&m->writer) && (m->plan == NULL || object(m->plan, PLAN)) && (m->last == NULL || object(m->last, CONTROL)))
 	needs(PROFILE_OF(&m->writer.from) && m->writer.from.w == m->canvas.w)
 	needs(IN_CANVAS(r, m->canvas.w, m->canvas.h))
-	writes(m->writer.kind, m->writer.depth, m->writer.order, m->writer.unit, m->writer.row, m->writer.from, m->writer.patient, m->number, m->frames, pointer(m->plan), NEW_DATA(&m->writer))
+	writes(m->writer.kind, m->writer.depth, m->writer.order, m->writer.unit, m->writer.row, m->writer.from, m->writer.patient, m->number, m->frames, pointer(m->plan), pointer(m->last), m->time, NEW_DATA(&m->writer))
 	gives(SAME_BUFFERS(m->writer.deflater) && SAME_PATHS(m->writer.deflater) && (m->frames == 0 || (m->writer.kind == RGBA && m->writer.depth == 8)) && m->writer.kind != PALETTE)
 	gives(before(m->frames) ? points(m->plan, before(m->plan)) : m->plan == NULL || object(m->plan, PLAN))
+	gives(m->last == NULL || (m->last == before(m->last) ? points(m->last, before(m->last)) : object(m->last, CONTROL)))
 )
 {
 	Writer *const w = &m->writer;
@@ -1864,7 +1891,8 @@ PROMISE(
 	needs(m->writer.from.w == m->canvas.w && IN_CANVAS(r, m->canvas.w, m->canvas.h) && r.w >= 1 && r.h >= 1)
 	needs(PNG_MARKS(marks, m->canvas.w, m->canvas.h))
 	writes(m->writer.order, m->writer.unit, m->writer.row, pointer(m->writer.from.pixels), m->writer.from.w, m->writer.from.h)
-	writes(m->writer.enough, m->writer.patient, m->number, m->frames, NEW_DATA(&m->writer), shown)
+	writes(m->writer.enough, m->writer.patient, m->number, m->frames, pointer(m->last), m->time, NEW_DATA(&m->writer), shown)
+	gives(m->last == NULL || (m->last == before(m->last) ? points(m->last, before(m->last)) : object(m->last, CONTROL)))
 	gives(SAME_BUFFERS(m->writer.deflater) && SAME_PATHS(m->writer.deflater))
 	gives(returned || (m->number == before(m->number) && m->frames == before(m->frames)))
 )
@@ -1915,6 +1943,20 @@ png_movie_add(PngMovie *m, const PngPicture *canvas, unsigned duration, Rect r, 
 }
 
 int
+png_movie_longer(PngMovie *m, unsigned duration)
+{
+	open_state(m);
+	/* So far, the time is exact: a number with 16 bits, in units of 1 ms. */
+	const uint32_t all = m->last ? longer_time(m->time, duration, UINT16_MAX) : 0;
+	if (all) {
+		put_time(m->last, all, 1000);
+		m->time = all;
+	}
+	check_state(m);
+	return all > 0;
+}
+
+int
 png_movie_finish(PngMovie *m, unsigned loops, Output *out)
 {
 	open_state(m);
@@ -1930,6 +1972,7 @@ png_movie_finish(PngMovie *m, unsigned loops, Output *out)
 	const int good = p && write_chunk(IEND, (const uint8_t *) "", 0, out);
 	/* From now on, the output belongs to the caller alone. */
 	m->plan = NULL;
+	m->last = NULL;
 	check_state(m);
 	return good;
 }

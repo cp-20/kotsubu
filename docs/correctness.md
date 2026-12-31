@@ -114,9 +114,9 @@ formats](../native/proofs/Spec/). They are programs that read a file bit by bit,
 without regard to speed. For TIFF, AVIF, HEIC and SVG files, it takes the word of
 another program for what is in the file.
 
-A right result of `convert()` has the requested format, the right size, all frames of the
-source with their times in whole milliseconds, and the color profile if [the API
-says so](api.md#formats). For its pixels, [these
+A right result of `convert()` has the requested format, the right size, and the color profile if [the API
+says so](api.md#formats). An animation shows each frame of the source for its time in whole milliseconds. If nothing
+changes, one frame of the result can stay for several of them ([`spread`](../native/proofs/Spec/Results.lean)). For its pixels, [these
 rules](../native/proofs/Spec/Results.lean) count:
 
 - **Smaller pictures** are weighted means of the source. The rules say which

@@ -1,6 +1,11 @@
 // Mistakes that a person could make and that only matter for rare pictures: [what, file, function, before, after], as in native/proofs/memory/planted/
 const any = "vp8l-any.c", few = "vp8l.c", writer = "vp8l-writer.c", webp = "webp.c";
 export default [
+    ["same picture: the time of the frame before gets lost", webp, "show_longer", "put24(place, time);", "put24(place, more);"],
+    ["same picture: the last frame of the queue keeps its time", webp, "show_longer", "m->queue[m->waiting - 1].duration = time;", "m->queue[m->waiting - 1].duration += 0;"],
+    ["same picture: an earlier frame gets the time", webp, "start_frame", "\tm->last = NULL;\n\tm->most +=", "\tm->most +=", [webp, "m->last = head;", "if (!m->last)\n\t\tm->last = head;"]],
+    ["same picture: the checksum of an APNG frame is the one of before", "png-writer.c", "put_time", "\tput_big32(chunk + 8 + FRAME, crc_of(0, chunk + 4, 4 + FRAME));\n", "\tif (!chunk[8 + FRAME])\n\t\tput_big32(chunk + 8 + FRAME, crc_of(0, chunk + 4, 4 + FRAME));\n"],
+    ["same picture: very short frames take the place of others", "longer.h", "longer_time", "enum { BRIEF_FRAME = 10 };", "enum { BRIEF_FRAME = 0 };"],
     ["runs: they go on into the next group of 2^18 alpha values", few, "mark_runs", "\t\tleft[i / 8] &= ~1;\n", ""],
     ["counter: the slots aren't cleared after 2^24 pictures", few, "", "\t\tmemset(v->slots, 0, sizeof(v->slots));\n", ""],
     ["resume: without room, it goes on one row later", any, "write_photo_rows", "\t\tif (status)\n\t\t\tbreak;\n\t\tconst uint32_t *const line", "\t\tif (status) {\n\t\t\tif (status == NO_ROOM)\n\t\t\t\tnow.p = next_row(now.p, s);\n\t\t\tbreak;\n\t\t}\n\t\tconst uint32_t *const line"],
