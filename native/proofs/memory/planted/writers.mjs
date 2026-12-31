@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the entropy writer skips the first byte", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "(packed scan ps ++ tail)", "((packed scan ps).tail ++ tail)"],
+    ["the entropy writer reads one extra token", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "(written scan 0 ps).length w", "((written scan 0 ps).length + 1) w"],
+    ["the input tail comes before the token bytes", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "packed scan ps ++ tail", "tail ++ packed scan ps"],
+    ["the scan drops the first following bit", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "(send s scan ps w tail) back", "(send s scan ps w tail) back.tail"],
+    ["the scan is placed before the preceding bits", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "w.bits .jpeg ++ s.stream (fields s scan [] ps)", "s.stream (fields s scan [] ps) ++ w.bits .jpeg"],
+    ["the refinement reader skips the first bit of this scan", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "(w.bits .jpeg).length plan", "((w.bits .jpeg).length + 1) plan"],
+    ["the requests are returned in reverse order", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "(fields s scan [] ps).map", "(fields s scan [] ps).reverse.map"],
+    ["the final position loses a bit", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "(s.stream (fields s scan [] ps)).length)", "(s.stream (fields s scan [] ps)).length - 1)"],
     ["a refinement token is stored in the shorter initial format", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "flatMap (TokenBuffer.put 2)", "flatMap (TokenBuffer.put 1)"],
     ["the packed buffer omits the first word", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "(written scan 0 ps).flatMap", "(written scan 0 ps).tail.flatMap"],
     ["the lookup includes the first slot beyond the directory", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "j < s.n ∧ s.kind j", "j ≤ s.n ∧ s.kind j"],
