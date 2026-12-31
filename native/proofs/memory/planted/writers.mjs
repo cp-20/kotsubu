@@ -615,6 +615,18 @@ export default [
 ];
 
 export const programs = [
+    ["the preceding mark may coincide with the current level", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "p < i ∧", "p ≤ i ∧"],
+    ["an empty AC place is eligible as a predecessor", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "p = 0 ∨ q p ≠ 0", "p = 0 ∨ q p = 0"],
+    ["the first occupied position after a mark can be missed", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "p < j → j < i", "p + 1 < j → j < i"],
+    ["an empty level advances the last occupied position", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "(zero : q k = 0) : adjacent q p", "(zero : q k = 0) : adjacent q k"],
+    ["the next occupied place is two positions away", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "(live : q k ≠ 0) : adjacent q k (k + 1)", "(live : q k ≠ 0) : adjacent q k (k + 2)"],
+    ["the last AC position needs no observation", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "1 ≤ i → i < 64 →", "1 ≤ i → i < 63 →"],
+    ["the sequential mask counts its predecessor as a zero", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "(i - prev - 1) a b", "(i - prev) a b"],
+    ["the sequential interval uses its predecessor's coefficient", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "a b (q i)", "a b (q prev)"],
+    ["the sequential mask starts reading at the end of each interval", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "slice t (e prev) (e i)", "slice t (e i) (e i)"],
+    ["the observed suffix starts at the previous mark", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "regions t e side (p + 1)", "regions t e side p"],
+    ["the last mark is sought before the final AC place", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "(endPos : adjacent q r 64)", "(endPos : adjacent q r 63)"],
+    ["the complete AC list includes the DC coefficient", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "(collect q 1 63)).map", "(collect q 0 64)).map"],
     ["the interval starts late by one word", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "(t.take hi).drop lo", "(t.take hi).drop (lo + 1)"],
     ["the interval runs through the next boundary", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "(t.take hi).drop lo", "(t.take (hi + 1)).drop lo"],
     ["one sequential interval is assigned to the other side", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "Interval 7 side", "Interval 7 (1 - side)"],
