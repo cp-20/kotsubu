@@ -615,6 +615,17 @@ export default [
 ];
 
 export const programs = [
+    ["the ordinary interval comes from the next gap", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "xs = [direct gap (shifted low (InitialCode.byte v))]", "xs = [direct (gap + 1) (shifted low (InitialCode.byte v))]"],
+    ["the ordinary interval uses the next lower approximation", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "(shifted low (InitialCode.byte v))]", "(shifted (low + 1) (InitialCode.byte v))]"],
+    ["the rare interval uses a sequential table payload", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "CheckedAC.Interval 8 0", "CheckedAC.Interval 7 0"],
+    ["the rare initial interval uses the other side", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "CheckedAC.Interval 8 0", "CheckedAC.Interval 8 1"],
+    ["the replacement reads a marked byte as a full amplitude", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "(shifted low (fetch v)) xs", "(shifted low (InitialCode.byte v)) xs"],
+    ["the occupied level stays at its original bit depth", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "(i, shifted low v) :: levels", "(i, v) :: levels"],
+    ["the next sparse interval starts before the previous level", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "Sequence low (i + 1) xs rest", "Sequence low i xs rest"],
+    ["the sparse interval has one fewer preceding zero", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "Observed low (i - k) v ws", "Observed low (i - k - 1) v ws"],
+    ["the occupied positions use one spare slot before the first", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "ws.length = xs.length ∧", "ws.length + 1 = xs.length ∧"],
+    ["initial intervals are read in reverse order", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "ws.flatten = (BandProgram.inputs", "ws.reverse.flatten = (BandProgram.inputs"],
+    ["the physical expansion uses the following AC position", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "(InitialSlots.slots marked k (levels low xs))", "(InitialSlots.slots marked (k + 1) (levels low xs))"],
     ["a large negative JPEG level is stored with a positive sign", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "if v < 0 then -(n : Int) else (n : Int)", "if v < 0 then (n : Int) else (n : Int)"],
     ["a large JPEG marker loses its second correction bit", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "signedAmount v (124 + v.natAbs % 4)", "signedAmount v (124 + v.natAbs % 2)"],
     ["the first large JPEG marker starts one level early", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "if v.natAbs < 124 then v else", "if v.natAbs < 123 then v else"],
