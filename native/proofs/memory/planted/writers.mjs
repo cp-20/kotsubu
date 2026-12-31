@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["a sequential marker also ends the next square", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "mode = 3 ∧ blocks = 1", "mode = 3 ∧ blocks = 2"],
+    ["a progressive scan admits an empty end run", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "0 < blocks ∧ blocks ≤ 32767", "0 ≤ blocks ∧ blocks ≤ 32767"],
+    ["the first AC scan allows a 32768-block end run", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "blocks ≤ 32767", "blocks ≤ 32768"],
+    ["the sequential marker becomes a complete zero run", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "then .stop else .run blocks", "then .skip else .run blocks"],
+    ["the progressive end marker counts an extra block", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "else .run blocks", "else .run (blocks + 1)"],
+    ["one vacant AC position is left without a marker", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "if endAt k xs ≤ last then", "if endAt k xs < last then"],
+    ["the writer sends an extra marker after a full band", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "[marker mode blocks] else []", "[marker mode blocks] else [.stop]"],
+    ["the last AC symbol comes before its nonzero levels", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "code k xs ++ if endAt k xs ≤ last then [marker mode blocks] else []", "(if endAt k xs ≤ last then [marker mode blocks] else []) ++ code k xs"],
+    ["the end of the initial AC band skips a position", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "out.k = endAt c.k xs", "out.k = endAt c.k xs + 1"],
+    ["the scan loses the levels when its last symbol ends the band", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "out.levels = write scan c.levels xs", "out.levels = c.levels"],
+    ["the pending end run ignores the current square", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "then blocks else 0 := by\n  obtain ⟨k", "then blocks - 1 else 0 := by\n  obtain ⟨k"],
+    ["the first AC scan takes one more bit after its last symbol", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "c.k xs)).length\n            k", "c.k xs)).length + 1\n            k"],
+    ["a first AC scan without a marker still carries an end", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "then blocks else 0 } := by", "then blocks else 1 } := by"],
+    ["the band selects its DC code for the AC scan", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "(book s (2 + side)) file", "(book s side) file"],
     ["the sparse AC list counts one extra zero before each level", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "coding (i - k) v ++", "coding (i - k + 1) v ++"],
     ["the first level is also included in the next gap", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "++ code (i + 1) rest", "++ code i rest"],
     ["the sparse encoder uses the coefficient as a magnitude", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "coding (i - k) v ++", "coding (i - k) (Int.ofNat v.natAbs) ++"],
