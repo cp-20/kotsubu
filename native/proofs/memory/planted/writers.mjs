@@ -517,6 +517,20 @@ export default [
 ];
 
 export const programs = [
+    ["the next block uses the count as its bit address", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "⟨i, n, b.first, b.levels⟩", "⟨n, n, b.first, b.levels⟩"],
+    ["the correction reader starts from the first coefficient again", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "⟨i, n, b.first, b.levels⟩", "⟨i, n, 0, b.levels⟩"],
+    ["the last old level has no correction", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "b.path.length = scan.last + 1", "b.path.length = scan.last"],
+    ["an updated block uses the previous levels", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "(walk scan (beginAt b 0 0) b.path).levels", "b.levels"],
+    ["the blocks exchange the order of their correction groups", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "bs.flatMap fun b => bits b.path", "bs.reverse.flatMap fun b => bits b.path"],
+    ["a block loses its sign-independent correction bits", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "bs.flatMap fun b => bits b.path", "bs.flatMap fun b => (bits b.path).tail"],
+    ["the reader skips one bit at each new block", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "bs got.bit got.ends", "bs (got.bit + 1) got.ends"],
+    ["the next block keeps the run count from before this one", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "bs got.bit got.ends", "bs got.bit n"],
+    ["the reader returns the levels before corrections", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "return (got.levels :: rest.1", "return (b.levels :: rest.1"],
+    ["the first block of a run loses its level array", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "return (got.levels :: rest.1", "return (rest.1"],
+    ["the run cannot end on an empty block list", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "| [], i, n => .ok ([], i, n)", "| [], i, n => .ok ([], i, n + 1)"],
+    ["a zero position takes an extra correction bit", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "i + (bits b.path).length, n - 1", "i + b.path.length, n - 1"],
+    ["two pending blocks disappear after a single square", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "length, n - 1, scan.last", "length, n - 2, scan.last"],
+    ["the final block does not advance its cursor", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "i + (corrections bs).length, n - bs.length", "i, n - bs.length"],
     ["the tail starts on the last occupied slot", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "entry own (count - 1) + 1", "entry own (count - 1)"],
     ["a list of corrections skips its first bit", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "if count = 0 then 0", "if count = 0 then 1"],
     ["the last cursor walks one group fewer", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "own k 127 ACCursor.first", "own k 126 ACCursor.first"],
