@@ -635,6 +635,15 @@ export default [
 ];
 
 export const programs = [
+    ["a final run is omitted before its correction bits", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "if tail.isEmpty then .covered else .run blocks", "if tail.isEmpty then .run blocks else .covered"],
+    ["a refinement tail counts one extra following square", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "else .run blocks", "else .run (blocks + 1)"],
+    ["the final run is added after dropping the last sign", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "{ p with endKind := ending blocks p.tail }", "{ p with ops := p.ops.dropLast, endKind := ending blocks p.tail }"],
+    ["the final run uses the coefficient before the selected band", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "scan.first 0 (layout scan q blocks)", "(scan.first - 1) 0 (layout scan q blocks)"],
+    ["the scan runs through the first following coefficient", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "scan.last + 1, array scan q", "scan.last + 2, array scan q"],
+    ["the end covers the current block a second time", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "finish blocks p).endKind - 1", "finish blocks p).endKind - 0"],
+    ["the end retains only coarse coefficients", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "array scan q scan.low", "array scan q (scan.low + 1)"],
+    ["the end counts uncompressed correction bytes", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "bit + (s.stream (words s.mode (layout scan q blocks))).length", "bit + (words s.mode (layout scan q blocks)).length"],
+    ["the next square loses its share of the run", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "ACRun.pending blocks (ACTarget.layout", "ACRun.pending (blocks - 1) (ACTarget.layout"],
     ["the last scan counts old levels as fresh signs", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "| .first _ => 1 + count", "| .old _ _ => 1 + count"],
     ["a new sign takes a second place", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "=> 1 + count xs (i + 1)", "=> 2 + count xs (i + 1)"],
     ["the empty refinement interval reserves one sign", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "| _, 0 => 0", "| _, 0 => 1"],
