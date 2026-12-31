@@ -689,6 +689,13 @@ export default [
 ];
 
 export const programs = [
+    ["byte stuffing is removed after skipping a JPEG bit", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "=> bit .jpeg data i", "=> bit .jpeg data (i + 1)"],
+    ["a stuffed field counts a position twice", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "valueAt file (pos + i)", "valueAt file (pos + i + i)"],
+    ["the two fields are packed in the wrong order", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "let file := pack .jpeg ((front ++ (a ++ b)) ++ back)", "let file := pack .jpeg ((front ++ (b ++ a)) ++ back)"],
+    ["a payload starts at the beginning of its code", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "has file (front.length + a.length) b", "has file front.length b"],
+    ["the file check reads the next token's bit position", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "let pos := cursor s ws w tail i", "let pos := cursor s ws w tail (i + 1)"],
+    ["the stored prefix of a JPEG token is reversed", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "((code s t).bits .jpeg)", "((code s t).bits .jpeg).reverse"],
+    ["the stored field begins after its own width", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "pos + (code s t).size", "pos + (plain t).size"],
     ["the Huffman prefix begins one bit below its stored value", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "s.output (s.item t) / 256", "s.output (s.item t) / 128"],
     ["a physical payload gains a high-order zero", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "⟨t.meaning.plain, t.payload⟩", "⟨t.meaning.plain + 1, t.payload⟩"],
     ["the writer increments the plain field after reserving it", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "(plain t).size) (plain t).value", "(plain t).size) ((plain t).value + 1)"],
