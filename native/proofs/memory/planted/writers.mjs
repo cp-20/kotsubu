@@ -1,7 +1,23 @@
 // Mistakes in the writers, and in the programs that follow them, with the reason why a proof has to refuse each one: see ../planted.mjs
-import { calls, keeps, some, value } from "./reasons.mjs";
+import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the long zero run omits its table number", "jpeg-writer.c", "put_rare_level", "t[n++] = (set | ZEROS) << LESS_PLAIN;", "t[n++] = ZEROS << LESS_PLAIN;", gives],
+    ["sixteen preceding zeros are left in the coefficient token", "jpeg-writer.c", "put_rare_level", "for (; zeros > 15; zeros -= 16)\n\t\tt[n++] = (set | ZEROS)", "for (; zeros > 16; zeros -= 16)\n\t\tt[n++] = (set | ZEROS)", gives],
+    ["a large coefficient is read in row order", "jpeg-writer.c", "put_rare_level", "b->large[at / SQUARE * SQUARE + PLACE[at % SQUARE]], LESS_PLAIN", "b->large[at], LESS_PLAIN", gives],
+    ["one small coefficient is looked up in the large table", "jpeg-writer.c", "put_rare_level", "abs(level) < LARGE ? level : b->large[at", "abs(level) < LARGE - 1 ? level : b->large[at", gives],
+    ["the leading zeros enter the low end of the kind", "jpeg-writer.c", "put_rare_level", "put_level(t + n, set | zeros << 4, 0,", "put_level(t + n, set | zeros, 0,", gives],
+    ["a negative AC level uses its two's complement", "jpeg-writer.c", "put_rare_level", "(level - (level < 0)) & ((1 << size) - 1)", "level & ((1 << size) - 1)", gives],
+    ["the width of a level is one bit too small", "jpeg-writer.c", "put_rare_level", "const int size = bit_length(abs(level));", "const int size = bit_length(abs(level)) - (level != 0);", gives],
+    ["a raw suffix repeats the top bit of the signed value", "jpeg-writer.c", "put_rare_level", "(bits & ((1 << rest) - 1))", "((bits >> 1) & ((1 << rest) - 1))", gives],
+    ["a raw suffix declares one extra bit", "jpeg-writer.c", "put_rare_level", "(RAW | (rest - 1) << 4)", "(RAW | rest << 4)", gives],
+    ["the main level token includes one bit of its raw suffix", "jpeg-writer.c", "put_rare_level", "kind << plain | bits >> rest", "kind << plain | bits >> (rest - (rest != 0))", gives],
+    ["the previous level itself counts as a zero", "jpeg-writer.c", "put_odd_level", "int zeros = (place[i] - place[i - 1] - 1) & (SQUARE - 1), n = 0;", "int zeros = (place[i] - place[i - 1]) & (SQUARE - 1), n = 0;", gives],
+    ["the first scan counts a long run as a block end", "jpeg-writer.c", "put_odd_level", "t[n++] = ZEROS << PLAIN;", "t[n++] = 0;", gives],
+    ["a large AC level is read from the preceding zigzag slot", "jpeg-writer.c", "put_odd_level", "b->large[SQUARE * block + PLACE[k]], amount = abs(level) >> low", "b->large[SQUARE * block + PLACE[k ^ 1]], amount = abs(level) >> low", gives],
+    ["a first scan spends a bit reserved for the next scan", "jpeg-writer.c", "put_odd_level", "amount = abs(level) >> low;", "amount = abs(level) >> (low + 1);", gives],
+    ["a negative level changes sign after discarding low bits", "jpeg-writer.c", "put_odd_level", "level < 0 ? -amount : amount, PLAIN", "amount, PLAIN", gives],
+    ["the first scan of an isolated level uses a seven-bit token", "jpeg-writer.c", "put_odd_level", "level < 0 ? -amount : amount, PLAIN", "level < 0 ? -amount : amount, LESS_PLAIN", gives],
     ["a new output piece starts linked to itself", "output.c", "new_piece", "(Piece) { .data = (uint8_t *) (p + 1), .room = room }", "(Piece) { .next = p, .data = (uint8_t *) (p + 1), .room = room }", value],
     ["the last piece forgets its new successor", "output.c", "append", "last->next = p;", "last->next = p->next;", "the new piece follows the last used piece and precedes any unused ones"],
     ["the first piece is never linked into the output", "output.c", "append", "else\n\t\to->first = p;\n\to->last = p;", "else\n\t\to->first = NULL;\n\to->last = p;", "the new piece follows the last used piece and precedes any unused ones"],

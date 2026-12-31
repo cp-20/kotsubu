@@ -1390,16 +1390,21 @@ run_token(int run)
 #define LEVELS64(i) LEVELS16(i), LEVELS16((i) + 16), LEVELS16((i) + 32), LEVELS16((i) + 48)
 static const uint16_t LEVEL_TOKENS[256] = { LEVELS64(0), LEVELS64(64), LEVELS64(128), LEVELS64(192) };
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-tokens.h"
+#endif
+
 /* A level with more than 15 zeros in front of it, or with more bits. Returns
  * the number of tokens. */
-/* Proof: unwind put_rare_level.0:4 */
+/* Proof: values; separate; unwind put_rare_level.0:4 */
 STEP int
 put_rare_level(uint16_t *t, const Blocks *b, int at, int zeros, int set)
 PROMISE(
 	needs(object(t, 2 * (zeros / 16 + 2)) && zeros >= 0 && zeros < SQUARE && set >= 0 && set <= 256)
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && LEVELS(b) && LARGE_ONES(b) && at >= 0 && at < SQUARE * b->count)
-	writes(whole(t))
+	writes(bytes(t, 2 * (zeros / 16 + 2)))
 	gives(returned >= 1 && returned <= before(zeros) / 16 + 2)
+	TOKEN_GIVES(TOKEN_SAYS(t, 7, set, before(zeros), returned, TOKEN_AT(b, at)))
 )
 {
 	int n = 0;
@@ -1833,14 +1838,15 @@ PROMISE(
 
 /* The tokens for the level of entry i, which has place k in this block. Returns
  * how many there are. */
-/* Proof: unwind put_odd_level.0:4 */
+/* Proof: values; separate; unwind put_odd_level.0:4 */
 static int
 put_odd_level(uint16_t *t, const List *l, int i, const Blocks *b, int block, int k, int low)
 PROMISE(
 	needs(object(t, 16) && object(l, sizeof(List)) && i >= 0 && i < ENTRIES && k >= 0 && k < SQUARE && low >= 0 && low <= 2)
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && LARGE_ONES(b) && block >= 0 && block < b->count + CHUNK)
-	writes(whole(t))
+	writes(bytes(t, 10))
 	gives(returned >= 1 && returned <= 5)
+	TOKEN_GIVES(TOKEN_SAYS(t, 8, 0, TOKEN_SKIPPED(l, i), returned, TOKEN_ODD(l, i, b, block, k, low)))
 )
 {
 	const uint8_t *const place = l->place + FRONT;
