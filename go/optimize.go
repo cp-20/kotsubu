@@ -41,7 +41,7 @@ func (e *Engine) attempt(ctx context.Context, file []byte, kind Format, s settin
 	}
 }
 
-// write makes an AVIF file of pixels, or a WebP file if that is shorter. The second result tells whether the first one needed too much memory.
+// write makes an AVIF file of pixels, or a lossless WebP file if that is better. The second result tells whether the first one needed too much memory.
 func (e *Engine) write(ctx context.Context, raw result, s settings) (result, bool, error) {
 	quality := s.quality
 	if s.format == AutoFormat {

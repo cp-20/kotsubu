@@ -191,7 +191,8 @@ func (m *instance) pack(ctx context.Context, file []byte, ways uint32) (result, 
 	return m.collect(ctx, at, false)
 }
 
-// shorter writes a WebP file of the pixels of an AVIF file with so many bytes. The result has no data if it isn't shorter than that.
+// shorter writes a lossless WebP file of the pixels of an AVIF file with so many bytes. The result has no data if it's longer, or with the
+// usual time much longer.
 func (m *instance) shorter(ctx context.Context, raw result, s settings, size int) (result, error) {
 	at, err := m.copyIn(ctx, raw.data, raw.raw.colors)
 	if err != nil {

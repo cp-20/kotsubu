@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { animation, belowAvif, convert, convertSvg, DRAW } from "../../src/engine/core.mjs";
+import { room } from "../../src/engine/options.mjs";
 import { automatic, longAvif } from "../../test/automatic.mjs";
 import { animated, apngOf, chunk, flat, png } from "../../test/inputs.mjs";
 import { chance, pixels as colorsOf } from "./readers/sources.mjs";
@@ -88,7 +89,8 @@ for (let i = 0; i < 1500; i++) {
     if (!avif) continue;
     tried++;
     const below = run(`${about}, after an AVIF file with ${avif} bytes`, () => belowAvif(v, out, p, avif));
-    assert(below.data.length < avif, about);
+    // DEARER in webp-choice.h: only bytes count if there is more time than usual.
+    assert(below.data.length <= (room(p.ways) > 1 ? 1 : 1.25) * avif, about);
     if (!below.data.length) continue;
     assert.deepEqual([below.kind, below.width, below.height], ["webp", out.width, out.height], about);
     // At most with fewer colors

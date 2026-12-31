@@ -9,6 +9,7 @@
 #include <wasm_simd128.h>
 #include "alpha-mask.h"
 #include "careful.h"
+#include "format-choice.h"
 #include "geometry.h"
 #include "look.h"
 #include "marks.h"
@@ -1017,18 +1018,44 @@ encode_if_smaller(const Settings *config, Image *img, Output *out)
 	Guess guess;
 	Buffer file = { 0 };
 	guess_frame(config, img, &guess);
-	if (lossless_first(&guess)) {
-		make_lossless(img, &file);
-		if (file.size && lossless_beats_avif(&guess, file.size + profile_bytes(img))) {
+	const Took took = img->took;
+	const int type = img->type, area = guess.area;
+	/* With more time than usual, there are all files, and the smallest one wins. The AVIF file comes first, so that none has to be made twice. */
+	if (time_so_far(img).more > 0 && (took.ms > 0 || took.more == INFINITY) && has_time_for_files(type, took, area, guess.lossless, 3)) {
+		img->most = 1;
+		return 0;
+	}
+	const int late = avif_is_late(type, took, area, guess.lossless);
+	guess.few = !late && small_palette(img);
+	if (lossless_before_avif(&guess, late)) {
+		make_simpler(img, &guess, config->quality, &file);
+		if (!file.size)
+			make_lossless(img, &file);
+		const size_t size = file.size + profile_bytes(img);
+		if (file.size && (lossless_beats_avif(&guess, size, late) || (!late && lossless_will_do(&guess, size) && !has_time_for_files(type, took, area, size, 1)))) {
 			free_frame(img);
 			return take_file(&file, out);
 		}
 	}
-	/* This is rare: 1 of 100 pictures has such a file for nothing, and 1 of 600 makes it again. */
-	const uint32_t most = avif_pays_until(&guess, file.size);
+	const uint32_t most = late || has_time_for_files(type, took, area, guess.lossless, 1 + !!file.size) ? avif_pays_until(&guess, file.size) : 0;
 	img->most = most ? most + profile_bytes(img) : 0;
 	free(file.data);
 	return 0;
+}
+
+/* Make a lossless file with fewer colors, and keep it if it's shorter than the one that there may be. */
+static void
+try_simpler(const Settings *config, Image *img, Buffer *file)
+{
+	if (!simplify_colors((uint32_t *) img->frame, img->width, img->height, config->quality))
+		return;
+	Buffer fewer = { 0 };
+	make_lossless(img, &fewer);
+	if (fewer.size && (!file->size || fewer.size < file->size)) {
+		free(file->data);
+		*file = fewer;
+	} else
+		free(fewer.data);
 }
 
 int
@@ -1037,17 +1064,14 @@ encode_below(const Settings *config, Image *img, size_t avif, Output *out)
 	Guess guess;
 	Buffer file = { 0 };
 	guess_frame(config, img, &guess);
-	const size_t extra = profile_bytes(img), room = avif > extra ? avif - extra : 0;
-	uint32_t *const pixels = (uint32_t *) img->frame;
-	if (lossless_pays(&guess, room))
+	const int more = img->took.more > 0;
+	const size_t extra = profile_bytes(img), all = more ? avif : (size_t) (DEARER * avif), room = all > extra ? all - extra : 0;
+	if (more ? lossless_may_be_smaller(&guess, room) : lossless_pays(&guess, room))
 		make_lossless(img, &file);
-	if (!(file.size && file.size < room) && fewer_colors_beat_avif(&guess, room, file.size) && simplify_colors(pixels, img->width, img->height, config->quality)) {
-		free(file.data);
-		file = (Buffer) { 0 };
-		make_lossless(img, &file);
-	}
+	if (more ? fewer_colors_may_be_smaller(&guess, room, file.size) : !(file.size && file.size <= room) && fewer_colors_beat_avif(&guess, room, file.size))
+		try_simpler(config, img, &file);
 	free_frame(img);
-	const int status = file.size && file.size < room ? take_file(&file, out) : 0;
+	const int status = file.size && file.size <= room ? take_file(&file, out) : 0;
 	free(file.data);
 	return status;
 }

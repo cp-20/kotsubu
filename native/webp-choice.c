@@ -1,6 +1,7 @@
 /* Guess how many bytes a picture takes, without losses and with them. This takes a few percent of the
  * time for one of these files. */
 #include "webp-choice.h"
+#include <math.h>
 #include <string.h>
 #include <wasm_simd128.h>
 
@@ -198,14 +199,54 @@ take_simpler(Guess *g, const Guess *simpler)
 	g->lossy = NOT_EXACT * (simpler->lossy < g->lossy ? simpler->lossy : g->lossy);
 }
 
-/* These numbers are from 614 results of AVIF and WebP files that look the same, at Q60, Q80 and Q90. */
+/* ---- Next to an AVIF file ---- */
+
+/* The guess for a lossy file is of little use here: in pictures with large areas of one color, an AVIF file can have a tenth of these bytes, or
+ * nine times as many. But when a lossless file grows, the AVIF file does so more slowly, and also with the sides of the picture. So a
+ * lossless file is the better one below some size, which only depends on the sides. These numbers fit our writers for 1290 results from
+ * public screenshots, drawings and charts with quality "auto". They are nearly as good from Q55 to Q78 for AVIF. */
+/* The guess has to be smaller than this for each pixel of a side of a square with as many pixels, */
+#define SHORT_GUESS 7.5f
+/* or than this with few colors, because then the guess is far too large if parts repeat, */
+#define SHORT_WITH_FEW 50
+/* and the file itself smaller than this. */
+#define SHORT_FILE 39
+/* If an AVIF file is late, it has to be much smaller. */
 #define SURE 0.9f
 #define SIMPLER_THAN_AVIF 0.55f
+/* A guess can be so many times too large. */
+#define ROUGHLY 3
+
 int
-lossless_beats_avif(const Guess *g, size_t lossless)
+lossless_before_avif(const Guess *g, int late)
+{
+	return late ? lossless_first(g) : g->even || g->lossless < (g->few ? SHORT_WITH_FEW : SHORT_GUESS) * sqrtf(g->area);
+}
+
+int
+lossless_beats_avif(const Guess *g, size_t lossless, int late)
 {
 	/* The guess for a lossy file leaves out its alpha. Shapes without a background take many bytes for that as AVIF. */
-	return g->transparent || lossless < SURE * g->lossy;
+	return late ? g->transparent || lossless < SURE * g->lossy : lossless < SHORT_FILE * sqrtf(g->area);
+}
+
+int
+lossless_will_do(const Guess *g, size_t lossless)
+{
+	return lossless < 2 * SHORT_FILE * sqrtf(g->area);
+}
+
+int
+lossless_may_be_smaller(const Guess *g, size_t avif)
+{
+	return g->even || g->lossless < (g->repeats ? PATTERN : ROUGHLY) * (float) avif;
+}
+
+int
+fewer_colors_may_be_smaller(const Guess *g, size_t avif, size_t exact)
+{
+	const size_t best = exact && exact < avif ? exact : avif;
+	return !g->smooth && (exact ? (float) exact : g->lossless) < SAVED * (float) best;
 }
 
 /* From so many bytes of the AVIF file on, one with fewer colors is worth its time. This is fewer_colors_pay(), solved for the size of
@@ -228,7 +269,7 @@ avif_pays_until(const Guess *g, size_t exact)
 {
 	/* This is lossless_pays(), solved in the same way. */
 	const float whole = exact ? (float) exact : g->huge ? (float) UINT32_MAX : g->lossless / (g->repeats ? PATTERN : g->smooth ? SMOOTH_PAYS : 1.1f);
-	const float fewer = fewer_colors_from(g, exact ? (float) exact : g->lossless), least = fewer < whole ? fewer : whole;
+	const float fewer = fewer_colors_from(g, exact ? (float) exact : g->lossless), least = fewer < whole / DEARER ? fewer : whole / DEARER;
 	return least < 1 ? 1 : least < (float) UINT32_MAX / 2 ? (uint32_t) least : 0;
 }
 

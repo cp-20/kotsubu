@@ -131,6 +131,32 @@ time_for_drawing(uint64_t work, uint64_t rows, Sides result)
 	return (Took) { .ms = 0.09f + (0.135f * work + 177 * rows + 0.96f * result.w * result.h) / 1e6f, .each = 0.00015f };
 }
 
+/* Only for the file. For 580 results of drawings, screenshots and charts */
+static float
+time_for_avif(int type, int area)
+{
+	return 0.2f + (type == '<' ? 9.5f : 15) * area / 1e6f;
+}
+
+static float
+time_for_lossless(int area, float bytes)
+{
+	return 0.3f + 1.5f * area / 1e6f + 6.3e-5f * bytes;
+}
+
+int
+avif_is_late(int type, Took took, int area, float lossless)
+{
+	const float room = ENOUGH_TIME * TIMES_USUAL(took.more);
+	return took.ms > 0 && took.ms + time_for_avif(type, area) > room && took.ms + time_for_lossless(area, lossless) < room;
+}
+
+int
+has_time_for_files(int type, Took took, int area, float lossless, int files)
+{
+	return !(took.ms > 0) || took.ms + time_for_avif(type, area) + files * time_for_lossless(area, lossless) < ENOUGH_TIME * TIMES_USUAL(took.more);
+}
+
 int
 is_tiny(int type, int w, int h)
 {

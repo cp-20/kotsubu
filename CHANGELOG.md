@@ -70,12 +70,20 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of
-screens take 11 % fewer bytes with `accept`, screenshots and drawings with 1000 pixels 3 %, and photos with 360 pixels 3 %. `optimize` repacks JPEG files of any size,
+screens take 11 % fewer bytes with `accept`, screenshots and drawings with 1000 pixels 8 %, and photos with 360 pixels 3 %. `optimize` repacks JPEG files of any size,
 which saves 6 % without any loss.
 
 - Any other number is a limit of your own. [What it changes](docs/api.md#how-long-a-conversion-should-take)
 - 10 is the default and changes nothing. A conversion never fails because of this number, and the same options always give the same file.
 - `effort: "small"` had no limit for the time, and still has none, unless you set `cpuMs`, too.
+
+**`accept` chooses better between AVIF and WebP for screenshots, drawings and charts.** Kotsubu guesses from the pixels which file will be smaller. That guess was wrong by
+up to nine times for pictures with large areas of one color, and many of them became WebP files that were far too large. Public ones get 1.4 % smaller
+now on average, and take about as long. Single files can get larger.
+
+- A lossless WebP file may be up to a quarter larger than the AVIF file, because it looks better.
+- With `cpuMs: Infinity` or `effort: "small"`, Kotsubu makes both files and takes the smaller one. With 1000 pixels, drawings get 16 % smaller
+  than without this, and take 9 ms longer.
 
 **The Go package can write AVIF files.** That works with `Format: kotsubu.AVIF`, and `kotsubu.AutoFormat` picks AVIF for photos and
 opaque animations if `Accept` names it. So these get smaller for most browsers. The files have the same bytes as those of the npm package.

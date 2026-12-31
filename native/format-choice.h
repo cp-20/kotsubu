@@ -30,3 +30,9 @@ int drawing_must_hurry(uint64_t work, uint64_t rows, Sides result, float more);
 Took time_for_file(int type, size_t length, Sides source, Sides result);
 /* The same for an SVG file, from what drawing has counted, see svg.h */
 Took time_for_drawing(uint64_t work, uint64_t rows, Sides result);
+
+/* The same once the pixels are there, for a picture that may have a lossless WebP file with about so many bytes. `took` is until now, and
+ * `area` are the pixels of the result. Whether the AVIF file would be too late, but not that one */
+int avif_is_late(int type, Took took, int area, float lossless);
+/* Whether there is time for an AVIF file and so many lossless ones. If nobody knows, there is. */
+int has_time_for_files(int type, Took took, int area, float lossless, int files);

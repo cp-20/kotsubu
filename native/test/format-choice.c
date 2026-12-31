@@ -127,6 +127,12 @@ main(int argc, char **argv)
 		const Took drawn = time_for_drawing(bytes, h, s);
 		CHECK(drawn.ms > 0 && time_for_drawing(bytes + 1000000, h, s).ms > drawn.ms && time_for_drawing(bytes, h + 1000, s).ms > drawn.ms);
 	}
+	/* A large drawing is late as AVIF, but not as WebP, and with more time neither is. If both are, or nobody knows, nothing is said to be late. */
+	const Took usual = { .ms = 1 }, twice = { .ms = 1, .more = 2 }, slow = { .ms = 6 }, unknown = { 0 }, endless = { .ms = 1, .more = INFINITY };
+	CHECK(avif_is_late('<', usual, 1000000, 10000) && avif_is_late(0x89, usual, 400000, 10000) && !avif_is_late('<', usual, 350000, 10000) && !avif_is_late('<', usual, 100000, 10000));
+	CHECK(!avif_is_late('<', twice, 1000000, 10000) && !avif_is_late('<', slow, 1000000, 10000) && !avif_is_late('<', unknown, 1000000, 10000) && !avif_is_late('<', endless, 1 << 24, 10000));
+	CHECK(has_time_for_files('<', usual, 200000, 5000, 1) && !has_time_for_files('<', usual, 200000, 5000, 3) && has_time_for_files('<', twice, 300000, 5000, 3));
+	CHECK(has_time_for_files('<', unknown, 1 << 24, 5000, 3) && has_time_for_files('<', endless, 1 << 24, 1e8f, 3));
 	CHECK(hurried > count / 100);
 	CHECK(is_tiny(0xff, 64, 64) && !is_tiny(0xff, 65, 64) && is_tiny(0x89, 128, 64) && !is_tiny(0x89, 129, 64) && !is_tiny(0x89, 8192, 8192));
 	printf("%d files, %d hurried\n", count, hurried);

@@ -120,7 +120,7 @@ return new Response(data, { headers: { "Content-Type": contentType, "Vary": "Acc
 | `undefined` or `null`, or nothing | The same as WebP, JPEG and PNG. So a request without a header gets a WebP file |
 
 With AVIF and WebP, photos usually become AVIF. Drawings, icons and screenshots with large flat areas become WebP
-without losses, and pictures with few pixels WebP, too. With WebP but without AVIF, the result is always WebP. With JPEG and PNG
+without losses if that file is at most about a quarter larger, because it looks better. Pictures with few pixels become WebP, too. With WebP but without AVIF, the result is always WebP. With JPEG and PNG
 only, transparent pictures become PNG, photos JPEG, and drawings the smaller one of both.
 
 - **Wildcards don't count for AVIF and WebP.** Browsers that can't show AVIF also send `image/*` and `*/*`. A type with
@@ -139,7 +139,7 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
 - **Time comes first.** AVIF takes longer. If that would probably be too long for the 10 ms of a free Worker, and WebP would
   be ready well before, the result is WebP. Kotsubu estimates this from the size of the file and both pictures, and is often
   30 % off, so it only does that for a few pictures. If you have more time, such as on the paid plan or in Node.js, set
-  `cpuMs`: with `Infinity`, only the bytes count. [More about it](#how-long-a-conversion-should-take)
+  `cpuMs`: with `Infinity`, only the bytes count, so Kotsubu makes both files where either could be the smaller one. [More about it](#how-long-a-conversion-should-take)
 - **`optimize`** only returns the original if its own format is accepted. From a header, this is so for JPEG, PNG, GIF, BMP and
   SVG unless it refuses them, and for WebP, AVIF, HEIC and TIFF if it names them. An original that isn't accepted and is too
   large to convert is the error `LIMIT_EXCEEDED`.
@@ -244,7 +244,7 @@ The times are for a quarter of these pictures, in Node.js on an AMD EPYC 9V74. C
   To save time, ask for a smaller picture.
 - **It's about estimates, not a clock.** Workers have none while they calculate. So the same options always give the same file, and a single conversion can take
   longer than its number. These are milliseconds on Cloudflare: a fast server, such as one with an AMD EPYC 9V74, needs about half of them.
-- **What it decides:** whether a picture or an opaque animation can become AVIF with [`format: "auto"`](#the-smallest-format), up to which size `optimize` [repacks a
+- **What it decides:** whether a picture or an opaque animation can become AVIF with [`format: "auto"`](#the-smallest-format), whether it makes a lossless WebP file next to the AVIF file and takes the smaller one, up to which size `optimize` [repacks a
   JPEG file](#repacked-jpeg-files), how long the encoder looks for copies in lossless WebP files, and whether a still picture is also tried as a [lossless WebP file with
   fewer colors](#formats). All of these limits grow by the same factor. With a fixed `format`, only WebP files can change, and photos hardly ever do.
 - **`effort` is something else:** it decides how hard the encoder tries at each step, whatever time there is. `effort: "small"` also means `cpuMs: Infinity`, unless you

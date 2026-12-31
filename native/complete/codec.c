@@ -1002,7 +1002,8 @@ PROMISE(
 	return &last;
 }
 
-/* There is an AVIF file of these RGBA pixels with so many bytes. What their colors mean is behind them, see take_colors(). Write a WebP file if that is shorter, or else an empty result. */
+/* There is an AVIF file of these RGBA pixels with so many bytes. What their colors mean is behind them, see take_colors(). Write a WebP file if that is better, see
+ * webp-choice.h, or else an empty result. */
 EMSCRIPTEN_KEEPALIVE
 const Result *
 webp_below(uint8_t *data, size_t len, int w, int h, int quality, int ways, size_t avif)
@@ -1011,6 +1012,11 @@ webp_below(uint8_t *data, size_t len, int w, int h, int quality, int ways, size_
 	Settings config;
 	Output out = { 0 };
 	const size_t size = picture_size(w, h);
+	/* The AVIF file has taken most of the usual time, so only with more than that is there a longer search. */
+	if (more_time(ways) > 0) {
+		img.took = time_for_file(0, 0, (Sides) { w, h }, (Sides) { w, h });
+		img.took.more = more_time(ways);
+	}
 	int status = configuration(&config, quality, ways, 0);
 	if (!status)
 		status = take_colors(&img, data + size, len - size);
@@ -1018,6 +1024,9 @@ webp_below(uint8_t *data, size_t len, int w, int h, int quality, int ways, size_
 		swap_rb(data, size);
 		status = encode_below(&config, &img, avif, &out);
 	}
+	/* An empty result has no place for it. */
+	if (!out.size)
+		profile_free(&img.profile);
 	finish(&img, &out, status, 0);
 	return &last;
 }

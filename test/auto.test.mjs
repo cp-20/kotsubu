@@ -105,6 +105,22 @@ test("each result has a format that was accepted, looks like its source, and is 
     assert(bytes.auto < 1.05 * Math.min(bytes.webp, bytes.avif), JSON.stringify(bytes));
 });
 
+test("without a limit for the time, the smallest file of all wins", async () => {
+    // Not for "gradient": rows that repeat at a slant take 200 bytes without losses, but the guess expects thousands, so nobody makes that file.
+    let smaller = 0;
+    for (let i = 0; i < 30; i++) {
+        const kind = ["drawing", "shape"][i % 2], file = await picture(kind, 150 + random(350), 150 + random(350)), options = { quality: i % 4 < 2 ? "auto" : 50 + random(45) };
+        const usual = await convert(file, { ...options, accept: chrome }), all = await convert(file, { ...options, accept: chrome, cpuMs: Infinity });
+        const avif = await convert(file, { ...options, accept: ["avif"] }), exact = await convert(file, { format: "webp", lossless: true, cpuMs: Infinity });
+        const least = Math.min(avif.data.length, exact.data.length), label = `${i} ${kind} ${JSON.stringify(options)}: ${all.format} with ${all.data.length} bytes, AVIF ${avif.data.length}, WebP ${exact.data.length}, usually ${usual.data.length}`;
+        // With lossless: true, a small file has up to 14 other bytes, also next to one for format: "webp".
+        assert(all.data.length <= least + 20, label);
+        assert(usual.data.length <= 1.3 * least || usual.format === "webp", label);
+        smaller += all.data.length < usual.data.length;
+    }
+    assert(smaller, "more time never helps");
+});
+
 test("exact pixels stay exact in the smallest format that can keep them", async () => {
     for (const kind of Object.keys(kinds)) {
         const file = await picture(kind, 90 + random(100), 90 + random(100));

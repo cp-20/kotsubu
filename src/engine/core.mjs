@@ -23,7 +23,7 @@ export function join(v, i) {
     return data;
 }
 
-// Read a Result of codec.c: words, then the file. With an AVIF file of more than `most` bytes, belowAvif() may find a shorter WebP file, if this isn't 0.
+// Read a Result of codec.c: words, then the file. With an AVIF file of more than `most` bytes, belowAvif() may find a better WebP file, if this isn't 0.
 export function result(v, at) {
     const h = v.HEAPU32, i = at >>> 2;
     const [status, width, height, originalWidth, originalHeight, frames, general] = h.subarray(i, i + 7);
@@ -56,7 +56,8 @@ export function convert(v, bytes, kind, p, raw) {
         raw?.frames > 1 ? 1 : 0, p.careful));
 }
 
-// The size of an AVIF file is known now. A WebP file of the same pixels is the result if it's shorter.
+// The size of an AVIF file is known now. A WebP file without losses is the result if it's shorter, or with the
+// usual time only a little longer. See webp-choice.h.
 export function belowAvif(v, raw, p, avif) {
     const { data, colors = [] } = raw, size = data.length + colors.length, ptr = v._malloc(size);
     if (!ptr) return { status: 413 };

@@ -76,11 +76,40 @@ fewer_colors(void)
 		fail("fewer colors in a huge picture");
 }
 
+/* Next to an AVIF file: a short lossless file is enough. With the usual time, it may be a quarter longer, and with more of it, only the bytes
+ * count, so that an AVIF file is always made first. */
+static void
+next_to_avif(void)
+{
+	Guess g = { .lossless = 4000, .lossy = 100, .area = 1000 * 1000 };
+	const Guess few = { .lossless = 40000, .lossy = 100, .area = 1000 * 1000, .few = 1 }, busy = { .lossless = 400000, .lossy = 900000, .area = 1000 * 1000 };
+	if (!lossless_before_avif(&g, 0) || !lossless_before_avif(&few, 0) || lossless_before_avif(&busy, 0))
+		fail("a wrong first file next to an AVIF file");
+	if (!lossless_beats_avif(&g, 20000, 0) || lossless_beats_avif(&g, 200000, 0))
+		fail("a wrong limit for a lossless file without an AVIF file");
+	if (!lossless_will_do(&g, 60000) || lossless_will_do(&g, 100000))
+		fail("a wrong limit for a lossless file without time for an AVIF file");
+	if (!lossless_before_avif(&busy, 1) || lossless_beats_avif(&busy, 850000, 1) || !lossless_beats_avif(&busy, 600000, 1))
+		fail("a wrong choice if an AVIF file is late");
+	if (avif_pays_until(&g, 5000) >= avif_pays_until(&g, 6000))
+		fail("a longer lossless file isn't worse");
+	if (!lossless_may_be_smaller(&g, 3000) || lossless_may_be_smaller(&g, 1000) || !fewer_colors_may_be_smaller(&g, 3000, 5000) || fewer_colors_may_be_smaller(&g, 3000, 9000))
+		fail("a wrong choice of files after an AVIF file");
+	g.smooth = 1;
+	/* Nobody tries fewer colors here, so this is only about the exact file. */
+	const uint32_t most = avif_pays_until(&g, 10000);
+	if (most != 8000 || most * DEARER != 10000)
+		fail("an exact file of 10000 bytes counts from an AVIF file of %u bytes on", most);
+	if (fewer_colors_may_be_smaller(&g, 3000, 5000))
+		fail("fewer colors in a smooth picture, next to an AVIF file");
+}
+
 int
 main(void)
 {
 	large_page();
 	fewer_colors();
+	next_to_avif();
 	static const int sizes[][2] = { { 500, 500 }, { 1000, 400 }, { 1000, 1000 } }, steps[] = { 4, 12 };
 	int pictures = 0, tries = 0;
 	for (size_t c = 0; c < sizeof(all) / sizeof(*all); c++)
