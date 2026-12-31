@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["a mean call always covers a full vector", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "min (w - start step k) step", "step"],
+    ["a partial mean call discards its last column", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "w - start step k", "w - start step k - 1"],
+    ["the first mean call starts one item late", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "(step k : Nat) := step * k", "(step k : Nat) := step * k + 1"],
+    ["the next mean call repeats the final item", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "= start step k + step :=", "= start step k + step - 1 :="],
+    ["the mean call at the end of the row has another item", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "j < count step w k", "j ≤ count step w k"],
+    ["a mean beyond the row has a call", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "inside : x < w) :\n    real step", "inside : x ≤ w) :\n    real step"],
+    ["the last mean belongs to the next call", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "k = x / step ∧", "k = x / step + 1 ∧"],
+    ["the local mean position is the quotient", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "j = x % step :=", "j = x / step :="],
+    ["color DC calls count blocks instead of MCUs", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "if color then 512", "if color then 1024"],
+    ["a gray DC call stops at 512 blocks", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "else 1024", "else 512"],
     ["the DC-only stream predicts all colors from blue", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "Means.words b.side (p b.channel)", "Means.words b.side (p b.side)"],
     ["a progressive scan sends the following DC fields first", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "one p b ++ stream (advance p b) xs", "stream (advance p b) xs ++ one p b"],
     ["a DC-only scan resets the other predictors", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "stream (advance p b) xs", "stream (fun _ => b.q 0) xs"],
