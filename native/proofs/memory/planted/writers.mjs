@@ -495,6 +495,18 @@ export default [
 ];
 
 export const programs = [
+    ["a leading slot looks behind its own block", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "marked t.index (notes", "marked (t.index - 1) (notes"],
+    ["the final queued slot uses the next start count", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "(notes (beginAt run) (earlier", "(notes (beginAt (run + 1)) (earlier"],
+    ["the current occupied block is omitted from the note list", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "(earlier ++ b :: suffix))", "(earlier ++ suffix))"],
+    ["the suffix moves before the current block", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "(earlier ++ b :: suffix))", "(earlier ++ suffix ++ [b]))"],
+    ["the odd flag is lost when writing the slot", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "ACEndSlot.write m marked", "ACEndSlot.write m false"],
+    ["the slot decoder restores a second pending run", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "file c blocks", "file c (2 * blocks)"],
+    ["an end value skips the first input bit", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "scan file c blocks", "scan file { c with bit := c.bit + 1 } blocks"],
+    ["the last slot loses the current byte offset", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "let cursor := { c with bit := (w.bits .jpeg).length + (s.stream left).length }", "let cursor := { c with bit := (s.stream left).length }"],
+    ["an empty slot retains a physical word", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "t.pending = 0 → words = []", "t.pending = 0 → words = [0]"],
+    ["the initial word has a phantom neighbouring slot", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "s.mode input = x ∧ Entries", "s.mode input = x + 1 ∧ Entries"],
+    ["the selected slot maps to its successor", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "s.mode x = Issued.word", "s.mode (x + 1) = Issued.word"],
+    ["the leading slot decodes an extra block", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "recover s scan data cursor t.pending", "recover s scan data cursor (t.pending + 1)"],
     ["the end reader consumes a code before checking for zero", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "if n = 0 then Except.ok c", "if n = 1 then Except.ok c"],
     ["the initial reader selects the chroma book", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "then scan.firstAc (book s 2)", "then scan.firstAc (book s 3)"],
     ["the refinement reader selects the luminance DC book", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "else scan.laterAc (book s 2)", "else scan.laterAc (book s 0)"],
