@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the largest run that still fits is closed early", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "32767 - 32 < n", "32767 - 32 ≤ n"],
+    ["the next batch reserves one too few blocks", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "32767 - 32 < n", "32767 - 31 < n"],
+    ["a forced run drops its earliest square", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "then old else []", "then old.tail else []"],
+    ["the just-closed run remains in the counter", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "then [] else old", "then old else old"],
+    ["the counter closes at the next square", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "[ACRunUpdate.code 2 n]", "[ACRunUpdate.code 2 (n + 1)]"],
+    ["the reserve is one below the legal boundary", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "(keep old).length ≤ 32735", "(keep old).length ≤ 32734"],
+    ["the forced word is offset by a token", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "(left.length + j) y", "(left.length + j + 1) y"],
+    ["the forced closing word decodes the retained squares", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "ACManyBytes.received s scan data (emit old) i", "ACManyBytes.received s scan data (keep old) i"],
     ["the forced end is present even with no carried squares", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "if n = 0 then []", "if n = 0 then [0]"],
     ["the forced end includes the first block of the next run", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "[ACRunUpdate.code 2 n]", "[ACRunUpdate.code 2 (n + 1)]"],
     ["the forced run chooses the initial scan code", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "[ACRunUpdate.code 2 n]", "[ACRunUpdate.code 1 n]"],
