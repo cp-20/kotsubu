@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["a negative coefficient uses a signed quotient for corrections", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "let n := v.natAbs / 2 ^ low", "let n := v.toNat / 2 ^ low"],
+    ["a new sign contributes a correction digit", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "if 1 < n then", "if 0 < n then"],
+    ["an old nonzero level contributes the opposite digit", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "decide (n % 2 = 1)", "decide (n % 2 = 0)"],
+    ["the correction walk consumes each level twice", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "q (i + 1) n", "q i n"],
+    ["the first digit comes from the next position", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "digit scan.low (q i)).toList", "digit scan.low (q (i + 1))).toList"],
+    ["the correction list starts with a padded zero", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "| _, 0 => []", "| _, 0 => [false]"],
+    ["a correction band omits its highest coefficient", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "q scan.first (length scan)", "q scan.first (length scan - 1)"],
+    ["a block uses its digits in reverse order", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "= square scan q := by", "= (square scan q).reverse := by"],
+    ["the correction stream changes the order of blocks", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "= qs.flatMap (square scan)", "= qs.reverse.flatMap (square scan)"],
     ["a refinement sign counts magnitude two", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "decide ((q i).natAbs / 2 ^ scan.low = 1)", "decide ((q i).natAbs / 2 ^ scan.low = 2)"],
     ["the sign list includes one position beyond the band", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "List.range (length scan)).filter", "List.range (length scan + 1)).filter"],
     ["the sign search counts from zero", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "filter fun i => fresh scan q (scan.first + i)", "filter fun i => fresh scan q i"],
