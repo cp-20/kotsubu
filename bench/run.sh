@@ -12,6 +12,7 @@ node bench/fetch.mjs "$@"
 # Only the times need a CPU for themselves.
 bash scripts/one-cpu.sh node bench/versus.mjs times "$@"
 node bench/versus.mjs scores "$@"
+node bench/quality.mjs "$@"
 node bench/versus-join.mjs "$@"
 node bench/versus-pictures.mjs "$@"
 node bench/report.mjs "bench/local/$run/results.json" "bench/local/$run"

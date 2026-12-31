@@ -3,10 +3,14 @@
 [Open the results](https://cp-20.github.io/kotsubu/)
 
 How long does a conversion take, how large is the result, and how good does it
-look? This benchmark makes WebP files of public pictures, at quality 80 and at
-most 360 and 1000 pixels wide and high, with Kotsubu and with the latest
-version of
+look? This benchmark makes WebP files of public pictures, at most 360 and 1000
+pixels wide and high, with Kotsubu and with the latest version of
 [wasm-image-optimization](https://www.npmjs.com/package/wasm-image-optimization).
+
+Nobody chooses a quality for Kotsubu, as in most programs that use it. The other
+package then makes files without losses, about 8 times as large. So it gets
+quality 70 for the times, which usually looks as good, and
+[quality.mjs](quality.mjs) finds the size of its files with the same score.
 
 ## Run it
 

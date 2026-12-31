@@ -47,11 +47,13 @@ const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)
         for (const id of ["k", "o"]) {
             if (!a[id].error !== !b[id].error) problems.push(`${p.id} ${width} ${id}: only one step has the error ${a[id].error ?? b[id].error}`);
             if (a[id].error) { errors[id] ??= a[id].error; continue; }
-            if (!b[id].error && a[id].bytes !== b[id].bytes) problems.push(`${p.id} ${width} ${id}: ${a[id].bytes} and ${b[id].bytes} bytes`);
-            row[id] = [round(a[id].ms, 3), a[id].bytes, b[id].score ?? null, b[id].memory ?? null];
+            if (id === "k" && !b[id].error && a[id].bytes !== b[id].bytes) problems.push(`${p.id} ${width} ${id}: ${a[id].bytes} and ${b[id].bytes} bytes`);
+            // The other package has a lower quality for the times of still pictures.
+            row[id] = [round(a[id].ms, 3), b[id].bytes ?? a[id].bytes, b[id].score ?? null, b[id].memory ?? null];
             if (a[id].ms === null) problems.push(`${p.id} ${width} ${id}: no time`);
         }
         if (row.k && row.o && a.k.size !== a.o.size) problems.push(`${p.id} ${width}: ${a.k.size} against ${a.o.size} pixels`);
+        if (b.k80?.bytes) row.k80 = [b.k80.bytes, b.k80.score ?? null];
         if (width === 360 && a.fast && !a.fast.error) row.fast = [round(a.fast.ms, 3), a.fast.bytes];
         if (a.auto && !a.auto.error) row.auto = [round(a.auto.ms, 3), a.auto.bytes, a.auto.type];
         if (a.avif && !a.avif.error) row.avif = [round(a.avif.ms, 3), a.avif.bytes];

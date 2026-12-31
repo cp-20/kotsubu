@@ -1,8 +1,10 @@
 // node bench/versus.mjs times|scores [--smoke | --every=N] [--part=I/N] [NAME=PACKAGE_FOLDER ...]: Kotsubu and wasm-image-optimization
 //
-// Both run in local workerd, and make WebP files at quality 80 which fit into 360 and 1000 pixels.
-//   times   CPU time and bytes, also of our format "auto" with quality "auto", next to an AVIF file of the other one. Needs one CPU without other work: taskset -c 0 node bench/versus.mjs times
-//   scores  SSIMULACRA2 and memory. Uses all CPUs.
+// Both run in local workerd, and make WebP files which fit into 360 and 1000 pixels. Nobody sets a quality for ours, so that each picture gets what it
+// needs. The other one has quality 100 without a number, which is a file without losses. So it gets 70 for the times, which usually looks as good, and
+// quality.mjs finds the size of its files with the same look. For animations and for the scores, it gets 80, and ours is made with that number, too.
+//   times   CPU time and bytes, also of our format "auto", next to an AVIF file of the other one. Needs one CPU without other work: taskset -c 0 node bench/versus.mjs times
+//   scores  SSIMULACRA2 and memory, also of ours at quality 80. Uses all CPUs.
 // Each step writes STEP-I.json, and versus-join.mjs makes one file of them. With --part, several computers share the work. The times
 // are only comparable from the same kind of CPU. If a step stops, the same command goes on where it was.
 // More packages are other builds of Kotsubu, for the times only: the folder has their worker.mjs. Then a table at the end compares them.
@@ -104,8 +106,10 @@ class Runner {
 
 /** An AVIF file of the other package with this quality looks about as good as ours with "auto". Its time hardly depends on it. */
 const avifLike = 55;
+/** And a still WebP file. The time grows with the quality: from 50 to 80 by a fifth. */
+const webpLike = 70;
 const round = (n, digits) => +n.toFixed(digits);
-const target = (format, width, quality = 80) => `${format}/${quality}/${width}/${width}`;
+const target = (format, width, quality = "auto") => `${format}/${quality}/${width}/${width}`;
 
 /** Our result says which size is right for the picture, and both make the same one. Without a result, the picture itself says it. */
 async function sizeOf(p, width, ours) {
@@ -144,7 +148,7 @@ async function times(list, tables) {
     for (const p of list.filter(p => p.kind === "jpeg").slice(0, smoke ? 1 : 5)) for (const id of ["k", "o"]) {
         const runner = await new Runner(() => worker(builds[id])).start(), body = readFileSync(p.path);
         await runner.send(body, "none/0/1/1");
-        const r = await runner.send(body, target("webp", 360));
+        const r = await runner.send(body, target("webp", 360, id === "o" ? webpLike : "auto"));
         if (!r.error) first.push({ id: p.id, engine: id, ms: round(r.ms, 3) });
         await runner.stop();
     }
@@ -152,7 +156,7 @@ async function times(list, tables) {
     for (const id of engines) running[id] = await new Runner(() => worker(builds[id])).start();
     // V8 compiles hot functions again. So each process converts some pictures of all kinds before one counts.
     const some = list.filter((p, i) => i % Math.ceil(list.length / 24) === 0 && p.kind !== "gif" && (p.width ?? 0) * (p.height ?? 0) < 3e6);
-    const warm = async runner => { for (const p of some) if ((await runner.send(readFileSync(p.path), target("webp", 360))).error) await runner.again(); };
+    const warm = async runner => { for (const p of some) if ((await runner.send(readFileSync(p.path), target("webp", 360, 80))).error) await runner.again(); };
     for (const runner of Object.values(running)) await warm(runner);
 
     // While one of them converts, the other one's data leaves the caches. So both run in turns (k o o k k o …), three or more in a
@@ -162,13 +166,13 @@ async function times(list, tables) {
         writes an AVIF file, or converts another picture in between if `alone`. */
     async function both(p, format, width, most, alone = false) {
         const body = readFileSync(p.path), result = {}, taken = {}, rounds = smoke ? 2 : most, auto = format === "auto";
-        const ours = await running.k.convert(body, target(format === "webp-fast" ? "webp" : format, width, auto ? "auto" : 80), warm);
-        const size = await sizeOf(p, width, ours), path = target(format, width, auto ? "auto" : 80), theirs = auto ? `avif/${avifLike}/${size}` : `${format.replace("-fast", "")}/80/${size}`;
+        const ours = await running.k.convert(body, target(format === "webp-fast" ? "webp" : format, width), warm);
+        const size = await sizeOf(p, width, ours), path = target(format, width), theirs = auto ? `avif/${avifLike}/${size}` : `${format.replace("-fast", "")}/${format.startsWith("webp") && !moving.includes(p.group) ? webpLike : 80}/${size}`;
         if (alone) result.o = { error: "NOT ASKED" };
         for (let n = 0; n < rounds; n++) for (const id of engines.length > 2 ? engines.map((_, i) => engines[(i + n) % engines.length]) : n % 2 ? engines.toReversed() : engines) {
             const mine = taken[id] ??= [], last = mine.at(-1) ?? 0;
             // The first conversion doesn't count. Long ones need fewer repetitions.
-            if (result[id]?.error || n >= (last > 2000 ? 2 : last > 300 ? 3 : last > 60 ? 5 : rounds)) { if (id === "o") await running.o.send(photo, target("webp", 360)); continue; }
+            if (result[id]?.error || n >= (last > 2000 ? 2 : last > 300 ? 3 : last > 60 ? 5 : rounds)) { if (id === "o") await running.o.send(photo, target("webp", 360, 80)); continue; }
             const r = await running[id].convert(body, id === "o" ? theirs : path, warm);
             if (r.error) { result[id] = { error: r.error }; continue; }
             if (n && !r.fresh) mine.push(r.ms); else if (!n) mine.push(NaN);
@@ -278,6 +282,8 @@ async function scores(list) {
                         mine[id].moves = movesOf(r.data, await sharp(r.data, { limitInputPixels: false }).metadata());
                     }
                 }
+                const same = await running.k.convert(body, target("webp", width, 80));
+                mine.k80 = same.error ? { error: same.error } : { bytes: same.data.length };
                 if (moves) { mine.moves = movesOf(body, about); continue; }
                 // librsvg draws text with other fonts than Kotsubu, and the score would only be about that.
                 // And nobody knows the right colors of a CMYK file without a profile.
@@ -293,6 +299,7 @@ async function scores(list) {
                     return value;
                 };
                 if (!ours.error) mine.k.score = round(await score(ours.data), 2);
+                if (!same.error) mine.k80.score = round(await score(same.data), 2);
                 assert(!smoke || mine.k.score > 40, `${p.id}: our result at ${width} pixels has a score of only ${mine.k.score}`);
                 if (theirs.error) continue;
                 mine.o.score = round(await score(theirs.data), 2);

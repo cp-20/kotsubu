@@ -41,28 +41,28 @@ export const others = () => { const d = native(), data = results("reference"); r
 /** What the READMEs say about the results. report.test.mjs looks for these sentences and lines of a table. */
 export function sentences(data, server = native(), bundle = results("bundle")) {
     const small = timed(data), { gains, usual } = summary(data), large = facts(timed(data, "s1000")), auto = automatic(small, data.cloud.factor), other = data.other.name, count = small.length.toLocaleString("en"), fit = who => percent(share(small, who, 10)), short = v => ms(v).replace(" ", "");
-    const lines = (...names) => ["speed", "memory", "quality", "files"].map((id, i) => `| ${names[i]} | ${gains.map((x, n) => x[id] ? n ? x[id].text : `**${x[id].text}**` : "–").join(" | ")} |`);
+    const lines = (...names) => ["speed", "memory", "files"].map((id, i) => `| ${names[i]} | ${gains.map((x, n) => x[id] ? n ? x[id].text : `**${x[id].text}**` : "–").join(" | ")} |`);
     // The table of entries: its last column has the size of a Worker.
     const workers = bundle?.rows.map(r => new RegExp(`\\| \`${r.name}\` \\|[^|]*\\|[^|]*\\| ${Math.round(r.gzip / 1000).toLocaleString("en")} KB\\b[^|]*\\|`)) ?? [];
     return {
         "README.md": [
             ...workers,
-            `This is Kotsubu ${data.version} next to ${other} ${data.other.version}, with ${count} public pictures, each as a WebP of at most 360 × 360 pixels at quality 80.`,
+            `This is Kotsubu ${data.version} next to ${other} ${data.other.version}, with ${count} public pictures, each as a WebP of at most 360 × 360 pixels.`,
             `| | ${gains.map(x => x.name).join(" | ")} |`,
-            ...lines("Speed", "Memory", "Quality, in points", "File size"),
+            ...lines("Speed", "Memory", "File size at the same look"),
             `With at most 1000 × 1000 pixels, the usual picture takes ${ms(large.time.k)} instead of ${ms(large.time.o)}.`,
             `By our estimate, ${fit("k")} of the pictures take less than the 10 ms of CPU time that Workers Free has for a request, and ${fit("o")} with ${other}.`,
-            ...auto ? [`With \`format: "auto"\` and \`quality: "auto"\`, ${percent(auto.within[0])} do. A still picture then usually takes ${percent(1 - auto.bytes[0])} fewer bytes than a WebP file of ${other} that looks as good. An AVIF file of that one takes ${ms(auto.time[1])}.`] : [],
+            ...auto ? [`With \`accept\`, which also gives AVIF files, ${percent(auto.within[0])} do. A still picture then usually takes ${percent(1 - auto.bytes[0])} fewer bytes than a WebP file of ${other} that looks as good. An AVIF file of that one takes ${ms(auto.time[1])}.`] : [],
             ...server ? [`[${serverTitle(server)}](https://cp-20.github.io/kotsubu/compare.html)`] : [],
         ],
         "README.ja.md": [
             ...workers,
             `Kotsubu ${data.version}と${other} ${data.other.version}を、公開画像${count}枚で比べました。`,
             `| | ${gains.map((x, n) => n ? x.name : "全体").join(" | ")} |`,
-            ...lines("速度", "メモリ", "画質 (点)", "ファイルサイズ"),
+            ...lines("速度", "メモリ", "同じ見た目でのファイルサイズ"),
             `ふつうの画像にかかるCPU時間は、360×360ピクセル以内で${short(usual.time.k)} (${other}は${short(usual.time.o)})、1000×1000ピクセル以内で${short(large.time.k)} (同${short(large.time.o)}) です。`,
             `Workers Freeが1リクエストに許す10msに収まるのは、見積もりで${fit("k")}、${other}では${fit("o")}です。`,
-            ...auto ? [`\`format: "auto"\`と\`quality: "auto"\`なら${percent(auto.within[0])}が収まり、静止画のファイルは、同じ見た目になる${other}のWebPより、ふつう${percent(1 - auto.bytes[0])}小さくなります。${other}でAVIFを作ると${short(auto.time[1])}かかります。`] : [],
+            ...auto ? [`\`accept\`でAVIFも使うと${percent(auto.within[0])}が収まり、静止画のファイルは、同じ見た目になる${other}のWebPより、ふつう${percent(1 - auto.bytes[0])}小さくなります。${other}でAVIFを作ると${short(auto.time[1])}かかります。`] : [],
             ...server ? [`[サーバーでは、sharpやFFmpegの${times(lead(server))}倍の速さ](https://cp-20.github.io/kotsubu/compare.html)`] : [],
         ],
     };
@@ -85,7 +85,7 @@ export function limits(data) {
     };
     const count = list => `${list.filter(fits).length} of ${list.length}`;
     return [
-        `By our estimate, ${part(small)} of the ${small.length.toLocaleString("en")} public pictures of`, `at quality 80, and ${part(large)} with at most 1000 × 1000:`,
+        `By our estimate, ${part(small)} of the ${small.length.toLocaleString("en")} public pictures of`, `of at most 360 × 360 pixels, and ${part(large)} with at most 1000 × 1000:`,
         ...rows.map(row => [names[row.id], ...[small, large].map(list => list.filter(p => row.kinds.includes(p.kind)))]).filter(([, own]) => own.length).map(([[name, why], own, wide]) => `| ${name} | ${count(own)} | ${count(wide)} | ${why(own, wide)} |`),
         ...[data.cloud.low, data.cloud.high].map((v, i) => `${i ? "with" : "With"} ${v}, ${part(small, 10 * data.cloud.factor / v)}`),
     ];
@@ -98,7 +98,7 @@ export function updated(text, wanted) {
     for (const line of wanted) {
         // A size of a Worker, which comes from another measurement
         if (line instanceof RegExp) continue;
-        const cell = line.match(/^\| ([^|]*[a-z][^|]*) \|/)?.[1], same = new RegExp(words(line)), other = cell ? new RegExp(`^\\| ${escape(cell)} \\|.*$`, "m") : new RegExp(line.split(new RegExp(`(${number})`)).map((p, i) => i % 2 ? number : words(p)).join(""));
+        const cell = line.match(/^\| ([^|]*\p{L}[^|]*) \|/u)?.[1], same = new RegExp(words(line)), other = cell ? new RegExp(`^\\| ${escape(cell)} \\|.*$`, "m") : new RegExp(line.split(new RegExp(`(${number})`)).map((p, i) => i % 2 ? number : words(p)).join(""));
         const old = text.match(same)?.[0] ?? text.match(other)?.[0];
         if (old === undefined && (!last || cell)) throw new Error("No place for this: " + line);
         if (old === undefined) text = text.replace(last, () => `${last}${/[。]$/.test(last) ? "" : "\n"}${line}`), last = line;

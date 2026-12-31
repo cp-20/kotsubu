@@ -128,22 +128,21 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 ## 性能
 
-[![Kotsubuとwasm-image-optimizationの速度、メモリ、画質、ファイルサイズ](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
+[![Kotsubuとwasm-image-optimizationの速度、メモリ、ファイルサイズ](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
 元の画像の形式ごとの違いは次のとおりです。
 
 | | 全体 | JPEG | PNG | WebP | AVIF | GIF | SVG |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 速度 | **11×** | 13× | 9.0× | 7.4× | 6.9× | 107× | 12× |
+| 速度 | **10×** | 13× | 8.3× | 7.2× | 6.8× | 106× | 9.6× |
 | メモリ | **−76%** | −78% | −76% | −76% | −60% | −88% | −76% |
-| 画質 (点) | **+14** | +17 | +16 | +11 | +9 | – | +9 |
-| ファイルサイズ | **−19%** | −22% | −15% | −15% | −9% | −9% | −53% |
+| 同じ見た目でのファイルサイズ | **−17%** | −14% | −20% | −18% | – | −11% | −37% |
 
-Kotsubu 0.11.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内、Q80のWebPで、画質の点はSSIMULACRA2です。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で6.7ms (wasm-image-optimizationは75ms)、1000×1000ピクセル以内で12ms (同328ms) です。
+Kotsubu 0.12.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で7.2ms (wasm-image-optimizationは76ms)、1000×1000ピクセル以内で12ms (同330ms) です。
 
-AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで68%、wasm-image-optimizationでは7%です。`format: "auto"`と`quality: "auto"`なら55%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう29%小さくなります。wasm-image-optimizationでAVIFを作ると394msかかります。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで66%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと54%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう23%小さくなります。wasm-image-optimizationでAVIFを作ると409msかかります。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
 
-[サーバーでは、sharpやFFmpegの5.9倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
+[サーバーでは、sharpやFFmpegの5.6倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 
 [ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の数字を見られます。[自分で測ることもできます](bench/README.md)。
 

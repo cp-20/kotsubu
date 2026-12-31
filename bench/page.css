@@ -27,7 +27,7 @@ h2 + p { margin-top: 12px; }
 a { color: var(--strong); text-decoration: none; font-weight: 600; } a:hover { text-decoration: underline; text-underline-offset: 4px; }
 code { font: .92em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 :focus-visible { outline: 2px solid var(--strong); outline-offset: 4px; border-radius: 4px; }
-.note { font-size: 14px; margin-top: 16px; }
+.note { font-size: 14px; margin-top: 16px; } details + h3 { margin: 48px 0 16px; }
 
 /* The first screen: a dark green tray, and one grain for each picture */
 .stage { background: var(--stage); color: var(--rice); } .stage p { color: var(--sage); } .stage :focus-visible { outline-color: var(--rice); }
@@ -59,7 +59,7 @@ section { padding: 88px 0 0; } .split { display: grid; grid-template-columns: mi
 /* The same for each file format */
 .formats { margin-top: 32px; } .formats > div { display: grid; grid-template-columns: 112px minmax(0, 1fr) 96px; gap: 0 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--hairline); }
 .formats p { color: var(--ink); line-height: 1.25; } .formats p b { display: block; } .formats small { font-size: 13px; color: var(--quiet); } .formats strong { font: 600 24px/1 Grain, system-ui, sans-serif; letter-spacing: -.01em; text-align: right; color: var(--strong); } .formats .same { color: var(--quiet); font-size: 18px; }
-.bar { display: flex; align-items: center; gap: 8px; height: 20px; font-size: 14px; white-space: nowrap; color: var(--quiet); } .bar i { flex: none; height: 8px; min-width: 2px; border-radius: 0 4px 4px 0; width: calc((100% - 64px) * var(--v)); background: var(--theirs); } .bar.k { color: var(--ink); font-weight: 600; } .bar.k i { height: 14px; background: var(--ours); } .bar.t i, .race .t i { background: none; border: 1.5px solid var(--theirs); }
+.bar { display: flex; align-items: center; gap: 8px; height: 20px; font-size: 14px; white-space: nowrap; color: var(--quiet); } .bar i { flex: none; height: 8px; min-width: 2px; border-radius: 0 4px 4px 0; width: calc((100% - 64px) * var(--v)); background: var(--theirs); } .bar.k { color: var(--ink); font-weight: 600; } .bar.k i { height: 14px; background: var(--ours); } .bar.t i, .race .t i { background: none; border: 1.5px solid var(--theirs); } .bar.a { color: var(--ink); } .bar.a i, .race .a i { background: none; border: 1.5px solid var(--ours); } .race .a .big { color: var(--strong); }
 .cut i { -webkit-mask: linear-gradient(105deg, #000 calc(100% - 20px), #0000 calc(100% - 19.5px) calc(100% - 15px), #000 calc(100% - 14.5px)); mask: linear-gradient(105deg, #000 calc(100% - 20px), #0000 calc(100% - 19.5px) calc(100% - 15px), #000 calc(100% - 14.5px)); }
 
 /* What isn't good yet */

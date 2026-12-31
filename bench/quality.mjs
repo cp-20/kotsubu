@@ -3,7 +3,7 @@
 // The same number for the quality means something else in each package. So both write each picture
 // at six qualities, two metrics compare the results with it, and the sizes are those at equal
 // scores. Results go to quality-I.json next to those of the other steps, and versus-join.mjs adds
-// them to its file. That takes about half a second for each picture and CPU, and npm run bench doesn't do it.
+// them to its file. That takes about a second for each picture and CPU.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -62,7 +62,7 @@ async function engines() {
 }
 
 /** The picture in the size of the benchmark. Both packages get these pixels, so that only their writers matter. */
-async function source(p) {
+export async function source(p) {
     const file = readFileSync(p.path), options = { limitInputPixels: false };
     if (p.kind === "svg") {
         // A drawing gets sharp edges in any size.
@@ -88,7 +88,7 @@ export function distance(a, b) {
 }
 
 /** { width, height, webp: { engine: [[bytes, SSIMULACRA2, butteraugli], ...] }, jpeg, png: { engine: [bytes, whether the pixels are exact] }, lossless,
-    auto: { kotsubu: [bytes, SSIMULACRA2, butteraugli, format], avif: [those of the other package], webp: [its best one with losses], exact: its bytes without losses } } */
+    auto: { kotsubu: [bytes, SSIMULACRA2, butteraugli, format], usual: ours as WebP without a quality, avif: [those of the other package], webp: [its best one with losses], exact: its bytes without losses } } */
 async function measure(p, packages, tools, temp) {
     const png = await source(p), pixels = await rgba(png), row = { width: pixels.info.width, height: pixels.info.height };
     // The metrics don't know transparency, and JPEG doesn't either.
@@ -113,6 +113,7 @@ async function measure(p, packages, tools, temp) {
     // Both chosen by us: the format and the quality
     const auto = Buffer.from(await packages.kotsubu(flat, { format: "auto", quality: "auto", accept: ["avif", "webp"] })), kind = auto.toString("latin1", 0, 4) === "RIFF" ? "webp" : "avif";
     row.auto = { kotsubu: [...await compared(auto, kind, "-auto"), kind], avif: [], webp: [], exact: (await packages.other(flat, { format: "webp", quality: 100 })).length };
+    row.auto.usual = await compared(Buffer.from(await packages.kotsubu(flat, { format: "webp" })), "webp", "-usual");
     row.auto.webp.push(await compared(Buffer.from(await packages.other(flat, { format: "webp", quality: 99 })), "webp", "-best"));
     for (const quality of avifs) row.auto.avif.push(await compared(Buffer.from(await packages.other(flat, { format: "avif", quality })), "avif", "-avif"));
     for (const [name, options] of [["png", { format: "png", quality: 100 }], ["lossless", { format: "webp", quality: 100 }]]) {
@@ -155,13 +156,14 @@ export function bytesAt(points, wanted, score) {
     const [p, q] = [list[Math.max(0, i - 1)], list[i]];
     return Math.exp(q[0] === p[0] ? q[1] : p[1] + (q[1] - p[1]) * (wanted - p[0]) / (q[0] - p[0]));
 }
-/** Our file with format "auto" and quality "auto", next to the smallest WebP and the smallest AVIF file of the other package with the same
-    SSIMULACRA2: { k: [bytes, points, format], o: [WebP, AVIF] }. Without losses, a WebP file has any score. A format that doesn't reach it has null. */
+/** Our WebP file without a quality, and ours with `accept`, next to files of the other package that look as good: { usual: [bytes, points],
+    k: [bytes, points, format], o: [WebP, AVIF, the quality of the WebP file, its size without a number] }. All of them have at least the points of the worse one of
+    ours, so that one can compare any two. Without losses, a WebP file has any score. A format that doesn't reach it has null. */
 export function automatic({ webp, auto }) {
-    const [bytes, points, , format] = auto.kotsubu, whole = n => n === null ? null : Math.round(n), lossy = bytesAt([...webp.other, ...auto.webp], points, p => p[1]);
+    const [bytes, points, , format] = auto.kotsubu, [b, p] = auto.usual, wanted = Math.min(points, p), list = [...webp.other, ...auto.webp], steps = [...qualities.webp, 99], score = p => p[1], whole = n => n === null ? null : Math.round(n);
     // Below the lowest quality that was measured, nobody knows the size.
-    const low = Math.min(...webp.other.map(p => p[1])) > points;
-    return { k: [bytes, points, format], o: [low ? null : whole(Math.min(lossy ?? Infinity, auto.exact)), whole(bytesAt(auto.avif, points, p => p[1]))] };
+    const low = Math.min(...webp.other.map(score)) > wanted, right = bytesAt(list.map((p, i) => [Math.exp(steps[i]), p[1]]), wanted, score);
+    return { usual: [b, p], k: [bytes, points, format], o: [low ? null : whole(Math.min(bytesAt(list, wanted, score) ?? Infinity, auto.exact)), whole(bytesAt(auto.avif, wanted, score)), right && whole(Math.log(right)), auto.exact] };
 }
 
 /** Our bytes at the same SSIMULACRA2 as a part of those of the other package, minus 1: the quartiles of all pictures. Files without

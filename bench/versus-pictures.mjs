@@ -1,22 +1,25 @@
 // node bench/versus-pictures.mjs [--smoke | --every=N] [FILE.json] [--sheet=SHEET.png]: add small pictures to a file of versus-join.mjs
 //
 // pairs: what the scores mean. A rule chooses them, not somebody who likes them: for each kind below, the still picture whose
-// difference between the two scores at 360 pixels is the closest to the median of its kind, among those with a result of at least
+// file as a part of the other one with the same points is the closest to the median of its kind, among those with a result of at least
 // 160 × 120 pixels, and without a person that somebody could recognize. Only for that, somebody looks at them. All show the same 160 × 120 pixels of the careful reduction and of both results: those with the most detail,
 // which is the largest sum of differences between neighbours in brightness, looked for in steps of 8 pixels.
 // examples: one picture for each row of the page. --sheet shows the candidates: files that may be changed without conditions
 // but the name of the author, with times close to the median of their row. Somebody chooses from them, and writes the ids below.
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import sharp from "sharp";
 import { pictures, scope } from "./pictures.mjs";
+import { programs, save, source as small } from "./quality.mjs";
 import { rows } from "./stats.mjs";
-import { reduced } from "./versus.mjs";
 
-const pairs = ["screens", "scans", "photos"], cut = { width: 160, height: 120 }, side = 88;
+const run = promisify(execFile), pairs = ["screens", "scans", "photos"], cut = { width: 160, height: 120 }, side = 88;
 // They show people. Look at new ones of the list that this script prints, and add them here.
-const people = ["photos/080", "photos/117"];
+const people = ["photos/045", "photos/080", "photos/117"];
 const chosen = {
     photos: "photos/019", camera: "large/050", "photos-webp": "photos-webp/040", "photos-avif": "photos-avif/116", papers: "comics/008", screens: "screens/084",
     "screens-webp": "screens-webp/034", graphics: "charts/013", drawings: "drawings/046", recordings: "recordings/022", small: "small/002",
@@ -39,23 +42,35 @@ async function busiest(picture) {
     return { ...at, ...cut };
 }
 
+/** The file of the other package with the lowest quality whose points are at least `wanted` */
+async function matching(flat, wanted, score) {
+    let low = 1, high = 100, found;
+    while (low < high) {
+        const quality = low + high >> 1, data = Buffer.from((await optimizeImage({ image: flat, format: "webp", quality })).data), points = await score(data);
+        if (points >= wanted) found = { data, points }, high = quality; else low = quality + 1;
+    }
+    return found;
+}
+
 async function pair(kind) {
     const list = [];
-    for (const p of data.pictures) if (p.kind === kind && p.s360.k?.[2] != null && p.s360.o?.[2] != null) {
+    for (const p of data.pictures) if (p.kind === kind && p.auto?.o[0]) {
         const scale = Math.min(1, 360 / Math.max(p.w, p.h));
-        if (p.w * scale >= cut.width && p.h * scale >= cut.height) list.push([p.s360.k[2] - p.s360.o[2], p]);
+        if (p.w * scale >= cut.width && p.h * scale >= cut.height) list.push([p.auto.usual[0] / p.auto.o[0], p]);
     }
     if (!list.length) return;
     const middle = list.sort((a, b) => a[0] - b[0])[list.length - 1 >> 1][0];
     list.sort((a, b) => Math.abs(a[0] - middle) - Math.abs(b[0] - middle) || (a[1].id < b[1].id ? -1 : 1));
-    const p = list.find(([, p]) => !people.includes(p.id))[1], image = readFileSync(source.get(p.id).path);
-    const ours = await convert(image, { format: "webp", quality: 80, width: 360, height: 360 }), { width, height } = ours;
-    const theirs = await optimizeImage({ image, format: "webp", quality: 80, width, height, fit: "fill", animation: true });
-    assert.deepEqual([ours.data.length, theirs.data.length], [p.s360.k[1], p.s360.o[1]], `${p.id}: these aren't the measured results`);
-    const right = await (await reduced(source.get(p.id), width, height)).png().toBuffer(), place = await busiest(right);
-    const part = async b => uri("webp", await sharp(Buffer.from(b)).flatten({ background: "white" }).extract(place).webp({ lossless: true, effort: 5 }).toBuffer());
-    console.log(`${kind}: ${p.id}, ${p.s360.k[2]} against ${p.s360.o[2]}, the closest of ${list.length} to the median of ${middle.toFixed(2)}, cut at ${place.left},${place.top}. The order is ${list.slice(0, 5).map(([, p]) => p.id).join(", ")}`);
-    return { ...about(p), scores: [p.s360.k[2], p.s360.o[2]], bytes: [p.s360.k[1], p.s360.o[1]], source: await part(right), k: await part(ours.data), o: await part(theirs.data) };
+    const p = list.find(([, p]) => !people.includes(p.id))[1], flat = await sharp(await small(source.get(p.id))).flatten({ background: "white" }).png().toBuffer();
+    const tools = await programs(), temp = mkdtempSync(join(tmpdir(), "kotsubu-pair-")), right = join(temp, "right.png"), result = join(temp, "result.png");
+    await save(sharp(flat), right);
+    const score = async file => { await save(sharp(file), result); return Number((await run(join(tools, "ssimulacra2"), [right, result])).stdout); };
+    const ours = Buffer.from((await convert(flat, { format: "webp" })).data), wanted = await score(ours), theirs = await matching(flat, wanted, score), place = await busiest(flat);
+    rmSync(temp, { recursive: true });
+    assert.equal(ours.length, p.auto.usual[0], `${p.id}: this isn't the measured result`);
+    const part = async b => uri("webp", await sharp(b).extract(place).webp({ lossless: true, effort: 5 }).toBuffer());
+    console.log(`${kind}: ${p.id}, ${ours.length} against ${theirs.data.length} bytes, the closest of ${list.length} to the median of ${middle.toFixed(2)}, cut at ${place.left},${place.top}. The order is ${list.slice(0, 5).map(([, p]) => p.id).join(", ")}`);
+    return { ...about(p), scores: [wanted, theirs.points].map(v => +v.toFixed(2)), bytes: [ours.length, theirs.data.length], source: await part(flat), k: await part(ours), o: await part(theirs.data) };
 }
 
 /** The middle of a picture as a square, from the first frame of an animation */
@@ -79,8 +94,8 @@ if (sheet) {
     for (const [row, id] of Object.entries(chosen)) {
         const p = candidates[row].find(p => p.id === id);
         if (!p) { assert(!data.complete, `${id} isn't a candidate for ${row}`); continue; }
-        const { data: small } = await convert(await square(p, side), { format: "webp", quality: 75 });
-        data.examples[row] = { image: uri("webp", small), ...about(p) };
+        const { data: image } = await convert(await square(p, side), { format: "webp", quality: 75 });
+        data.examples[row] = { image: uri("webp", image), ...about(p) };
     }
     const lines = Object.entries(data).map(([k, v]) => `${JSON.stringify(k)}: ${["pictures", "table"].includes(k) ? "[\n" + v.map(x => JSON.stringify(x)).join(",\n") + "\n]" : JSON.stringify(v)}`);
     writeFileSync(file, `{ ${lines.join(",\n")} }\n`);

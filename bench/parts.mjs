@@ -23,22 +23,22 @@ const paragraphs = list => list.filter(Boolean).map((a, i) => `<p${i ? ' class="
 export const section = (title, text, ...inside) => `<section class="split"><div><h2>${title.html ?? html(title)}</h2>${paragraphs(text)}</div><div class="show">${inside.join("")}</div></section>`;
 
 /* ---- One measure ---- */
-const who = ["k", "o", "t"], bar = (i, v, most, text) => Number.isFinite(v) ? `<div class="bar ${who[i]}${v > most ? " cut" : ""}" style="--v:${Math.max(0, Math.min(1, v / most)).toFixed(4)}"><i></i><span>${html(text)}</span></div>` : "";
+const who = ["k", "o", "t"], bar = (name, v, most, text) => Number.isFinite(v) ? `<div class="bar ${name}${v > most ? " cut" : ""}" style="--v:${Math.max(0, Math.min(1, v / most)).toFixed(4)}"><i></i><span>${html(text)}</span></div>` : "";
 /** How much better we are, for the last column: { text, good } */
 export const factor = v => !Number.isFinite(v) ? null : v >= .95 ? { text: `${v < 9.95 ? v.toFixed(1) : whole(v)}×`, good: v >= 1.1 } : { text: `${(1 / v).toFixed(1)}× slower`, good: false };
 export const part = v => Number.isFinite(v) ? { text: Math.abs(v) < .005 ? "0%" : `${v > 0 ? "+" : "−"}${Math.round(100 * Math.abs(v))}%`, good: v < -.02 } : null;
 export const points = v => Number.isFinite(v) ? { text: Math.abs(v) < .5 ? "0" : `${v > 0 ? "+" : "−"}${Math.round(Math.abs(v))}`, good: v >= .5 } : null;
-/** A bar for each program, and ours is the one to remember */
-export const race = (programs, all, show, top) => `<div class="race">${programs.map((p, i) => Number.isFinite(all[i]) ? `<div class="${who[i]}"><span><b>${html(p)}</b></span><div style="--v:${(all[i] / top).toFixed(4)}"><i></i><span class="big">${html(show(all[i]))}</span></div></div>` : "").join("")}</div>`;
+/** A bar for each program, and ours is the one to remember. A program is a name, or { name, note }. */
+export const race = (programs, all, show, top, names = who) => `<div class="race">${programs.map((p, i) => Number.isFinite(all[i]) ? `<div class="${names[i]}"><span><b>${html(p.name ?? p)}</b>${p.note ? ` <small>${html(p.note)}</small>` : ""}</span><div style="--v:${(all[i] / top).toFixed(4)}"><i></i><span class="big">${html(show(all[i]))}</span></div></div>` : "").join("")}</div>`;
 /**
  * Speed, memory, quality or the size of the files. `claim` is what holds for all pictures, and `all` has its values in the order of `programs`, ours first.
- * Each of `rows` is a file format with its values and its gain. `most` is the end of the scale, if it has one.
+ * Each of `rows` is a file format with its values and its gain. `most` is the end of the scale, if it has one. `names` are the classes of the programs.
  */
-export function measure({ id, name, claim, text, programs, all, rows, show, most, foot = "", inside = "" }) {
+export function measure({ id, name, claim, text, programs, all, rows, show, most, names = who, foot = "", inside = "" }) {
     const top = most ?? Math.max(...known(all)), end = most ?? longest(rows.flatMap(r => r.values));
     return `<section class="split measure" id="${id}"><div><h2><span>${html(name)}</span> ${html(claim)}</h2>${paragraphs(text)}</div><div class="show">
-${race(programs, all, show, top)}
-<div class="formats">${rows.filter(r => known(r.values).length).map(r => `<div><p><b>${html(r.name)}</b><small>${html(r.note)}</small></p><div>${r.values.map((v, i) => bar(i, v, end, show(v))).join("")}</div>${r.gain ? `<strong${r.gain.good ? "" : ' class="same"'}>${html(r.gain.text)}</strong>` : ""}</div>`).join("")}</div>${foot && `<p class="note">${foot}</p>`}${inside}</div></section>`;
+${race(programs, all, show, top, names)}
+<div class="formats">${rows.filter(r => known(r.values).length).map(r => `<div><p><b>${html(r.name)}</b><small>${html(r.note)}</small></p><div>${r.values.map((v, i) => bar(names[i], v, end, show(v))).join("")}</div>${r.gain ? `<strong${r.gain.good ? "" : ' class="same"'}>${html(r.gain.text)}</strong>` : ""}</div>`).join("")}</div>${foot && `<p class="note">${foot}</p>`}${inside}</div></section>`;
 }
 /** What isn't good yet: [what, how much, who is better] */
 export const cons = (title, text, list) => section(title, text, `<ul class="cons">${list.map(([what, much, by]) => `<li><b>${html(what)}</b>${by ? `<em>Better: ${html(by)}</em>` : ""}<span>${html(much)}</span></li>`).join("")}</ul>`);
