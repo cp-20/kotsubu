@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["a signed event is emitted for the previous AC run", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "Events.ac mode side z v", "Events.ac mode side (z - 1) v"],
+    ["a level is emitted with the opposite sign", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "Events.ac mode side z v", "Events.ac mode side z (-v)"],
+    ["a complete zero run is sent as an end of block", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "| .skip => EndCodes.skip mode side", "| .skip => EndCodes.stop side"],
+    ["the current block is left out of an end run", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "Events.run mode b", "Events.run mode (b - 1)"],
+    ["a progressive first scan can use a chroma kind", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "mode = 1 ∧ side = 0 ∧ scan.progressive", "mode = 1 ∧ side < 2 ∧ scan.progressive"],
+    ["a refinement scan can appear in a sequence of initial AC values", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "scan.progressive = true ∨ mode = 3 ∧ side < 2", "scan.progressive = true ∨ mode = 2 ∧ side < 2"],
+    ["the last level can be outside the selected band", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "k + z ≤ scan.last", "k + z ≤ scan.last + 1"],
+    ["the last skipped zero may finish the band", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "k + 16 ≤ scan.last", "k + 15 ≤ scan.last"],
+    ["a level moves past its target before writing", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "{ c with k := c.k + z }.put", "{ c with k := c.k + z + 1 }.put"],
+    ["the result omits the approximation shift", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "}.put (v * 2 ^ scan.low)", "}.put v"],
+    ["the point after a complete gap is one coefficient early", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "{ c with k := c.k + 16 }", "{ c with k := c.k + 15 }"],
+    ["an ordinary end leaves the next block empty", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "{ c with ends := 1 }", "{ c with ends := 2 }"],
+    ["an end-run instruction counts a following block twice", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "{ c with ends := b }", "{ c with ends := b + 1 }"],
+    ["the cursor advances by physical token count", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "c.bit + (s.stream (stream s.mode side op)).length", "c.bit + (stream s.mode side op).length"],
     ["a sixteen-zero run uses fourteen as its high nibble", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "Kinds.token side 15 0", "Kinds.token side 14 0"],
     ["sixteen zeros share a symbol with a single skipped zero", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "(2 + side) 240 ⟨0, 0⟩", "(2 + side) 16 ⟨0, 0⟩"],
     ["a sequential end is sent with an extra amplitude bit", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "(2 + side) 0 ⟨0, 0⟩", "(2 + side) 0 ⟨1, 0⟩"],
