@@ -110,6 +110,7 @@ const tested = {
     'vp8l-symbols.c': 'look_up_places four_places missing_colors copy_and_remember',
   }],
   webp: ['The canvases of animations that libwebpdemux draws, and the exact colors of random samples in floating point', {
+    'over.h': 'over over_four',
     'vp8/pixels.c': 'own_colors vp8_colored_pixels',
   }],
   weights: ['The kernels in floating point', {

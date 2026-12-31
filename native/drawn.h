@@ -74,17 +74,20 @@ PROMISE(
 		const vec left = wasm_v128_or(wasm_v128_xor(p[0], mask[0]), wasm_v128_xor(p[1], mask[1]));
 		const vec right = wasm_v128_or(wasm_v128_xor(p[2], mask[2]), wasm_v128_xor(p[3], mask[3]));
 		const int other = wasm_v128_any_true(wasm_u32x4_shr(wasm_v128_or(left, right), 24));
-		if (other && blend) {
-			faint |= draw_each(out, in, x, x + 16, blend, marks, column);
-			continue;
-		}
-		faint |= other;
+		if (!blend)
+			faint |= other;
 		vec now[4], same[4];
 		for (int i = 0; i < 4; i++)
 		COUNTS(i, 4, now, same)
 		{
 			const vec old = wasm_v128_load(out + x + 4 * i);
-			now[i] = blend ? wasm_v128_bitselect(p[i], old, mask[i]) : wasm_v128_and(p[i], wasm_u32x4_gt(p[i], SPLAT32(0xffffff)));
+			if (other && blend) {
+				now[i] = over_four(p[i], old);
+				/* An alpha of 255 or zero is below 2 if one is added to it. */
+				faint |= !wasm_i32x4_all_true(wasm_u32x4_gt(SPLAT32(2 << 24), wasm_i32x4_add(now[i], SPLAT32(1 << 24))));
+			}
+			else
+				now[i] = blend ? wasm_v128_bitselect(p[i], old, mask[i]) : wasm_v128_and(p[i], wasm_u32x4_gt(p[i], SPLAT32(0xffffff)));
 			same[i] = wasm_i32x4_eq(now[i], old);
 		}
 		const vec upper = wasm_i16x8_narrow_i32x4(same[0], same[1]), lower = wasm_i16x8_narrow_i32x4(same[2], same[3]);

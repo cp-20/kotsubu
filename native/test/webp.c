@@ -441,19 +441,50 @@ mix(uint32_t top, uint32_t below)
 	return pixel;
 }
 
+/* The same four pixels at once, for these colors in all combinations. Each number of a pixel has another one. */
+static void
+check_four(uint32_t front, uint32_t behind)
+{
+	static const uint8_t ends[] = { 0, 1, 127, 128, 254, 255 };
+	enum { COUNT = sizeof(ends) };
+	uint32_t top[COUNT * COUNT], below[COUNT * COUNT], four[4];
+	for (int i = 0; i < COUNT * COUNT; i++) {
+		const int a = i % COUNT, b = i / COUNT;
+		top[i] = front << 24 | ends[a] << 16 | ends[(a + 1) % COUNT] << 8 | ends[(a + 3) % COUNT];
+		below[i] = behind << 24 | ends[b] << 16 | ends[(b + 2) % COUNT] << 8 | ends[b];
+	}
+	for (int i = 0; i < COUNT * COUNT; i += 4) {
+		wasm_v128_store(four, over_four(wasm_v128_load(top + i), wasm_v128_load(below + i)));
+		for (int j = 0; j < 4; j++)
+			if (four[j] != over(top[i + j], below[i + j]))
+				fail("%08x over %08x is %08x in a group of four", top[i + j], below[i + j], four[j]);
+	}
+}
+
 static void
 check_over(void)
 {
 	for (uint32_t front = 0; front < 256; front++)
-		for (uint32_t behind = 0; behind < 256; behind++)
+		for (uint32_t behind = 0; behind < 256; behind++) {
+			check_four(front, behind);
 			for (int i = 0; i < 40; i++) {
 				const uint32_t top = front << 24 | some(1 << 24), below = behind << 24 | some(1 << 24);
 				if (over(top, below) != mix(top, below))
 					fail("%08x over %08x is %08x instead of %08x", top, below, over(top, below), mix(top, below));
+				/* Four pixels at once, with the other kinds of alpha next to this one */
+				uint32_t tops[4] = { some(256) << 24, UINT32_MAX, some(1 << 24), top }, belows[4] = { some(256) << 24 | 9, UINT32_MAX, UINT32_MAX, below };
+				for (int j = 0; j < 3; j++)
+					belows[j] |= behind == 255 ? 0xff000000 : 0, tops[j] ^= some(1 << 24);
+				uint32_t four[4];
+				wasm_v128_store(four, over_four(wasm_v128_load(tops), wasm_v128_load(belows)));
+				for (int j = 0; j < 4; j++)
+					if (four[j] != over(tops[j], belows[j]))
+						fail("%08x over %08x is %08x next to others", tops[j], belows[j], four[j]);
 				const uint32_t same = behind << 24 | (top & 0xffffff);
 				if ((over(top, same) ^ top) & 0xffffff && front | behind)
 					fail("%08x changes its color in front of itself", top);
 			}
+		}
 }
 
 typedef struct {

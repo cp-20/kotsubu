@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-881 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+883 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all samples](#proven-for-all-samples) | 519 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 288 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 290 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 55 | A larger file, more time, or losses that aren't needed |
 
@@ -112,7 +112,7 @@ which sanitizers can check.
 | [tiff-lzw.c](../native/tiff-lzw.c): `put_string`, `read_batches`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
 | [vp8l-codes.c](../native/vp8l-codes.c): `list_first`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places`, `four_places`, `missing_colors`, `copy_and_remember` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
-| [vp8/pixels.c](../native/vp8/pixels.c): `own_colors`, `vp8_colored_pixels` | [webp.c](../native/test/webp.c) | The canvases of animations that libwebpdemux draws, and the exact colors of random samples in floating point |
+| [over.h](../native/over.h): `over`, `over_four`<br>[vp8/pixels.c](../native/vp8/pixels.c): `own_colors`, `vp8_colored_pixels` | [webp.c](../native/test/webp.c) | The canvases of animations that libwebpdemux draws, and the exact colors of random samples in floating point |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `short_kernel`, `kernel_values`, `correct_ends`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
 | [zlib-reader.c](../native/zlib-reader.c): `sort_32`, `put_same`, `load_16`, `store_16`, `copy_short`, `store_twice`, `near_pattern`, `copy_near`, `put_token` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
