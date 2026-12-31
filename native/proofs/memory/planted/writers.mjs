@@ -580,6 +580,16 @@ export default [
 ];
 
 export const programs = [
+    ["the short scan issues two slots for its leading end", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "if front s b then 1 else 0", "if front s b then 2 else 0"],
+    ["a short scan discards the previous slot index", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "⟨s.index + (if front", "⟨0 + (if front"],
+    ["the last level is left out of a short block", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "else 0) + b.signs, n,", "else 0) + (b.signs - 1), n,"],
+    ["an empty short square increments the run twice", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "then s.pending + 1 else", "then s.pending + 2 else"],
+    ["a short square can list nine coefficients without its end", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "(small : b.signs ≤ 8)", "(small : b.signs ≤ 9)"],
+    ["a short band reserves only the level slots", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "s.index + 9 * xs.length", "s.index + 8 * xs.length"],
+    ["a long short-band run receives two records", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "then ACRecord.word s :: records", "then ACRecord.word s :: ACRecord.word s :: records"],
+    ["the short list drops the state accumulated on the left", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "= finish (finish s left) right", "= finish s right"],
+    ["the short scan starts with room for only 30 blocks", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "(fits : run ≤ 32735)", "(fits : run ≤ 32737)"],
+    ["the short scan can run into a second chunk", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "(few : (left ++ b :: right).length ≤ 32)", "(few : (left ++ b :: right).length ≤ 34)"],
     ["the refinement reserve excludes a third spill buffer", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "≤ 2392 - 2 * 140", "≤ 2392 - 3 * 140"],
     ["the refinement check has one extra block", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "(few : xs.length ≤ 32) (bound : scan.last < 64) (ok : ∀ x ∈ xs, live scan x) (run : Nat)", "(few : xs.length ≤ 33) (bound : scan.last < 64) (ok : ∀ x ∈ xs, live scan x) (run : Nat)"],
     ["the refinement count swaps the written and pending slots", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "left ++ right = slots [] xs", "right ++ left = slots [] xs"],
