@@ -277,7 +277,10 @@ Tests also run the whole common module with sanitizers, which stop at wrong
 accesses, on valid and damaged files. [One
 test](../test/leftovers.test.mjs) checks that damaged files give the same bytes,
 whatever was converted before. [Random tests](#random-tests) do both with many more files,
-and with the code of this release.
+and with the code of this release. [Another test](../test/painted.test.mjs) writes three
+values to all unused memory before a conversion, and expects the same file each time. A
+variable without a value makes a difference then. MemorySanitizer would find it, too, but
+doesn't exist for WebAssembly.
 
 ## Memory
 
