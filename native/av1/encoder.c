@@ -398,16 +398,16 @@ put_block(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, int x, int y)
 	return to;
 }
 
-/* Code the brightness of 8 x 8 pixels in the best of many ways. Returns 0 if there is none. */
+/* Code the brightness of 8 x 8 pixels in the best of many ways. Returns 0 if there is none that costs less than `most`. */
 STEP int
-find_way(Av1 *a, Block *b, uint8_t *at, int x, int y, int number)
+find_way(Av1 *a, Block *b, uint8_t *at, int x, int y, int number, int most)
 {
 	Scene *const s = &a->scene;
 	const Plan *const p = &s->plan;
 	/* Where the last blocks had only cosines and sines, the other transforms are tried in some of them. */
-	const int thorough = p->search->thorough, patient = thorough && a->drawn, others = patient || a->others > 0 || !(++a->tried & 7);
-	Trial t = { .tables = a->tables, .prices = &a->prices, .q = s->quantizers, .kinds = !others ? 2 : thorough ? 7 : 5, .patient = patient,
-		.no_above = !b->has_above, .no_left = !b->has_left };
+	const int others = a->drawn || a->others > 0 || !(++a->tried & 7);
+	Trial t = { .tables = a->tables, .prices = &a->prices, .q = s->quantizers, .kinds = !others ? 2 : p->search->thorough ? 7 : 5, .drawn = a->drawn,
+		.most = most, .no_above = !b->has_above, .no_left = !b->has_left };
 	b->around = around_of(p, at, x, y, 8);
 	prepare_price_list(&a->prices, a->tables, t.kinds > 2);
 	Way ways[2];
@@ -452,9 +452,14 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	b.angle = log == 3 ? p->angle8[number] : log == 4 ? p->angle16[number / 4] : 0;
 	if (b.angle)
 		b.around = around_of(p, at[LUMA], x, y, 1 << log);
-	if (log == 3 && p->parts[number] == WITH_PALETTE) {
-		b.palettes[0] = &p->palettes[number];
-		fill_palette(b.palettes[0], at[LUMA], 1);
+	const Palette *const palette = log == 3 && p->parts[number] == WITH_PALETTE ? &p->palettes[number] : NULL;
+	/* The plan compares palettes only with quick estimates of other ways. */
+	const int tried = log == 3 && p->known[number].tried && (!palette || a->drawn);
+	if (tried && find_way(a, &b, at[LUMA], x, y, number, palette ? palette->cost : MOST_COST))
+		;
+	else if (palette) {
+		b.palettes[0] = palette;
+		fill_palette(palette, at[LUMA], 1);
 		forward8(at[LUMA], s->seen);
 	}
 	else if (log == 4 && p->has_large[number / 4]) {
@@ -464,8 +469,6 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 		fill_large_palette(b.large, at[LUMA], 1);
 		forward16(at[LUMA], s->seen);
 	}
-	else if (log == 3 && p->known[number].tried && find_way(a, &b, at[LUMA], x, y, number))
-		;
 	else if (b.split)
 		code_split(s, &b, at[LUMA], p->of4[number]);
 	else if (b.angle)
@@ -1383,8 +1386,11 @@ choose_settings(Av1 *a, const Av1Picture *p)
 	a->drawn = !animated && !a->lossless && av1_is_drawn(p, a->settings.width, a->settings.height, a->settings.alpha);
 	a->scene.plan.drawn = a->drawn;
 	a->scene.plan.photo = !animated && !a->drawn;
-	if (a->drawn)
+	if (a->drawn) {
 		a->quantizer = quantizer_for(quality, DRAWN_COLORS + halved);
+		if (a->settings.effort == EFFORT_BALANCED)
+			a->scene.plan.search = &search_of_drawn;
+	}
 	a->filters = animated || !FILTERED ? (Filters) { .damping = 3 } : filters_for(a->quantizer);
 	/* A strong filter between blocks takes faint steps for errors. In drawings, they belong to the picture: light gray next to white, for example. For
 	 * most of them, more than this brings nothing, and some lose up to 18 points of SSIMULACRA2. */

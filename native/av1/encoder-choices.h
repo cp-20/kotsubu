@@ -166,6 +166,9 @@
 #define CLOSE_BITS 30
 #endif
 
+/* Predictions for a block with sides of 8 at most */
+enum { MOST_GUESSES = 6 };
+
 /* How thoroughly to look for better ways, which takes time and saves bytes */
 typedef struct {
 	int least8, least16;         /* Blocks with sides of 8 and 16 have to cost this much for a look at slanted lines, */
@@ -181,13 +184,18 @@ typedef struct {
 	int least_tried, least_usually, most_for_four, least_for_one;
 	float clear_enough;          /* what `clear` is for a slanted line there */
 	int thorough;                /* 1 to look at all angles, modes and transforms, and to try more than one size of blocks */
+	/* Blocks with sides of 8 compare all straight predictions and the one from the nearest pixels, too. So many of them stay after a quick
+	 * estimate. Or 0, for only one of them and a slanted one. */
+	int predictions;
 } Search;
 
 static const Search searches[] = {
-	[EFFORT_BALANCED] = { 200, 300, 100, 0.8f, 0.5f, 2, 300, 1500, 150, -400, 0.2f, 0 },
-	[EFFORT_FAST] = { INT_MAX, INT_MAX, INT_MAX, 1, 0, 0, INT_MAX, INT_MAX, 0, 0, 1, 0 },
-	[EFFORT_SMALL] = { 100, 200, 24, 0.5f, 2, 3, 60, 60, INT_MAX, -INT_MAX, 0, 1 },
+	[EFFORT_BALANCED] = { 200, 300, 100, 0.8f, 0.5f, 2, 300, 1500, 150, -400, 0.2f, 0, 0 },
+	[EFFORT_FAST] = { INT_MAX, INT_MAX, INT_MAX, 1, 0, 0, INT_MAX, INT_MAX, 0, 0, 1, 0, 0 },
+	[EFFORT_SMALL] = { 100, 200, 24, 0.5f, 2, 3, 60, 60, INT_MAX, -INT_MAX, 0, 1, MOST_GUESSES },
 };
+/* Letters and lines need the best prediction more than photos do, so drawn pictures get this with EFFORT_BALANCED. */
+static const Search search_of_drawn = { 200, 300, 100, 0.8f, 0.5f, 2, 100, 100, 0, 0, 0.2f, 0, 3 };
 
 /* A list of colors, each of them, and each pixel that has the most likely one or another one */
 #ifndef COST_OF_PALETTE

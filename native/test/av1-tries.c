@@ -155,16 +155,22 @@ plain_price(const uint8_t *x, const Prices *p, const uint16_t *tables, int log, 
 	return sum;
 }
 
+/* Any probabilities. At least one of 256 keeps each price below a byte. */
 static void
-check_prices(void)
+any_probabilities(uint16_t tables[8 * PROBABILITY_VECTORS])
 {
-	static uint16_t tables[8 * PROBABILITY_VECTORS];
-	/* Any probabilities. At least one of 256 keeps each price below a byte. */
 	for (int at = 0; at < PROBABILITY_VECTORS; at++) {
 		int left = 32768;
 		for (int i = 1; i < 8; i++)
 			tables[8 * at + i] = left = 128 * (8 - i) + some(left - 128 * (8 - i));
 	}
+}
+
+static void
+check_prices(void)
+{
+	static uint16_t tables[8 * PROBABILITY_VECTORS];
+	any_probabilities(tables);
 	PriceList list = { .ready = 0 };
 	prepare_price_list(&list, tables, 1);
 	for (int tries = 0; tries < 20; tries++) {
@@ -179,6 +185,49 @@ check_prices(void)
 	}
 }
 
+/* The quick estimate has to be the same as the full one with only two kinds of transforms. */
+static void
+check_quick(void)
+{
+	static uint16_t tables[8 * PROBABILITY_VECTORS];
+	static Quantizer q[QUANTIZERS][SIZES];
+	const int index = some(256);
+	any_probabilities(tables);
+	prepare_quantizer(&q[OF_LUMA][0], index, index, 3 + 2 * some(4), 0, 2);
+	prepare_quantizer(&q[OF_OTHERS][0], index, index, 0, 0, 2);
+	Trial t = { .tables = tables, .q = (const Quantizer (*)[SIZES]) q, .kinds = 7, .no_above = !some(4), .no_left = !some(4), .corner = some(256) - 128 };
+	uint8_t pixels[6][16];
+	const int noise = 1 + some(256), least = some(257 - noise);
+	for (int i = 0; i < 6 * 16; i++)
+		pixels[i / 16][i % 16] = least + some(noise);
+	for (int i = 0; i < 6; i++)
+		*(i < 4 ? &t.quarters[i] : i == 4 ? &t.above : &t.left) = wasm_v128_load(pixels[i]);
+	static const uint8_t modes[] = { FLAT, FROM_ABOVE, FROM_LEFT, SMOOTH_, NEAREST };
+	Guess g = { .mode = modes[some(5)], .number = -1, .price = some(100) };
+	if (!t.no_above && !t.no_left && some(2)) {
+		g.number = some(ANGLES);
+		find_direction(all_angles[g.number], &g.mode, &g.steps);
+	}
+	uint8_t kinds[MOST_KINDS];
+	int prices[MOST_KINDS], expected = g.price;
+	load_kinds(&t, &g, 2, kinds, prices);
+	for (int i = 0; i < 4; i++) {
+		vec waves[MOST_KINDS][4];
+		const vec guess = guess_quarter(&t, t.quarters, &g, i);
+		waves_of_quarters((const vec [2]) { t.quarters[i] }, (const vec [2]) { guess }, kinds, 7, waves);
+		int few = INT_MAX;
+		for (int k = 0; k < MOST_KINDS; k++)
+			if (kinds[k] == COSINES || kinds[k] == PLAIN)
+				few = at_most(few, prices[k] + sum16(pairs_of(costs_of(waves[k][0], waves[k][1], q[quantizer_of(kinds[k])][0].cost))));
+		expected += few;
+	}
+	const int is = quick_cost_of_four(&t, &g);
+	if (is != expected)
+		fail("a quick estimate of %d instead of %d for mode %d", is, expected, g.mode);
+	if (cost_of_four(&t, &g) > is + COST_OF_FOUR)
+		fail("the full estimate is more than the quick one, %d, for mode %d", is, g.mode);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -188,5 +237,8 @@ main(int argc, char **argv)
 		check_transforms();
 	for (int i = 0; i < 20 * n; i++)
 		check_prices();
+	prepare_directions();
+	for (int i = 0; i < 200 * n; i++)
+		check_quick();
 	return finish();
 }

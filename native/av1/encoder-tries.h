@@ -15,8 +15,8 @@ typedef struct {
 	int price;                   /* of the mode */
 } Guess;
 
-/* Transforms for a guess, and guesses for a block */
-enum { MOST_KINDS = 7, MOST_GUESSES = 6 };
+/* Transforms for a guess */
+enum { MOST_KINDS = 7 };
 
 /* A block to try ways with */
 typedef struct {
@@ -24,7 +24,8 @@ typedef struct {
 	const PriceList *prices;
 	const Quantizer (*q)[SIZES];
 	int kinds;                   /* of transforms to try: 2, or 5 with those that leave out a cosine, or 7 with all sines */
-	int patient;                 /* 1 to look at all angles, and at four transforms with each prediction, in a thorough search */
+	int drawn;                   /* 1 to look at four transforms with each prediction, and at all angles in a thorough search */
+	int most;                    /* A way has to cost less. */
 	int no_above, no_left;       /* 1 if there is nothing */
 	int corner, flat;
 	vec above, left;             /* 16 pixels of each, where the last known one goes on */
@@ -186,6 +187,52 @@ cost_of_four(const Trial *t, const Guess *g)
 		least = wasm_i32x4_min(least, wasm_i32x4_add(four_sums(costs), wasm_i32x4_splat(prices[k])));
 	}
 	return total(least) + g->price + COST_OF_FOUR;
+}
+
+/* About the same more quickly: each transform has cosines in both directions, or in none of them. */
+STEP int
+quick_cost_of_four(const Trial *t, const Guess *g)
+{
+	const vec *const usual = t->q[quantizer_of(COSINES)][0].cost, *const other = t->q[quantizer_of(PLAIN)][0].cost;
+	const int at = AT_TYPE + g->mode;
+	vec guess[4], waves[4], costs[2][4];
+	for (int i = 0; i < 4; i++)
+		guess[i] = guess_quarter(t, t->quarters, g, i);
+	for (int i = 0; i < 4; i += 2) {
+		vec rest[2][2];          /* of both quarters */
+#pragma clang loop unroll(full)
+		for (int k = 0; k < 2; k++) {
+			const vec *const a = &t->quarters[i + k], *const b = &guess[i + k];
+			rest[k][0] = wasm_i16x8_sub(wasm_i16x8_extend_low_i8x16(*a), wasm_i16x8_extend_low_i8x16(*b));
+			rest[k][1] = wasm_i16x8_sub(wasm_i16x8_extend_high_i8x16(*a), wasm_i16x8_extend_high_i8x16(*b));
+			/* Without a cosine, a wave is 8 times the difference. All but the first one have the same steps, so their order doesn't matter. */
+			costs[1][i + k] = costs_of(wasm_i16x8_shl(rest[k][0], 3), wasm_i16x8_shl(rest[k][1], 3), other);
+		}
+		waves_of_rows4(low_halves(rest[0][0], rest[1][0]), high_halves(rest[0][0], rest[1][0]), low_halves(rest[0][1], rest[1][1]), high_halves(rest[0][1], rest[1][1]), waves);
+		costs[0][i] = costs_of(waves[0], waves[1], usual);
+		costs[0][i + 1] = costs_of(waves[2], waves[3], usual);
+	}
+	return total(wasm_i32x4_min(wasm_i32x4_add(four_sums(costs[0]), wasm_i32x4_splat(PRICE_OF_NAME(price_in(t->tables, at, numbers_of_transforms[COSINES], 7)))),
+		wasm_i32x4_add(four_sums(costs[1]), wasm_i32x4_splat(PRICE_OF_NAME(price_in(t->tables, at, numbers_of_transforms[PLAIN], 7)))))) + g->price;
+}
+
+/* Put the best predictions of a quick estimate to the front, and return how many these are. */
+STEP int
+keep_best(const Trial *t, Guess *guesses, int count, int most)
+{
+	int costs[MOST_GUESSES];
+	for (int i = 0; i < count; i++)
+		costs[i] = quick_cost_of_four(t, &guesses[i]);
+	for (int i = 0; i < most; i++) {
+		int least = i;
+		for (int k = i + 1; k < count; k++)
+			least = costs[k] < costs[least] ? k : least;
+		const Guess better = guesses[least];
+		guesses[least] = guesses[i];
+		guesses[i] = better;
+		costs[least] = costs[i];
+	}
+	return most;
 }
 
 /* Quantize the waves of one quarter, and add what is left to its prediction. Returns the end of its levels, or a negative number if the
@@ -405,21 +452,23 @@ try_block(Trial *t, uint8_t *at, const Known *k, int context, const Around *arou
 	if (!t->no_above && !t->no_left && is_clear(&k->slope, search->clear_enough)) {
 		load_views(t->views, t->above, t->left, t->corner);
 		Guess *const g = &guesses[count++];
-		g->number = t->patient ? best_of_all_angles(t->own, t->views) : near_angle(t->own, t->views, k->angle);
+		g->number = t->drawn && search->thorough ? best_of_all_angles(t->own, t->views) : near_angle(t->own, t->views, k->angle);
 		find_direction(all_angles[g->number], &g->mode, &g->steps);
 		g->price = price_of_mode(t, context, g->mode, g->steps);
 	}
-	for (int m = 0; search->thorough && m < 3; m++)
+	for (int m = 0; search->predictions && m < 3; m++)
 		if (m != k->mode)
 			guesses[count++] = STRAIGHT(m);
-	if (search->thorough && !t->no_above && !t->no_left) {
-		if (k->mode != SMOOTH)
+	if (search->predictions && !t->no_above && !t->no_left) {
+		if (search->thorough && k->mode != SMOOTH)
 			guesses[count++] = STRAIGHT(SMOOTH);
 		guesses[count++] = STRAIGHT(NEAREST);
 	}
+	if (search->predictions && count > search->predictions)
+		count = keep_best(t, guesses, count, search->predictions);
 	Way *best = &ways[0], *next = &ways[1];
 	best->cost = INT_MAX;
-	if (search->thorough) {
+	if (search->predictions) {
 		/* The estimates show which predictions and kinds of transforms are close to the best ones. */
 		One ones[MOST_GUESSES];
 		int fours[MOST_GUESSES], least = INT_MAX;
@@ -427,7 +476,7 @@ try_block(Trial *t, uint8_t *at, const Known *k, int context, const Around *arou
 			look_at_one(t, &guesses[i], &ones[i]);
 			least = at_most(least, ones[i].about);
 		}
-		const int close = t->patient ? INT_MAX : least + least * CLOSE_PART / 100 + CLOSE_BITS;
+		const int close = t->drawn ? INT_MAX : least + least * CLOSE_PART / 100 + CLOSE_BITS;
 		for (int i = 0; i < count; i++) {
 			fours[i] = ones[i].about <= close ? cost_of_four(t, &guesses[i]) : INT_MAX;
 			least = at_most(least, fours[i]);
@@ -474,7 +523,7 @@ try_block(Trial *t, uint8_t *at, const Known *k, int context, const Around *arou
 			best = next;
 	}
 #undef STRAIGHT
-	if (best->cost == INT_MAX)
+	if (best->cost >= t->most)
 		return NULL;
 	if (best->split) {
 		vec rows[4];

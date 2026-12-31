@@ -486,7 +486,7 @@ charts. They get other settings than photos, which make their files smaller. Pho
 
 With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
 the next, and codes each block in the way that seems best at first. Files of photos are then about 4 % larger, those of screenshots
-15 % and those of drawings 30 to 50 %. Pictures that get smaller also have the shorter
+15 to 20 % and those of drawings 40 to 60 %. Pictures that get smaller also have the shorter
 filter. With `"small"`, it codes many areas of a picture twice, with one large block and with four small ones, and keeps
 what costs less. It also tries more ways for each small block. Still pictures are then 4 to 7 % smaller, and
 take 1.4 to 2.5 times as long, or 3.3 times for photos with 1000 pixels. At Q100, all pixels stay exact. The transparency of an animation always does.
