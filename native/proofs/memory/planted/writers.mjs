@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["a row appends its lengths before all the shorter rows", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "expand r n ++ List.replicate (r n) n", "List.replicate (r n) n ++ expand r n"],
+    ["the length of each symbol is advanced one row", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "List.replicate (r n) n\n\ntheorem below", "List.replicate (r n) (n + 1)\n\ntheorem below"],
+    ["a header row repeats one more symbol than its count", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "List.replicate (r n) n\n\ntheorem below", "List.replicate (r n + 1) n\n\ntheorem below"],
+    ["the header reads the next row's byte", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "List.replicate (r n) n\n\ntheorem below", "List.replicate (r (n + 1)) n\n\ntheorem below"],
+    ["the header loses the last length byte", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "expand (Lengths.copied r d) 17", "expand (Lengths.copied r d) 16"],
+    ["the row below the last loses the reserved word", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "expand (Lengths.copied r d) 17", "expand (Lengths.copied r (d - 1)) 17"],
+    ["the header takes the counter before the byte copy", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "expand (Lengths.copied r d) 17", "expand r 17"],
+    ["the length array is paired with unreversed symbols", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "(Insertion.symbols words).zip", "(Insertion.symbols words).reverse.zip"],
+    ["the symbol list omits its first byte", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "(Insertion.symbols words).zip", "(Insertion.symbols words).tail.zip"],
+    ["one length is skipped before pairing the two arrays", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "zip (widths r d)", "zip (widths r d).tail"],
+    ["the longest lengths are assigned first", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "zip (widths r d)", "zip (widths r d).reverse"],
+    ["the leaf count omits the extra zero weight", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "= weights.length + 1 := by", "= weights.length := by"],
+    ["the row count is interpreted modulo sixteen", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "count k = r k := by", "count k = r k % 16 := by"],
+    ["the paired header has room for one extra symbol", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "= Insertion.symbols words ∧", "= Insertion.symbols words ++ [0] ∧"],
     ["the numbered word retains only sixteen bits", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "def narrow (x : Nat) := x % 2 ^ 32", "def narrow (x : Nat) := x % 2 ^ 16"],
     ["the next row starts at the previous unshifted code", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "| x, 0 => narrow (2 * x)", "| x, 0 => narrow x"],
     ["the start of a new row skips an extra word", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "| x, i + 1 => next (narrow (x + 1)) i", "| x, i + 1 => next (narrow (x + 2)) i"],
