@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["the recorded end uses the next signed square's corrections", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "RefinementPending.string scan d.prior", "RefinementPending.string scan d.next"],
+    ["the correction record skips the earliest quiet square", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "RefinementPending.string scan d.prior d.between", "RefinementPending.string scan d.prior d.between.tail"],
+    ["a gap requires at least two pending squares", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "0 < (RefinementPending.run", "1 < (RefinementPending.run"],
+    ["a delayed run starts again at the next sign", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "RefinementRange.sent (batch scan d) v b (RefinementPending.run s scan d.prior", "RefinementRange.sent (batch scan d) v b (RefinementPending.run s scan d.next"],
+    ["the delayed word is indexed one slot late", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "(left.length + j) y", "(left.length + j + 1) y"],
+    ["the correction run reads from the following bit", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "data pending i =", "data pending (i + 1) ="],
+    ["the correction run reverses its outstanding squares", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "RefinementPending.output scan d.prior d.between,", "RefinementPending.output scan d.prior d.between.reverse,"],
+    ["the run leaves its last bit for the next symbol", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "i + (s.stream words).length, 0", "i + (s.stream words).length - 1, 0"],
+    ["the next sign skips an extra square", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "(s.stream words).length, 0", "(s.stream words).length, 1"],
     ["the first signed square is replaced by the next one", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "d.left.map (note scan), note scan d.prior", "d.left.map (note scan), note scan d.next"],
     ["the intervening notes are recorded in reverse order", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "d.between.map (note scan)", "d.between.reverse.map (note scan)"],
     ["the right-hand group is missing from the batch record", "proofs/Spec/JpegRefinementBatch.lean", "Spec.JpegRefinementBatch", "d.right.map (note scan)", "d.right.tail.map (note scan)"],
