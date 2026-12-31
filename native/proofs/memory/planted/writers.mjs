@@ -2,6 +2,14 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the gray predictor starts from the next color", "jpeg-writer.c", "gray_means", "vec last = wasm_i16x8_splat(s->before[0]);", "vec last = wasm_i16x8_splat(s->before[1]);", keeps],
+    ["the next gray group starts from the first column", "jpeg-writer.c", "gray_means", "const vec now = wasm_v128_load(means + i);", "const vec now = wasm_v128_load(means);", keeps],
+    ["the eighth gray DC value uses the sixth predictor", "jpeg-writer.c", "gray_means", "w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14))", "w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 13))", keeps],
+    ["a later gray vector overwrites the initial words", "jpeg-writer.c", "gray_means", "w->tokens + i, mean_kinds(wasm_i16x8_sub(now,", "w->tokens, mean_kinds(wasm_i16x8_sub(now,", keeps],
+    ["the second vector has the predictor from the original row", "jpeg-writer.c", "gray_means", "last = now;\n\t}\n\ts->before[0] = means[n - 1];", "last = wasm_i16x8_splat(s->before[0]);\n\t}\n\ts->before[0] = means[n - 1];", keeps],
+    ["a grayscale mean changes the other component", "jpeg-writer.c", "gray_means", "s->before[0] = means[n - 1];", "s->before[0] = means[n - 1]; s->before[1] = 0;", gives],
+    ["a gray scan leaves the first mean in the predictor", "jpeg-writer.c", "gray_means", "s->before[0] = means[n - 1];", "s->before[0] = means[0];", gives],
+    ["the final gray DC field is replaced by a color marker", "jpeg-writer.c", "gray_means", "s->before[0] = means[n - 1];", "s->before[0] = means[n - 1]; w->tokens[n - 1] |= 32768;", gives],
     ["the short band starts one place before the first AC level", "jpeg-writer.c", "list_low_levels", "const unsigned some = masks[i] >> 1 & 255;", "const unsigned some = masks[i] & 255;", "only an occupied short square can have a leading end and a long run record"],
     ["the last short coefficient is not counted", "jpeg-writer.c", "list_low_levels", "count += __builtin_popcount(some);\n\t\tplaces =", "count += __builtin_popcount(some & 127);\n\t\tplaces =", "only an occupied short square can have a leading end and a long run record"],
     ["a short end shares its place with the first coefficient", "jpeg-writer.c", "list_low_levels", "place[count] = (uint8_t) (SIDE * i - 1);", "place[count] = (uint8_t) (SIDE * i);", "the short end lies before the first coefficient of the square"],

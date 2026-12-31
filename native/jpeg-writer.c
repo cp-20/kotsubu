@@ -4813,7 +4813,12 @@ PROMISE(
 	return some != 0;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-mean-field.h"
+#endif
+
 /* The tokens for the means of n blocks from the first one on, in a file with brightness only. There is room for 7 more. */
+/* Proof: values; separate; no-tables */
 static int
 gray_means(const Writer *w, Scan *s, int first, int n)
 PROMISE(
@@ -4821,13 +4826,22 @@ PROMISE(
 	needs(BUFFERS(w) && object(s, sizeof(Scan)))
 	writes(ALL(s->before), whole(w->tokens))
 	gives(returned == n)
+	gives(s->before[0] == GRAY_LEVEL(w, first, n - 1))
+	gives(s->before[1] == before(s->before[1]) && s->before[2] == before(s->before[2]))
+	gives(GRAY_RECORDED(w, first, n, n, before(s->before[0])))
 )
 {
 	const MeanTables k = MEAN_TABLES;
 	const int16_t *const means = w->blocks.means + first;
 	vec last = wasm_i16x8_splat(s->before[0]);
 	for (int i = 0; i < n; i += 8)
-	LOOP(writes(i, last, whole(w->tokens)) keeps(i >= 0 && i % 8 == 0 && i <= n + 7) lessens(n + 7 - i))
+	LOOP(
+		writes(i, last, whole(w->tokens))
+		keeps(i >= 0 && i % 8 == 0 && i <= n + 7)
+		keeps(i >= n || wasm_i16x8_extract_lane(last, 7) == (i ? means[i - 1] : (int16_t) s->before[0]))
+		keeps(GRAY_RECORDED(w, first, n, i, s->before[0]))
+		lessens(n + 7 - i)
+	)
 	{
 		const vec now = wasm_v128_load(means + i);
 		wasm_v128_store(w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14)), &k));
