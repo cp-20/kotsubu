@@ -1702,27 +1702,34 @@ anything(any_color);
 /* The same for numbers with 64 bits, which have the color above its number. x is at place `hole`. */
 #define ORDER_KEPT(a, n, hole, x) COLOR_KEPT(n, (uint8_t) (i_ == (hole) ? (x) : (a)[i_]), (i_ == (hole) ? (x) : (a)[i_]) >> 32)
 
+/* A tracked color survives sorting. In the other direction a fully
+ * opaque table cannot pick up a new transparent color in a shift. */
+#define OPAQUE_COLORS(p, n) every(j_, LITERALS, j_ >= (n) || ((p)[j_] >> 24) == 255)
+#define OPAQUE_ORDER(a, n, hole, x) every(j_, LITERALS, j_ >= (n) || ((j_ == (hole) ? (x) : (a)[j_]) >> 56) == 255)
+#define SORTING(a, n, hole, x) (ORDER_KEPT(a, n, hole, x) && (!OPAQUE_COLORS(original, n) || OPAQUE_ORDER(a, n, hole, x)))
+
 static const uint8_t gaps[] = { 57, 23, 10, 4, 1 };
 
 /* Move each number in front of the larger ones, in steps that get smaller.
  * Proof: z3 */
 STEP void
-sort(uint64_t *a, int n ONE_COLOR)
+sort(uint64_t *a, int n ONE_COLOR only_proof(, const uint32_t *original))
 PROMISE(
-	needs(object(a, sizeof(*a) * LITERALS) && n >= 0 && n <= LITERALS && ORDER_KEPT(a, n, -1, 0))
+	needs(object(original, sizeof(*original) * LITERALS))
+	needs(object(a, sizeof(*a) * LITERALS) && n >= 0 && n <= LITERALS && SORTING(a, n, -1, 0))
 	writes(whole(a))
-	gives(ORDER_KEPT(a, n, -1, 0))
+	gives(SORTING(a, n, -1, 0))
 )
 {
 	for (int g = 0; g < 5; g++)
-	LOOP(writes(g, whole(a)) keeps(g >= 0 && g <= 5 && ORDER_KEPT(a, n, -1, 0)) lessens(5 - g))
+	LOOP(writes(g, whole(a)) keeps(g >= 0 && g <= 5 && SORTING(a, n, -1, 0)) lessens(5 - g))
 		for (int gap = gaps[g], i = gap; i < n; i++)
-		LOOP(writes(i, whole(a)) keeps(i >= gap && ORDER_KEPT(a, n, -1, 0)) lessens(i < n ? n - i : 0))
+		LOOP(writes(i, whole(a)) keeps(i >= gap && SORTING(a, n, -1, 0)) lessens(i < n ? n - i : 0))
 		{
 			const uint64_t x = a[i];
 			int k = i;
 			for (; k >= gap && a[k - gap] > x; k -= gap)
-			LOOP(writes(k, whole(a)) keeps(k >= 0 && k <= i && ORDER_KEPT(a, n, k, x)) lessens(k))
+			LOOP(writes(k, whole(a)) keeps(k >= 0 && k <= i && SORTING(a, n, k, x)) lessens(k))
 				a[k] = a[k - gap];
 			a[k] = x;
 		}
@@ -1823,6 +1830,7 @@ PROMISE(
 	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && object(order, sizeof(*order) * LITERALS) && (color < 0 || (color < v->count && value == v->colors[color])))
 	writes(whole(order))
 	gives(ORDER_KEPT(order, v->count, -1, 0))
+	gives(!OPAQUE_COLORS(v->colors, v->count) || OPAQUE_ORDER(order, v->count, -1, 0))
 )
 {
 	const int count = v->count;
@@ -1831,6 +1839,7 @@ PROMISE(
 		writes(i, whole(order))
 		keeps(i >= 0 && i <= count && (color < 0 || color >= i || order[color] == ((uint64_t) value << 32 | (uint32_t) color)))
 		keeps(color < 0 || every(i_, LITERALS, i_ >= i || (uint8_t) order[i_] != color || order[i_] >> 32 == value))
+		keeps(!OPAQUE_COLORS(v->colors, count) || OPAQUE_ORDER(order, i, -1, 0))
 		lessens(count - i)
 	)
 		order[i] = (uint64_t) v->colors[i] << 32 | i;
@@ -1845,6 +1854,8 @@ PROMISE(
 	needs(ORDER_KEPT(order, count, -1, 0))
 	writes(whole(colors), whole(from))
 	gives(COLOR_KEPT(count, from[i_], colors[i_]))
+	gives((returned == 255) == OPAQUE_ORDER(order, count, -1, 0))
+	gives(returned != 255 || color < 0 || color >= LITERALS || (value >> 24) == 255)
 )
 {
 	uint32_t opaque = 255;
@@ -1852,6 +1863,7 @@ PROMISE(
 	LOOP(
 		writes(i, opaque, whole(colors), whole(from))
 		keeps(i >= 0 && i <= count && every(i_, LITERALS, i_ >= i || (colors[i_] == order[i_] >> 32 && from[i_] == (uint8_t) order[i_])))
+		keeps(opaque <= 255 && (opaque == 255) == OPAQUE_ORDER(order, i, -1, 0))
 		lessens(count - i)
 	)
 	{
@@ -1897,6 +1909,8 @@ PROMISE(
 	needs(object(v, sizeof(Vp8l)) && object(colors, sizeof(*colors) * LITERALS) && object(ranks, LITERALS) && VP8L_COUNT(v))
 	writes(whole(colors), whole(ranks))
 	gives(whichever(any_color, v->count, ranks[any_color] < v->count && colors[ranks[any_color]] == v->colors[any_color]))
+	gives(!OPAQUE_COLORS(v->colors, v->count) || returned == 255)
+	gives(returned != 255 || whichever(any_color, v->count, (v->colors[any_color] >> 24) == 255))
 	gives(whichever(any_color, LITERALS, ranks[any_color] < v->count || ranks[any_color] == before(ranks[any_color])))
 )
 {
@@ -1907,7 +1921,7 @@ PROMISE(
 	only_proof(const int color = any_color < count ? any_color : -1;)
 	only_proof(const uint32_t value = color < 0 ? 0 : v->colors[color];)
 	list_colors(v, order THIS_COLOR);
-	sort(order, count THIS_COLOR);
+	sort(order, count THIS_COLOR only_proof(, v->colors));
 	const uint32_t opaque = divide_order(order, count, colors, from THIS_COLOR);
 	if (near && count > 2) {
 		memcpy(other, colors, sizeof(other));

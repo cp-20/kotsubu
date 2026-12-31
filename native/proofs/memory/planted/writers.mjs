@@ -2,6 +2,14 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["an opaque source can lose alpha while its index is attached", "vp8l.c", "list_colors", "order[i] = (uint64_t) v->colors[i] << 32 | i;", "order[i] = (uint64_t) (v->colors[i] & 0x7fffffff) << 32 | i;", keeps],
+    ["the last sorted slot may be transparent even with an opaque source", "vp8l.c", "sort", "!OPAQUE_COLORS(original, n) || OPAQUE_ORDER(a, n, hole, x)", "!OPAQUE_COLORS(original, n) || OPAQUE_ORDER(a, (n) - 1, hole, x)", keeps],
+    ["the saved entry loses an alpha bit on insertion", "vp8l.c", "sort", "a[k] = x;", "a[k] = x & ~(1ull << 63);", keeps],
+    ["an opaque later color erases a previous nonopaque alpha", "vp8l.c", "divide_order", "opaque &= colors[i] >> 24;", "opaque = colors[i] >> 24;", keeps],
+    ["the palette tests the red channel for transparency", "vp8l.c", "divide_order", "opaque &= colors[i] >> 24;", "opaque &= colors[i] >> 16;", keeps],
+    ["a fully opaque palette begins with one missing alpha bit", "vp8l.c", "divide_order", "uint32_t opaque = 255;\n\tfor (int i = 0; i < count; i++)", "uint32_t opaque = 254;\n\tfor (int i = 0; i < count; i++)", keeps],
+    ["the sorted palette always advertises opaque colors", "vp8l.c", "sort_colors", "rank_colors(colors, from, count, ranks THIS_COLOR);\n\treturn opaque;", "rank_colors(colors, from, count, ranks THIS_COLOR);\n\treturn 255;", gives],
+    ["the sorted palette always advertises transparency", "vp8l.c", "sort_colors", "rank_colors(colors, from, count, ranks THIS_COLOR);\n\treturn opaque;", "rank_colors(colors, from, count, ranks THIS_COLOR);\n\treturn 0;", gives],
     ["the first lower mean ignores the second upper mean", "jpeg-writer.c", "mean_tokens", "even_odd(wasm_u32x4_shr(upper, 16), wasm_i32x4_shl(lower, 16))", "even_odd(wasm_u32x4_shr(lower, 16), wasm_i32x4_shl(lower, 16))", keeps],
     ["the second MCU starts from the preceding upper row", "jpeg-writer.c", "mean_tokens", "wasm_i32x4_shuffle(last, lower, 3, 4, 5, 6)", "wasm_i32x4_shuffle(last, upper, 3, 4, 5, 6)", keeps],
     ["the first color predictor uses red in both halves", "jpeg-writer.c", "mean_tokens", "(last_means[1] & 0xffff)", "(last_means[2] & 0xffff)", keeps],
