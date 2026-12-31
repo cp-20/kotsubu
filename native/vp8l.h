@@ -31,6 +31,7 @@ typedef struct {
 anything(any_item);
 anything(any_part);
 anything(any_counted);
+anything(any_reserved_byte);
 #define ANY_ITEM (any_item >= 0 && any_part >= 0 && any_part < 8 ? (size_t) any_item + any_part : 0)
 #define ITEM_INSIDE(size) (any_item >= 0 && any_part >= 0 && any_part < 8 && ANY_ITEM < (size) / 2)
 #else
@@ -45,6 +46,7 @@ PROMISE(
 	writes(pointer(b->data), b->room, heap)
 	frees(b->data)
 	gives(BUFFER_THEN(b) && (!returned || b->room - b->size >= more))
+	COPIES_MEANS(gives((size_t) any_reserved_byte >= before(b->room) || b->data[any_reserved_byte] == before(b->data[any_reserved_byte])))
 	COPIES_MEANS(gives(any_counted < 0 || (size_t) any_counted >= before(b->size) / 2 || ((const uint16_t *) b->data)[any_counted] == before(((const uint16_t *) b->data)[any_counted])))
 	COPIES_MEANS(gives(!ITEM_INSIDE(before(b->size)) || ((const uint16_t *) b->data)[ANY_ITEM] == before(((const uint16_t *) b->data)[ANY_ITEM])))
 );

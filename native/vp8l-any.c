@@ -97,6 +97,14 @@ INLINE uint64_t down(uint64_t x, uint64_t n) { return x >> (n & 63); }
 #define GROUPS_ALSO(...)
 #endif
 
+/* vp8l-copies.c proves that copies have the same pixels as the place that they come from. */
+#ifdef COPIES_SAYS
+/* The pixels from i on are the same as those at this distance before. It's enough to look at any_pixel. */
+#define IS_COPY(p, i, length, distance) (any_pixel < 0 || (size_t) any_pixel < (i) || (size_t) any_pixel - (i) >= (length) || SAME_AS(p, distance, (size_t) any_pixel))
+/* Which one of the items of a new pixel is any_part? */
+#define PART_OF(value, k) ((k) == 0 ? (value) >> 8 & 255 : (k) == 1 ? REDS + ((value) >> 16 & 255) : (k) == 2 ? BLUES + ((value) & 255) : ALPHAS + ((value) >> 24))
+#endif
+
 /* Add an entry to the local variables of a loop. */
 #define APPEND(entry) (ENTRY_CHECK(entry, used), bits = down(bits, entry) | (entry), used += (entry) & 63)
 #define FLUSH() (put_eight(out, __builtin_rotateleft64(bits, used)), out += used >> 3, used &= 7)
@@ -190,17 +198,46 @@ typedef struct {
 /* As the format defines it, for a cache with 2^(32 - shift) entries */
 INLINE uint32_t cache_entry(uint32_t value, int shift) { return value * 0x1e35a7bdu >> shift; }
 
-/* The items of a new pixel: green, red, blue, alpha */
+/* any_at() for a number that vp8l-copies.c has to know */
+#ifdef COPIES_SAYS
+#define surely_at(p) (*(p))
+#else
+#define surely_at(p) any_at(p)
+#endif
+
+/* The items of a new pixel: green, red, blue, alpha
+ * Meaning: values */
 INLINE uint64_t
 spread(uint32_t value)
+COPIES_MEANS(PROMISE(
+	needs(1)
+	writes()
+	gives(any_part < 0 || any_part >= 4 || (returned >> 16 * (any_part & 3) & 0xffff) == ITEM(PART_OF(value, any_part & 3)))
+))
 {
 	const vec x = wasm_u16x8_extend_low_u8x16(wasm_i32x4_splat(value)), first = wasm_i64x2_splat((uint64_t) REDS << 16 | (uint64_t) BLUES << 32 | (uint64_t) ALPHAS << 48);
 	return wasm_i64x2_extract_lane(wasm_i16x8_shl(wasm_i16x8_add(wasm_i16x8_shuffle(x, x, 1, 2, 0, 3, 4, 5, 6, 7), first), 3), 0);
 }
 
+/* An index is always an explicit green item. For a color in the cache
+ * even the three-item form takes just one item. */
+#ifdef COPIES_SAYS
+#define PIXEL_SLOT ((value) * 0x1e35a7bdu >> ((shift) & 31))
+#define PIXEL_HIT ((each) != 1 && before(cache[PIXEL_SLOT]) == (value))
+#define PIXEL_ITEMS (PIXEL_HIT ? 1 : (each))
+#define PIXEL_ITEM(k) (PIXEL_HIT ? GREENS + PIXEL_SLOT : PART_OF(value, (k)))
+#endif
+
 /* Add the items of a pixel: its entry in the cache, or all of them. */
 INLINE Item *
 add_pixel(Item *to, uint32_t value, uint32_t *cache, int shift, int each)
+COPIES_MEANS(PROMISE(
+	needs(object(to, 8) && object(cache, sizeof(uint32_t) << CACHE_BITS) && shift >= 32 - CACHE_BITS && shift <= 25 && (each == 1 || each == 3 || each == 4))
+	writes(bytes(to, 8), bytes(cache, sizeof(uint32_t) << CACHE_BITS))
+	gives(returned == before(to) + PIXEL_ITEMS)
+	gives(any_part < 0 || any_part >= PIXEL_ITEMS || before(to)[any_part] == ITEM(PIXEL_ITEM(any_part)))
+	gives(cache[PIXEL_SLOT] == value && ((unsigned) any_item >= 1u << CACHE_BITS || (unsigned) any_item == PIXEL_SLOT || cache[any_item] == before(cache[any_item])))
+))
 {
 	const uint32_t place = cache_entry(value, shift);
 	const int known = (cache[place] == value) & (each != 1);
@@ -210,15 +247,20 @@ add_pixel(Item *to, uint32_t value, uint32_t *cache, int shift, int each)
 	return to + (known ? 1 : each);
 }
 
-#ifdef GROUPS_SAYS
+/* vp8l-items.c proves which items a number has. It is a program of its own, since the proofs of the searches take much
+ * longer if they know this. */
+#if defined GROUPS_SAYS || defined COPIES_SAYS
 #include "proofs/memory/vp8l-items.h"
+#define ITEMS_MEANS(...) __VA_ARGS__
+#else
+#define ITEMS_MEANS(...)
 #endif
 
 /* Add a length or the code of a distance: a prefix, and the up to 18 bits
  * after it. */
 INLINE Item *
 add_number(Item *to, unsigned x, unsigned first)
-GROUPS_MEANS(PROMISE(
+ITEMS_MEANS(PROMISE(
 	needs(object(to, 4 * sizeof(Item)) && x >= 1 && x <= 1 << 20 && (first == LITERALS || first == FARS))
 	writes(bytes(to, 4 * sizeof(Item)))
 	gives(returned == before(to) + NUMBER_ITEMS(x))
@@ -244,8 +286,20 @@ GROUPS_MEANS(PROMISE(
 	return to;
 }
 
+#ifdef COPIES_SAYS
+/* How many items a copy has, and which ones */
+#define COPY_COUNT(length, code) (NUMBER_ITEMS(length) + NUMBER_ITEMS(code))
+#define COPY_ITEM(length, code, k) ((k) < NUMBER_ITEMS(length) ? NUMBER_ITEM(length, LITERALS, k) : NUMBER_ITEM(code, FARS, (k) - NUMBER_ITEMS(length)))
+#endif
+
 INLINE Item *
 add_copy(Item *to, unsigned length, unsigned code)
+COPIES_MEANS(PROMISE(
+	needs(object(to, 8 * sizeof(Item)) && length >= 1 && length <= LENGTH_MAX && code >= 1 && code <= 1 << 20)
+	writes(bytes(to, 8 * sizeof(Item)))
+	gives(returned == before(to) + COPY_COUNT(length, code) && COPY_COUNT(length, code) <= COPY_ITEMS)
+	gives(any_part < 0 || any_part >= COPY_COUNT(length, code) || before(to)[any_part] == ITEM(COPY_ITEM(length, code, any_part)))
+))
 {
 	return add_number(add_number(to, length, LITERALS), code, FARS);
 }
@@ -285,16 +339,71 @@ PROMISE(
 	}
 }
 
+#ifdef COPIES_SAYS
+#define COPIES_ALSO(...) , __VA_ARGS__
+#else
+#define COPIES_ALSO(...)
+#endif
+#ifdef COPIES_SAYS
+/* Any number of an item, how many of the items so far have it, and how many had it before and behind any one of them. For each number, no
+ * statement of the program looks at any_symbol and any_counted, except for these notes. So the count in front of an item is the one behind the
+ * item before it. */
+anything(any_symbol);
+static size_t counted;
+static uint32_t times, times_before, times_behind, counted_item;
+extern _Bool counts_say;
+#define COUNT_NOTES counted, times, times_before, times_behind, counted_item ALSO(counts_say)
+#define HAS_NUMBER(item) (any_symbol >= 0 && ((item) >> 3 & (COUNTS_ALL - 1)) == (uint32_t) any_symbol)
+#define WAS_COUNTED (any_counted >= 0 && (size_t) any_counted < counted)
+#define COUNTS_RIGHT(uses) (times <= counted && (any_symbol < 0 || any_symbol >= COUNTS_ALL || (uses)[any_symbol] == times) && (counted || !times) && \
+	(!WAS_COUNTED || (times_behind == times_before + HAS_NUMBER(counted_item) && (any_counted || !times_before) && ((size_t) any_counted + 1 != counted || times_behind == times))))
+#define COUNTS_SAY(uses, all) (counted == (all) && CLOSED(counts_say, COUNTS_RIGHT(uses)))
+/* These items, the first of which has the number `first`, have the one that was counted. */
+#define COUNTED_KEPT(items, first) (!WAS_COUNTED || (size_t) any_counted < (first) || (items)[(size_t) any_counted - (first)] == counted_item)
+
+/* Nothing is counted yet. */
+static void
+begin_counting(const uint32_t *uses)
+PROMISE(
+	needs(object(uses, sizeof(uint32_t) * COUNTS_ALL) && (any_symbol < 0 || any_symbol >= COUNTS_ALL || uses[any_symbol] == 0))
+	writes(COUNT_NOTES)
+	gives(COUNTS_SAY(uses, 0))
+)
+{
+	(void) uses;
+	counted = 0, times = 0;
+}
+
+/* The next item is counted. */
+static void
+say_counted(uint32_t item)
+{
+	if (any_counted >= 0 && counted == (size_t) any_counted)
+		times_before = times, times_behind = times + HAS_NUMBER(item), counted_item = item;
+	times += HAS_NUMBER(item);
+	counted++;
+}
+#endif
+
+/* Meaning: separate; z3 */
 STEP void
 count_items(const Item *items, size_t n, uint32_t *uses)
 PROMISE(
 	needs(object(items, sizeof(Item) * n) && n <= MOST_BUFFER / sizeof(Item) && object(uses, sizeof(uint32_t) * COUNTS_ALL))
-	writes(bytes(uses, sizeof(uint32_t) * COUNTS_ALL))
+	writes(bytes(uses, sizeof(uint32_t) * COUNTS_ALL) COPIES_ALSO(COUNT_NOTES))
+	COPIES_MEANS(needs(counted <= MOST_BUFFER && COUNTS_SAY(uses, counted)))
+	COPIES_MEANS(gives(COUNTS_SAY(uses, before(counted) + n) && COUNTED_KEPT(items, before(counted)) && (!WAS_COUNTED || (size_t) any_counted >= before(counted) || counted_item == before(counted_item))))
 )
 {
 	size_t i = 0;
+	COPIES_MEANS(const size_t first = counted; const uint32_t old = counted_item;)
 	for (; i + 4 <= n; i += 4)
-	COUNTS(i, n, bytes(uses, sizeof(uint32_t) * COUNTS_ALL))
+	LOOP(
+		writes(i, bytes(uses, sizeof(uint32_t) * COUNTS_ALL) COPIES_ALSO(COUNT_NOTES))
+		keeps(i <= n)
+		COPIES_MEANS(keeps(COUNTS_SAY(uses, first + i) && COUNTED_KEPT(items, first) && (!WAS_COUNTED || (size_t) any_counted >= first || counted_item == old)))
+		lessens(n - i)
+	)
 	{
 		uint64_t k;
 		memcpy(&k, items + i, 8);
@@ -302,10 +411,19 @@ PROMISE(
 		uses[k >> 19 & (COUNTS_ALL - 1)]++;
 		uses[k >> 35 & (COUNTS_ALL - 1)]++;
 		uses[k >> 51 & (COUNTS_ALL - 1)]++;
+		COPIES_MEANS(say_counted(items[i]); say_counted(items[i + 1]); say_counted(items[i + 2]); say_counted(items[i + 3]);)
 	}
 	for (; i < n; i++)
-	COUNTS(i, n, bytes(uses, sizeof(uint32_t) * COUNTS_ALL))
+	LOOP(
+		writes(i, bytes(uses, sizeof(uint32_t) * COUNTS_ALL) COPIES_ALSO(COUNT_NOTES))
+		keeps(i <= n)
+		COPIES_MEANS(keeps(COUNTS_SAY(uses, first + i) && COUNTED_KEPT(items, first) && (!WAS_COUNTED || (size_t) any_counted >= first || counted_item == old)))
+		lessens(n - i)
+	)
+	{
 		uses[items[i] >> 3 & (COUNTS_ALL - 1)]++;
+		COPIES_MEANS(say_counted(items[i]);)
+	}
 }
 
 /* Write items to a place with this much room. The sum of their bits made sure
@@ -1326,13 +1444,15 @@ PROMISE(
 /* ---- Drawings ---- */
 
 /* How many pixels from i equal those from j, which is before it: up to most.
- * It reads up to three pixels more. */
+ * It reads up to three pixels more.
+ * Meaning: values */
 INLINE unsigned
 equal_pixels(const uint32_t *p, size_t i, size_t j, unsigned most)
 PROMISE(
 	needs(object(p, sizeof(uint32_t) * (i + most + 3)) && j < i && i < VP8L_AREA + LENGTH_MAX && most >= 1 && most <= LENGTH_MAX)
 	writes()
 	gives(returned <= most)
+	COPIES_MEANS(gives(IS_COPY(p, i, returned, i - j) && (!returned || p[i + returned - 1] == p[j + returned - 1])))
 )
 {
 	unsigned n = 0;
@@ -1340,6 +1460,7 @@ PROMISE(
 	LOOP(
 		writes(n)
 		keeps(n % 4 == 0 && n < most)
+		COPIES_MEANS(keeps(IS_COPY(p, i, n, i - j) && (!n || p[i + n - 1] == p[j + n - 1])))
 		lessens(most - n)
 	)
 	{
@@ -1363,6 +1484,9 @@ typedef struct {
 /* In promises */
 #define COPY(c, w) ((c).length <= LENGTH_MAX && ((c).gain <= 0 || (c).length >= LEAST_COPY) && (c).gain <= 6 * LENGTH_MAX && \
 	(c).distance >= 1 && ((c).distance == (w) || (c).distance <= FAR))
+
+/* And if it saves something, it is right for the pixels from i on. */
+#define COPY_RIGHT(p, i, n, c) ((c).gain <= 0 || ((c).length <= (n) - (i) && IS_COPY(p, i, (c).length, (c).distance)))
 
 /* A pixel takes about six bits, and a length these. */
 INLINE int
@@ -1395,13 +1519,15 @@ PROMISE(
 }
 
 /* How far away is the last place with this number, if it began with the same
- * four pixels? 0 if there is none. Proof: any-loads */
+ * four pixels? 0 if there is none. Proof: any-loads
+ * Meaning: values */
 INLINE uint32_t
 look_up(const uint32_t *values, uint32_t *places, unsigned key, size_t at, size_t n)
 PROMISE(
 	needs(HAS_VALUES(values, n) && at < n && key < 1 << 16 && object(places, sizeof(uint32_t) * (key + 1)))
 	writes(places[key])
 	gives(returned <= FAR && returned <= at)
+	COPIES_MEANS(gives(!returned || (at + 4 <= n && IS_COPY(values, at, 4, returned))))
 )
 {
 	/* The first pixel is also what a place says that never had one. */
@@ -1436,10 +1562,16 @@ PROMISE(
 }
 
 INLINE unsigned
-run_of(const uint8_t *mask, size_t i)
+run_of(const uint8_t *mask, size_t i COLORS_MEANS(, size_t end))
+COPIES_MEANS(PROMISE(
+	needs(object(mask, MASK(i)) && i < VP8L_AREA)
+	writes()
+	gives(returned <= LENGTH_MAX)
+	gives(RUN_SAYS(mask, i, returned, (size_t) any_pixel, any_pixel >= 0) && RUN_SAYS(mask, i, returned, end, 1))
+))
 {
 	const unsigned n = run_at(mask, i);
-	return __builtin_expect(n > 56, 0) ? long_run(mask, i) : n;
+	return __builtin_expect(n > 56, 0) ? long_run(mask, i COLORS_MEANS(, end)) : n;
 }
 
 /* ---- Tiles of tokens ---- */
@@ -1466,6 +1598,148 @@ typedef struct {
 #define PLACE(p, list) (object(p, sizeof(Spot)) && LIST(p, list))
 #define PLACE_MOVES(p) (p)->count, (p)->y, (p)->tile, (p)->row, (p)->border, (p)->lost
 enum { MOST_SEGMENTS = 8192 * (8192 / TILE) + 2 };
+
+#ifdef COPIES_SAYS
+/* Any item, and the token that begins with it, if there is one: its pixels, its number of items and one of them, and how far away the
+ * pixels of a copy are, with the code for that. A new pixel has the distance 0. And does a token begin at another item, and with which pixel?
+ * No statement of the program looks at any_item, any_behind and any_part except for these notes. So for each number, they are what the
+ * one run of the writer gives, and each token leads to the next one. */
+anything(any_behind);
+static _Bool token_there, behind_there;
+static size_t token_begin, token_end, behind_begin;
+static uint32_t token_items, token_distance, token_code, token_word;
+/* All tokens before this pixel are noted. They have so many items. */
+static size_t said_begin, said_items;
+/* and the pixels and the width of the picture that this is about */
+static size_t said_n;
+static unsigned said_w;
+extern _Bool tokens_say;
+#define TOKEN_NOTES token_there, behind_there, token_begin, token_end, behind_begin, token_items, token_distance, token_code, token_word, said_begin, said_items, said_n, said_w ALSO(tokens_say)
+/* A number, or a place among the same items. With "=", prove.mjs would think that it could also lead to what the call gets. */
+#define PUT_NUMBER(to, x) ((to) += (x) - (to))
+#define TOKEN_LONG ((unsigned) (token_end - token_begin))
+#define HAS_PART (any_part >= 0 && (uint32_t) any_part < token_items)
+/* It is right for these values. Each pixel of a copy is behind the one that it repeats, so the first pixel tells that this is in the picture. */
+#define TOKEN_RIGHT(values, n, w) (!token_there || (token_begin < token_end && token_end <= (n) && (token_distance == 0 ? \
+	token_end == token_begin + 1 && token_items == 1 && (!HAS_PART || token_word == ITEM(PART_OF((values)[token_begin], 0))) : \
+	token_end - token_begin <= LENGTH_MAX && token_code >= 1 && token_code <= 1 << 20 && DISTANCE_OF(token_code, w) == (int) token_distance && \
+		IS_COPY(values, token_begin, token_end - token_begin, token_distance) && token_items == COPY_COUNT(TOKEN_LONG, token_code) && \
+		(!HAS_PART || token_word == ITEM(COPY_ITEM(TOKEN_LONG, token_code, any_part))))))
+/* and the next one begins behind it, or it is the last one so far. The first one begins with the first pixel. */
+#define TOKEN_FOLLOWED ((!token_there || (token_end <= said_begin && ((size_t) any_item + token_items == said_items ? token_end == said_begin : \
+	(size_t) any_behind != (size_t) any_item + token_items || (behind_there && behind_begin == token_end)))) && \
+	(!behind_there || (any_behind >= 0 && (size_t) any_behind < said_items)) && (said_items ? any_item != 0 || (token_there && token_begin == 0) : said_begin == 0))
+#define TOKENS_SAY(values, n, w) (said_n == (n) && said_w == (w) && CLOSED(tokens_say, TOKEN_RIGHT(values, said_n, said_w) && TOKEN_FOLLOWED))
+#define SAID(begin, items) (said_begin == (begin) && said_items == (items) && (!token_there || (any_item >= 0 && token_items >= 1 && token_items <= COPY_ITEMS && (size_t) any_item + token_items <= said_items)))
+/* These items, the first of which has the number `first`, have the one that is noted. */
+#define WORD_KEPT(items, first) (!token_there || (size_t) any_item < (first) || !HAS_PART || (items)[(size_t) any_item - (first) + any_part] == token_word)
+/* A token that is noted stays as it is. Others begin at this item or later. */
+#define TOKEN_STAYS(first) (before(token_there) ? token_there && token_items == before(token_items) && token_word == before(token_word) : !token_there || (size_t) any_item >= (first))
+
+/* There is no token yet. */
+static void
+begin_saying(const uint32_t *values, size_t n, unsigned w)
+PROMISE(
+	needs(HAS_VALUES(values, n) && w >= 1 && w <= 8192)
+	writes(TOKEN_NOTES)
+	gives(TOKENS_SAY(values, n, w) && SAID(0, 0) && !token_there)
+)
+{
+	(void) values;
+	token_there = behind_there = 0;
+	said_n = n, said_w = w;
+	said_begin = said_items = 0;
+}
+
+/* If one is noted now, it is the one that was just added. */
+#define TOKEN_IS_NEW (before(token_there) || !token_there || (size_t) any_item == before(said_items))
+
+/* A token with these items was added for the pixels from said_begin on. It is a new pixel, */
+static void
+say_pixel(const uint32_t *values, const Item *items, size_t n, unsigned w)
+PROMISE(
+	needs(HAS_VALUES(values, n) && w >= 1 && w <= 8192 && object(items, sizeof(Item)) && said_begin < n && said_items <= MOST_BUFFER)
+	needs(TOKENS_SAY(values, n, w) && SAID(said_begin, said_items) && (any_part != 0 || items[0] == ITEM(PART_OF(values[said_begin], 0))))
+	writes(TOKEN_NOTES)
+	gives(TOKENS_SAY(values, n, w) && SAID(before(said_begin) + 1, before(said_items) + 1) && TOKEN_STAYS(before(said_items)))
+	gives(TOKEN_IS_NEW && (!token_there || (size_t) any_item != before(said_items) || !HAS_PART || token_word == items[any_part]))
+)
+{
+	if (any_behind >= 0 && (size_t) any_behind == said_items)
+		behind_there = 1, behind_begin = said_begin;
+	if (any_item >= 0 && (size_t) any_item == said_items) {
+		token_there = 1, token_begin = said_begin, token_end = said_begin + 1, token_items = 1, token_distance = 0, token_code = 0;
+		token_word = items[0];
+	}
+	said_begin++, said_items++;
+}
+
+/* or a copy. */
+static void
+say_copy(const uint32_t *values, const Item *items, size_t n, unsigned w, unsigned length, uint32_t distance, unsigned code)
+PROMISE(
+	needs(HAS_VALUES(values, n) && w >= 1 && w <= 8192 && object(items, 8 * sizeof(Item)) && said_begin < n && said_items <= MOST_BUFFER)
+	needs(length >= 1 && length <= LENGTH_MAX && length <= n - said_begin && distance >= 1 && IS_COPY(values, said_begin, length, distance))
+	needs(code >= 1 && code <= 1 << 20 && DISTANCE_OF(code, w) == (int) distance && COPY_COUNT(length, code) <= COPY_ITEMS)
+	needs(any_part < 0 || any_part >= COPY_COUNT(length, code) || items[any_part] == ITEM(COPY_ITEM(length, code, any_part)))
+	needs(TOKENS_SAY(values, n, w) && SAID(said_begin, said_items))
+	writes(TOKEN_NOTES)
+	gives(TOKENS_SAY(values, n, w) && SAID(before(said_begin) + length, before(said_items) + COPY_COUNT(length, code)) && TOKEN_STAYS(before(said_items)))
+	gives(TOKEN_IS_NEW && (!token_there || (size_t) any_item != before(said_items) || !HAS_PART || token_word == items[any_part]))
+)
+{
+	const unsigned count = COPY_COUNT(length, code);
+	if (any_behind >= 0 && (size_t) any_behind == said_items)
+		behind_there = 1, behind_begin = said_begin;
+	if (any_item >= 0 && (size_t) any_item == said_items) {
+		token_there = 1, token_begin = said_begin, token_end = said_begin + length, token_items = count, token_distance = distance, token_code = code;
+		token_word = HAS_PART ? items[any_part] : 0;
+	}
+	said_begin += length, said_items += count;
+}
+
+/* Add the items of a pixel or of a copy, and say so. This is all that a search has to know about them. */
+#define MORE_ITEMS(to, more) (returned == before(to) + (said_items - before(said_items)) && (more) && TOKEN_STAYS(before(said_items)) && TOKEN_IS_NEW && \
+	(!token_there || (size_t) any_item != before(said_items) || !HAS_PART || token_word == before(to)[any_part]))
+/* Meaning: closed-tables */
+static Item *
+add_said_pixel(Item *to, const uint32_t *values, size_t i, size_t n, unsigned w, uint32_t *cache, int shift, int each)
+PROMISE(
+	needs(object(to, 8) && object(cache, sizeof(uint32_t) << CACHE_BITS) && shift >= 32 - CACHE_BITS && shift <= 25 && each == 1)
+	needs(HAS_VALUES(values, n) && w >= 1 && w <= 8192 && i == said_begin && i < n && said_items <= MOST_BUFFER)
+	writes(bytes(to, 8), bytes(cache, sizeof(uint32_t) << CACHE_BITS), TOKEN_NOTES)
+	COPIES_MEANS(needs(TOKENS_SAY(values, n, w) && SAID(said_begin, said_items)))
+	gives(TOKENS_SAY(values, n, w) && SAID(before(said_begin) + 1, before(said_items) + 1) && MORE_ITEMS(to, 1))
+)
+{
+	Item *const end = add_pixel(to, values[i], cache, shift, each);
+	say_pixel(values, to, n, w);
+	return end;
+}
+
+/* Meaning: closed-tables */
+static Item *
+add_said_copy(Item *to, unsigned length, unsigned code, const uint32_t *values, size_t n, unsigned w, uint32_t distance)
+PROMISE(
+	needs(object(to, 8 * sizeof(Item)) && HAS_VALUES(values, n) && w >= 1 && w <= 8192 && said_begin < n && said_items <= MOST_BUFFER)
+	needs(length >= 1 && length <= LENGTH_MAX && length <= n - said_begin && distance >= 1 && IS_COPY(values, said_begin, length, distance))
+	needs(code >= 1 && code <= 1 << 20 && DISTANCE_OF(code, w) == (int) distance)
+	writes(bytes(to, 8 * sizeof(Item)), TOKEN_NOTES)
+	COPIES_MEANS(needs(TOKENS_SAY(values, n, w) && SAID(said_begin, said_items)))
+	gives(TOKENS_SAY(values, n, w) && SAID(before(said_begin) + length, said_items) && MORE_ITEMS(to, said_items > before(said_items) && said_items <= before(said_items) + COPY_ITEMS))
+)
+{
+	Item *const end = add_copy(to, length, code);
+	say_copy(values, to, n, w, length, distance, code);
+	return end;
+}
+#define ADD_PIXEL(to, values, i, cache, shift, each) add_said_pixel(to, values, i, n, w, cache, shift, each)
+#define ADD_COPY(to, length, distance, code) add_said_copy(to, length, code, values, n, w, distance)
+#else
+#define ADD_PIXEL(to, values, i, cache, shift, each) add_pixel(to, (values)[i], cache, shift, each)
+#define ADD_COPY(to, length, distance, code) add_copy(to, length, code)
+#define PUT_NUMBER(to, x) ((to) = (x))
+#endif
 
 /* A segment ends before this item. There is room for all of them, but a proof
  * can't know this. */
@@ -1515,6 +1789,7 @@ PROMISE(
 	writes()
 	gives((returned.length == best.length && returned.distance == best.distance && returned.gain == best.gain) || \
 		(returned.length >= LEAST_COPY && returned.length <= LENGTH_MAX && returned.distance == distance && returned.gain > 0 && returned.gain <= 6 * LENGTH_MAX))
+	COPIES_MEANS(needs(COPY_RIGHT(p, i, n, best)) gives(COPY_RIGHT(p, i, n, returned)))
 )
 {
 	const unsigned length = equal_pixels(p, i, i - distance, n - i < LENGTH_MAX ? n - i : LENGTH_MAX);
@@ -1531,10 +1806,11 @@ PROMISE(
 	needs(HAS_VALUES(p, n) && i < n && w > SLANTED && w <= 8192 && i > 2 * w + 2 && COPY(best, w) && best.gain >= 0)
 	writes()
 	gives(COPY(returned, w) && returned.gain >= 0)
+	COPIES_MEANS(needs(COPY_RIGHT(p, i, n, best)) gives(COPY_RIGHT(p, i, n, returned)))
 )
 {
 	for (unsigned places = find_near(p, i, w); places; places &= places - 1)
-	LOOP(writes(places, best) keeps(places >> 7 == 0 && COPY(best, w) && best.gain >= 0) lessens(places))
+	LOOP(writes(places, best) keeps(places >> 7 == 0 && COPY(best, w) && best.gain >= 0) COPIES_MEANS(keeps(COPY_RIGHT(p, i, n, best))) lessens(places))
 		best = longer_copy(p, i, n, near_distance(__builtin_ctz(places), w), 5, best);
 	return best;
 }
@@ -1543,7 +1819,8 @@ PROMISE(
  * or an earlier place that began with the same four pixels. In a gradient
  * the rounding often repeats at the same distance. In a drawing the next
  * pixel at distance `known` was already tried. With places for `longs`, the
- * values are indices. */
+ * values are indices.
+ * Meaning: values */
 INLINE Copy
 find_copy(const uint32_t *p, const uint8_t *above, const uint8_t *left, uint32_t *places, uint32_t *longs, size_t i, size_t n, unsigned w, unsigned known, int predicted)
 PROMISE(
@@ -1551,9 +1828,10 @@ PROMISE(
 	needs(object(places, sizeof(uint32_t) << PLACE_BITS) && (missing(longs) || object(longs, sizeof(uint32_t) << LONG_BITS)))
 	writes(bytes(places, sizeof(uint32_t) << PLACE_BITS); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 	gives(COPY(returned, w))
+	COPIES_MEANS(needs(MASK_SAYS(above, p, n, w) && MASK_SAYS(left, p, n, 1)) gives(COPY_RIGHT(p, i, n, returned)))
 )
 {
-	const unsigned a = run_of(above, i), b = run_of(left, i);
+	const unsigned a = run_of(above, i COLORS_MEANS(, n)), b = run_of(left, i COLORS_MEANS(, n));
 	Copy best = a >= b ? (Copy) { a, w, 0 } : (Copy) { b, 1, 0 };
 	const unsigned least = predicted ? LEAST_RUN : LEAST_COPY;
 	best.gain = best.length >= least ? gain_of(best.length, 3) : 0;
@@ -1593,7 +1871,8 @@ PROMISE(
 
 /* Find the tokens of a drawing for the pixels from i on, until `end` or the
  * end of a copy behind it. The result is where the next ones begin. There is
- * a loop of its own for what is left of a prediction. */
+ * a loop of its own for what is left of a prediction.
+ * Meaning: closed-tables; separate */
 INLINE size_t
 find_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, uint32_t *places, uint32_t *longs,
 	Item *items, size_t *count, size_t i, size_t end, size_t n, unsigned w, int predicted, Spot *place, Segment *list, size_t before_items)
@@ -1601,8 +1880,11 @@ PROMISE(
 	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(TOKENS(t) && object(places, sizeof(uint32_t) << PLACE_BITS) && (missing(longs) || object(longs, sizeof(uint32_t) << LONG_BITS)))
 	needs(i < end && end <= n && object(items, ITEMS_ROOM(end - i)) && object(count, sizeof(size_t)) && PLACE(place, list))
-	writes(bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items), *count; longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
+	writes(bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), bytes_from(items) COPIES_ALSO(TOKEN_NOTES), *count; longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 	gives(*count <= MOST_ITEMS(end - i) && returned >= end && returned <= n + LENGTH_MAX && place->count <= place->room)
+	COPIES_MEANS(needs(t->each == 1 && !predicted && before_items <= MOST_BUFFER / 2 && MASK_SAYS(above, values, n, w) && MASK_SAYS(left, values, n, 1)))
+	COPIES_MEANS(needs(TOKENS_SAY(values, n, w) && SAID(i, before_items)))
+	COPIES_MEANS(gives(TOKENS_SAY(values, n, w) && SAID(returned, before_items + *count) && TOKEN_STAYS(before_items) && WORD_KEPT(items, before_items) && returned <= n))
 )
 {
 	uint32_t *const cache = t->cache;
@@ -1613,8 +1895,10 @@ PROMISE(
 	unsigned previous = 0;
 	while (i < end)
 	LOOP(
-		writes(i, to, previous, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
+		writes(i, to, previous, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), bytes_from(items) COPIES_ALSO(TOKEN_NOTES); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 		keeps(place->count <= place->room)
+		COPIES_MEANS(keeps(TOKENS_SAY(values, n, w) && SAID(i, before_items + moved(to, items) / sizeof(Item)) && WORD_KEPT(items, before_items) && i <= n))
+		COPIES_MEANS(keeps(entered(token_there) ? token_there && token_items == entered(token_items) && token_word == entered(token_word) : !token_there || (size_t) any_item >= before_items))
 		keeps(i >= from && i <= n + LENGTH_MAX && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 		keeps(moved(to, items) <= sizeof(Item) * (i < end ? 4 * (i - from) : MOST_ITEMS(end - from)))
 		lessens(n + LENGTH_MAX - i)
@@ -1629,8 +1913,11 @@ PROMISE(
 		 * longer. And that one is passed over, or it has less than 16 pixels. */
 		while (!predicted && c.gain > 0 && c.length < 16 && i + 1 < end)
 		LOOP(
-			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
+			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), bytes_from(items) COPIES_ALSO(TOKEN_NOTES); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 			keeps(place->count <= place->room)
+		COPIES_MEANS(keeps(TOKENS_SAY(values, n, w) && SAID(i, before_items + moved(to, items) / sizeof(Item)) && WORD_KEPT(items, before_items) && i <= n))
+		COPIES_MEANS(keeps(entered(token_there) ? token_there && token_items == entered(token_items) && token_word == entered(token_word) : !token_there || (size_t) any_item >= before_items))
+			COPIES_MEANS(keeps(COPY_RIGHT(values, i, n, c)))
 			keeps(i >= at && i < end && COPY(c, w) && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 			keeps(moved(to, items) <= sizeof(Item) * 4 * (i - from))
 			lessens(end - i)
@@ -1641,17 +1928,18 @@ PROMISE(
 			if (next.gain <= c.gain + 4)
 				break;
 			note_token(place, list, i, before_items + (to - items));
-			to = add_pixel(to, values[i++], cache, shift, each);
+			PUT_NUMBER(to, ADD_PIXEL(to, values, i++, cache, shift, each));
 			c = next;
 		}
 		remember(to, items);
 		note_token(place, list, i, before_items + (to - items));
-		if (c.gain <= 0)
-			to = add_pixel(to, values[i++], cache, shift, each);
+		if (c.gain <= 0) {
+			PUT_NUMBER(to, ADD_PIXEL(to, values, i++, cache, shift, each));
+		}
 		else {
 			if (predicted && c.distance != 1 && c.distance != w)
 				previous = c.distance;
-			to = add_copy(to, c.length, c.distance == w ? 1 : c.distance == 1 ? 2 : distance_code(c.distance, w));
+			PUT_NUMBER(to, ADD_COPY(to, c.length, c.distance, c.distance == w ? 1 : c.distance == 1 ? 2 : distance_code(c.distance, w)));
 			const size_t stop = i + c.length;
 			if (c.distance > 1)
 				see_copy(cache, shift, values, left, i, stop < n ? stop : n);
@@ -1728,7 +2016,8 @@ static size_t find_runs(const uint32_t *, const uint8_t *, const uint8_t *, Toke
 enum { NEED = 4 * CHUNK + COPY_ITEMS + SLACK };    /* the room for a part of the pixels */
 
 /* Add the items for the pixels from i on until `stop`, as long as there surely
- * is room. The result is where the next ones begin. */
+ * is room. The result is where the next ones begin.
+ * Meaning: closed-tables */
 STEP size_t
 find_some_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, Item *items, size_t room,
 	size_t *count, size_t i, size_t stop, size_t n, int w, int predicted)
@@ -1736,9 +2025,12 @@ PROMISE(
 	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX && stop <= n)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
-	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
+	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items) COPIES_ALSO(TOKEN_NOTES) COPIES_ALSO(COUNT_NOTES), *count)
 	gives(*count <= room && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
 	gives(returned > i || (returned == i && (i >= stop || room - before(*count) < NEED)))
+	COPIES_MEANS(needs(d->t.each == 1 && !predicted && MASK_SAYS(above, values, n, (unsigned) w) && MASK_SAYS(left, values, n, 1)))
+	COPIES_MEANS(needs(TOKENS_SAY(values, n, (unsigned) w) && SAID(i, *count) && WORD_KEPT(items, 0) && i <= n && COUNTS_SAY(d->t.uses, *count) && COUNTED_KEPT(items, 0)))
+	COPIES_MEANS(gives(TOKENS_SAY(values, n, (unsigned) w) && SAID(returned, *count) && WORD_KEPT(items, 0) && returned <= n && COUNTS_SAY(d->t.uses, *count) && COUNTED_KEPT(items, 0)))
 )
 {
 	size_t all = *count;
@@ -1746,8 +2038,9 @@ PROMISE(
 	(void) from;               /* It is only for the proof. */
 	while (i < stop && room - all >= NEED)
 	LOOP(
-		writes(i, all, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items))
+		writes(i, all, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items) COPIES_ALSO(TOKEN_NOTES) COPIES_ALSO(COUNT_NOTES))
 		keeps(i <= n + LENGTH_MAX && all <= room && d->place.count <= d->place.room && (i > from || (i == from && all == *count)))
+		COPIES_MEANS(keeps(TOKENS_SAY(values, n, (unsigned) w) && SAID(i, all) && WORD_KEPT(items, 0) && i <= n && COUNTS_SAY(d->t.uses, all) && COUNTED_KEPT(items, 0)))
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
@@ -1785,6 +2078,7 @@ PROMISE(
 	writes(pointer(items->data), items->room, items->size, heap)
 	frees(items->data)
 	gives(BUFFER_THEN(items) && items->size == count * sizeof(Item) && (!returned || items->room / sizeof(Item) >= room))
+	COPIES_MEANS(needs(SAID(said_begin, count) && WORD_KEPT((const Item *) items->data, 0) && counted == count && COUNTED_KEPT((const Item *) items->data, 0)) gives(WORD_KEPT((const Item *) items->data, 0) && COUNTED_KEPT((const Item *) items->data, 0)))
 )
 {
 	items->size = count * sizeof(Item);
@@ -1901,6 +2195,67 @@ word_at(const uint8_t *mask, size_t i)
 	return x;
 }
 
+#ifdef COPIES_SAYS
+/* A mask says which of the pixels before `end` equal the left one. */
+#define LEFT_SAYS(left, p, end) (any_pixel < 0 || (size_t) any_pixel >= (end) || MASK_BIT(left, (size_t) any_pixel) == SAME_AS(p, 1, (size_t) any_pixel))
+/* The same as word_at(), since a promise can't call it */
+#define WORD_OF(m, i) ((uint64_t) (m)[(i) / 8] | (uint64_t) (m)[(i) / 8 + 1] << 8 | (uint64_t) (m)[(i) / 8 + 2] << 16 | (uint64_t) (m)[(i) / 8 + 3] << 24 | \
+	(uint64_t) (m)[(i) / 8 + 4] << 32 | (uint64_t) (m)[(i) / 8 + 5] << 40 | (uint64_t) (m)[(i) / 8 + 6] << 48 | (uint64_t) (m)[(i) / 8 + 7] << 56)
+/* Each of these pixels that changes has the same value in both places. */
+anything(any_change);
+#define CHANGES_SAY(p, i, j, changed, left_over) whichever(any_change, WORD_BITS, !((changed) >> any_change & 1) || ((uint64_t) (left_over) >> any_change & 1) || (p)[(i) + any_change] == (p)[(j) + any_change])
+
+/* Proof: choose */
+static void
+left_at(const uint32_t *p, const uint8_t *left, size_t end, size_t x)
+PROMISE(
+	needs(x < end && end <= VP8L_AREA && object(p, sizeof(uint32_t) * end) && object(left, MASK(end)))
+	needs(LEFT_SAYS(left, p, end) && choose(any_pixel, x))
+	writes()
+	gives(MASK_BIT(left, x) == SAME_AS(p, 1, x))
+)
+{
+	(void) p, (void) left, (void) end, (void) x;
+}
+
+/* Proof: choose */
+static void
+change_at(const uint32_t *p, size_t i, size_t j, uint64_t changed, unsigned k)
+PROMISE(
+	needs(k < WORD_BITS && j < i && i < VP8L_AREA && object(p, sizeof(uint32_t) * (i + k + 1)))
+	needs(CHANGES_SAY(p, i, j, changed, 0) && choose(any_change, k))
+	writes()
+	gives(!(changed >> k & 1) || p[i + k] == p[j + k])
+)
+{
+	(void) p, (void) i, (void) j, (void) changed, (void) k;
+}
+
+/* Two places with the same pixel before them, and which change at the same ones of the next `same`, to the same values */
+static void
+same_places(const uint32_t *p, const uint8_t *left, size_t i, size_t j, unsigned same, uint64_t changed)
+PROMISE(
+	needs(same <= WORD_BITS && j >= 1 && j < i && i < VP8L_AREA && i + same <= VP8L_AREA && object(p, sizeof(uint32_t) * (i + same)) && object(left, MASK(i + same)))
+	needs(LEFT_SAYS(left, p, i + same) && CHANGES_SAY(p, i, j, changed, 0) && p[i - 1] == p[j - 1])
+	needs(((WORD_OF(left, i) >> i % 8 ^ WORD_OF(left, j) >> j % 8) & (((uint64_t) 1 << same) - 1)) == 0 && changed == (~(WORD_OF(left, i) >> i % 8) & (((uint64_t) 1 << same) - 1)))
+	writes()
+	gives(IS_COPY(p, i, same, i - j) && p[i + same - 1] == p[j + same - 1])
+)
+{
+	for (unsigned k = 0; k < same; k++)
+	LOOP(
+		writes(k)
+		keeps(k <= same && p[i + k - 1] == p[j + k - 1] && IS_COPY(p, i, k, i - j))
+		lessens(same - k)
+	)
+	{
+		left_at(p, left, i + same, i + k);
+		left_at(p, left, i + same, j + k);
+		change_at(p, i, j, changed, k);
+	}
+}
+#endif
+
 /* The same as equal_pixels(), also with the mask that tells which pixels equal the left one. Behind equal
  * pixels, two places go on in the same way if they change at the same pixels, and to the same values. */
 INLINE unsigned
@@ -1909,31 +2264,47 @@ PROMISE(
 	needs(object(p, sizeof(uint32_t) * (i + most + 3)) && object(left, MASK(i + most)) && j < i && i < VP8L_AREA && most >= 1 && most <= LENGTH_MAX)
 	writes()
 	gives(returned <= most)
+	COPIES_MEANS(needs(i + most <= VP8L_AREA && LEFT_SAYS(left, p, i + most)) gives(IS_COPY(p, i, returned, i - j)))
 )
 {
 	unsigned n = equal_pixels(p, i, j, most < 4 ? most : 4);
 	if (n < 4)
 		return n;
 	while (n < most)
-	LOOP(writes(n) keeps(n >= 4 && n <= most) lessens(most - n))
+	LOOP(
+		writes(n)
+		keeps(n >= 4 && n <= most)
+		COPIES_MEANS(keeps(IS_COPY(p, i, n, i - j) && p[i + n - 1] == p[j + n - 1]))
+		lessens(most - n)
+	)
 	{
 		const unsigned some = most - n < WORD_BITS ? most - n : WORD_BITS;
 		const uint64_t a = word_at(left, i + n) >> (i + n) % 8, b = word_at(left, j + n) >> (j + n) % 8;
 		const unsigned same = __builtin_ctzll((a ^ b) | (uint64_t) 1 << some);
 		uint64_t changed = ~a & (((uint64_t) 1 << same) - 1);
+		COPIES_MEANS(const uint64_t all_changes = changed; int compared = 0;)
 		if (__builtin_popcountll(changed) > MANY_CHANGES) {
 			const unsigned equal = equal_pixels(p, i + n, j + n, same);
 			if (equal < same)
 				return n + equal;
 			changed = 0;
+			COPIES_MEANS(compared = 1;)
 		}
 		for (; changed; changed &= changed - 1)
-		LOOP(writes(changed) keeps(changed >> same == 0) lessens(changed))
+		LOOP(
+			writes(changed)
+			keeps(changed >> same == 0)
+			COPIES_MEANS(keeps(compared || CHANGES_SAY(p, i + n, j + n, all_changes, changed)))
+			lessens(changed)
+		)
 		{
 			const unsigned k = __builtin_ctzll(changed);
-			if (p[i + n + k] != p[j + n + k])
+			if (p[i + n + k] != p[j + n + k]) {
+				COPIES_MEANS(same_places(p, left, i + n, j + n, k, all_changes & (((uint64_t) 1 << k) - 1));)
 				return n + k;
+			}
 		}
+		COPIES_MEANS(if (!compared) same_places(p, left, i + n, j + n, same, all_changes);)
 		n += same;
 		if (same < some)
 			break;
@@ -2101,6 +2472,94 @@ bits_for(size_t n)
 	return bits < LAST_BITS ? bits : LAST_BITS;
 }
 
+#ifdef COPIES_SAYS
+/* Any of the places of a block, from the first one on: it began with the same four pixels as the last place with them. */
+anything(any_candidate);
+static size_t candidates_from, candidates_to, candidates_n;
+extern _Bool candidates_say;
+#define CANDIDATE_NOTES candidates_from, candidates_to, candidates_n ALSO(candidates_say)
+#define CANDIDATE_RIGHT(values, candidate, k) (!((candidate)[k] & (BEGINS - 1)) || \
+	(candidates_from + (k) + 4 <= candidates_n && IS_COPY(values, candidates_from + (k), 4, (candidate)[k] & (BEGINS - 1))))
+#define CANDIDATES_RIGHT(values, candidate) whichever(any_candidate, candidates_to - candidates_from, CANDIDATE_RIGHT(values, candidate, any_candidate))
+#define CANDIDATES_SAY(values, candidate, from, to, n) (CLOSED(candidates_say, CANDIDATES_RIGHT(values, candidate)) && \
+	candidates_from == (from) && candidates_to == (to) && candidates_n == (n))
+
+/* Proof: choose */
+static void
+candidate_at(const uint32_t *values, const uint32_t *candidate, size_t from, size_t to, size_t n, size_t k)
+PROMISE(
+	needs(HAS_VALUES(values, n) && object(candidate, sizeof(uint32_t) * (BLOCK + 4)) && from < to && to <= n && to - from <= BLOCK && k < to - from)
+	needs(CANDIDATES_SAY(values, candidate, from, to, n) && choose(any_candidate, k))
+	writes()
+	gives(CANDIDATE_RIGHT(values, candidate, k))
+)
+{
+	(void) values, (void) candidate, (void) from, (void) to, (void) n, (void) k;
+}
+
+/* The step to a place is that of a new pixel, or of a copy from this distance. That is so for all pixels of a block, which has ways_m of them
+ * from ways_start on, and for each place behind it that a step has reached. */
+anything(any_end);
+static size_t ways_start, ways_n;
+static unsigned ways_m, ways_w;
+/* The chosen goal is the end of the block, or the end of a
+ * cheaper step beyond it. Keep its index with the table so the
+ * large search only needs to compare the two positions. */
+static unsigned ways_goal;
+extern _Bool ways_say, route_says, goal_says;
+#define WAY_NOTES ways_start, ways_n, ways_m, ways_w, ways_goal ALSO(ways_say) ALSO(goal_says) ALSO(route_says)
+#define STEP_LONG(ways, at) (((ways)->step[at] >> STEP_BITS) + 1)
+#define STEP_FAR(ways, at) ((ways)->step[at] & ((1 << STEP_BITS) - 1))
+#define STEP_IS(values, at, length, distance) ((length) >= 1 && (length) <= LENGTH_MAX && (length) <= (at) && (at) - (length) < ways_m && ways_start + (at) <= ways_n && \
+	((distance) ? ((distance) <= FAR || (distance) == ways_w) && IS_COPY(values, ways_start + (at) - (length), length, distance) : (length) == 1))
+#define WAY_TO(ways, values, at) STEP_IS(values, at, STEP_LONG(ways, at), STEP_FAR(ways, at))
+#define REACHED(ways, at) ((at) == ways_m || ((at) > ways_m && (at) <= ways_m + LENGTH_MAX && ways_start + (at) <= ways_n && (ways)->cost[at] != (uint32_t) NEVER))
+#define WAYS_RIGHT(ways, values) whichever(any_end, ways_m + LENGTH_MAX + 1, any_end == 0 || ways_start + any_end > ways_n || \
+	((unsigned) any_end > ways_m && (ways)->cost[any_end] == (uint32_t) NEVER) || WAY_TO(ways, values, (unsigned) any_end))
+#define WAYS_SAY(ways, values) CLOSED(ways_say, WAYS_RIGHT(ways, values))
+#define GOAL_SAYS(ways) CLOSED(goal_says, REACHED(ways, ways_goal))
+#define WAYS_FOR(start, n, m, w) (ways_start == (start) && ways_n == (n) && ways_m == (m) && ways_w == (w))
+#define BLOCK_IS (ways_m >= 1 && ways_m <= BLOCK && ways_start < ways_n && ways_m <= ways_n - ways_start && ways_w >= 1 && ways_w <= 8192)
+#define BLOCK_RIGHT(values) (HAS_VALUES(values, ways_n) && BLOCK_IS)
+
+/* Proof: choose */
+static void
+way_to(const Ways *ways, const uint32_t *values, unsigned at)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && BLOCK_RIGHT(values) && at >= 1 && at <= BLOCK + LENGTH_MAX && at <= ways_m + LENGTH_MAX && (at <= ways_m || REACHED(ways, at)))
+	needs(WAYS_SAY(ways, values) && choose(any_end, at))
+	writes()
+	gives(WAY_TO(ways, values, at))
+)
+{
+	(void) ways, (void) values, (void) at;
+}
+/* A copy that was found before still goes on until this place. */
+#define GOES_ON(values, start, at, end, distance) ((at) >= (end) || IS_COPY(values, (start) + (at), (end) - (at), distance))
+
+/* Each of seven distances has its own end. Keep one arbitrary
+ * distance in the loop and open the fact for the one just selected. */
+anything(any_near);
+#define NEAR_FROM(k, w) (((k) < 4 ? (w) : 2 * (w)) + near_moves[k])
+#define NEAR_STAYS(values, start, at, ends, w) whichever(any_near, 7, \
+	GOES_ON(values, start, at, (ends)[any_near], NEAR_FROM(any_near, w)))
+
+/* Proof: choose */
+static void
+near_known(const uint32_t *values, const unsigned *ends, size_t n, size_t start, unsigned at, unsigned w, int k, uint32_t distance)
+PROMISE(
+	needs(HAS_VALUES(values, n) && object(ends, 7 * sizeof(*ends)) && start < n && at < n - start)
+	needs(w > SLANTED && w <= 8192 && k >= 0 && k < 7 && distance == NEAR_FROM(k, w))
+	needs(every(j_, 7, ends[j_] <= n - start))
+	needs(NEAR_STAYS(values, start, at, ends, w) && choose(any_near, k))
+	writes()
+	gives(GOES_ON(values, start, at, ends[k], distance))
+)
+{
+	(void) values, (void) ends, (void) n, (void) start, (void) at, (void) w, (void) k, (void) distance;
+}
+#endif
+
 /* For the pixels of a block: where do runs begin, and which is the last place
  * that began with the same four pixels? Nobody asks inside of longer runs. */
 STEP void
@@ -2108,9 +2567,11 @@ find_candidates(const uint32_t *values, const uint8_t *above, const uint8_t *lef
 PROMISE(
 	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && from % WORD == 0 && from < to && to <= n && to - from <= BLOCK)
 	needs(object(places, sizeof(uint32_t) << LAST_BITS) && object(candidate, sizeof(uint32_t) * (BLOCK + 4)))
-	writes(bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate))
+	writes(bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate) COPIES_ALSO(CANDIDATE_NOTES))
+	COPIES_MEANS(gives(CANDIDATES_SAY(values, candidate, from, to, n)))
 )
 {
+	COPIES_MEANS(candidates_from = from, candidates_to = to, candidates_n = n;)
 	memset(candidate, 0, sizeof(uint32_t) * (to - from + 4));
 	/* The bits for the pixels before the first ones */
 	uint64_t last_a = from ? above[(from - 1) / 8] >> 7 : 0, last_l = from ? left[(from - 1) / 8] >> 7 : 0;
@@ -2118,6 +2579,7 @@ PROMISE(
 	LOOP(
 		writes(i, last_a, last_l, bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate))
 		keeps(i >= from && i <= to + WORD && i % WORD == 0 && last_a <= 1 && last_l <= 1)
+		COPIES_MEANS(keeps(CANDIDATES_RIGHT(values, candidate) && (any_candidate < 0 || from + any_candidate < i || any_candidate >= to - from || candidate[any_candidate] == 0)))
 		lessens(i < to ? to - i : 0)
 	)
 	{
@@ -2128,11 +2590,24 @@ PROMISE(
 		last_a = a >> (WORD - 1) & 1, last_l = l >> (WORD - 1) & 1;
 		uint64_t begins = ((first_a & a >> 1) | (first_l & l >> 1)) & valid;
 		for (; begins; begins &= begins - 1)
-		LOOP(writes(begins, whole(candidate)) keeps(begins >> most == 0) lessens(begins))
+		LOOP(
+			writes(begins, whole(candidate))
+			keeps(begins >> most == 0)
+			COPIES_MEANS(keeps(CANDIDATES_RIGHT(values, candidate) && (any_candidate < 0 || from + any_candidate < i || any_candidate >= to - from || (candidate[any_candidate] & (BEGINS - 1)) == 0)))
+			COPIES_MEANS(keeps(any_candidate < 0 || from + any_candidate < i + most || any_candidate >= to - from || candidate[any_candidate] == 0))
+			lessens(begins)
+		)
 			candidate[i - from + __builtin_ctzll(begins)] = BEGINS;
 		uint64_t others = (~(long_a | long_l) | (long_a & first_a) | (long_l & first_l)) & valid;
 		for (; others; others &= others - 1)
-		LOOP(writes(others, bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate)) keeps(others >> most == 0) lessens(others))
+		LOOP(
+			writes(others, bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate))
+			keeps(others >> most == 0)
+			COPIES_MEANS(keeps(CANDIDATES_RIGHT(values, candidate)))
+			COPIES_MEANS(keeps(any_candidate < 0 || from + any_candidate < i || from + any_candidate >= i + most || !(others >> (from + any_candidate - i) & 1) || (candidate[any_candidate] & (BEGINS - 1)) == 0))
+			COPIES_MEANS(keeps(any_candidate < 0 || from + any_candidate < i + most || any_candidate >= to - from || candidate[any_candidate] == 0))
+			lessens(others)
+		)
 		{
 			const size_t at = i + __builtin_ctzll(others);
 			candidate[at - from] |= look_up(values, places, number_of(load(values + at), bits_for(n)), at, n);
@@ -2175,24 +2650,111 @@ PROMISE(
 
 /* A step of this length to a pixel, if that is cheaper than what is known */
 INLINE int
-step_to(Ways *ways, unsigned to, unsigned length, unsigned price, uint32_t distance)
+step_to(Ways *ways, unsigned to, unsigned length, unsigned price, uint32_t distance COPIES_MEANS(, const uint32_t *values, int64_t limit))
 PROMISE(
 	needs(object(ways, sizeof(Ways)) && to < WAYS)
-	writes(ways->cost[to], ways->step[to])
+	writes(ways->cost[to], ways->step[to] COPIES_ALSO(WAY_NOTES))
+	COPIES_MEANS(needs(BLOCK_RIGHT(values) && WAYS_SAY(ways, values) && GOAL_SAYS(ways) && STEP_IS(values, to, length, distance)))
+	COPIES_MEANS(gives(WAYS_SAY(ways, values) && GOAL_SAYS(ways) && WAYS_FOR(before(ways_start), before(ways_n), before(ways_m), before(ways_w))))
+	COPIES_MEANS(gives(ways_goal == (returned && to >= ways_m && (int64_t) price - 16 * (int64_t) (to - ways_m) < limit ? to : before(ways_goal))))
 )
 {
 	const unsigned old = ways->cost[to];
 	const int less = price < old;
 	ways->cost[to] = less ? price : old;
 	ways->step[to] = less ? (length - 1) << STEP_BITS | distance : ways->step[to];
+	COPIES_MEANS(
+		__CPROVER_assert(ways->cost[to] <= old && (!less || ways->cost[to] != (uint32_t) NEVER),
+			"a cheaper step has a finite cost and replaces the old one");
+		if (less && to >= ways_m && (int64_t) price - 16 * (int64_t) (to - ways_m) < limit)
+			ways_goal = to;
+	)
 	return less;
+}
+
+/* Did no step reach any of these four places? */
+INLINE int
+all_never(const uint32_t *cost)
+PROMISE(
+	needs(object(cost, 4 * sizeof(uint32_t)))
+	writes()
+)
+{
+	return wasm_i32x4_all_true(wasm_i32x4_eq(load(cost), wasm_i32x4_splat(NEVER)));
+}
+
+/* Fill a list with 0, or with NEVER. */
+INLINE void
+fill_words(uint32_t *p, int byte, size_t n)
+PROMISE(
+	needs(object(p, sizeof(uint32_t) * n) && n >= 1 && n <= WAYS && (byte == 0 || byte == 255))
+	writes(bytes(p, sizeof(uint32_t) * n))
+	COPIES_MEANS(gives(any_end < 0 || (size_t) any_end >= n || p[any_end] == (byte ? (uint32_t) NEVER : 0)))
+)
+{
+	memset(p, byte, sizeof(*p) * n);
+}
+
+/* A fixed frame is small in CBMC. Check one arbitrary word past
+ * the requested prefix so that the rest of the array survives. */
+#ifdef COPIES_SAYS
+#define WAY_WATCH ((unsigned) any_end & (WAYS - 1))
+#define KEPT_AFTER(p, n) (WAY_WATCH < (n) || (p)[WAY_WATCH] == before((p)[WAY_WATCH]))
+#endif
+
+/* The same at the beginning of a list for all ways. Its size is constant, which makes proofs much smaller. */
+INLINE void
+fill_first(uint32_t *p, int byte, size_t n)
+PROMISE(
+	needs(object(p, sizeof(uint32_t) * WAYS) && n >= 1 && n <= WAYS && (byte == 0 || byte == 255))
+	writes(bytes(p, sizeof(uint32_t) * WAYS))
+	COPIES_MEANS(gives(KEPT_AFTER(p, n)))
+	COPIES_MEANS(gives(any_end < 0 || (size_t) any_end >= n || p[any_end] == (byte ? (uint32_t) NEVER : 0)))
+)
+{
+	fill_words(p, byte, n);
+}
+
+/* No place of a block is reached yet. So many pixels behind it can be the end of a copy.
+ * The table of candidates is in the same allocation as the search. Check
+ * that initializing the two prefixes preserves every possible candidate.
+ * Meaning: separate; parts 3; batch 24 */
+INLINE void
+begin_ways(Ways *ways, unsigned m, size_t behind COPIES_MEANS(, const uint32_t *values, size_t start, size_t n, unsigned w))
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && m >= 1 && m <= BLOCK && behind <= LENGTH_MAX)
+	writes(bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)) COPIES_ALSO(WAY_NOTES ALSO(candidates_say)))
+	COPIES_MEANS(needs(HAS_VALUES(values, n) && start < n && m <= n - start && w >= 1 && w <= 8192 && behind == (n - start - m < LENGTH_MAX ? n - start - m : LENGTH_MAX)))
+	COPIES_MEANS(needs(candidates_from <= start && start + m - candidates_from <= BLOCK && CANDIDATES_SAY(values, ways->candidate, candidates_from, start + m, n)))
+	COPIES_MEANS(gives(CANDIDATES_SAY(values, ways->candidate, candidates_from, start + m, n)))
+	COPIES_MEANS(gives(KEPT_AFTER(ways->step, m + 1) && KEPT_AFTER(ways->cost, m + behind + 4)))
+	COPIES_MEANS(gives(WAYS_SAY(ways, values) && GOAL_SAYS(ways) && WAYS_FOR(start, n, m, w) && ways_goal == m))
+)
+{
+	COPIES_MEANS(ways_start = start, ways_n = n, ways_m = m, ways_w = w, ways_goal = m;)
+	fill_first(ways->cost, 255, m + behind + 4);
+	fill_first(ways->step, 0, m + 1);
+}
+
+/* All ways lead through this pixel of the block, or begin here. */
+INLINE void
+pass_on(Ways *ways, unsigned to, uint32_t price COPIES_MEANS(, const uint32_t *values))
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && to < WAYS)
+	writes(ways->cost[to] COPIES_ALSO(WAY_NOTES))
+	COPIES_MEANS(needs(BLOCK_RIGHT(values) && WAYS_SAY(ways, values) && GOAL_SAYS(ways) && to <= ways_m))
+	COPIES_MEANS(gives(WAYS_SAY(ways, values) && GOAL_SAYS(ways) && WAYS_FOR(before(ways_start), before(ways_n), before(ways_m), before(ways_w)) && ways_goal == before(ways_goal)))
+)
+{
+	ways->cost[to] = price;
 }
 
 /* Find the cheapest way through the pixels from `start` to `end`, which are in
  * the block that begins at `base`. The result is how far it goes, or 0 if
  * nothing is left over for more comparisons. The last
  * copy can end behind them, and then each pixel there counts as one bit.
- * Proof: any-loads */
+ * Proof: any-loads
+ * Meaning: any-loads; closed-tables; separate; tables; parts 6; batch 18 */
 STEP unsigned
 cheapest_way(Ways *ways, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, int cached,
 	size_t base, size_t start, size_t end, size_t n, unsigned w, int effort, int outside, unsigned *may_compare)
@@ -2201,17 +2763,18 @@ PROMISE(
 	needs(object(ways, sizeof(Ways)) && HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
 	needs(cached == 0 || (cached >= 7 && cached <= CACHE_BITS))
 	needs(base <= start && start < end && end <= n && end - base <= BLOCK && w >= 1 && w <= 8192)
-	writes(*may_compare, bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)), bytes(ways->longs, sizeof(ways->longs)))
+	writes(*may_compare, bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)), bytes(ways->longs, sizeof(ways->longs)) COPIES_ALSO(WAY_NOTES))
 	gives(!returned || (returned >= end - start && returned <= BLOCK + LENGTH_MAX))
+	COPIES_MEANS(needs(MASK_SAYS(above, values, n, w) && MASK_SAYS(left, values, n, 1) && CANDIDATES_SAY(values, ways->candidate, base, end, n)))
+	COPIES_MEANS(gives(WAYS_SAY(ways, values) && GOAL_SAYS(ways) && WAYS_FOR(start, n, end - start, w) && (!returned || returned == ways_m || returned == ways_goal)))
 )
 {
 	const unsigned m = end - start;
 	const uint32_t *const candidate = ways->candidate + (start - base);
 	const uint16_t *const cost_of = ways->cost_of;
-	uint32_t *const cost = ways->cost, *const step = ways->step;
+	const uint32_t *const cost = ways->cost, *const step = ways->step;
 	const size_t behind_block = n - end < LENGTH_MAX ? n - end : LENGTH_MAX;
-	memset(cost, 255, sizeof(*cost) * (m + behind_block + 4));
-	memset(step, 0, sizeof(*step) * (m + 1));
+	begin_ways(ways, m, behind_block COPIES_MEANS(, values, start, n, w));
 	unsigned farthest = 0, goal = m;    /* the end of any copy so far, and of the best way */
 	/* In a pattern, all pixels have the same distance. So where a copy with it
 	 * ends is known: for the last candidates, and for the near distances.
@@ -2222,28 +2785,31 @@ PROMISE(
 	unsigned same_end = 0, longer_end = 0, joined_end = 0, may_join = JOINED * m + LENGTH_MAX, near_end[7] = { 0 }, left_over = *may_compare, tries = 0;
 	const int few = n <= FEW_INDICES, near_places = !cached && effort >= ALL_PLACES && w > SLANTED, long_places = !cached && effort >= LONG_PLACES;
 	int64_t least = INT64_MAX;
-	cost[0] = 0;
+	pass_on(ways, 0, 0 COPIES_MEANS(, values));
 	for (unsigned at = 0; at < m; at++)
 	LOOP(
-		writes(at, farthest, goal, least, left_over, tries, same, same_end, longer, longer_end, joined, joined_end, may_join, whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+		writes(at, farthest, goal, least, left_over, tries, same, same_end, longer, longer_end, joined, joined_end, may_join, whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)) COPIES_ALSO(WAY_NOTES))
 		keeps(at <= m && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
 		keeps(same_end <= n - start && same_end <= BLOCK + LENGTH_MAX)
 		keeps(longer_end <= n - start && longer_end <= BLOCK + LENGTH_MAX)
 		keeps(joined_end <= n - start && joined_end <= BLOCK + LENGTH_MAX)
 		keeps(every(k_, 7, near_end[k_] <= n - start && near_end[k_] <= BLOCK + LENGTH_MAX))
+		COPIES_MEANS(keeps(WAYS_SAY(ways, values) && GOAL_SAYS(ways) && WAYS_FOR(start, n, m, w) && ways_goal == goal))
+		COPIES_MEANS(keeps(GOES_ON(values, start, at, same_end, same) && GOES_ON(values, start, at, longer_end, longer) && GOES_ON(values, start, at, joined_end, joined)))
+		COPIES_MEANS(keeps(NEAR_STAYS(values, start, at, near_end, w)))
 		lessens(m - at)
 	)
 	{
 		const uint32_t now = any_at(&cost[at]);
 		if (now == (uint32_t) NEVER) {
-			while (at + 5 < m && wasm_i32x4_all_true(wasm_i32x4_eq(load(cost + at + 1), wasm_i32x4_splat(NEVER))))
+			while (at + 5 < m && all_never(cost + at + 1))
 			LOOP(writes(at) keeps(at >= entered(at) && at < m) lessens(m - at))
 				at += 4;
 			continue;
 		}
 		/* Runs are only of interest where they begin, or behind a copy. */
 		const int arrived = !at || any_at(&step[at]);
-		const uint32_t mark = any_at(&candidate[at]) | (arrived ? BEGINS : 0);
+		const uint32_t mark = surely_at(&candidate[at]) | (arrived ? BEGINS : 0);
 		if (!mark && at >= farthest) {
 			/* All ways come here, so what the next pixels cost doesn't matter. */
 			unsigned next = at + 1;
@@ -2253,7 +2819,7 @@ PROMISE(
 			while (next < m && !any_at(&candidate[next]))
 			LOOP(writes(next) keeps(next > at && next <= m) lessens(m - next))
 				next++;
-			cost[next] = now;
+			pass_on(ways, next, now COPIES_MEANS(, values));
 			at = next - 1;
 			continue;
 		}
@@ -2261,13 +2827,13 @@ PROMISE(
 		const uint32_t v = any_at(&values[i]);
 		const unsigned price = now + pixel_cost(ways, v, cached, any_at(&known[i / 8]) >> i % 8);
 		if (!mark || (outside && !(mark & BEGINS) && at < farthest)) {
-			step_to(ways, at + 1, 1, price, 0);
+			step_to(ways, at + 1, 1, price, 0 COPIES_MEANS(, values, INT64_MIN));
 			continue;
 		}
 		tries++;
-		const unsigned a = run_of(above, i), l = run_of(left, i), run = a >= l ? a : l;
+		const unsigned a = run_of(above, i COLORS_MEANS(, n)), l = run_of(left, i COLORS_MEANS(, n)), run = a >= l ? a : l;
 		if (run < WHOLE_RUN)
-			step_to(ways, at + 1, 1, price, 0);
+			step_to(ways, at + 1, 1, price, 0 COPIES_MEANS(, values, INT64_MIN));
 #define COMPARE(from, distance, most) ({ \
 		const unsigned most_ = (most) < left_over ? (most) : left_over, equal_ = most_ ? equal_places(values, left, from, (from) - (distance), most_) : 0; \
 		left_over -= cached ? equal_ : equal_ / 2; \
@@ -2276,7 +2842,7 @@ PROMISE(
 #define COPY_TO(pixels, price, distance) ({ \
 		const unsigned pixels_ = (pixels), to = at + pixels_; \
 		const unsigned sum = now + (price) + length_cost(ways, pixels_); \
-		const int less = step_to(ways, to, pixels_, sum, distance); \
+		const int less = step_to(ways, to, pixels_, sum, distance COPIES_MEANS(, values, least)); \
 		farthest = to > farthest ? to : farthest; \
 		if (__builtin_expect(to >= m, 0) && less && (int64_t) sum - 16 * (int64_t) (to - m) < least) \
 			least = (int64_t) sum - 16 * (int64_t) (to - m), goal = to; \
@@ -2303,19 +2869,22 @@ PROMISE(
 			tries++;
 			for (unsigned places = find_near(values, i, w); places; places &= places - 1)
 			LOOP(
-				writes(places, farthest, goal, least, left_over, whole(near_end), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+				writes(places, farthest, goal, least, left_over, whole(near_end), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)) COPIES_ALSO(WAY_NOTES))
 				keeps(places >> 7 == 0 && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
 				keeps(every(k_, 7, near_end[k_] <= n - start && near_end[k_] <= BLOCK + LENGTH_MAX))
+				COPIES_MEANS(keeps(WAYS_SAY(ways, values) && GOAL_SAYS(ways) && WAYS_FOR(start, n, m, w) && ways_goal == goal))
+				COPIES_MEANS(keeps(NEAR_STAYS(values, start, at, near_end, w)))
 				lessens(places)
 			)
 			{
 				const int k = __builtin_ctz(places);
 				const uint32_t near = near_distance(k, w);
+				COPIES_MEANS(near_known(values, near_end, n, start, at, w, k, near);)
 				const int known_end = at + 2 <= near_end[k];
 				if (known_end && !arrived)
 					continue;
 				if (!known_end)
-					near_end[k] = at + COMPARE(i, near, most);
+					PUT_NUMBER(near_end[k], at + COMPARE(i, near, most));
 				if (near_end[k] > at + run)
 					COPY_TO(near_end[k] - at, far_cost(ways, near_codes[k]), near);
 			}
@@ -2341,6 +2910,7 @@ PROMISE(
 		const size_t behind = start + farthest;
 		if (at < farthest && !arrived && (behind >= n || distance > behind || any_at(&values[behind]) != any_at(&values[behind - distance])))
 			continue;
+		COPIES_MEANS(candidate_at(values, ways->candidate, base, end, n, start - base + at);)
 		if (!known_end)
 			same = distance, same_end = at + 4 + COMPARE(i + 4, distance, most - 4);
 		const unsigned length = same_end - at;
@@ -2360,33 +2930,93 @@ PROMISE(
 	return last != (uint32_t) NEVER && last <= least ? m : goal;
 }
 
-/* Find the ends of the steps to this pixel. The result is their number. */
-STEP unsigned
-find_route(Ways *ways, unsigned goal)
+#ifdef COPIES_SAYS
+/* Each step ends behind the one before, which has a larger number. */
+anything(any_step);
+/* It begins there, and is a new pixel or a copy. These steps go to route_goal. */
+static unsigned route_steps, route_goal;
+/* A returned position is either the end of the block, or a step with
+ * a finite cost beyond it. Open that fact once, before walking back.
+ * The route can then be read without the state of the cost search. */
+static void
+goal_ready(const Ways *ways, unsigned goal)
 PROMISE(
-	needs(object(ways, sizeof(Ways)) && goal >= 1 && goal < WAYS)
-	writes(bytes(ways->route, sizeof(ways->route)))
-	gives(returned >= 1 && returned <= BLOCK + 2)
+	needs(object(ways, sizeof(Ways)) && BLOCK_IS && GOAL_SAYS(ways))
+	needs(goal == ways_m || goal == ways_goal)
+	writes()
+	gives(REACHED(ways, goal))
 )
 {
-	unsigned steps = 0, at = goal;
+	(void) ways, (void) goal;
+}
+
+/* For any one step, keep both ends while building the route backwards. */
+static unsigned route_end, route_begin, route_length;
+#define ROUTE_NOTES route_steps, route_goal, route_end, route_begin, route_length ALSO(route_says)
+#define ROUTE_FROM(ways, k) ((k) + 1 < (int) route_steps ? (ways)->route[(k) + 1] : 0)
+#define STEP_SAYS(ways, values, from, end) ((from) < (end) && (end) < WAYS && (end) - (from) == STEP_LONG(ways, end) && WAY_TO(ways, values, end))
+/* Walking backwards needs the positions and the lengths. The table
+ * still says what each step copies. route_step selects that fact for
+ * the step the caller is about to emit. Only the goal can lie beyond
+ * the block. Its cost was checked before the walk. */
+#define STEP_ENDS(ways, count, next, goal) (route_end == (ways)->route[any_step] && route_end < WAYS && \
+	route_begin == (any_step + 1 < (int) (count) ? (ways)->route[any_step + 1] : (next)) && route_begin < route_end && \
+	route_length == STEP_LONG(ways, route_end) && route_begin == route_end - route_length && \
+	(route_end <= ways_m || route_end == (goal)))
+#define ROUTE_RIGHT(ways) ((ways)->route[0] == route_goal && route_goal < WAYS && REACHED(ways, route_goal) && \
+	whichever(any_step, (int) route_steps, STEP_ENDS(ways, route_steps, 0, route_goal)))
+#define ROUTE_SAYS(ways, values, steps, goal) (WAYS_SAY(ways, values) && CLOSED(route_says, ROUTE_RIGHT(ways)) && route_steps == (steps) && route_goal == (goal))
+
+/* Proof: choose */
+static void
+route_step(const Ways *ways, unsigned steps, unsigned k, const uint32_t *values)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && steps >= 1 && steps <= BLOCK + 2 && k < steps && BLOCK_RIGHT(values))
+	needs(ROUTE_SAYS(ways, values, steps, route_goal) && choose(any_step, k))
+	writes()
+	gives(STEP_SAYS(ways, values, ROUTE_FROM(ways, (int) k), ways->route[k]) && (k || ways->route[k] == route_goal))
+)
+{
+	(void) steps;
+	way_to(ways, values, ways->route[k]);
+}
+#endif
+
+/* Find the ends of the steps to this pixel. The result is their number. Meaning: separate; z3 */
+STEP unsigned
+find_route(Ways *ways, unsigned goal COPIES_MEANS(, const uint32_t *values))
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && goal >= 1 && goal < WAYS)
+	writes(bytes(ways->route, sizeof(ways->route)) COPIES_ALSO(ROUTE_NOTES))
+	gives(returned >= 1 && returned <= BLOCK + 2)
+	COPIES_MEANS(needs(BLOCK_RIGHT(values) && WAYS_SAY(ways, values) && REACHED(ways, goal)))
+	COPIES_MEANS(gives(ROUTE_SAYS(ways, values, returned, goal)))
+)
+{
+	unsigned found = 0, at = goal;
 	/* A block has room for all of them, but a proof can't know this. */
 	do
 	LOOP(
-		writes(steps, at, bytes(ways->route, sizeof(ways->route)))
-		keeps(steps < BLOCK + 2 && at >= 1 && at < WAYS)
-		lessens(BLOCK + 2 - steps)
+		writes(found, at, bytes(ways->route, sizeof(ways->route)) COPIES_ALSO(route_begin, route_end, route_length))
+		keeps(found < BLOCK + 2 && at >= 1 && at < WAYS)
+		COPIES_MEANS(keeps(found ? found + at <= ways_m && ways->route[0] == goal : at == goal))
+		COPIES_MEANS(keeps(whichever(any_step, (int) found, STEP_ENDS(ways, found, at, goal))))
+		lessens(BLOCK + 2 - found)
 	)
 	{
-		ways->route[steps++] = at;
+		COPIES_MEANS(way_to(ways, values, at); if (any_step == (int) found) route_end = at;)
+		ways->route[found++] = at;
 		const unsigned length = (ways->step[at] >> STEP_BITS) + 1;
 		at = length < at ? at - length : 0;
-	} while (at && steps < BLOCK + 2);
-	return steps;
+		COPIES_MEANS(if (any_step == (int) found - 1) route_begin = at, route_length = length;)
+	} while (at && found < BLOCK + 2);
+	COPIES_MEANS(route_steps = found, route_goal = goal;)
+	return found;
 }
 
 /* Add the items for these steps from pixel `start` on. The result is how many
- * they are: up to seven for each. */
+ * they are: up to seven for each.
+ * Meaning: closed-tables */
 STEP size_t
 add_route(const Ways *ways, unsigned steps, const uint32_t *values, const uint8_t *known, const Tokens *t, Spot *place, Segment *list,
 	Item *items, size_t count, size_t start, size_t n, unsigned w)
@@ -2394,8 +3024,11 @@ PROMISE(
 	needs(object(ways, sizeof(Ways)) && steps >= 1 && steps <= BLOCK + 2 && HAS_VALUES(values, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192)
 	needs(TOKENS(t) && PLACE(place, list) && start < n)
 	needs(object(items, sizeof(Item) * (COPY_ITEMS * (size_t) steps + SLACK)))
-	writes(PLACE_MOVES(place), whole(list), whole(items))
+	writes(PLACE_MOVES(place), whole(list), bytes_from(items) COPIES_ALSO(TOKEN_NOTES))
 	gives(returned <= COPY_ITEMS * (size_t) steps && place->count <= place->room)
+	COPIES_MEANS(needs(t->each == 1 && count <= MOST_BUFFER / 2 && BLOCK_IS && WAYS_FOR(start, n, ways_m, w) && ROUTE_SAYS(ways, values, steps, route_goal)))
+	COPIES_MEANS(needs(TOKENS_SAY(values, n, w) && SAID(start, count)))
+	COPIES_MEANS(gives(TOKENS_SAY(values, n, w) && SAID(start + route_goal, count + returned) && TOKEN_STAYS(count) && WORD_KEPT(items, count)))
 )
 {
 	const int each = t->each, shift = t->shift;
@@ -2403,26 +3036,32 @@ PROMISE(
 	unsigned last = 0, left = steps;
 	while (left)
 	LOOP(
-		writes(left, last, to, PLACE_MOVES(place), whole(list), whole(items))
+		writes(left, last, to, PLACE_MOVES(place), whole(list), bytes_from(items) COPIES_ALSO(TOKEN_NOTES))
 		keeps(left <= steps && last < WAYS && place->count <= place->room)
 		keeps(together(to, items) && moved(to, items) % sizeof(Item) == 0 && moved(to, items) <= sizeof(Item) * COPY_ITEMS * (size_t) (steps - left))
+		COPIES_MEANS(keeps(TOKENS_SAY(values, n, w) && SAID(start + last, count + moved(to, items) / sizeof(Item)) && WORD_KEPT(items, count) && last == (left < steps ? ways->route[left] : 0) && (left || last == route_goal)))
+		COPIES_MEANS(keeps(entered(token_there) ? token_there && token_items == entered(token_items) && token_word == entered(token_word) : !token_there || (size_t) any_item >= count))
 		lessens(left)
 	)
 	{
 		remember(to, items);
 		left--;
+		COPIES_MEANS(route_step(ways, steps, left, values);)
+		COPIES_MEANS(const Item *const token = to;)
 		const unsigned end = ways->route[left] % WAYS;
 		const uint32_t distance = ways->step[end] & ((1 << STEP_BITS) - 1);
 		const size_t i = start + last;
 		note_token(place, list, i, count + (to - items));
-		if (distance)
-			to = add_copy(to, 1 + (end - last - 1) % LENGTH_MAX, distance == w ? 1 : distance == 1 ? 2 : distance_code(distance, w));
+		if (distance) {
+			PUT_NUMBER(to, ADD_COPY(to, 1 + (end - last - 1) % LENGTH_MAX, distance, distance == w ? 1 : distance == 1 ? 2 : distance_code(distance, w)));
+		}
 		else if (i < n) {
 			const uint32_t v = values[i];
 			const uint64_t hit = each == 1 ? 0 : -(uint64_t) (known[i / 8] >> i % 8 & 1), pixel = spread(v);
 			const uint64_t some = pixel ^ ((pixel ^ ITEM(GREENS + cache_entry(v, shift))) & hit);
 			memcpy(to, &some, 8);
 			to += hit ? 1 : each;
+			COPIES_MEANS(say_pixel(values, token, n, w);)
 		}
 		last = end;
 	}
@@ -2435,7 +3074,9 @@ STEP void
 search_quickly(Drawing *d, const uint32_t *values, const uint8_t *left, size_t i)
 PROMISE(
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && HAS_VALUES(values, i + 1) && object(left, MASK(i)))
-	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)))
+	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)) COPIES_MEANS(ALSO(counts_say)))
+	/* The decoder cache changes, but the frequencies of the earlier tokens stay. */
+	COPIES_MEANS(needs(CLOSED(counts_say, COUNTS_RIGHT(d->t.uses))) gives(CLOSED(counts_say, COUNTS_RIGHT(d->t.uses))))
 )
 {
 	see_copy(d->t.cache, d->t.shift, values, left, 0, i);
@@ -2489,9 +3130,10 @@ PROMISE(
 	work->seen += fresh;
 }
 
-/* The same as find_some_copies() with the cheapest way for each block. It can
- * give up, and then it ends early. */
 #define ROUTE_ITEMS (COPY_ITEMS * (size_t) (BLOCK + 2) + SLACK)
+/* The same as find_some_copies() with the cheapest way for each block. It can
+ * give up, and then it ends early.
+ * Meaning: closed-tables */
 STEP size_t
 find_cheapest_copies(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
 	Item *items, size_t room, size_t *count, size_t i, size_t n, int w)
@@ -2499,16 +3141,20 @@ PROMISE(
 	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
-	writes(whole(ways), *work, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
+	writes(whole(ways), *work, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items) COPIES_ALSO(TOKEN_NOTES) COPIES_ALSO(COUNT_NOTES) COPIES_ALSO(CANDIDATE_NOTES) COPIES_ALSO(WAY_NOTES) COPIES_ALSO(ROUTE_NOTES), *count)
 	gives(*count <= room && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
+	COPIES_MEANS(needs(d->t.each == 1 && MASK_SAYS(above, values, n, (unsigned) w) && MASK_SAYS(left, values, n, 1)))
+	COPIES_MEANS(needs(TOKENS_SAY(values, n, (unsigned) w) && SAID(i, *count) && WORD_KEPT(items, 0) && i <= n && COUNTS_SAY(d->t.uses, *count) && COUNTED_KEPT(items, 0)))
+	COPIES_MEANS(gives(TOKENS_SAY(values, n, (unsigned) w) && SAID(returned, *count) && WORD_KEPT(items, 0) && returned <= n && COUNTS_SAY(d->t.uses, *count) && COUNTED_KEPT(items, 0)))
 )
 {
 	const int cached = d->t.each == 1 ? 0 : 32 - d->t.shift;
 	size_t all = *count;
 	while (i < n && room - all >= ROUTE_ITEMS)
 	LOOP(
-		writes(i, all, *work, whole(ways), bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items))
+		writes(i, all, *work, whole(ways), bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items) COPIES_ALSO(TOKEN_NOTES) COPIES_ALSO(COUNT_NOTES) COPIES_ALSO(CANDIDATE_NOTES) COPIES_ALSO(WAY_NOTES) COPIES_ALSO(ROUTE_NOTES))
 		keeps(i <= n + LENGTH_MAX && all <= room && d->place.count <= d->place.room)
+		COPIES_MEANS(keeps(TOKENS_SAY(values, n, (unsigned) w) && SAID(i, all) && WORD_KEPT(items, 0) && i <= n && COUNTS_SAY(d->t.uses, all) && COUNTED_KEPT(items, 0)))
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
@@ -2537,8 +3183,9 @@ PROMISE(
 		}
 		if (!cached)
 			note_work(work, effort, before - work->left_over, fresh);
-		const unsigned steps = find_route(ways, goal);
-		const size_t more = add_route(ways, steps, values, known, &d->t, &d->place, list, items + all, all, i, n, w);
+		COPIES_MEANS(goal_ready(ways, goal);)
+		const unsigned ends = find_route(ways, goal COPIES_MEANS(, values));
+		const size_t more = add_route(ways, ends, values, known, &d->t, &d->place, list, items + all, all, i, n, w);
 		count_items(items + all, more, d->t.uses);
 		all += more;
 		i = i + goal < n + LENGTH_MAX ? i + goal : n + LENGTH_MAX;
@@ -2594,7 +3241,8 @@ PROMISE(
 }
 
 /* Find more tokens from pixel i on, with room for so many items in all. With
- * `ways` this is the careful search. The result is where the next ones begin. */
+ * `ways` this is the careful search. The result is where the next ones begin.
+ * Meaning: closed-tables */
 STEP size_t
 find_more_tokens(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
 	Buffer *items, size_t most, size_t *count, size_t i, size_t n, int w, int predicted)
@@ -2605,10 +3253,13 @@ PROMISE(
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(object(items, sizeof(Buffer)) && BUFFER(items) && object(count, sizeof(size_t)) && *count <= items->room / sizeof(Item) && most >= 1 && most <= ALL_ITEMS((size_t) VP8L_AREA))
 	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)))
-	writes(PLACE_MOVES(&d->place), whole(list), *count, heap, BUFFER_ALL(items); ways != NULL: whole(ways), *work)
+	writes(PLACE_MOVES(&d->place), whole(list), *count COPIES_ALSO(TOKEN_NOTES) COPIES_ALSO(COUNT_NOTES) COPIES_ALSO(CANDIDATE_NOTES) COPIES_ALSO(WAY_NOTES) COPIES_ALSO(ROUTE_NOTES), heap, BUFFER_ALL(items); ways != NULL: whole(ways), *work)
 	frees(items->data)
 	gives(BUFFER_THEN(items) && *count <= items->room / sizeof(Item) && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
 	gives(items->size % sizeof(Item) == 0 || (i >= n && items->size == before(items->size)))
+	COPIES_MEANS(needs(d->t.each == 1 && !predicted && MASK_SAYS(above, values, n, (unsigned) w) && MASK_SAYS(left, values, n, 1)))
+	COPIES_MEANS(needs(TOKENS_SAY(values, n, (unsigned) w) && SAID(i, *count) && WORD_KEPT((const Item *) items->data, 0) && i <= n && COUNTS_SAY(d->t.uses, *count) && COUNTED_KEPT((const Item *) items->data, 0)))
+	COPIES_MEANS(gives(TOKENS_SAY(values, n, (unsigned) w) && SAID(returned, *count) && WORD_KEPT((const Item *) items->data, 0) && returned <= n && COUNTS_SAY(d->t.uses, *count) && COUNTED_KEPT((const Item *) items->data, 0)))
 )
 {
 	if (i >= n || !reserve_items(items, *count, most + (ways ? ROUTE_ITEMS : 0)))
@@ -2621,20 +3272,25 @@ PROMISE(
 
 /* Find all tokens of a drawing. Without a list, nobody asks for their tiles.
  * With `careful`, it takes the time for the cheapest way, more or less by the
- * effort. Returns 0 if memory runs out. */
+ * effort. Returns 0 if memory runs out.
+ * Meaning: z3 */
 static int
 find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, size_t n, int w, int predicted, int careful, enum Effort effort, Buffer *items)
 PROMISE(
 	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(object(items, sizeof(Buffer)) && BUFFER(items))
-	writes(whole(d), whole(list), heap, BUFFER_ALL(items))
+	writes(whole(d), whole(list) COPIES_ALSO(TOKEN_NOTES) COPIES_ALSO(COUNT_NOTES) COPIES_ALSO(CANDIDATE_NOTES) COPIES_ALSO(WAY_NOTES) COPIES_ALSO(ROUTE_NOTES), heap, BUFFER_ALL(items))
 	frees(items->data)
 	gives(BUFFER_THEN(items) && items->size % sizeof(Item) == 0 && (!returned || items->room - items->size >= SLACK * sizeof(Item)))
 	gives(d->place.room == before(d->place.room) && d->place.count <= d->place.room)
+	COPIES_MEANS(needs(any_symbol < 0 || any_symbol >= COUNTS_ALL || d->t.uses[any_symbol] == 0))
+	COPIES_MEANS(needs(d->t.each == 1 && !predicted && MASK_SAYS(above, values, n, (unsigned) w) && MASK_SAYS(left, values, n, 1)))
+	COPIES_MEANS(gives(!returned || (TOKENS_SAY(values, n, (unsigned) w) && SAID(n, items->size / sizeof(Item)) && WORD_KEPT((const Item *) items->data, 0) && COUNTS_SAY(d->t.uses, items->size / sizeof(Item)) && COUNTED_KEPT((const Item *) items->data, 0))))
 )
 {
 	size_t count = 0, i = 0;
+	COPIES_MEANS(begin_saying(values, n, w); begin_counting(d->t.uses);)
 	Ways *ways = NULL;
 	uint8_t *known = NULL;
 	Work work;
@@ -3579,7 +4235,7 @@ until_run(const uint8_t *above, const uint8_t *left, size_t i)
 
 /* Find the tokens for calm pixels from i to end: only runs that equal the row
  * above or the left pixel. Others are rare in what is left. The result is
- * larger than the end if the last run is. */
+ * larger than the end if the last run is. Meaning: separate; z3 */
 STEP size_t
 find_runs(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, Item *items, size_t *count, size_t i, size_t end, size_t n)
 PROMISE(
@@ -3614,7 +4270,7 @@ PROMISE(
 		if (i == end || pixels == 49)
 			continue;
 		/* It always has LEAST_RUN pixels, but a proof can't know this. */
-		const unsigned a = run_of(above, i), b = run_of(left, i), run = a >= b ? a : b, length = run > LEAST_COPY ? run : LEAST_COPY;
+		const unsigned a = run_of(above, i COLORS_MEANS(, n)), b = run_of(left, i COLORS_MEANS(, n)), run = a >= b ? a : b, length = run > LEAST_COPY ? run : LEAST_COPY;
 		remember(to, items);
 		to = add_copy(to, length, a >= b ? 1 : 2);
 		const size_t next = i + length;
@@ -5430,14 +6086,19 @@ PROMISE(
 	return (l.again * 10 <= l.fresh * 7 && fresh <= (uint64_t) 2 * TOO_MANY_FRESH * l.all ? WITH_CARE : 0) | (fresh <= (uint64_t) FRESH_IN_GROUPS * l.all ? WITH_GROUPS : 0);
 }
 
-/* Write indices with the careful search or the quick one. */
+#ifdef COPIES_SAYS
+#include "proofs/memory/index-file.h"
+#endif
+
+/* Write indices with the careful search or the quick one. Meaning: separate; parts 6 */
 static int
 write_with_care(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, int ways, Buffer *out)
 PROMISE(
 	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && h >= 0 && h <= 8192 && PENDING(&head, 7) && most <= 5 * (size_t) VP8L_AREA)
 	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && object(v->tokens, sizeof(uint32_t) * (n + 8)) && object(v->above, MASK(n)) && object(v->left, MASK(n)))
 	needs(object(symbols, LITERALS) && object(out, sizeof(Buffer)) && BUFFER(out) && front <= out->size)
-	writes(whole(v->above), whole(v->left), heap, BUFFER_ALL(out))
+	writes(whole(v->above), whole(v->left) COPIES_ALSO(TOKEN_NOTES) COPIES_ALSO(COUNT_NOTES)
+		COPIES_ALSO(CANDIDATE_NOTES) COPIES_ALSO(WAY_NOTES) COPIES_ALSO(ROUTE_NOTES), heap, BUFFER_ALL(out))
 	frees(out->data)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) - front && (returned == 0 || returned == 413 || returned == 415))
 	gives(returned ? out->size == before(out->size) : out->size - (before(out->size) - front) <= most)
@@ -5445,6 +6106,7 @@ PROMISE(
 {
 	/* What the file has already, and where it begins */
 	const size_t begun = out->size, start = begun - front;
+	COPIES_MEANS(const uint8_t earlier = INDEX_SAVED(out, begun);)
 	Drawing *const d = malloc(sizeof(Drawing));
 	Buffer items = { 0 };
 	int status = 413;
@@ -5474,6 +6136,13 @@ PROMISE(
 	f.size = b.out - (out->data + start);
 	const Item *const from = (const Item *) items.data;
 	const size_t count = items.size / sizeof(Item);
+	COPIES_MEANS(
+		int single = !(tiles && g && segments);
+		const size_t original = b.out - (out->data + start);
+		const uint8_t saved = INDEX_SAVED(out, start + original);
+		const uint64_t entry = d->table[INDEX_ENTRY], pending = b.bits;
+		const unsigned used = b.used;
+	)
 	if (tiles && g && segments)
 		groups = try_groups(d->t.uses, symbols, from, count, list, segments, tiles, all_tiles, across, head, front, start, &f, g, out);
 	/* Where a table doesn't fit, another way to write the picture can be better than its colors. */
@@ -5482,6 +6151,7 @@ PROMISE(
 		goto end;
 	const size_t table_size = f.size, table_bits = f.bits;
 	if (h && buffer_reserve(out, front + f.size + 2 * DIRECT_HEAD)) {
+		COPIES_MEANS(single = 0;)
 		try_direct(v, d->t.uses, w, h, 0, start, &f, d->table, out);
 		try_direct(v, d->t.uses, w, h, 1, start, &f, d->table, out);
 	}
@@ -5494,6 +6164,7 @@ PROMISE(
 		goto end;
 	uint8_t *const to = out->data + start + size;
 	const size_t left = out->room - start - size;
+	COPIES_MEANS(__CPROVER_assert(!single || groups == 1, "one group of index codes uses a single list");)
 	const size_t more = groups == 1 ? write_last_items(to, left, b, d->table, from, count) : write_last_segments(to, left, b, g->table, from, count, list, segments, tiles, all_tiles);
 	if (more == UNWRITTEN)
 		goto end;
@@ -5502,6 +6173,7 @@ PROMISE(
 	if (all > most)
 		goto end;
 	out->size = start + all;
+	COPIES_MEANS(__CPROVER_assert(out->size - start == f.size + more, "the result ends after the last item byte");)
 	status = 0;
 end:
 	free(items.data);
@@ -5511,6 +6183,9 @@ end:
 	free(d);
 	return status;
 }
+
+#undef write_index_start
+#undef write_last_items
 
 int
 vp8l_indices(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, Buffer *out)

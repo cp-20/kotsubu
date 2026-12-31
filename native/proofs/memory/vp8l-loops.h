@@ -1,5 +1,5 @@
 /* The same as vp8l-follow.h for the loops of ../../vp8l-symbols.c, which includes this in its middle: the program takes each codeword that a
- * loop reads. So far, that is only true for ONLY_GREEN and COLORS_AND_CACHE. Before other loops, the program stops. */
+ * loop reads. Only the loop for WHOLE_COLORS still stops the program. */
 #pragma once
 
 /* This codeword begins at the bit `from` of the data of a loop. It has this symbol, and ends at `to`. */
@@ -17,7 +17,8 @@
 #define KNOWN_OUT(l, style) ((l)->out - (LOOKED_TOO_FAR(l, style) ? (l)->entry >> 5 : 0))
 #define LOOKS_FOLLOWED(s, b, l, style, wide) (LOOP_FOLLOWED(s, b, l, style, KNOWN_AT(l, style), KNOWN_OUT(l, style)) && \
 	(!FOLLOWS || !LOOKED_TOO_FAR(l, style) || (KNOWN_OUT(l, style) < (l)->stop && !((l)->entry & SPECIAL) && LOW_BITS((l)->looked, bits_at((b)->data, KNOWN_AT(l, style)), wide) && \
-		(l)->entry == ((b)->tables + (l)->tables)[(l)->looked & ((1u << (wide)) - 1)])))
+		(l)->entry == ((b)->tables + (l)->tables)[(l)->looked & ((1u << (wide)) - 1)] && \
+		((style) != GREEN_AND_CACHE || GREEN_WRITTEN(b, VALUE_THERE((b)->tables + (l)->tables, wide, 1u, 0, (l)->looked & ((1u << (wide)) - 1)))))))
 
 /* The program takes the codeword for a part of a color that isn't the last one. */
 /* Proof: separate */

@@ -1305,6 +1305,7 @@ static void
 follow_picture(const Vp8lBits *b, const Vp8lPicture *p)
 PROMISE(
 	needs(STEPS_NEED(b, p) && p->done == 0 && IS_TOLD(p->style) && (!IN_CACHE(p) || (p->style == SIMPLE ? p->cache[any_place] == 0 : p->cache[1 + any_place] == UNWRITTEN || (any_place == 0 && p->cache[1] == 0))))
+	needs(GREEN_SEED(p))
 	needs(p->style == SIMPLE || (CACHED(p->style) == (p->cache_bits > 0) && p->at == 0 && p->symbols.fresh == 0 && p->symbols.cache_shift == 32 - p->cache_bits))
 	writes(followed, STEPS_CHANGE)
 	gives(followed && !steps.wrong && PICTURE_FOLLOWED(b, p))
@@ -1866,7 +1867,7 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && CACHED(p->style) && p->room <= 1 << 26 && p->at <= p->room)
 	needs(object(p->pixels, 4 * p->room) && object(p->cache, 4 * CACHE_ENTRIES))
 	needs(PROGRESS_RIGHT(p) && PLACES_RIGHT(p) && PIXELS_STAY(p))
-	needs(!FOLLOWS || (p->style == COLORS_AND_CACHE && p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && p->symbols.cache_shift == 32 - p->cache_bits && steps.cache_bits == p->cache_bits && PLACES_HAVE(p->cache)))
+	needs(!FOLLOWS || (p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && p->symbols.cache_shift == 32 - p->cache_bits && steps.cache_bits == p->cache_bits && PLACES_HAVE(p->cache)))
 	writes(p->style, p->repeats, whole(p->pixels), whole(p->cache), its_color CACHE_CHANGES ALSO(slot_loops))
 	gives(p->style == SIMPLE && PIXELS_STAY(p) && COLOR_SAME(p))
 	gives(!FOLLOWS || CACHE_FOLLOWED(p))
@@ -2082,7 +2083,7 @@ PROMISE(
 }
 
 /* Let a loop read the picture until there are so many pixels. */
-/* Proof: cases OPAQUE:1; separate; closed-tables */
+/* Proof: cases OPAQUE:1; separate; closed-tables; parts 3; batch 14 */
 static int
 read_fast(Vp8lBits *b, Vp8lPicture *p, uint32_t until only_proof(, uint32_t first_row))
 PROMISE(
@@ -2157,7 +2158,7 @@ PROMISE(
 	move_to_front(p->pixels, (size_t) each * p->at, (size_t) each * p->lap THESE_PLACES only_proof(, PIXEL_BYTES(p) + BYTES_BEHIND));
 }
 
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; batch 48 */
 int
 read_picture_rows(Vp8lBits *b, Vp8lPicture *p, int y, int count)
 {
@@ -2297,6 +2298,7 @@ PROMISE(
 	gives(!returned || (PLACES_RIGHT(p) && !!p->narrow == (p->style == ONLY_GREEN) && PIXELS_STAY(p)))
 	gives(!returned || p->style == SIMPLE || (LOOP_NUMBERS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
 	gives(!returned || p->style == SIMPLE || !IN_CACHE(p) || p->cache[1 + any_place] == UNWRITTEN || (any_place == 0 && p->cache[1] == 0))
+	gives(!returned || GREEN_SEED(p))
 	gives(!returned || p->style == SIMPLE || p->symbols.fresh == 0)
 	gives(TABLE_STAYS(p) && SINGLE_RIGHT(p) && its_group == before(its_group) && its_byte == before(its_byte) && tables_lost == before(tables_lost))
 )
@@ -2311,7 +2313,7 @@ PROMISE(
 	return (p->pixels = malloc((size_t) PIXEL_BYTES(p) + BYTES_BEHIND)) && (p->style == SIMPLE || start_loop(p));
 }
 
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; parts 3; batch 14 */
 int
 open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, const OpaqueLiterals *opaque, uint32_t *again)
 {

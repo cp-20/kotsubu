@@ -35,7 +35,7 @@ enum { RAW_CODE = 15, RAW_RUN = 12, RAW_STEP = 10 };  /* table 4 of T.4 */
 
 static unsigned
 two_dimensional(unsigned bits)
-PROMISE(needs(bits < 1 << FAX_STEP_BITS) writes())
+PROMISE(needs(bits < 1 << FAX_STEP_BITS) writes() gives(returned == FAX_ACTION(bits)))
 {
 	static const uint8_t steps[][3] = {
 		/* The code with a bit in front of it, its bits, and the step */
@@ -48,47 +48,102 @@ PROMISE(needs(bits < 1 << FAX_STEP_BITS) writes())
 	return 0;
 }
 
-/* All numbers that begin with this code */
+/* All numbers that begin with this code. Proof: z3; separate */
 static void
 put_code(uint16_t *runs, unsigned code, int run)
 PROMISE(
 	needs(object(runs, sizeof(uint16_t) << FAX_BITS) && code >= 1 && code < 2 << FAX_BITS && run >= 0 && run < 4096)
-	writes(bytes(runs, sizeof(uint16_t) << FAX_BITS))
+	writes(bytes(runs + FAX_SLOT(code), sizeof(*runs) << FAX_PAD(code)))
+	gives(runs[FAX_KEY] == (FAX_BEGINS(code) ? FAX_ENTRY(run, FAX_LENGTH(code)) : before(runs[FAX_KEY])))
 )
 {
 	int bits = 0;
 	while (code >> bits > 1)
 	LOOP(writes(bits) keeps(bits >= 0 && bits <= FAX_BITS && code >> bits >= 1) lessens(FAX_BITS - bits))
 		bits++;
+	only_proof(__CPROVER_assert((unsigned) bits == FAX_LENGTH(code), "the one in front is not part of the word");)
 	const int more = FAX_BITS - bits;
 	const unsigned first = (code - (1u << bits)) << more;
 	for (int i = 0; i < 1 << more; i++)
-	COUNTS(i, 1 << more, bytes(runs, sizeof(uint16_t) << FAX_BITS))
+	LOOP(
+		writes(i, bytes(runs + first, sizeof(*runs) << more))
+		keeps(i >= 0 && i <= 1 << more)
+		keeps(runs[FAX_KEY] == (FAX_KEY >= first && FAX_KEY - first < (unsigned) i ?
+			FAX_ENTRY(run, bits) : entered(runs[FAX_KEY])))
+		lessens((1 << more) - i)
+	)
 		runs[first + i] = run << 4 | bits;
 }
 
-/* The tables for runs and steps */
+#ifdef CBMC
+/* Two different run lengths of one color cannot both begin at the
+ * front of the same 13 bits. Proof: no-tables */
+static void
+fax_apart(unsigned i)
+PROMISE(
+	needs(i < 104)
+	writes()
+	gives(i == FAX_WATCH || !FAX_MATCH(i) || !FAX_MATCH(FAX_WATCH))
+	gives(!FAX_MATCH(i) || FAX_KEY / 2 != RAW_CODE)
+)
+{
+	(void) i;
+}
+#endif
+
+/* The tables for runs and steps. Proof: separate; no-tables; cases FAX_LOOK; parts 3; batch 36 */
 static void
 put_codes(FaxCodes *c)
-PROMISE(needs(object(c, sizeof(FaxCodes))) writes(*c))
+PROMISE(
+	FAX_PICK
+	needs(object(c, sizeof(FaxCodes)) && FAX_OBSERVE(c) == 0)
+	writes(*c)
+	gives(FAX_STEPS(c))
+	gives(!FAX_MATCH(FAX_WATCH) || FAX_OBSERVE(c) == FAX_WROTE(FAX_WATCH))
+	gives(FAX_KEY / 2 != RAW_CODE || !FAX_OBSERVE(c))
+)
 {
 	for (unsigned i = 0; i < 1 << FAX_STEP_BITS; i++)
-	COUNTS(i, 1 << FAX_STEP_BITS, whole(c))
+	LOOP(
+		writes(i, whole(c))
+		keeps(i <= 1 << FAX_STEP_BITS && (FAX_STEP_KEY >= i || FAX_STEPS(c)))
+		keeps(FAX_OBSERVE(c) == 0)
+		lessens((1 << FAX_STEP_BITS) - i)
+	)
 		c->steps[i] = two_dimensional(i);
 	for (int color = 0; color < 2; color++)
-	COUNTS(color, 2, whole(c))
+	LOOP(
+		writes(color, whole(c))
+		keeps(color >= 0 && color <= 2 && FAX_OWNS(c, FAX_LIMIT(color, 0)))
+		lessens(2 - color)
+	)
 	{
 		for (int i = 0; i < 64 + 27; i++)
-		COUNTS(i, 64 + 27, whole(c))
+		LOOP(
+			writes(i, whole(c))
+			keeps(i >= 0 && i <= 91 && FAX_OWNS(c, FAX_LIMIT(color, i)))
+			lessens(91 - i)
+		)
+		{
+			only_proof(fax_apart(i);)
 			put_code(c->runs[color], codes[color][i], i < 64 ? i : 64 * (i - 63));
+		}
 		for (int i = 0; i < 13; i++)
-		COUNTS(i, 13, whole(c))
+		LOOP(
+			writes(i, whole(c))
+			keeps(i >= 0 && i <= 13 && FAX_OWNS(c, FAX_LIMIT(color, 91 + i)))
+			lessens(13 - i)
+		)
+		{
+			only_proof(fax_apart(91 + i);)
 			put_code(c->runs[color], long_codes[i], 1792 + 64 * i);
+		}
 		/* Both possible next bits after a one-dimensional escape. */
 		c->runs[color][RAW_CODE << 1] = c->runs[color][RAW_CODE << 1 | 1] = 0;
 	}
 }
 
+/* Proof: separate; z3 */
 TiffFax *
 tiff_fax_new(enum FaxKind kind, int w)
 {
@@ -110,6 +165,10 @@ tiff_fax_new(enum FaxKind kind, int w)
 	only_proof(__CPROVER_assert(whichever(any_place, 1 << FAX_BITS,
 		!z->codes->runs[0][any_place] && !z->codes->runs[1][any_place]), "both tables start with no code");)
 	put_codes(z->codes);
+	only_proof(
+		__CPROVER_assert(!FAX_MATCH(FAX_WATCH) || FAX_OBSERVE(z->codes) == FAX_WROTE(FAX_WATCH), "the fax table returns the length and the bits of each run");
+		__CPROVER_assert(FAX_STEPS(z->codes), "the seven bits choose the right fax step");
+	)
 	return z;
 }
 
@@ -136,6 +195,9 @@ PROMISE(
 	needs(object(z, sizeof(TiffFax)) && size <= 1 << 28 && object(in, size) && n >= 1 && n <= 17)
 	writes()
 	gives(returned < 1u << n)
+	gives(whichever(any_place, n, ((returned >> (n - 1 - any_place)) & 1) ==
+		(z->bit + (uint64_t) any_place < 8 * (uint64_t) size ?
+		(in[(z->bit + any_place) / 8] >> (7 - (z->bit + any_place) % 8) & 1) : 0)))
 )
 {
 	const size_t at = z->bit / 8;

@@ -4,7 +4,26 @@ import { calls, gives, value, writes } from "./reasons.mjs";
 const repeat = (what, name, from, to, why = gives) => [what, "repeats.h", name, from, to, why];
 const area = (what, name, from, to, why = gives) => [what, "resize.c", name, from, to, why];
 
+const plane = (what, name, from, to, why) => [what, "planes.c", name, from, to, why];
+
 export default [
+    plane("the first pixel of a block is shifted one row forward", "turn_distance", "+ (watch - start) * stride)\n)", "+ (watch - start + 1) * stride)\n)", gives),
+    plane("the last input row is copied from its predecessor", "turn_rows", "r6 = LINE(6), r7 = LINE(7);", "r6 = LINE(6), r7 = LINE(6);", value),
+    plane("the two halves of a transposed column are swapped", "turn_rows", "wasm_v128_store64_lane(out + stride, c0, 1);", "wasm_v128_store64_lane(out + stride, c0, 0);", value),
+    plane("a transposed row at stride 193 loses its final byte", "turn_rows", "wasm_v128_store64_lane(half + 3 * stride, c3, 1);", "wasm_v128_store64_lane(half + 3 * stride, c3, 1); if (stride == 193) half[3 * stride + 7] = 0;", value),
+    plane("transposition writes one byte of padding", "turn_rows", "wasm_v128_store64_lane(half, c2, 0);", "wasm_v128_store64_lane(half, c2, 0); if (stride > 8) half[8] = 0;", value),
+    plane("the first group is repeated in a wide plane", "turn_rows", "out = half + 4 * stride;", "out = half + 4 * stride; if (left > 8) lines -= 8;", value),
+    plane("orientation eight leaves the plane unmirrored", "plane_new", "const int mirror = 0x18c >> orientation", "const int mirror = 0x8c >> orientation", "the plane mirrors the same axes as a finished strip"),
+    plane("orientation three leaves the plane upright", "plane_new", "flip = 0xd8 >> orientation & 1;", "flip = 0xd0 >> orientation & 1;", "the plane mirrors the same axes as a finished strip"),
+    plane("a square plane forgets the exchange of axes", "plane_new", ".turn = orientation >= 5, .range", ".turn = orientation >= 5 && across.to != down.to, .range", "the oriented plane has the displayed dimensions"),
+    plane("an input byte is taken from the opposite end of a column", "turn_get", "returned.b[TURN_OFFSET(start, p, watch)]", "returned.b[7 - TURN_OFFSET(start, p, watch)]", gives),
+    plane("the two stored halves have the same source", "turn_put", "wasm_v128_store64_lane(p, v, high);", "wasm_v128_store64_lane(p, v, 0);", gives),
+    plane("a store reverses the eight transposed bytes", "turn_put", "v.b[8 * high + TURN_OFFSET(start, p, watch)]", "v.b[8 * high + 7 - TURN_OFFSET(start, p, watch)]", gives),
+    plane("a store clears the other half of a row", "turn_put", " : before(start[watch])))", " : 0))", gives),
+    plane("the high shuffle uses the low half", "turn_zip", "return high ? zip_high8(a, b) : zip_low8(a, b);", "return high ? zip_low8(a, b) : zip_low8(a, b);", gives),
+    plane("one input of the low shuffle supplies both rows", "turn_zip", "return high ? zip_high8(a, b) : zip_low8(a, b);", "return high ? zip_high8(a, b) : zip_low8(a, a);", gives),
+    plane("the high transposed samples repeat the lower four", "turn_rows", "b2 = zip_high8(a0, a2)", "b2 = zip_low8(a0, a2)", value),
+    plane("the last shuffle drops every second input line", "turn_rows", "c0 = zip_low8(b0, b1)", "c0 = zip_low8(b0, b0)", value),
     area("the first check skips a difference in the fourth lane", "note_changes", "wasm_v128_load(row + a), wasm_v128_load(same + a)", "wasm_v128_load(row + a), wasm_v128_load(row + a)", value),
     area("a changed pixel at the start of a strip is skipped", "note_changes", "a <= b && row[a] == old[pixel_place(a,", "a <= b && row[a] != old[pixel_place(a,", value),
     area("the last changed pixel is discarded", "note_changes", "a < b && row[b] == old[pixel_place(b,", "a < b && row[b] != old[pixel_place(b,", value),

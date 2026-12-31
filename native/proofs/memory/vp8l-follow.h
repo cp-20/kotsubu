@@ -86,19 +86,30 @@ extern _Bool cache_says, one_says, places_say, ahead_says;
 #define BACK_RIGHT(each, back, count) ((count) <= 1 << 28 && (back) % (each) == 0 && (back) / (each) <= (count) && ((count) == 0 || (back) / (each) >= 1))
 #define RECENT_RIGHT(s, style, fresh, out) BACK_RIGHT(PIXEL_SIZE(style), (out) - (fresh), (s)->gone + (out) / PIXEL_SIZE(style))
 #define RECENT_HAVE(s, style, cache, fresh, out) THESE_HAVE(s, cache, ((out) - (fresh)) / PIXEL_SIZE(style), (s)->gone + (out) / PIXEL_SIZE(style))
+/* The loop stores just one byte. All other components of a cached
+ * pixel have to be those of the constant color of the picture. */
+#define GREEN_FULL(s, color) ((s)->constant | ((color) & 0xff00))
+#define GREEN_SOURCE(s, cache, i) ((cache)[1 + (i)] == UNWRITTEN || (cache)[1 + (i)] == GREEN_FULL(s, (cache)[1 + (i)]))
+#define GREEN_ALL(s, cache) (!ANY_IS_PLACE || GREEN_SOURCE(s, cache, any_place))
+
+#define GREEN_CACHE(s, style, cache) ((style) != GREEN_AND_CACHE || GREEN_ALL(s, cache))
+/* A zero slot can only occur when the constant channels of the
+ * green loop are zero too. The other unused slots are sentinels. */
+#define GREEN_SEED(p) ((p)->style != GREEN_AND_CACHE || !IN_CACHE(p) || (p)->cache[1 + any_place] == UNWRITTEN || !(p)->symbols.constant)
+
 /* No pixel has the color UNWRITTEN itself. */
 #define NONE_UNWRITTEN(count) (any_old < 0 || (uint32_t) any_old >= (count) || picture[any_old] != UNWRITTEN)
-#define CACHE_FITS(s, style, cache, fresh, out) (!CACHED(style) || (PLACES_HAVE(cache) && RECENT_RIGHT(s, style, fresh, out) && RECENT_HAVE(s, style, cache, fresh, out) && NONE_UNWRITTEN((s)->gone + (out) / PIXEL_SIZE(style))))
+#define CACHE_FITS(s, style, cache, fresh, out) (!CACHED(style) || (GREEN_CACHE(s, style, cache) && PLACES_HAVE(cache) && RECENT_RIGHT(s, style, fresh, out) && RECENT_HAVE(s, style, cache, fresh, out) && NONE_UNWRITTEN((s)->gone + (out) / PIXEL_SIZE(style))))
 /* These loops tell the program what they read. */
-#define LOOP_TELLS(s, style) (!tables_lost && ((style) == ONLY_GREEN ? (s)->green_room == GREEN_ROOM : (style) == COLORS_AND_CACHE && (s)->all <= 1 << 28 && (s)->cache_shift < 32 && (s)->cache_shift >= 32 - MOST_CACHE_BITS && \
+#define LOOP_TELLS(s, style) (!tables_lost && ((style) == ONLY_GREEN ? (s)->green_room == GREEN_ROOM : CACHED(style) && (s)->all <= 1 << 28 && (s)->cache_shift < 32 && (s)->cache_shift >= 32 - MOST_CACHE_BITS && \
 	(s)->green_room == GREEN_ROOM + (1 << HASH_BITS(s))))
 /* Between two calls of a loop, nothing is new. */
 #define LOOP_STATE_FOLLOWED(s, cache, style, bit) (!FOLLOWS || (LOOP_TELLS(s, style) && LOOP_AT(s, style, bit, (s)->out) && steps.part == STEP_GREEN && NOTED_SAME(s, style, (s)->out) && CACHE_FITS(s, style, cache, (s)->fresh, (s)->out)))
 
 /* A large picture is read with a loop, or with the simple function. These are the ones that tell the program what they read. */
-#define IS_TOLD(style) ((style) == SIMPLE || (style) == ONLY_GREEN || (style) == COLORS_AND_CACHE)
+#define IS_TOLD(style) ((style) == SIMPLE || (style) == ONLY_GREEN || CACHED(style))
 #define LARGE_COLOR(p) (HAS_GREEN(p) ? (p)->constant | (its_color & 255) << 8 : its_color)
-#define LARGE_FITS(p) (!CACHED((p)->style) || ((p)->symbols.cache_shift == 32 - (p)->cache_bits && PLACES_HAVE((p)->cache) && BACK_RIGHT(PIXEL_SIZE((p)->style), PIXEL_SIZE((p)->style) * (p)->at - (p)->symbols.fresh, (p)->done) && \
+#define LARGE_FITS(p) (!CACHED((p)->style) || ((p)->symbols.cache_shift == 32 - (p)->cache_bits && GREEN_CACHE(&(p)->symbols, (p)->style, (p)->cache) && PLACES_HAVE((p)->cache) && BACK_RIGHT(PIXEL_SIZE((p)->style), PIXEL_SIZE((p)->style) * (p)->at - (p)->symbols.fresh, (p)->done) && \
 	THESE_HAVE(&(p)->symbols, (p)->cache, (PIXEL_SIZE((p)->style) * (p)->at - (p)->symbols.fresh) / PIXEL_SIZE((p)->style), (p)->done) && NONE_UNWRITTEN((p)->done)))
 #define PICTURE_FOLLOWED(b, p) ((p)->style == SIMPLE ? FOLLOWED(b, p) : !FOLLOWS || (IS_TOLD((p)->style) && STEPS_AT(p, (b)->at, (p)->done) && steps.part == STEP_GREEN && \
 	(any_old < 0 || (uint32_t) any_old >= (p)->done || LARGE_COLOR(p) == picture[any_old]) && LARGE_FITS(p)))

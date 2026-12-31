@@ -173,7 +173,7 @@ PROMISE(
 }
 
 /* Pixels of a copy whose sources came not long ago */
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; batch 48 */
 static void
 loop_recent_run(const Symbols *s, const uint32_t *cache, const uint8_t *pixels, Style style, uint32_t fresh, uint32_t out, uint32_t count, uint32_t distance, uint32_t from)
 PROMISE(
@@ -252,7 +252,7 @@ PROMISE(
 /* All that is known about a copy while its colors go into the cache. `there` are the pixels that are in memory already. */
 #define COPY_SOURCE(s, cache, pixels, style, out, there, distance) (LOOP_COPIED(s, pixels, style, out, there, distance) && CACHE_THERE(s, cache) && CACHED(style) && (out) >= PIXEL_SIZE(style))
 /* Pixels from the one with the number `from` up to `to` equal those on their left. The bits of a mask say that, which begin with the pixel `first`. */
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; batch 48 */
 static void
 loop_same_run(const Symbols *s, const uint32_t *cache, const uint8_t *pixels, Style style, uint32_t fresh, uint32_t out, uint32_t there, uint32_t count, uint32_t distance, uint32_t first, uint32_t mask, uint32_t from, uint32_t to)
 PROMISE(

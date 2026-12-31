@@ -302,8 +302,105 @@ PROMISE(
 	}
 }
 
+#ifdef CBMC
+#include "proofs/memory/strip-place.h"
+
+/* The row of the destination can be in the eight rows about to be
+ * written, or strictly outside them. Only the first eight bytes of
+ * each row belong to this group. The last row needs no padding. */
+anything(turn_x);
+/* n is a multiple of eight. Each case watches one byte of any
+ * eight-byte group, including the last one in the plane. */
+#ifdef TURN_COLUMN
+#define TURN_WATCH(n) (((unsigned) turn_x < (unsigned) (n) ? turn_x & ~7 : 0) + TURN_COLUMN)
+#else
+#define TURN_WATCH(n) ((unsigned) turn_x < (unsigned) (n) ? turn_x : 0)
+#endif
+anything(turn_y);
+#define TURNED_UNTIL(stop) (out_began[where] == (watch < (stop) && lane < 8 ? source : prior))
+
+static void
+turn_distance(int watch, int start, int n, int stride)
+PROMISE(
+	needs(n >= 8 && n <= MOST_SAMPLES && stride >= 8 && stride <= 1 << 14)
+	needs(watch >= 0 && watch < n && start >= 0 && start <= n - 8)
+	writes()
+	gives(watch >= start || PRODUCT(watch, stride) + stride <= PRODUCT(start, stride))
+	gives(watch < start + 8 || PRODUCT(watch, stride) >= PRODUCT(start, stride) + 8 * stride)
+	gives(watch < start || watch >= start + 8 || PRODUCT(watch, stride) == PRODUCT(start, stride) + (watch - start) * stride)
+)
+{
+	if (watch < start) {
+		lines_apart(watch, start, stride);
+	} else if (watch >= start + 8) {
+		inside(start, 8, n, stride);
+		lines_apart(start + 8, watch, stride);
+		(void) product(start + 8, stride);
+	} else {
+		inside(start, watch - start, n, stride);
+		is_offset(watch - start, stride, (watch - start) * stride);
+	}
+}
+
+/* A check for one byte of the real eight-byte load and store. The
+ * addresses of the group and of the byte can differ on every call. */
+#define TURN_OFFSET(start, p, watch) ((watch) - moved(p, start))
+#define TURN_IN(start, p, watch) ((uint64_t) TURN_OFFSET(start, p, watch) < 8)
+#define TURN_ACCESS(start, room, p, watch) \
+	needs((room) >= 8 && (room) <= 1 << 27 && object(start, room) && (watch) >= 0 && (watch) < (room)) \
+	needs(within(start, p, (start) + (room) - 8))
+
+/* Proof: values */
+static vec
+turn_get(const uint8_t *start, int room, const uint8_t *p, int watch)
+PROMISE(
+	TURN_ACCESS(start, room, p, watch)
+	writes()
+	gives(!TURN_IN(start, p, watch) || returned.b[TURN_OFFSET(start, p, watch)] == start[watch])
+)
+{
+	(void) start, (void) room, (void) watch;
+	return wasm_v128_load64_zero(p);
+}
+
+/* Proof: values */
+static void
+turn_put(uint8_t *start, int room, uint8_t *p, vec v, int high, int watch)
+PROMISE(
+	TURN_ACCESS(start, room, p, watch)
+	needs(high == 0 || high == 1)
+	writes(bytes(p, 8))
+	gives(start[watch] == (TURN_IN(start, p, watch) ? v.b[8 * high + TURN_OFFSET(start, p, watch)] : before(start[watch])))
+)
+{
+	(void) start, (void) room, (void) watch;
+	wasm_v128_store64_lane(p, v, high);
+}
+#define wasm_v128_load64_zero(p) turn_get(lines_began, 8 * n, p, (lane < 8 ? lane : 0) * n + watch)
+#define wasm_v128_store64_lane(p, v, high) turn_put(out_began, PRODUCT(n, stride) - stride + 8, p, v, high, where)
+
+/* This byte goes through each of the three shuffles. Only its
+ * position is needed. The inputs are arbitrary vectors. */
+/* Proof: values */
+static vec
+turn_zip(vec a, vec b, int high, int slot)
+PROMISE(
+	needs((high == 0 || high == 1) && slot >= 0 && slot < 16)
+	writes()
+	gives(returned.b[slot] == (slot & 1 ? b.b[8 * high + slot / 2] : a.b[8 * high + slot / 2]))
+)
+{
+	(void) slot;
+	return high ? zip_high8(a, b) : zip_low8(a, b);
+}
+#undef zip_low8
+#undef zip_high8
+#define zip_low8(a, b) turn_zip(a, b, 0, slot)
+#define zip_high8(a, b) turn_zip(a, b, 1, slot)
+#endif
+
 /* Eight rows of n samples become columns of out, where n is a multiple of
- * eight. */
+ * eight. Proof: values; separate; cases TURN_COLUMN:8; no-tables; parts 3; batch 10 */
 STEP void
 turn_rows(const uint8_t *lines, uint8_t *out, int stride, int n)
 PROMISE(
@@ -316,20 +413,34 @@ PROMISE(
 	(void) product(0, stride);
 	WALKS(lines);
 	WALKS(out);
+	only_proof(
+		const int watch = TURN_WATCH(n);
+		const int lane = (unsigned) turn_y < (unsigned) (watch == n - 1 ? 8 : stride) ? turn_y : 0;
+		if (watch < n - 1)
+			inside(watch, 2, n, stride);
+		const uint32_t where = line_start(watch, n, stride) + lane;
+		const uint8_t prior = out[where], source = lane < 8 ? lines[lane * n + watch] : 0;
+	)
 	for (;;)
 	LOOP(
 		writes(left, lines, out, whole(out))
 		keeps(left >= 8 && left % 8 == 0 && left <= n && WALKED(lines, n - left) && WALKED(out, PRODUCT(n - left, stride)))
+		keeps(TURNED_UNTIL(n - left))
 		lessens(left)
 	)
 	{
 		inside(n - left, 8, n, stride);
+		only_proof(turn_distance(watch, n - left, n, stride);)
 		AGAIN(lines);
 		AGAIN(out);
 #define LINE(i) wasm_v128_load64_zero(lines + (i) * n)
 		const vec r0 = LINE(0), r1 = LINE(1), r2 = LINE(2), r3 = LINE(3), r4 = LINE(4), r5 = LINE(5), r6 = LINE(6), r7 = LINE(7);
+		/* Each shuffle moves one more bit of the row number into the byte position. */
+		only_proof(int slot = 2 * (watch & 7) + ((lane >> 2) & 1);)
 		const vec a0 = zip_low8(r0, r4), a1 = zip_low8(r1, r5), a2 = zip_low8(r2, r6), a3 = zip_low8(r3, r7);
+		only_proof(slot = 4 * (watch & 3) + ((lane >> 1) & 3);)
 		const vec b0 = zip_low8(a0, a2), b1 = zip_low8(a1, a3), b2 = zip_high8(a0, a2), b3 = zip_high8(a1, a3);
+		only_proof(slot = 8 * (watch & 1) + (lane & 7);)
 		const vec c0 = zip_low8(b0, b1), c1 = zip_high8(b0, b1), c2 = zip_low8(b2, b3), c3 = zip_high8(b2, b3);
 #undef LINE
 		uint8_t *const half = out + 4 * stride;
@@ -346,7 +457,15 @@ PROMISE(
 		lines += 8;
 		out = half + 4 * stride;
 	}
+	only_proof(__CPROVER_assert(TURNED_UNTIL(n), "all eight rows become columns and the other bytes stay untouched");)
 }
+
+#ifdef CBMC
+#undef zip_low8
+#undef zip_high8
+#undef wasm_v128_load64_zero
+#undef wasm_v128_store64_lane
+#endif
 
 /* ---- Planes ---- */
 
@@ -546,6 +665,14 @@ plane_new(Side x, Side y, int orientation, int half, enum Range range, int lobes
 		return NULL;
 	}
 	p->window = rows_below(p);
+	only_proof(
+		const int w = NEW_SAMPLES(x, half), h = NEW_SAMPLES(y, half);
+		__CPROVER_assert(p->mirror == STRIP_MIRROR(orientation) && p->flip == STRIP_FLIP(orientation),
+			"the plane mirrors the same axes as a finished strip");
+		__CPROVER_assert(p->turn == (orientation >= 5) && PLANE_W(p) == STRIP_WIDTH(w, h, orientation) &&
+			PLANE_H(p) == STRIP_HEIGHT(w, h, orientation), "the oriented plane has the displayed dimensions");
+		__CPROVER_assert(NEXT_ROW(p) == STRIP_LINE(0, h, orientation), "the first plane row starts at the correct edge");
+	)
 	return p;
 }
 

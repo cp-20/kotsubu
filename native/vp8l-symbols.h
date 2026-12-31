@@ -497,7 +497,7 @@ static uint32_t any_hashes[__CPROVER_constant_infinity_uint];
 	gives(returned == DAMAGED || (STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, (b)->cache, style, (s)->at))) \
 	gives(!(any_old >= 0 && (uint32_t) any_old < (s)->gone + before((s)->out) / PIXEL_SIZE(style)) || its_color == before(its_color)) \
 )
-/* Proof: separate; cases OPAQUE:1 */
+/* Proof: separate; cases OPAQUE:1; parts 4; batch 15 */
 int read_loop(Symbols *s, const Buffers *b, uint32_t until, Style style, int bits)
 LOOP_PROMISE(s, b, until, style, bits);
 

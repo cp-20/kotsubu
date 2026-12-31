@@ -631,8 +631,10 @@ remember_color(uint32_t *cache, uint32_t full, int shift only_proof(, const Symb
 PROMISE(
 	needs(object(s, sizeof(Symbols)) && CACHE_THERE(s, cache) && shift == s->cache_shift && CACHED(style) && s->gone <= 1 << 30 && at <= 1 << 28)
 	needs(!FOLLOWS || (at % PIXEL_SIZE(style) == 0 && steps.cache_bits == HASH_BITS(s) && s->gone + at / PIXEL_SIZE(style) < 1 << 28 && full != UNWRITTEN && picture[s->gone + at / PIXEL_SIZE(style)] == full && PLACES_AHEAD(cache, full) && RECENT_HAVE(s, style, cache, fresh, at) && RECENT_RIGHT(s, style, fresh, at)))
+	needs(!FOLLOWS || style != GREEN_AND_CACHE || (GREEN_ALL(s, cache) && full == GREEN_FULL(s, full)))
 	writes(whole(cache) CACHE_CHANGES)
 	gives(returned == 0 || returned == 1)
+	gives(!FOLLOWS || GREEN_CACHE(s, style, cache))
 	gives(!FOLLOWS || (PLACES_HAVE(cache) && RECENT_HAVE(s, style, cache, returned ? at : fresh, at + PIXEL_SIZE(style)) && RECENT_RIGHT(s, style, returned ? at : fresh, at + PIXEL_SIZE(style))))
 )
 {
@@ -1199,6 +1201,7 @@ PROMISE(
 
 #include "proofs/memory/vp8l-loops.h"
 #include "proofs/memory/vp8l-caches.h"
+#include "proofs/memory/vp8l-green.h"
 
 #define LOOKED_VALUE(tables, style, wide, place) VALUE_THERE(tables, wide, PARTS(style), 0, place)
 /* A look-up at this place finds the codewords that the next bits begin with. So it takes no more bits than it looked at. */
@@ -1281,7 +1284,7 @@ PROMISE(
 
 #define LOOK_UP_CHANGES(l) (l)->at, (l)->out, (l)->part, (l)->place, (l)->entry, (l)->steps, (l)->looked
 /* Read what look-ups know, until the segment ends or something else comes. */
-/* Proof: closed-tables; separate; cases FOR_PAIRS:3; parts 3 */
+/* Proof: closed-tables; separate; cases FOR_PAIRS:3; parts 3; batch 18 */
 INLINE int
 look_up_symbols(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
@@ -1315,7 +1318,7 @@ PROMISE(
 	/* Each look-up finds the codewords that the next bits begin with. The proof knows them as those behind the first `used` of `loaded`. */
 #ifdef CBMC
 	uint64_t loaded = bits;
-	uint32_t used = 0, start = at;
+	uint32_t used = 0, start = at, first_look = l->out;
 	Looks looks = { .count = 0 };
 #define CHECK_LOOK() check_look(s, b, l, style, wide, moved(place, tables), bits); \
 	check_value(tables, moved(place, tables), entries, style, wide);
@@ -1326,13 +1329,17 @@ PROMISE(
 #define FOLLOW_BITS() if (!tables_lost) \
 		place_follows(data, DATA_SIZE(s), start, loaded, used, at, moved(place, tables), wide);
 /* The program takes the pixels of the look-ups, unless some belong to the next segment. A proof about a single style leaves this out for the others. */
-#if defined FOR_PAIRS && FOR_PAIRS != 1
+#if defined FOR_PAIRS && FOR_PAIRS == 0
 #define LOOK_TELLS 0
 #else
 #define LOOK_TELLS 1
 #endif
-#define FOLLOW_LOOKS(n) if (LOOK_TELLS && FOLLOWS) \
-		loop_looks(s, b, l, style, wide, data, start, loaded, &looks, n);
+#define FOLLOW_LOOKS(n) if (LOOK_TELLS && FOLLOWS) { \
+		if (cached) \
+			green_sequence(s, b, l, wide, data, start, loaded, &looks, n, first_look); \
+		else \
+			loop_looks(s, b, l, style, wide, data, start, loaded, &looks, n); \
+	}
 #define NOTE_LOOK(value_) if (LOOK_TELLS) { \
 		uint32_t *const its_entry = &looks.entry[looks.count], *const its_value = &looks.value[looks.count]; \
 		*its_entry = entry; \
@@ -1387,8 +1394,9 @@ PROMISE(
 	LOOK(l->part << wide, bits)
 	for (;;)
 	LOOP(
-		writes(at, to, bits, place, entry, left, status, loaded, used, start, looks, whole(pixels), STEPS_CHANGE)
-		keeps(LOOP_FOLLOWED(s, b, l, style, at, moved(to, pixels)))
+		writes(at, to, bits, place, entry, left, status, loaded, used, start, first_look, looks, whole(pixels), STEPS_CHANGE)
+		/* fresh can precede this lap. The distance wraps at the width of l->out. */
+		keeps(LOOP_FOLLOWED(s, b, l, style, at, (uint32_t) moved(to, pixels)))
 		keeps(at <= limit + MOST_BITS && left >= 1 && left <= entered(left) && status == FINISHED)
 		keeps(together(to, pixels) && moved(to, pixels) >= BYTES_KEPT(style, l->noted) && moved(to, pixels) < l->stop)
 		keeps(STAYS_KNOWN(s, pixels, style, l->noted, moved(to, pixels)))
@@ -1409,6 +1417,7 @@ PROMISE(
 		loaded = bits;
 		used = 0;
 		start = at;
+		first_look = moved(to, pixels);
 #endif
 		PUT() PUT() PUT() PUT()
 		FOLLOW_BITS()
@@ -1444,7 +1453,7 @@ PROMISE(
 
 /* The last look-up also gave pixels of the next segment. Read those which belong to this
  * one again, one after the other. */
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; batch 48 */
 INLINE void
 finish_segment(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
@@ -1464,8 +1473,13 @@ PROMISE(
 #ifdef CBMC
 	const uint32_t from = at;
 	LookEnds ends;
-	if (FOLLOWS)
-		greens_there(s, b, l, style, wide, from, l->looked, l->entry, VALUE_THERE(b->tables + l->tables, wide, 1u, 0, l->looked & ((1u << wide) - 1)), &ends);
+	if (FOLLOWS) {
+		const uint32_t value = VALUE_THERE(b->tables + l->tables, wide, 1u, 0, l->looked & ((1u << wide) - 1));
+		if (CACHED(style))
+			green_hits(s, b, l, wide, from, l->looked, l->entry, value, &ends);
+		else
+			greens_there(s, b, l, style, wide, from, l->looked, l->entry, value, &ends);
+	}
 	const uint32_t behind = ends.first;
 #endif
 	for (; out < stop; out++)
@@ -1482,8 +1496,12 @@ PROMISE(
 		uint8_t *const to = b->pixels + out;
 		*to = CACHED(style) ? any_at(&b->cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]) >> 8 : symbol;
 #ifdef CBMC
-		if (FOLLOWS)
-			loop_pixel(s, b, l, style, wide, at, symbol, at + (entry & 15));
+		if (FOLLOWS) {
+			if (CACHED(style))
+				green_take(s, b, l, l->fresh, out, at, symbol - LITERALS - LENGTHS + 1, at + (entry & 15));
+			else
+				loop_pixel(s, b, l, style, wide, at, symbol, at + (entry & 15));
+		}
 #endif
 		at += entry & 15;
 	}
@@ -1688,7 +1706,7 @@ copy_repeats(const Symbols *s, uint8_t *pixels, uint32_t *cache, Repeats *repeat
 	((distance) <= (out) ? (uint32_t) any_source != (uint32_t) any_pixel - (distance) || (pixels)[any_pixel] == (pixels)[any_source] : \
 		(uint32_t) any_source != (uint32_t) any_pixel + ((lap) - (distance)) || (pixels)[any_pixel] == old((pixels)[any_source])))
 /* Put a copy at l->out, if there is one with these numbers of bytes. In proofs, the program takes its pixels here if there is a cache. */
-/* Proof: closed-tables; any-loads; separate; cases FOR_STYLE:4 */
+/* Proof: closed-tables; any-loads; separate; cases FOR_STYLE:4; batch 48 */
 INLINE int
 put_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t count, uint32_t distance, Style style)
 PROMISE(
@@ -1743,7 +1761,7 @@ PROMISE(
 /* In bytes, and a number up to 128 is one in `near`. */
 #define NOTED_DISTANCE(l, s, each) ((l)->copy.distance <= 128 ? (s)->near[(l)->copy.distance & 127] : ((l)->copy.distance - 120) * (each))
 /* Copy pixels. `symbol` is the one for their number, and l->at is behind it. In proofs, its codeword begins at the bit `begin`. */
-/* Proof: closed-tables; cases FOR_PAIRS:3 */
+/* Proof: closed-tables; separate; cases FOR_PAIRS:3; parts 3; batch 13 */
 INLINE int
 read_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t symbol, Style style, int wide only_proof(, uint32_t begin))
 PROMISE(
@@ -1802,7 +1820,7 @@ PROMISE(
 }
 
 /* Read a symbol that look-ups don't know: a length, a long code, or a color for the cache. */
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; batch 48 */
 INLINE int
 read_rare_symbol(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
@@ -1846,6 +1864,15 @@ PROMISE(
 		const uint32_t color = symbol < LITERALS ? symbol << 8 | s->constant : any_at(&cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]);
 		if (color == UNWRITTEN)
 			return UNUSUAL;
+#ifdef CBMC
+		if (FOLLOWS) {
+			const uint32_t end = start + (entry & 15);
+			if (symbol < LITERALS)
+				green_literal(s, b, l, wide, start, symbol, end, color);
+			else
+				green_take(s, b, l, l->fresh, l->out, start, symbol - LITERALS - LENGTHS + 1, end);
+		}
+#endif
 		if (symbol < LITERALS && remember_color(cache, color, s->cache_shift only_proof(, s, style, l->fresh, l->out)))
 			l->fresh = l->out;
 		*to = color >> 8;
@@ -1855,7 +1882,7 @@ PROMISE(
 		l->part = (part + 1) & (PARTS(style) - 1);
 	}
 #ifdef CBMC
-	if (FOLLOWS)
+	if (FOLLOWS && !cached)
 		loop_pixel(s, b, l, style, wide, start, symbol, start + (entry & 15));
 #endif
 	l->at = start + (entry & 15);
@@ -2397,7 +2424,7 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 	{ \
 		return read_symbols(s, b, until, style, MOST_LOOP_BITS); \
 	}
-/* All of them. Proof: closed-tables; separate */
+/* All of them. Proof: closed-tables; separate; parts 3; batch 15 */
 LOOPS(whole_colors, WHOLE_COLORS)
 LOOPS(only_green, ONLY_GREEN)
 LOOPS(colors_and_cache, COLORS_AND_CACHE)
