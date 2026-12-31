@@ -439,6 +439,20 @@ export default [
 ];
 
 export const programs = [
+    ["the packed buffer reverses the order of stored tokens", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "TokenBuffer.buffer s.mode xs ++ tail", "TokenBuffer.buffer s.mode xs.reverse ++ tail"],
+    ["one extra token is consumed from the unused buffer", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "++ tail) xs.length b", "++ tail) (xs.length + 1) b"],
+    ["the JPEG byte reader starts one bit into the predicted difference", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "(b.bits .jpeg).length + (s.stream left).length\n    ready", "(b.bits .jpeg).length + (s.stream left).length + 1\n    ready"],
+    ["the next square consumes the left neighbor too", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "Feeds .jpeg data start (s.stream xs)", "Feeds .jpeg data start (s.stream (left ++ xs))"],
+    ["the entropy interval is unstuffed as WebP data", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "∃ data, unpack .jpeg (file", "∃ data, unpack .webp (file"],
+    ["the sequential byte reader skips stuffing removal", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "unpack .jpeg data >>= fun raw", "(Except.ok data : Read File) >>= fun raw"],
+    ["the byte reader presumes an existing end run", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "raw previous ⟨start, 0, 0, blank⟩", "raw previous ⟨start, 1, 0, blank⟩"],
+    ["a sequential block is decoded with a reset predictor", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "[p]).square p raw previous", "[p]).square p raw 0"],
+    ["the new square sends the predictor of another component", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "tokens mode side previous (q 0) (collect q 1 63)", "tokens mode (1 - side) previous (q 0) (collect q 1 63)"],
+    ["the DC output in the recovered square drops its sign", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "(collect q 1 63), array q⟩", "(collect q 1 63), array (fun i => if i = 0 then (q i).natAbs else q i)⟩"],
+    ["the scan omits the last coefficient in the returned cursor", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "Sparse.endAt 1 (collect q 1 63)", "Sparse.endAt 1 (collect q 1 62)"],
+    ["the decoded square includes fill bits in its bit count", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "start + (s.stream xs).length, 0, Sparse.endAt", "start + (s.stream xs).length + 7, 0, Sparse.endAt"],
+    ["the following square inherits a spurious end after byte decoding", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "start + (s.stream xs).length, 0, Sparse.endAt", "start + (s.stream xs).length, 1, Sparse.endAt"],
+    ["the entropy decoder restores the coefficients backwards", "proofs/Spec/JpegSquareBytes.lean", "Spec.JpegSquareBytes", "(collect q 1 63), array q⟩", "(collect q 1 63), array (fun i => q (63 - i))⟩"],
     ["the nonzero list appends a spurious zero", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "| _, 0 => []", "| k, 0 => [(k, 0)]"],
     ["collecting the next coefficient skips a zigzag position", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "collect q (k + 1) n", "collect q (k + 2) n"],
     ["the encoder retains only zero AC coefficients", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "if q k = 0 then rest", "if q k ≠ 0 then rest"],
