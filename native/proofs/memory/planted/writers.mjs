@@ -2,6 +2,19 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the first lower mean ignores the second upper mean", "jpeg-writer.c", "mean_tokens", "even_odd(wasm_u32x4_shr(upper, 16), wasm_i32x4_shl(lower, 16))", "even_odd(wasm_u32x4_shr(lower, 16), wasm_i32x4_shl(lower, 16))", keeps],
+    ["the second MCU starts from the preceding upper row", "jpeg-writer.c", "mean_tokens", "wasm_i32x4_shuffle(last, lower, 3, 4, 5, 6)", "wasm_i32x4_shuffle(last, upper, 3, 4, 5, 6)", keeps],
+    ["the first color predictor uses red in both halves", "jpeg-writer.c", "mean_tokens", "(last_means[1] & 0xffff)", "(last_means[2] & 0xffff)", keeps],
+    ["the lower row of the previous DC vector is forgotten", "jpeg-writer.c", "mean_tokens", "last = lower;\n\t\t\tlast_colors = colors;", "last = upper;\n\t\t\tlast_colors = colors;", keeps],
+    ["one pair of chroma predictors is one MCU late", "jpeg-writer.c", "mean_tokens", "wasm_i32x4_shuffle(last_colors, colors, 3, 4, 5, 6)", "wasm_i32x4_shuffle(last_colors, colors, 3, 4, 4, 6)", keeps],
+    ["a full resolution MCU uses an earlier blue predictor", "jpeg-writer.c", "mean_tokens", "CHANGE(blue, last_blue)", "CHANGE(blue, last_red)", keeps],
+    ["the last red predictor takes the newly sampled blue", "jpeg-writer.c", "mean_tokens", "last_red = red;", "last_red = blue;", keeps],
+    ["a full resolution blue change uses the brightness table", "jpeg-writer.c", "mean_tokens", "wasm_v128_or(mean_kinds(CHANGE(blue, last_blue), &k), set)", "mean_kinds(CHANGE(blue, last_blue), &k)", keeps],
+    ["the second pair of DC values repeats the first", "jpeg-writer.c", "mean_tokens", "wasm_v128_store(t + 6, high_halves(low, c_low));", "wasm_v128_store(t + 6, low_halves(low, c_low));", keeps],
+    ["an adjacent vector overwrites the first DC fields", "jpeg-writer.c", "mean_tokens", "store_pairs(t + 6 * i, mean_kinds", "store_pairs(t, mean_kinds", keeps],
+    ["a halved DC scan ends in the upper row", "jpeg-writer.c", "mean_tokens", "y = below + n;", "y = y + n;", gives],
+    ["a blue DC scan remembers its first block", "jpeg-writer.c", "mean_tokens", "last_means[1] = cb[n - 1];", "last_means[1] = cb[0];", gives],
+    ["the color DC pass counts one too few words", "jpeg-writer.c", "mean_tokens", "return n * (w->per == 2 ? 6 : 3);", "return n * (w->per == 2 ? 6 : 3) - 1;", gives],
     ["a component mean forgets the incoming predictor", "jpeg-writer.c", "all_tokens", "change = mean - (int16_t) s->before[component];", "change = mean;", "the DC token follows its own component"],
     ["a component mean uses the negative of the difference", "jpeg-writer.c", "all_tokens", "put_level(t + count, set | MEAN, 4, change, LESS_PLAIN)", "put_level(t + count, set | MEAN, 4, -change, LESS_PLAIN)", "the DC token follows its own component"],
     ["a component mean uses an AC category tag", "jpeg-writer.c", "all_tokens", "put_level(t + count, set | MEAN, 4, change, LESS_PLAIN)", "put_level(t + count, set | 10, 4, change, LESS_PLAIN)", "the DC token follows its own component"],

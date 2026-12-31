@@ -4539,18 +4539,25 @@ store_pairs(uint16_t *t, vec a, vec b, vec c)
 /* Lanes 0, 2, 4 and 6 of a, and the others of b */
 #define even_odd(a, b) wasm_i16x8_shuffle(a, b, 0, 9, 2, 11, 4, 13, 6, 15)
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-mean-color.h"
+#endif
+
 /* The means of n MCUs. The blocks of an MCU follow each other in this order:
  * brightness row by row, then both colors. Each one is written as the change
  * from the block of its component before it. 24 tokens are made at once, and
  * the ones behind the end don't matter. Returns the number of tokens. */
-/* Proof: any-loads */
+/* Proof: values; separate; no-tables; cases DC_HALVED */
 STEP int
 mean_tokens(const Writer *w, Scan *s, int from, int n)
 PROMISE(
 	needs(WRITER(w) && n >= 1 && n <= 512 && from >= 0 && from <= w->mcus - n)
+	DC_CASE(w)
 	needs(MEANS(&w->blocks) && object(w->tokens, 4 * TOKENS) && object(s, sizeof(Scan)))
 	writes(ALL(s->before), whole(w->tokens))
-	gives(returned >= 1 && returned <= 2 * TOKENS)
+	gives(returned >= 1 && returned <= 2 * TOKENS && returned == n * DC_STRIDE(w))
+	gives(DC_AFTER(w, from, n, s, 0) && DC_AFTER(w, from, n, s, 1) && DC_AFTER(w, from, n, s, 2))
+	gives(DC_WRITTEN(w, from, n, n, before(s->before[DC_OF(w, DC_ITEM)])))
 )
 {
 	const MeanTables k = MEAN_TABLES;
@@ -4562,7 +4569,14 @@ PROMISE(
 		const int16_t *below = y + 2 * w->mcus;
 		vec last = wasm_i16x8_splat(last_means[0]), last_colors = wasm_i32x4_splat((last_means[1] & 0xffff) | (uint32_t) last_means[2] << 16);
 		for (int i = 0; i < n; i += 4)
-		LOOP(writes(i, last, last_colors, whole(t)) keeps(i >= 0 && i % 4 == 0 && i <= n + 3) lessens(n + 3 - i))
+		LOOP(
+			writes(i, last, last_colors, whole(t))
+			keeps(i >= 0 && i % 4 == 0 && i <= n + 3)
+			keeps(i >= n || DC_PRIOR(w, from, i, s, 0, last, 7))
+			keeps(i >= n || (DC_PRIOR(w, from, i, s, 1, last_colors, 6) && DC_PRIOR(w, from, i, s, 2, last_colors, 7)))
+			keeps(DC_WRITTEN(w, from, n, i, s->before[DC_OF(w, DC_ITEM)]))
+			lessens(n + 3 - i)
+		)
 		{
 			const vec upper = wasm_v128_load(y + 2 * i), lower = wasm_v128_load(below + 2 * i);
 			const vec colors = zip_low16(wasm_v128_load64_zero(cb + i), wasm_v128_load64_zero(cr + i));
@@ -4579,7 +4593,14 @@ PROMISE(
 		vec last = wasm_i16x8_splat(last_means[0]), last_blue = wasm_i16x8_splat(last_means[1]), last_red = wasm_i16x8_splat(last_means[2]);
 #define CHANGE(now, last) wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14))
 		for (int i = 0; i < n; i += 8)
-		LOOP(writes(i, last, last_blue, last_red, whole(t)) keeps(i >= 0 && i % 8 == 0 && i <= n + 7) lessens(n + 7 - i))
+		LOOP(
+			writes(i, last, last_blue, last_red, whole(t))
+			keeps(i >= 0 && i % 8 == 0 && i <= n + 7)
+			keeps(i >= n || DC_PRIOR(w, from, i, s, 0, last, 7))
+			keeps(i >= n || (DC_PRIOR(w, from, i, s, 1, last_blue, 7) && DC_PRIOR(w, from, i, s, 2, last_red, 7)))
+			keeps(DC_WRITTEN(w, from, n, i, s->before[DC_OF(w, DC_ITEM)]))
+			lessens(n + 7 - i)
+		)
 		{
 			const vec bright = wasm_v128_load(y + i), blue = wasm_v128_load(cb + i), red = wasm_v128_load(cr + i);
 			const vec a = mean_kinds(CHANGE(bright, last), &k), b = wasm_v128_or(mean_kinds(CHANGE(blue, last_blue), &k), set);
