@@ -391,6 +391,23 @@ export default [
 ];
 
 export const programs = [
+    ["a tie may take the joined front first", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "mass b < mass a) →", "mass b ≤ mass a) →"],
+    ["the leaf queue may give its heavier front first", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "mass a ≤ mass b) →\n      Take", "mass a ≤ mass b + 1) →\n      Take"],
+    ["the pair comparison allows a heavier parent", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "mass b < mass a) →", "mass b < mass a + 2) →"],
+    ["taking a leaf leaves that leaf in the input queue", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "ys⟩ a ⟨xs, ys⟩", "ys⟩ a ⟨a :: xs, ys⟩"],
+    ["taking a join discards the next join too", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "ys⟩ b ⟨xs, ys⟩", "ys⟩ b ⟨xs, ys.drop 1⟩"],
+    ["a new parent goes to the front of old pairs", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "pairs := q.pairs ++ [p]", "pairs := p :: q.pairs"],
+    ["a join may have two zero leaves", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "single : sum zero (all q) ≤ 1", "single : sum zero (all q) ≤ 2"],
+    ["the child bound allows a one unit inversion", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "child a ≤ mass b\n", "child a ≤ mass b + 1\n"],
+    ["the order of old pairs is ignored", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "q.pairs.Pairwise byMass", "True"],
+    ["the spare weight is already one", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "⟨(0 :: weights).map", "⟨(1 :: weights).map"],
+    ["the symbol list includes an extra spare", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "⟨(0 :: weights).map", "⟨(0 :: 0 :: weights).map"],
+    ["a merge pairs the first front with itself", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "→ Joined start (append s (.join a b))", "→ Joined start (append s (.join a a))"],
+    ["the terminal mass may reach the first wrapped count", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "small : weights.sum < 2 ^ 32)\n    (run", "small : weights.sum ≤ 2 ^ 32)\n    (run"],
+    ["an extra leaf is allowed alongside the spare", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "few : weights.length ≤ 256", "few : weights.length ≤ 257"],
+    ["the last merge derives the histogram for two right children", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "Balance.Tree (depths (.join a b))", "Balance.Tree (depths (.join b b))"],
+    ["the second weight is counted twice", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "sum mass (all (append s (.join a b))) = sum mass (all q)", "sum mass (all (append s (.join a b))) = sum mass (all q) + mass b"],
+    ["a completed pair occupies both of its previous slots", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "))).length + 1 = (all q).length", "))).length = (all q).length"],
     ["the parent counts only the first child's weight", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "mass a + mass b\n\ndef child", "mass a\n\ndef child"],
     ["the smaller child sets the lower bound for later joins", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "max (mass a) (mass b)", "min (mass a) (mass b)"],
     ["a direct leaf begins one level below the root", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "| .leaf _ => [0]", "| .leaf _ => [1]"],
