@@ -3,6 +3,13 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a speculative green code must use at least one bit", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "(r : Lookup g f i ks j) : i ≤ j", "(r : Lookup g f i ks j) : i < j"],
+    ["a retained green code must use at least one bit", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "(r : Symbols c f pos i ks j) : i ≤ j", "(r : Symbols c f pos i ks j) : i < j"],
+    ["an overrun leaves the bit cursor at the end of the lookup", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "let start := fromBit (i + bits) tag", "let start := i + bits"],
+    ["an overrun rewinds to the following green byte", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "let pixel := first (d.pixels.size + ks.length) tag", "let pixel := first (d.pixels.size + ks.length + 1) tag"],
+    ["the boundary consumes a key from the next group", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "Lookup g f mid (ks.drop n) (i + bits)", "Lookup g f mid (ks.drop (n + 1)) (i + bits)"],
+    ["the cache after replay gets a speculative pixel", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "let next := emitAll c d kept", "let next := emitAll c d ks"],
+    ["the following group begins at the end of the speculative codes", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "readRest c rest next f mid", "readRest c rest next f (i + bits)"],
     ["the green boundary lookup masks away the top slot bit", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "- 280) &&& 2047", "- 280) &&& 1023"],
     ["a repeated green hit reads slot zero", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "1 + ((280 + k - 280)", "0 + ((280 + k - 280)"],
     ["a repeated green hit uses the alpha component", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "channel (cache (site k)) 1", "channel (cache (site k)) 3"],
