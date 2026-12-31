@@ -41,6 +41,8 @@ void avif_free(AvifWriter *w);
  * one. Later ones only differ from it in rows from `top` to before `bottom`. Returns 0 if memory runs out, or if
  * the pixels are refused. */
 int avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, int top, int bottom, unsigned duration);
+/* From the next frame on, an animation has another quality from 1 to 99. */
+void avif_set_quality(AvifWriter *w, int quality);
 /* How many bytes all frames have so far */
 size_t avif_size(const AvifWriter *w);
 /* Write the file after the last frame. */

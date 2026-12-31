@@ -83,24 +83,22 @@ const size = [400, 300];
 /** An animation with a picture of each of these kinds. A third entry paints a small square over it. */
 const film = async (...kinds) => sharp(await Promise.all(kinds.map(([noise, flat, square]) => pixels(...size, noise, flat).composite(square ? [{ input: { create: { width: 60, height: 60, channels: 3, background: "white" } }, left: 80, top: 80 }] : []).png().toBuffer())), { join: { animated: true } }).webp({ lossless: true, delay: kinds.map(() => 90), loop: 0 }).toBuffer();
 
-test("an AVIF animation gets a quality from its first frame, or the usual one if that needs much", async () => {
-    const calm = [12, false], busy = [60, false], flat = [0, true], kinds = [calm, busy, flat], found = [];
+test("an AVIF animation gets the quality that its first frame needs, and a higher one if a later frame needs that", async () => {
+    const kinds = [[12, false], [60, false], [0, true]], own = { format: "avif" }, found = [];
+    const quality = async (file, auto) => { for (let q = 55; q <= 73; q++) if (same(auto, await convert(file, { ...own, quality: q }))) return q; };
     for (const kind of kinds) {
-        const qualities = [];
-        for (const next of kinds.filter(other => other !== kind)) {
-            const file = await film(kind, next), auto = await convert(file, { format: "avif", quality: "auto" });
-            assert.equal(auto.frames, 2);
-            let quality = 56;
-            while (!same(auto, await convert(file, { format: "avif", quality }))) assert(++quality <= enough.avif);
-            assert(quality <= 66 || quality === enough.avif, `Q${quality}`);
-            qualities.push(quality);
-        }
-        // Later frames don't matter.
-        assert.equal(qualities[0], qualities[1]);
-        found.push(qualities[0]);
+        const file = await film(kind, [...kind, true]), auto = await convert(file, { ...own, quality: "auto" });
+        assert.equal(auto.frames, 2);
+        found.push([await quality(file, auto), kind]);
+        assert(found.at(-1)[0], "no quality gives this file");
     }
-    assert(new Set(found).size > 1, String(found));
-    assert(found.some(q => q < enough.avif));
+    found.sort((a, b) => a[0] - b[0]);
+    const [low, least] = found[0], [high, most] = found.at(-1);
+    assert(low < high, String(found));
+    const falls = await film(most, least), rises = await film(least, most);
+    assert.equal(await quality(falls, await convert(falls, { ...own, quality: "auto" })), high, "it never gets lower");
+    const [auto, below, above] = await Promise.all(["auto", low, high].map(async q => (await convert(rises, { ...own, quality: q })).data.length));
+    assert(auto > below && auto !== above, `${below}, ${auto}, ${above}`);
 });
 
 test("a WebP animation gets the quality that its first frame needs, and a higher one if a later frame needs that", async () => {

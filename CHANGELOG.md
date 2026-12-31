@@ -27,6 +27,19 @@ frame needs, and more from there on if a later one needs that. For public record
 - Drawings whose first frame takes fewer bytes without losses stay without them, also if their quality is low.
 - With a `quality`, animations stay the same, byte for byte. `quality: 80` gives the files of before.
 
+**AVIF animations without `quality` are 4 to 5 % smaller, and fewer of their frames look bad.** Until now, only the first frame decided. In case that later ones need more, it
+got some points to spare, or Q69. Now a later frame can raise the quality from there on, as for WebP. It's between Q55 and Q73:
+
+| | Animations | Bytes, on average | Frames below 71 points | With one quality for all and the same bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 360 pixels | 236 | -4.6 % | 11 → 5 of 2,600 | 38 |
+| 1000 pixels | 118 | -4.2 % | 19 → 11 of 1,278 | 94 |
+
+- These frames have 82 points on average instead of 83, and 81 instead of 82.
+- 25 and 16 of the files are more than 1 % larger, by up to 22 % and 37 %.
+- It takes 0.3 ms longer at 360 pixels and 0.1 at 1000 (medians, of 34 and 69 ms).
+- With a `quality`, these animations stay the same, too.
+
 **AVIF files of screenshots, charts and drawings are 5 to 6 % smaller with the same look.** For small blocks, the encoder compares more predictions
 there, also where it would have taken a palette: with letters and thin lines, much depends on the right one. Of 443 public pictures that we didn't tune with:
 

@@ -1362,6 +1362,17 @@ av1_free(Av1 *a)
 	}
 }
 
+void
+av1_set_quality(Av1 *a, int quality)
+{
+	if (a->lossless || !a->settings.animated)
+		return;
+	a->settings.quality = quality;
+	a->quantizer = quantizer_for(quality, ANIMATED);
+	a->weights = weights_for(a->quantizer, a->scene.halved, 1, 0);
+	memset(a->ready, 0, sizeof(a->ready));
+}
+
 /* Append bytes which aren't symbols. */
 static uint8_t *
 put_bytes(Av1 *a, const uint8_t *bytes, size_t n)

@@ -14,8 +14,7 @@ enum Exactness { LOSSLESS_AUTO, LOSSLESS_ALWAYS, LOSSLESS_NEVER };
 #define EFFORT_IN(ways) ((enum Effort) ((ways) >> 4 & 3))
 #define COLORS_IN(ways) ((enum Fineness) ((ways) >> 6 & 3))
 #define LOSSLESS_IN(ways) ((enum Exactness) ((ways) >> 8 & 3))
-/* A picture or a WebP animation then gets a quality of its own, and the given one only if it's too small for a guess: see look.h. For an AVIF
- * animation, the given one is the highest. */
+/* A picture or an animation then gets a quality of its own, and the given one only if it's too small for a guess: see look.h. */
 #define LOOK_IN(ways) ((ways) >> 10 & 1)
 /* How many ms a conversion should take on Cloudflare, times 10. 0 is the usual limit, see took.h. */
 #define TIME_IN(ways) ((ways) >> 11 & NO_LIMIT)

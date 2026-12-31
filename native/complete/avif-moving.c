@@ -8,16 +8,16 @@
 
 /* The most pixels of a result: even noise with alpha fits into the memory then, at any quality below 100. */
 enum { MOST_MOVING = 2400000 };
-/* The quality for all frames is a bit higher than that of the first one as a still picture. If it needs more than this, later ones
- * could look too bad, so they get the highest one. */
-enum { MOST_FIRST = 65 };
+/* After so many looks, the quality stays. The second look is after so many 64ths of the rows changed. */
+enum { MOST_LOOKS = 12, LOOK_AGAIN = 13 };
 
 /* The frames take turns in both buffers: the encoder compares each one with the last one. */
 static struct {
 	AvifSettings settings;
 	AvifWriter *writer;
 	uint8_t *pixels[2], *colors;
-	int number, look;
+	int number, look, looks;
+	int changed;                 /* since the last look, in 64ths of the picture */
 	Output out;
 } moving;
 
@@ -33,7 +33,7 @@ moving_free(void)
 	}
 	free(moving.colors);
 	moving.colors = NULL;
-	moving.number = 0;
+	moving.number = moving.looks = moving.changed = 0;
 	output_clear(&moving.out);
 }
 
@@ -69,18 +69,25 @@ moving_pixels(void)
 	return moving.pixels[moving.number & 1];
 }
 
-/* The first frame is there. Returns 0 if memory runs out. */
-static int
-first_frame(void)
+/* The quality for this frame and those after it: what the first one needs, or a higher one if a later frame needs that. A part that didn't change since
+ * the last look can't tell anything new, so each look waits for twice as much as the one before. webp.c does the same. */
+static void
+choose_quality(int rows)
 {
 	AvifSettings *const s = &moving.settings;
-	if (moving.look) {
-		const int first = avif_quality(&(Looks) { moving.pixels[0], LOOK_RGBA, s->width, s->height, 0 }, s->halved, 1, s->effort, s->quality);
-		if (first <= MOST_FIRST && first < s->quality)
-			s->quality = first + 1;
+	if (!moving.look || moving.looks == MOST_LOOKS)
+		return;
+	moving.changed += rows * 64 / s->height;
+	if (moving.looks && moving.changed < LOOK_AGAIN << (moving.looks - 1))
+		return;
+	const int quality = avif_quality(&(Looks) { moving.pixels[moving.number & 1], LOOK_RGBA, s->width, s->height, 0, { NULL } }, s->halved, 1, s->effort, s->quality);
+	if (!moving.looks || quality > s->quality) {
+		s->quality = quality;
+		if (moving.writer)
+			avif_set_quality(moving.writer, quality);
 	}
-	moving.writer = avif_new(s);
-	return moving.writer != NULL;
+	moving.looks++;
+	moving.changed = 0;
 }
 
 /* The frame there is shown for some milliseconds, at least one. It only differs from the last one in rows from `top` to before
@@ -89,8 +96,11 @@ EMSCRIPTEN_KEEPALIVE
 int
 moving_add(unsigned duration, int top, int bottom)
 {
+	choose_quality(moving.number ? bottom - top : moving.settings.height);
+	if (!moving.number)
+		moving.writer = avif_new(&moving.settings);
 	const int number = moving.number++;
-	return (number || first_frame()) && avif_add(moving.writer, moving.pixels[number & 1], number ? moving.pixels[~number & 1] : NULL, top, bottom, duration) && avif_size(moving.writer) <= MOST_MOVIE;
+	return moving.writer && avif_add(moving.writer, moving.pixels[number & 1], number ? moving.pixels[~number & 1] : NULL, top, bottom, duration) && avif_size(moving.writer) <= MOST_MOVIE;
 }
 
 /* The file, or NULL if memory runs out */

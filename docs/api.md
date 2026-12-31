@@ -530,9 +530,8 @@ lost details that one sees. So without a number, or with `quality: "auto"`, each
 look bad. Kotsubu looks at about 100 to 200 squares of
 16 × 16 pixels, and guesses how well the picture hides losses. That happens for still WebP files, which get between Q50 and Q88,
 for still AVIF files, which get between Q55 and Q80, or from Q45 on for drawings and screenshots, and for JPEG files, which get between
-Q60 and Q88. AVIF animations get a quality from Q56 to Q66 that fits their first frame, or Q69 if that frame needs more. WebP
-animations start with the quality that their first frame needs, between Q50 and Q88. If much has changed later and a frame needs more, the rest
-gets a higher one, but never a lower one. Pictures with less than 16 of these squares get Q80 as WebP, Q75 as JPEG
+Q60 and Q88. Animations start with the quality that their first frame needs: WebP between Q50 and Q88, and AVIF between Q55 and Q73. If
+much has changed later and a frame needs more, the rest gets a higher one, but never a lower one. Pictures with less than 16 of these squares get Q80 as WebP, Q75 as JPEG
 and Q69 as AVIF.
 
 A JPEG file usually has one color for 2 × 2 pixels. If a picture wouldn't look good with that at Q82, its file gets the color of each
@@ -550,13 +549,16 @@ and how many would have at Q80:
 | 200 photos, 1000 pixels | -13 % | 3.5 % (1.0 %) |
 | 488 others, 1000 pixels | -20 % | 2.3 % (0.2 %) |
 
-For WebP animations, these are the averages of the files, and up to 12 frames of each. Later frames look a bit worse than the first one, because parts of
-them are left from earlier frames. So the goal is 79 points for the frames that Kotsubu looks at:
+For animations, these are the averages of the files, and up to 12 frames of each. WebP is compared with Q80, and AVIF with Q69. Later frames of a WebP
+animation look a bit worse than the first one, because parts of them are left from earlier frames. So the goal there is 79 points for the frames that
+Kotsubu looks at:
 
-| Public animations | WebP | Frames below 71 points |
+| Public animations | Bytes | Frames below 71 points |
 | --- | ---: | ---: |
-| 238, 360 pixels | -12 % | 5.5 % (5.1 %) |
+| WebP: 238, 360 pixels | -12 % | 5.5 % (5.1 %) |
 | 160, 1000 pixels | -8 % | 6.7 % (8.3 %) |
+| AVIF: 236, 360 pixels | -20 % | 0.2 % (0.0 %) |
+| 118, 1000 pixels | -22 % | 0.9 % (1.0 %) |
 
 The same for AVIF, compared with Q69. We fitted the formula ten times, each time without a tenth of the pictures, and counted only these:
 

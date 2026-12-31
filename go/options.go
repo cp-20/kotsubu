@@ -37,7 +37,7 @@ var contentTypes = map[Format]string{
 }
 
 // AutoQuality is the default of Options.Quality, like 0. It looks at a still picture first, or at the first frame of an animation, and gives the
-// file the quality that this picture needs: WebP from 50 to 88, AVIF from 45 to 80, and JPEG from 60 to 88. If a later frame of a WebP animation needs more, the rest gets that.
+// file the quality that this picture needs: WebP from 50 to 88, AVIF from 45 to 80, and JPEG from 60 to 88. If a later frame of an animation needs more, the rest gets that. AVIF animations get at most 73.
 const AutoQuality = -1
 
 // Effort weighs time against bytes, for about the same look.

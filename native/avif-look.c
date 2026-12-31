@@ -3,10 +3,7 @@
 #include "avif-look.h"
 #include "av1/encoder.h"
 
-/* So many points more than the target are wanted for animations with the color of each pixel, because those of drawings have smaller steps than still
- * ones, and the guess for them has the steps of still photos. */
-#define MORE_FOR_ANIMATED 3
-/* and for drawings with EFFORT_FAST: the weights fit the usual effort, which looks for better predictions in them. */
+/* So many points more than the target are wanted for drawings with EFFORT_FAST: the weights fit the usual effort, which looks for better predictions. */
 #define MORE_FOR_FAST 1.5f
 /* In drawings and screenshots with fewer macroblocks, some lines of text decide about the points, which is hard to guess. Their files are small. */
 #define SMALL_DRAWING 80
@@ -53,8 +50,8 @@ avif_quality(const Looks *l, int halved, int animated, enum Effort effort, int u
 	find_look(&look, l);
 	if (!look.known)
 		return usual;
-	const int drawn = !animated && is_drawn(l), most = animated ? usual : halved ? MOST_HALVED_AVIF : MOST_AVIF;
-	const float target = LOOK_TARGET + (animated && !halved ? MORE_FOR_ANIMATED : drawn && effort == EFFORT_FAST ? MORE_FOR_FAST : 0);
+	const int drawn = !animated && is_drawn(l), most = animated ? MOST_MOVING_AVIF : halved ? MOST_HALVED_AVIF : MOST_AVIF;
+	const float target = LOOK_TARGET + (drawn && effort == EFFORT_FAST ? MORE_FOR_FAST : 0);
 	int quality = drawn && (l->width >> 4) * (l->height >> 4) >= SMALL_DRAWING ? LEAST_DRAWN_AVIF : LEAST_AVIF;
 	while (quality < most && avif_points(&look, halved, animated, drawn, quality) < target) LOOP(lessens(most - quality))
 		quality++;

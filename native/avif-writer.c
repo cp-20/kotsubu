@@ -517,6 +517,13 @@ start_alpha(AvifWriter *w, const uint8_t *before)
 	return w->av1[ALPHA] != NULL;
 }
 
+void
+avif_set_quality(AvifWriter *w, int quality)
+{
+	w->settings.quality = quality;
+	av1_set_quality(w->av1[COLORS], quality);
+}
+
 int
 avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, int top, int bottom, unsigned duration)
 {

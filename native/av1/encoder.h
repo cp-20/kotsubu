@@ -44,6 +44,8 @@ void av1_free(Av1 *a);
 Av1Format av1_format(const Av1Settings *settings);
 /* The usual step of a still picture, for waves whose squares have the same sum as those of the pixels */
 float av1_step(int quality, int halved, int drawn);
+/* From the next picture on, an animation has another quality from 1 to 99. */
+void av1_set_quality(Av1 *a, int quality);
 /* Whether a still picture gets the settings for screenshots, logos and charts, and so other steps. Of planes, this only needs the first one. */
 int av1_is_drawn(const Av1Picture *p, int width, int height, int alpha);
 /* Code the next picture, and append it to an output. Returns 0 if memory

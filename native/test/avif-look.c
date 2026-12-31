@@ -22,9 +22,9 @@ check(void)
 	Look look;
 	find_look(&look, &l);
 	const int drawn = !animated && av1_is_drawn(&(Av1Picture) { .rgba = input == LOOK_RGBA ? data : NULL, .planes = { data }, .stride = input == LOOK_RGBA ? 4 * width : (width + 15) & ~15 }, width, height, 0);
-	const float target = 75 + (animated && !halved ? 3 : drawn && effort == EFFORT_FAST ? 1.5f : 0);
-	const int first = drawn && (width / 16) * (height / 16) >= 80 ? 45 : 55, most = animated ? usual : halved ? 74 : 80;
-	if (!look.known || most <= first) {
+	const float target = 75 + (drawn && effort == EFFORT_FAST ? 1.5f : 0);
+	const int first = drawn && (width / 16) * (height / 16) >= 80 ? 45 : 55, most = animated ? 73 : halved ? 74 : 80;
+	if (!look.known) {
 		if (quality != usual)
 			fail("%d x %d: quality %d instead of %d", width, height, quality, usual);
 	}

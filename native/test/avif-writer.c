@@ -166,10 +166,15 @@ check(int frames, int pattern)
 	const size_t size = (size_t) 4 * width * height;
 	uint8_t *const rgba = malloc(size * frames);
 	unsigned durations[1000];
+	/* The quality can change between two frames. What is left from an earlier one keeps its errors, so the lowest one until then counts. */
+	int now_quality = quality, worst[1000];
 	AvifWriter *const w = avif_new(&(AvifSettings) { .width = width, .height = height, .quality = quality, .input = input, .halved = halved, .effort = effort, .frames = frames, .plays = plays,
 		.colors = colors, .colors_size = size_of_colors });
 	for (int i = 0; i < frames; i++) {
 		uint8_t *const now = rgba + size * i, *const before = i ? now - size : NULL;
+		if (i && quality < 100 && !some(4))
+			avif_set_quality(w, now_quality = least + some(100 - least));
+		worst[i] = i && worst[i - 1] < now_quality ? worst[i - 1] : now_quality;
 		durations[i] = some(4) ? 100 : some(4) ? some(1000) : some(0x1000000);
 		/* Some frames stay completely or in part, and transparency can begin later. */
 		paint(now, width, height, frames > 1 && some(2) ? 0 : alpha);
@@ -233,7 +238,7 @@ check(int frames, int pattern)
 			}
 			if (frames > 1 && (d->timescale != 1000 || d->imageTiming.durationInTimescales != (durations[i] ? durations[i] : 1)))
 				fail("%s: frame %d takes %d", name, i, (int) d->imageTiming.durationInTimescales);
-			compare(name, d->image, rgba + size * i, quality, opaque);
+			compare(name, d->image, rgba + size * i, worst[i], opaque);
 		}
 	}
 	avifDecoderDestroy(d);
