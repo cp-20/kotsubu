@@ -234,6 +234,7 @@ PROMISE(
 	/* Another slot doesn't change. */
 	gives(any_slot == slot && any_byte >= 0 && (uint32_t) any_byte < p->groups.slot_size ? its_group == group : its_group == before(its_group))
 	gives(!SLOT_IS_ANY(p) || any_slot == slot || p->groups.slot[any_slot].line == before(p->groups.slot[any_slot].line))
+	gives(any_slot == slot || its_byte == before(its_byte))
 	gives(p->groups.slot[slot].group == group)
 	gives(p->groups.slot[slot].line == -1 && p->groups.group[group].slot == slot)
 	gives(WATCHED(&p->groups).start == before(WATCHED(&p->groups).start))
@@ -262,6 +263,10 @@ PROMISE(
 	return built;
 }
 
+#ifdef CBMC
+#include "proofs/memory/vp8l-hand.h"
+#endif
+
 /* Find a slot for another group, which this line of tiles doesn't need. */
 static int
 free_slot(Vp8lPicture *p, int line)
@@ -270,6 +275,9 @@ PROMISE(
 	TABLES_RIGHT(needs, p, 1)
 	writes(p->groups.next, tables_lost)
 	gives(returned >= 0 && returned < p->groups.slots && NEXT_RIGHT(p))
+	gives(p->groups.next == SLOT_AFTER(p, returned))
+	gives((!tables_lost) == (!before(tables_lost) && p->groups.slot[returned].line != line))
+	gives(!SLOT_IS_ANY(p) || SLOT_ORDER(p, before(p->groups.next), any_slot, returned) || p->groups.slot[any_slot].line == line)
 	gives(!before(tables_lost) || tables_lost)
 	gives(tables_lost || p->groups.slot[returned].line != line)
 	/* Only if all slots have this line */
@@ -278,16 +286,20 @@ PROMISE(
 {
 	Groups *const g = &p->groups;
 	int slot = g->next;
+	only_proof(const int first = g->next;)
 	for (int i = 0; i < g->slots && g->slot[slot].line == line; i++)
 	LOOP(
 		writes(i, slot)
 		keeps(i >= 0 && i <= g->slots && slot >= 0 && slot < g->slots)
+		keeps(first == g->next)
 		keeps(slot == (g->next + i < g->slots ? g->next + i : g->next + i - g->slots))
 		keeps(!SLOT_IS_ANY(p) || (any_slot >= g->next ? any_slot - g->next : any_slot - g->next + g->slots) >= i || g->slot[any_slot].line == line)
 		lessens(g->slots - i)
 	)
 		slot = slot + 1 < g->slots ? slot + 1 : 0;
 #ifdef CBMC
+	__CPROVER_assert(g->slot[slot].line != line || slot == first,
+		"a full lap returns to the slot at the hand");
 	tables_lost |= g->slot[slot].line == line;
 #endif
 	g->next = slot + 1 < g->slots ? slot + 1 : 0;
@@ -331,6 +343,8 @@ PROMISE(
 		const int key = tile_group(i, g->count), old = g->group[key].slot;
 		const int present = old >= 0 && old < g->slots && g->slot[old].group == key;
 		const uint32_t first_bit = g->group[key].start;
+		const int hand = g->next, lost = tables_lost, previous = its_group, saved = its_byte;
+		int retried = 0, taken = -1, exhausted = 0, read = 0, valid = 0, filled = 0;
 	)
 	int slot = g->group[group].slot;
 	if (slot < 0 || slot >= g->slots || g->slot[slot].group != group) {
@@ -338,19 +352,39 @@ PROMISE(
 		PrefixCode codes[CODES];
 		const uint32_t at = b->at;
 		slot = free_slot(p, line);
+		only_proof(
+			retried = 1;
+			taken = slot;
+			exhausted = g->slot[slot].line == line;
+			__CPROVER_assert(!exhausted || lost || !SLOT_IS_ANY(p) || g->slot[any_slot].line == line,
+				"a full table search cannot leave a slot of another line");
+			__CPROVER_assert(!SLOT_IS_ANY(p) || SLOT_ORDER(p, hand, any_slot, slot) || g->slot[any_slot].line == line,
+				"all slots skipped before the replacement belong to this line");
+		)
 		b->at = g->group[group].start;
 		only_proof(__CPROVER_assert(b->at == first_bit, "a missing group starts at the bit of its first read");)
 		const int there = read_group_codes(b, p, codes only_proof(, group, first_bit));
 #ifdef CBMC
+		read = !!there;
+		valid = there && CONSTANT_RIGHT(p, codes);
 		if (!there || !CONSTANT_RIGHT(p, codes))
 			tables_lost = 1;
 #endif
 		if (there)
-			fill_slot(p, slot, group, codes);
+			only_proof(filled = ) fill_slot(p, slot, group, codes);
 		b->at = at;
 	}
 	only_proof(__CPROVER_assert(present ? slot == old : tables_lost || g->slot[slot].group == key,
 		"the hit or replacement belongs to the selected tile");)
+	only_proof(
+		__CPROVER_assert(present ? !retried && g->next == hand :
+			(retried && slot == taken && g->next == SLOT_AFTER(p, taken)),
+			"a hit keeps the hand and a miss advances past the chosen slot");
+		__CPROVER_assert(!!tables_lost == (lost || (!present && (exhausted || !read || !valid || !filled))),
+			"only a full lap or failure to reconstruct the requested group loses the tables");
+		__CPROVER_assert((!present && any_slot == taken) || (its_group == previous && its_byte == saved),
+			"hits and replacements of other slots keep the selected byte and group");
+	)
 	g->slot[slot].line = line;
 #ifdef CBMC
 	found_slot = slot;
