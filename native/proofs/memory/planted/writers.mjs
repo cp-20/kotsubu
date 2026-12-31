@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["a source record is repeated before the matching square", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "Pairs scan (a :: src) (x :: dst)", "Pairs scan (a :: a :: src) (x :: dst)"],
+    ["the compacted batch reverses the squares", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "src.flatMap fun a", "src.reverse.flatMap fun a"],
+    ["the batch notes do not include the first square", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "src.map fun a", "src.tail.map fun a"],
+    ["the final slot list contains one extra square", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "dst.length = src.length", "dst.length = src.length + 1"],
+    ["the compacted batch has space for only sixty-three entries per square", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "≤ 64 * src.length", "≤ 63 * src.length"],
+    ["the slot count skips the first recorded square", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "ACNotes.count (notes scan src) := by", "ACNotes.count (notes scan src).tail := by"],
+    ["the last old bit is excluded from the pending suffix", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "= remaining bs dst := by", "= (remaining bs dst).dropLast := by"],
+    ["the pending input starts with the last digit first", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "pending (levels scan src) bs = remaining", "pending (levels scan src) bs.reverse = remaining"],
     ["the source square is paired with a cell of the wrong parity", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "x.cell = a.cell", "x.cell = {a.cell with odd := !a.cell.odd}"],
     ["a matching slot list contains its operations in reverse order", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "x.signs.flatMap RefinementSlots.ops", "x.signs.reverse.flatMap RefinementSlots.ops"],
     ["the number of slots includes a reserved end twice", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "x.signs.length = (note scan a.q).signs", "x.signs.length = (note scan a.q).signs + 1"],
