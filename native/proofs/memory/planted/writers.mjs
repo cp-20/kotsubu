@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement token is stored in the shorter initial format", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "flatMap (TokenBuffer.put 2)", "flatMap (TokenBuffer.put 1)"],
+    ["the packed buffer omits the first word", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "(written scan 0 ps).flatMap", "(written scan 0 ps).tail.flatMap"],
+    ["the lookup includes the first slot beyond the directory", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "j < s.n ∧ s.kind j", "j ≤ s.n ∧ s.kind j"],
+    ["the lookup indexes the following kind", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "s.kind j = high 2 x", "s.kind (j + 1) = high 2 x"],
+    ["the decoded field takes its next neighbor's meaning", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "s.value j, low 2 x", "s.value (j + 1), low 2 x"],
+    ["the plain bits come from the high part", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "s.value j, low 2 x", "s.value j, high 2 x"],
+    ["the byte inverse discards the final field", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "(fields s scan [] ps).map some", "(fields s scan [] ps).dropLast.map some"],
+    ["the selected field belongs to another word", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "ps) i x := by", "ps) (i + 1) x := by"],
+    ["the issued code uses the following word", "proofs/Spec/JpegRefinementDirectory.lean", "Spec.JpegRefinementDirectory", "Passes.load s.bits s.mode x", "Passes.load s.bits s.mode (x + 1)"],
     ["the scan always emits one more block at close", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "RefinementClose.raw n", "RefinementClose.raw (n + 1)"],
     ["the next call reuses the incoming count", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "written scan got.2 ps", "written scan n ps"],
     ["the first field in every call is discarded", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "got.1 ++ written", "got.1.tail ++ written"],
