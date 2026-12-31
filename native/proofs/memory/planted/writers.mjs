@@ -657,6 +657,15 @@ export default [
 ];
 
 export const programs = [
+    ["the row starts with its final MCU", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "row r per w x y n ++ emit r per w (x + n, y)", "emit r per w (x + n, y) ++ row r per w x y n"],
+    ["the last DC group uses the following row", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "emit r per w (x + n, y)", "emit r per w (x + n, y + 1)"],
+    ["the second MCU uses the entry predictors", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "if n = 0 then p c", "if n ≤ 1 then p c"],
+    ["the predictors are taken from a speculative padded group", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "(x + n - 1) y c", "(x + n) y c"],
+    ["the DC section ignores its nonzero starting column", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "r per w (x + j) y i", "r per w j y i"],
+    ["each MCU omits its last color check", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "∀ i, i < per * per + 2", "∀ i, i < per * per + 1"],
+    ["the last active row is padded up to a vector", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "(List.range n).flatMap", "(List.range ((n + 7) / 8 * 8)).flatMap"],
+    ["the emitted DC row repeats the previous predictors", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "last p xs c = before p r per w x y n c", "last p xs c = p c"],
+    ["both color means share one physical token", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "(xs.flatMap Block.raw).length = n * (per * per + 2)", "(xs.flatMap Block.raw).length = n * (per * per + 1)"],
     ["the first brightness prediction uses the following column", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "0 < i ∧ i < per * per", "0 ≤ i ∧ i < per * per"],
     ["the last brightness block instead uses a color predictor", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "i < per * per then", "i + 1 < per * per then"],
     ["the lower row begins with the upper left mean", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "offset per w x (i - 1)", "offset per w x (i - 2)"],
