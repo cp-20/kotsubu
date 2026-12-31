@@ -495,6 +495,20 @@ export default [
 ];
 
 export const programs = [
+    ["the joiner updates the next occupied rank", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "let after := visit (change 2) k v records", "let after := visit (change 2) (k + 1) v records"],
+    ["a separate refinement end asks for the next run", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "emitted after (query k records).1", "emitted after (query (k + 1) records).1"],
+    ["the joiner uses the token from before the run update", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "emitted after (query", "emitted v (query"],
+    ["the replacement changes the initial scan instead", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "let after := visit (change 2) k v", "let after := visit (change 1) k v"],
+    ["the final incomplete raw field goes missing", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "last - first + 15) / 16)).map t", "last - first) / 16)).map t"],
+    ["the raw append starts one word later", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "/ 16)).map t", "/ 16)).map (fun i => t (i + 1))"],
+    ["a stored string reads bit zero first", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "(string (i / 16)).testBit (15 - i % 16)", "(string (i / 16)).testBit (i % 16)"],
+    ["the end slot covers the source's next correction", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "RawCorrections.source string first last = bs", "RawCorrections.source string first (last + 1) = bs"],
+    ["a packed correction slot describes two blocks", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "s.pending = 1 ∧ bs.length", "s.pending = 2 ∧ bs.length"],
+    ["a covered end leaves one block to encode", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "= .covered ↔ s.pending = 0", "= .covered ↔ s.pending = 1"],
+    ["the rebuilt count is positive past the entire band", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "if s.pending = 0 then scan.last", "if s.pending = 1 then scan.last"],
+    ["the decoder starts another end while a run is live", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "else c.k ≤ scan.last ∧ c.ends = 0", "else c.k ≤ scan.last ∧ c.ends = 1"],
+    ["the joiner requires bytes only for an unmarked end", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "records).odd = true → source", "records).odd = false → source"],
+    ["the correction words are taken from the following bit", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "(physical t first last) = rebuilt", "(physical t (first + 1) last) = rebuilt"],
     ["an ordinary end has no constraint on its corrections", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "v.odd = false → bs.length", "v.odd = true → bs.length"],
     ["a marked end is kept in the provisional slot", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "if marked || needed s", "if !marked || needed s"],
     ["a recorded correction is folded into its run token", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "if marked || needed s", "if marked && needed s"],
