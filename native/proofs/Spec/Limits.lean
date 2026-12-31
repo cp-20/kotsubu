@@ -149,7 +149,7 @@ def leastPixels (w h frames : Nat) : Nat := w * h + (frames - 1) * (w * h / 16)
 def Request.within (r : Request) (kind : Kind) (w h frames total pixels : Nat) : Bool :=
   r.file.size ≤ mostBytes kind &&
   1 ≤ w && w ≤ 8192 && 1 ≤ h && h ≤ 8192 && w * h ≤ pixels &&
-  (frames = 1 || (kind.moves && 2 ≤ frames && frames ≤ 1000 && total ≤ 2 ^ 26))
+  (frames = 1 || (kind.moves && 2 ≤ frames && frames ≤ 2000 && total ≤ 2 ^ 29))
 
 /-- Can every program read a source of this size? -/
 def Request.sure (r : Request) (m : Movie) : Bool :=
@@ -167,7 +167,7 @@ def Request.allowed (r : Request) (m : Movie) : Bool :=
 def Job.holds (job : Job) (w h frames : Nat) : Bool :=
   let whole (n : Nat) := (n + 63) / 64 * 64
   1 ≤ w && w ≤ 8192 && 1 ≤ h && h ≤ 8192 &&
-  (frames = 1 || (frames ≤ 1000 && (if job.format = .avif then frames * (w * h) else leastPixels w h frames) ≤ 2 ^ 24)) &&
+  (frames = 1 || (frames ≤ 2000 && (if job.format = .avif then frames * (w * h) else leastPixels w h frames) ≤ 2 ^ 27)) &&
   match job.format with
   | .webp => w * h ≤ if job.quality < 100 then 6000000 else 2400000
   | .avif => whole w * whole h ≤ 1200000
@@ -191,8 +191,8 @@ def Format.most (f : Format) (w h : Nat) : Nat :=
 def Job.together (job : Job) (source : Movie) : Bool :=
   let (w, h) := job.size source
   let frames := source.steps.length
-  if job.format = .avif then frames * (source.w * source.h) ≤ 2 ^ 26 && frames * (w * h) ≤ 2 ^ 24
-  else source.pixels ≤ 2 ^ 26 && (if source.orientation < 5 then source.pixelsIn w h else source.pixelsIn h w) ≤ 2 ^ 24
+  if job.format = .avif then frames * (source.w * source.h) ≤ 2 ^ 29 && frames * (w * h) ≤ 2 ^ 27
+  else source.pixels ≤ 2 ^ 29 && (if source.orientation < 5 then source.pixelsIn w h else source.pixelsIn h w) ≤ 2 ^ 27
 
 /-- Does this source surely have a result? The file of an animation is always small enough
     if there is room for all frames and the color profile. -/

@@ -82,7 +82,7 @@ function largeCodes(w, h, groups, mixed) {
 export function framesWithLargeCodes(count, more, mixed) {
     const w = 1024, h = 64, again = largeCodes(w, h, 500, mixed), kept = largeCodes(w, h, 320, mixed), bits = new Bits();
     [[0x2f, 8], [w - 1, 14], [h - 1, 14], [0, 4], [0, 3], ...many(5, () => only(0)).flat()].forEach(some => bits.put(...some));
-    const empty = chunk("VP8L", bits.bytes()), first = Math.floor((4096 + count * w * h / 1024) / (w * h / 16));
+    const empty = chunk("VP8L", bits.bytes()), first = Math.floor((4096 + Math.min(count * w * h, 2 ** 26) / 1024) / (w * h / 16));
     return riff(vp8x(flags.animation, w, h), anim(), ...many(count, i => anmf([0, 0, w, h], 20, 0, i < first ? again : i < first + more ? kept : empty)));
 }
 
@@ -404,8 +404,8 @@ export function worstFiles(largest = false) {
         "webp: two of many groups in turns": [() => groupsOfCodes(1024, 1024, (x, y) => y < 2 ? (256 * y + x) % 444 : y % 25 + 419 * (x & 1))],
         "webp: 250 other groups in each line": [() => groupsOfCodes(1000, 1000, (x, y) => (250 * y + x) % 750), limit],
         "webp: frames with other groups in each line": [() => framesWithGroups(3), limit],
-        "webp: frames with large codes": [() => framesWithLargeCodes(...size([100, 5], [1000, 280]))],
-        "webp: frames with large codes of several lengths": [() => framesWithLargeCodes(...size([100, 2], [1000, 33]), true)],
+        "webp: frames with large codes": [() => framesWithLargeCodes(...size([100, 5], [2000, 280]))],
+        "webp: frames with large codes of several lengths": [() => framesWithLargeCodes(...size([100, 2], [2000, 33]), true)],
         "webp: lossy noise": [() => noise(size(512, 1750)).webp({ quality: 100, effort: 0 }).toBuffer()],
         "webp: four colors": [() => oneTransform(4)],
         "webp: 64 colors": [() => oneTransform(64)],
@@ -419,12 +419,12 @@ export function worstFiles(largest = false) {
         "png: a large color profile": [largeProfile],
         "png: tiny frames with gamma correction": [() => apngOf(1, 1, {
             type: 0, depth: 16, chunks: [png.chunk(...png.gamma(100000))],
-            frames: many(1000, i => ({ x: 0, y: 0, w: 1, h: 1, rows: Buffer.of(0, i % 2 * 255, 0), delay: 1, unit: 10, gone: 0, blend: 0 })),
+            frames: many(2000, i => ({ x: 0, y: 0, w: 1, h: 1, rows: Buffer.of(0, i % 2 * 255, 0), delay: 1, unit: 10, gone: 0, blend: 0 })),
         })],
         "png: noise": [() => noise(size(512, 1600)).png({ compressionLevel: 1 }).toBuffer()],
         "png: interlaced noise with 16 bits": [() => noise(size(512, 1100)).toColourspace("rgb16").png({ compressionLevel: 1, progressive: true }).toBuffer()],
         "gif: a new table for each pixel": [() => clearedPixels(size(1000, 3300))],
-        "gif: frames with a single pixel": [() => smallFrames(size(100, 1000))],
+        "gif: frames with a single pixel": [() => smallFrames(size(100, 2000))],
         "bmp: runs of a single pixel": [() => shortRuns(size(500, 2000))],
         "tiff: strips that share as much as they may": [() => largest ? sharedData("lzw", 1, 4, 8200000) : sharedData("lzw", 1, 8192, 160)],
         "tiff: strips that share too much": [() => sharedData("lzw", 1, 8192, 1000), limit],

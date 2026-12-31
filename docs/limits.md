@@ -60,6 +60,30 @@ the server. So look at the CPU times of your own Worker.
 - **Or use the paid plan.** It allows 30 s by default. Then tell Kotsubu with [`cpuMs`](api.md#how-long-a-conversion-should-take) that it has more time, for
   smaller files.
 
+## Long animations
+
+An animation can have 2000 frames, and [so many pixels](api.md#limits-for-results) that a conversion takes seconds. The slowest file that we could
+make took 5 s as WebP and 10 s as AVIF on an AMD EPYC 9V74, so expect about 10 and 20 s on Cloudflare. That is below the 30 s of the paid plan, but far
+above the free one. With `effort: "small"`, it took 17 s, and could be stopped even there.
+
+**When the time is over, Cloudflare stops the Worker, and `try` can't catch that.** The visitor gets an error page, and no line of your code
+runs any more. If you can't use a Durable Object or the paid plan, refuse such a file before you convert it. `metadata()` says whether it's an
+animation. It only reads the headers of the frames, which took 0.1 ms for most public animations, and 1 ms at most:
+
+```js
+import { convert, metadata } from "kotsubu";
+
+const { frames, byteLength } = await metadata(input);
+if (frames > 1 && byteLength > 200_000)
+    return new Response("This animation is too large.", { status: 413 });
+const { data, contentType } = await convert(input, { width: 360 });
+```
+
+- **For 10 ms, the bytes tell most.** Of 66 public recordings of screens as GIF, 14 of the 16 with up to 200,000 bytes fit as WebP with 360 pixels,
+  and 5 of the 50 larger ones. This is an estimate like the one above.
+- **If you have seconds, look at the pixels:** `frames * width * height`, with the `width` and `height` of the result from `metadata(input, { width: 360 })`.
+  With up to 20,000,000, each of these recordings took at most 0.12 s on that server as WebP. AVIF takes 3 to 4 times as long.
+
 ## More time in a Durable Object
 
 [Cloudflare's

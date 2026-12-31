@@ -7,12 +7,13 @@ export { writeAvif } from "./sequence.mjs";
 // With three modules, this many pixels of a frame are the most. Up to here, the one that writes needs at most 16 MiB.
 const mostNextToWriter = 500000;
 
-// An animation. Without `writer`, the module that writes AVIF files, the status is 409 if it's needed.
+// An animation. Without `writer`, the module that writes AVIF files, the status is 409 if it's needed. With `p.measures`, no frame is read.
 function readMovie(v, av, file, size, p, writer) {
     if (p.format === "avif" && !writer) return { status: 409 };
     const at = av._read_movie(file, size) >>> 2;
     const [status, width, height, frames, loops, pixels, , , colors, length] = av.HEAPU32.subarray(at, at + 10);
     if (status) return { status };
+    if (p.measures) return { originalWidth: width, originalHeight: height, frames };
     const reader = {
         width, height, frames, loops, most: mostNextToWriter, colors: av.HEAPU8.slice(colors, colors + length),
         next() {

@@ -52,9 +52,12 @@ def mostCanvas := 6000000
 
 /-- The most frames of an animation, and pixels in all of its canvases, before
     and after they are reduced -/
-def mostFrames := 1000
-def mostFramePixels := 64 * 2 ^ 20
-def mostFrameResults := 16 * 2 ^ 20
+def mostFrames := 2000
+def mostFramePixels := 512 * 2 ^ 20
+def mostFrameResults := 128 * 2 ^ 20
+/-- The same for the canvases of an AVIF file, before they are reduced. To read them can take
+    ten times as long as other ones. -/
+def mostPicturePixels := 64 * 2 ^ 20
 
 /-- A row of the table in docs/api.md: the most pixels up to which a file of this kind
     always has enough memory, and the most that are accepted. In between, a conversion
@@ -102,7 +105,7 @@ def acceptableFrames (frames pixels results : α) : α :=
 
 /-- The same for an AVIF file, whose frames always count as a whole. The products could be too large for C. -/
 def acceptablePictures (frames w h outW outH : α) : α :=
-  all [(1, frames), (frames, num mostFrames), (frames, num mostFramePixels / (w * h)),
+  all [(1, frames), (frames, num mostFrames), (frames, num mostPicturePixels / (w * h)),
     (frames, num mostFrameResults / (outW * outH))]
 
 /-- A side of the picture, or the bound for it if that is smaller. 0 is none. -/
@@ -635,7 +638,7 @@ def writePixels (outW outH : α) : Stage α :=
     small, the state of the lossless encoder, and one place for the whole output. For a PNG
     file, png_movie_new() needs less than that encoder. -/
 def movie (outW outH : α) : List (Blocks α) :=
-  [⟨1, Plan.frame outW outH⟩, ⟨1, 18000⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
+  [⟨1, Plan.frame outW outH⟩, ⟨1, 34000⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
    ⟨1, 26000⟩, ⟨1, num mostMovie + 88⟩, ⟨1, num mostPiece⟩]
 
 /-- gif_new() and gif_reserve(): the canvas and a row of it, a bit for each of its pixels,
@@ -677,14 +680,14 @@ def pixelMovie (w h outW outH : α) : Stage α :=
 /-- gif_open(), for the writer of AVIF files in another module. shrink_new() makes the frames of GIF files smaller where they are drawn. If the canvas and its copy go on with
     colors, use_words() needs both a second time. -/
 def gifPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ gif w h ++ [⟨2, Plan.gifCanvas (w * h)⟩] ++ areas w h outW outH ++ [⟨1, Plan.marks outW outH⟩, ⟨1, Plan.frame outW outH⟩], []⟩]⟩
+  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ gif w h ++ [⟨2, Plan.gifCanvas (w * h)⟩] ++ areas w h outW outH ++ [⟨1, Plan.marks outW outH⟩, ⟨1, Plan.frame outW outH⟩], []⟩]⟩
 
 /-- movie_open(): the same as for a movie that this module writes, but with a single frame of the result -/
 def webpPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ webp w h ++ changes w h outW outH ++ areas w h outW outH ++ [⟨1, Plan.frame outW outH⟩], lossless w h ++ lossy w⟩]⟩
+  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ webp w h ++ changes w h outW outH ++ areas w h outW outH ++ [⟨1, Plan.frame outW outH⟩], lossless w h ++ lossy w⟩]⟩
 
 def apngPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ apng w h ++ changes w h outW outH ++ areas w h outW outH ++ [⟨1, Plan.frame outW outH⟩], pngFrame n w h⟩]⟩
+  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ apng w h ++ changes w h outW outH ++ areas w h outW outH ++ [⟨1, Plan.frame outW outH⟩], pngFrame n w h⟩]⟩
 
 end
 

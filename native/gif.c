@@ -941,9 +941,9 @@ PROMISE(
 	free(s);
 }
 
-/* The words for the caller: the sides of the canvas, how many frames there are, how often they play, and the sides of the
- * result */
-enum { GIF_META = 6 };
+/* The words for the caller: the sides of the canvas, how many frames there are, how often they play, the sides of the
+ * result, and what all frames count together before and after resizing, see frame-sum.h */
+enum { GIF_META = 8 };
 
 EMSCRIPTEN_KEEPALIVE
 GifSource *
@@ -989,6 +989,8 @@ PROMISE(
 	meta[3] = scan.plays;
 	meta[4] = img.width;
 	meta[5] = img.height;
+	meta[6] = scan.sum.pixels;
+	meta[7] = scan.sum.results;
 	return s;
 }
 

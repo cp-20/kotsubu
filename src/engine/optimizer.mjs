@@ -6,11 +6,13 @@ import { qualityFor, staysWebp } from "./pick.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
-import { nativeMovie } from "./sequence.mjs";
+import { measureMovie, nativeMovie } from "./sequence.mjs";
 
 // With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
 // `quickly` takes 1.5 ms and at most 2.6, and up to `alone`, where nothing else happens, at most 5.
 const quickly = 70_000, alone = 90_000;
+// These can be animations, which the common module reads.
+const moves = new Set(["gif", "webp", "png"]);
 const [, fast, small] = choices.effort.keys(), always = choices.lossless.indexOf(true);
 
 export function createOptimizer(m, writes) {
@@ -50,11 +52,14 @@ export function createOptimizer(m, writes) {
         return output;
     }
 
-    // The size of a result follows from that of the source. Convert to a tiny
-    // one only to check the file and to count its frames.
+    // The size of a result follows from that of the source. Convert a still picture to a tiny
+    // one only to check the file.
     async function measure(run, bytes, kind, p) {
         if (kind === "svg") return run(["core"], ({ core }) => convertSvg(core, bytes, p, 0));
-        const result = await candidate(run, bytes, kind, { ...p, format: quickest, quality: 1, width: 32, height: 32 });
+        const tiny = { ...p, format: quickest, quality: 1, width: 32, height: 32, measures: true };
+        // To draw all frames of an animation could take seconds. The common module doesn't write AVIF files, so its status is 409 for them.
+        let result = moves.has(kind) ? await run(["core"], ({ core }) => convert(core, bytes, kind, { ...tiny, format: "avif" })) : await candidate(run, bytes, kind, tiny);
+        if (result.status === 409) result = await run(["core"], ({ core }) => measureMovie(core, bytes, kind, tiny));
         if (result.status) return result;
         const { originalWidth: w, originalHeight: h } = result;
         const x = bounded(w, p.width), y = bounded(h, p.height);
@@ -100,7 +105,7 @@ export function createOptimizer(m, writes) {
         const work = (use, p) => candidate(use, bytes, kind, p, needed);
         let result = await attempt(work, p);
         if (p.moving && result.status === 409) {
-            const { instead } = p.moving, refuses = instead?.format === "webp" ? pixels => staysWebp(kind, bytes.length, pixels, room(p.ways)) : undefined;
+            const { instead } = p.moving, refuses = instead?.format === "webp" ? (...numbers) => staysWebp(kind, bytes.length, room(p.ways), ...numbers) : undefined;
             result = await attempt(work, { ...p.moving, refuses });
             // Too large for an AVIF file, or it should be another one: see pick.mjs.
             if (instead && result.status === 413) result = await attempt(work, instead);

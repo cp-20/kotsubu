@@ -32,7 +32,7 @@ enum {
 enum {
 	/* The entry of an item has this many bytes at least. */
 	LEAST_ITEM = 20,
-	MOST_ITEMS = 1 << 16, MOST_FRAMES = 1000,
+	MOST_ITEMS = 1 << 16, MOST_FRAMES = 2000,
 	/* The start of the description of the frames, before its properties */
 	DESCRIPTION = 78,
 };

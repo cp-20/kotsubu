@@ -224,7 +224,8 @@ server of your own:
 await convert(input, { width: 800, accept: request.headers.get("Accept"), cpuMs: Infinity });
 ```
 
-A number is a limit, like `cpu_ms` in the settings of a Worker. If only WebP would be ready within it, the result is WebP. If not even that would be, the smaller file wins.
+A number is a limit, like `cpu_ms` in the settings of a Worker. If only WebP would be ready within it, the result is WebP. If not even that would be, the smaller file wins,
+except for long animations.
 **So a file can also get larger with a higher number:** a recording that takes 40 ms as WebP and 80 as AVIF becomes AVIF with 10, WebP with 50, and AVIF with `Infinity`.
 
 | Bytes of public pictures, compared with 10 | 20 | 50 | `Infinity` | Mean CPU time, 10 → `Infinity` |
@@ -244,6 +245,9 @@ The times are for a third of these pictures, in Node.js on an AMD EPYC 9V74. Clo
   To save time, ask for a smaller picture.
 - **It's about estimates, not a clock.** Workers have none while they calculate. So the same options always give the same file, and a single conversion can take
   longer than its number. These are milliseconds on Cloudflare: a fast server, such as one with an AMD EPYC 9V74, needs about half of them.
+- **Long animations stay WebP.** With up to 10, that's true if an animation has more than 1000 frames, or if [all of them count
+  together](#limits-for-results) with more than 67,108,864 pixels before or 16,777,216 after resizing. With 20, it's twice as many, and so on.
+  With `Infinity`, they become AVIF, too.
 - **What it decides:** whether a picture or an opaque animation can become AVIF with [`format: "auto"`](#the-smallest-format), whether it makes a lossless WebP file next to the AVIF file and takes the smaller one, up to which size `optimize` [repacks a
   JPEG file](#repacked-jpeg-files), how long the encoder looks for copies in lossless WebP files, and whether a still picture is also tried as a [lossless WebP file with
   fewer colors](#formats). All of these limits grow by the same factor. With a fixed `format`, only WebP files can change, and photos hardly ever do.
@@ -290,8 +294,9 @@ const info = await metadata(input, { width: 96 });
 console.log(info.originalWidth, info.width, info.frames);
 ```
 
-This takes about as long as a conversion to a tiny picture, because it makes one, of
-at most 32 × 32 pixels, to count the frames. It doesn't notice all damage in a file.
+For a still picture, this takes about as long as a conversion to a tiny one, because it makes one, of
+at most 32 × 32 pixels. Of an animation, it only reads the headers of the frames, so you can
+[refuse a long one](limits.md#long-animations) before it takes too much time. It doesn't notice all damage in a file.
 An SVG file is measured, and not drawn. So `metadata` also works if a raster result
 with these bounds would be too large. If you plan to convert, use the dimensions
 that `convert` already returns.
@@ -705,7 +710,7 @@ programs that don't know APNG.
   If a picture has more, count the different groups in each row of its tiles. No row can
   have more than 320. All rows of all such pictures in the file together can have 4096, and
   one more for each 1024 pixels. For that, multiply the size of the canvas with the number
-  of frames, but take at most 67,108,864 pixels. All of this also applies to the lossless
+  of frames, but take at most 67,108,864 pixels, also if the animation has more. All of this also applies to the lossless
   frames of an animation, and to compressed alpha in a lossy WebP file. TIFF files with
   WebP data have the same limit for all of their strips or tiles together.
 - The first number for AVIF and HEIC is for sides up to 4096.
@@ -728,8 +733,8 @@ A result has limits too. Use `width` and `height` to stay below them.
 | AVIF | 6,000,000, or 2,400,000 at Q100 |
 | Animated AVIF | 2,400,000, or 500,000 from an AVIF animation |
 
-An animation can have 1000 frames. All of them together can have 67,108,864 pixels
-before and 16,777,216 after resizing. They count like this:
+An animation can have 2000 frames. All of them together can have 536,870,912 pixels
+before and 134,217,728 after resizing. They count like this:
 
 - The first frame counts with all pixels of the picture.
 - Each later one counts with its rectangle, plus a sixteenth of the whole picture.
@@ -738,10 +743,14 @@ before and 16,777,216 after resizing. They count like this:
 - If the frame before is taken away again, the rectangle is the smallest one around
   both.
 - No frame counts more than the whole picture. For an AVIF source, each one counts as a
-  whole picture.
+  whole picture, and all of them can only have 67,108,864 pixels before resizing.
 
 The result of an animation can have 12 MiB. For a larger one, `convert` reports
 `LIMIT_EXCEEDED`.
+
+**A long animation can take seconds.** The free plan of Cloudflare stops a Worker long before that, and your code can't catch this: it's no error of
+`convert`. [How to refuse such files first](limits.md#long-animations)
+
 For WebP, 12 MiB are always enough if all frames together have at most 3,000,000
 pixels, where each frame counts as a whole picture.
 

@@ -7,11 +7,12 @@ import { countFrames, flatMovie } from "../../../test/inputs.mjs";
 import { counts, each, sure } from "./programs.mjs";
 import { chance } from "./sources.mjs";
 
-const most = 2 ** 26, { some } = chance(1), kinds = Object.entries(flatMovie);
-// Any small rectangle. WebP files only have even places, and nothing that comes back.
-const small = (w, h, kind) => {
+const most = 2 ** 29, { some } = chance(1), kinds = Object.entries(flatMovie);
+// Any small rectangle. WebP files only have even places, and nothing that comes back. `often` in 8 times,
+// it goes away, and then it counts together with the next one.
+const small = (w, h, kind, often = 1) => {
     const x = 2 * some(w >> 1), y = 2 * some(h >> 1);
-    return { x, y, w: 1 + some(Math.min(40, w - x)), h: 1 + some(Math.min(40, h - y)), gone: some(8) ? 0 : 1 + (kind !== "webp" && some(2)) };
+    return { x, y, w: 1 + some(Math.min(40, w - x)), h: 1 + some(Math.min(40, h - y)), gone: some(8) < often ? 1 + (kind !== "webp" && some(2)) : 0 };
 };
 
 // The first frame of a PNG file is always whole.
@@ -30,7 +31,8 @@ for (let i = 0; i < 600; i++) {
 const cases = [];
 for (let i = 0; i < 24; i++) {
     const [kind, make] = kinds[i % 3], w = 1300 + some(140), h = 1300 + some(140), frames = [{ ...first(w, h, kind), gone: 0 }], total = frames => countFrames(w, h, w, h, frames)[0], share = Math.floor(w * h / 16);
-    for (let next; next = small(w, h, kind), total([...frames, next]) + share < most;) frames.push(next);
+    for (let next; next = small(w, h, kind, 7), total([...frames, next]) + share < most;) frames.push(next);
+    assert(frames.length < 2000, String(frames.length));
     // The last one doesn't count with the place of another one.
     frames.at(-1).gone = 0;
     for (const more of [-1, 0, 1, 2 + some(1000)]) {
@@ -38,7 +40,7 @@ for (let i = 0; i < 24; i++) {
         const area = most + more - total(frames) - share;
         let left = 0;
         while (left < w && !(area % (w - left) === 0 && area / (w - left) <= h)) left++;
-        if (left === w) continue;
+        if (left === w || area + share > w * h) continue;
         const all = [...frames, { x: 0, y: 0, w: w - left, h: area / (w - left) }];
         assert.equal(total(all), most + more);
         cases.push({ file: make(w, h, all), fits: more <= 0, text: `${kind}, ${w} × ${h}, ${all.length} frames, ${more} above the limit` });

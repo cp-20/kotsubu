@@ -25,10 +25,10 @@ function* pieces(v, i) {
 
 // Write an animation. `next()` gives each frame: how long it stays, and the `parts` of its pixels in the memory of `v`, or a `status`.
 // The first one also tells `sides`: those of the result and of the source. It can have `colors`: the bytes that say what they mean.
-// Later ones can say which `rows` are different from the last frame. Then all of the pixels are in one part. If nobody has counted the
-// pixels of all frames yet, each one is a whole picture. The status is also 413 if there is a better format, see pick.mjs: for a transparent
+// Later ones can say which `rows` are different from the last frame. Then all of the pixels are in one part. `sums` are the pixels that all
+// frames count together, before and after they are resized. Without them, each one is a whole picture. The status is also 413 if there is a better format, see pick.mjs: for a transparent
 // animation with `p.instead`, or for so many pixels that `p.refuses()` them.
-function encodeMovie(v, av, p, { frames, loops, most, counted }, next) {
+function encodeMovie(v, av, p, { frames, loops, most, sums }, next) {
     let image, size, last;
     try {
         for (let i = 0; i < frames; i++) {
@@ -36,7 +36,7 @@ function encodeMovie(v, av, p, { frames, loops, most, counted }, next) {
             if (status) return { status };
             if (!i) {
                 const [width, height, originalWidth, originalHeight] = sides, pixels = width * height;
-                if (p.refuses?.(pixels * frames) || pixels > most || (!counted && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, p.ways, frames, loops, colors.length, p.instead ? 1 : 0)) return { status: 413 };
+                if (p.refuses?.(pixels * frames, frames, ...sums ?? [originalWidth * originalHeight * frames, pixels * frames]) || pixels > most || (!sums && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, p.ways, frames, loops, colors.length, p.instead ? 1 : 0)) return { status: 413 };
                 av.HEAPU8.set(colors, av._moving_colors());
                 image = { width, height, originalWidth, originalHeight, frames };
                 size = pixels * 4;
@@ -94,31 +94,39 @@ export function resizeMovie(v, reader, p, av) {
     }
 }
 
-export function nativeMovie(v, bytes, kind, p, av) {
+// Open an animated GIF, WebP or PNG file, and call work() with the handle, the function for the next frame, the place of the numbers and what
+// they say. This only looks at the headers of the frames.
+function withMovie(v, bytes, kind, p, work) {
     const [open, next, close] = kind === "gif"
         ? [v._gif_open, v._gif_next, v._gif_close]
         : [v._movie_open, v._movie_next, v._movie_close];
-    // The module writes up to eight words to the start of this block. The file is behind them, and
+    // The module writes up to ten words to the start of this block. The file is behind them, and
     // stays there until the end of the handle.
-    const ptr = v._malloc(32 + bytes.length);
+    const ptr = v._malloc(48 + bytes.length);
     if (!ptr) return { status: 413 };
     let handle;
     try {
-        v.HEAPU8.set(bytes, ptr + 32);
-        handle = open(ptr + 32, bytes.length, p.width, p.height, ptr, p.quality);
+        v.HEAPU8.set(bytes, ptr + 48);
+        handle = open(ptr + 48, bytes.length, p.width, p.height, ptr, p.quality);
         const k = ptr >>> 2;
-        if (!handle) return { status: v.HEAPU32[k] };
-        const [width, height, frames, loops, w, h, start, length] = v.HEAPU32.subarray(k, k + 8), sides = [w, h, width, height];
-        // Nobody uses the color profiles of GIF files.
-        const colors = kind === "gif" ? [] : v.HEAPU8.slice(start, start + length);
-        let i = 0;
-        // The frames have the size of the result. They are valid until the next call.
-        return encodeMovie(v, av, p, { frames, loops, counted: true }, () => {
-            const at = next(handle, i++, ptr + 16), [ms, ...rows] = v.HEAPU32.subarray(k + 4, k + 7);
-            return at ? { ms, rows, sides, colors, parts: [[at, w * h * 4]] } : { status: ms };
-        });
+        return handle ? work(i => next(handle, i, ptr + 16), k + 4, v.HEAPU32.slice(k, k + 10)) : { status: v.HEAPU32[k] };
     } finally {
         if (handle) close(handle);
         v._free(ptr);
     }
 }
+
+export const nativeMovie = (v, bytes, kind, p, av) => withMovie(v, bytes, kind, p, (next, words, [width, height, frames, loops, w, h, before, after, start, length]) => {
+    const sides = [w, h, width, height];
+    // Nobody uses the color profiles of GIF files.
+    const colors = kind === "gif" ? [] : v.HEAPU8.slice(start, start + length);
+    let i = 0;
+    // The frames have the size of the result. They are valid until the next call.
+    return encodeMovie(v, av, p, { frames, loops, sums: [before, after] }, () => {
+        const at = next(i++), [ms, ...rows] = v.HEAPU32.subarray(words, words + 3);
+        return at ? { ms, rows, sides, colors, parts: [[at, w * h * 4]] } : { status: ms };
+    });
+});
+
+/** The sides of an animation and how many frames it has. Its pixels aren't read. */
+export const measureMovie = (v, bytes, kind, p) => withMovie(v, bytes, kind, p, (next, words, [originalWidth, originalHeight, frames]) => ({ originalWidth, originalHeight, frames }));

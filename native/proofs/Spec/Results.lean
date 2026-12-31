@@ -78,7 +78,7 @@ def screenClaims (quality : Nat) : List (Grid Seen) → List Picture → List Lo
     ends are rounded to whole numbers, so the errors don't add up.
 
     A PNG file has a fraction of a second for each frame, and a program can't add them exactly.
-    It adds multiples of 2^-24 ms, so a sum of 1000 times is precise enough. -/
+    It adds multiples of 2^-24 ms, so a sum of 2000 times is precise enough. -/
 def Movie.ends (m : Movie) : List Nat :=
   let nearest (t : Rat) : Nat := (t + 1 / 2).floor.toNat
   let unit : Rat := 1 / 2 ^ 24

@@ -183,6 +183,17 @@ test("an animation stays WebP if AVIF would be larger, too slow or too large to 
     assert.equal(await format(from.data), "webp");
 });
 
+test("a long animation stays WebP, unless there is more time", async () => {
+    const format = async (file, cpuMs) => (await convert(file, { format: "auto", accept: chrome, cpuMs })).format;
+    // Both take too long in either format, so the smaller file wins. But 20 times 1024 × 1024 pixels are more than 2^24. Twice the time is
+    // enough for twice as many.
+    const few = await film(1024, 1024, 15), many = await film(1024, 1024, 20);
+    assert.deepEqual([await format(few), await format(many)], ["avif", "webp"]);
+    assert.deepEqual([await format(many, 11), await format(many, 20), await format(many, Infinity)], ["webp", "avif", "avif"]);
+    // With less than the usual time, the limits stay.
+    assert.equal(await format(few, 1), "avif");
+});
+
 test("a tiny animation becomes WebP, or else what is left", async () => {
     const file = movie();
     for (const [accept, format] of [[chrome, "webp"], [undefined, "webp"], ["*/*", "png"], [["jpeg", "png"], "png"], [["avif", "jpeg"], "avif"]]) {

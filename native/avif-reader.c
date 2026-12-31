@@ -561,7 +561,7 @@ open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size)
 		return status;
 	const AvifFile *const f = &r->file;
 	const AvifPicture *const p = &r->colors.picture;
-	if (p->w * p->h > MOST_MOVING || f->frames > MOST_FRAME_PIXELS / (uint32_t) (p->w * p->h))
+	if (p->w * p->h > MOST_MOVING || f->frames > MOST_PICTURE_PIXELS / (uint32_t) (p->w * p->h))
 		return 413;
 	r->out_w = f->w;
 	r->out_h = f->h;

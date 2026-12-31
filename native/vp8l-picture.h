@@ -287,14 +287,15 @@ PROMISE(
 );
 
 /* How many groups may be read again for all pictures of a file together, with so many pixels in all
- * of its frames? Small changes of a large canvas don't allow more than the largest animation of
- * whole frames. This is the rule in native/proofs/Spec/Limits.lean. */
+ * of its frames? However many those are, they don't allow more than 64 frames of 1024 × 1024 pixels, because each
+ * group takes time and memory of its own. This is the rule in native/proofs/Spec/Limits.lean. */
 INLINE uint32_t
 most_again(uint32_t pixels, int frames)
-PROMISE(needs(pixels <= 1 << 28 && frames >= 1 && frames <= 1000) writes() gives(returned <= 1 << 28))
+PROMISE(needs(pixels <= 1 << 28 && frames >= 1 && frames <= 2000) writes() gives(returned <= 1 << 28))
 {
+	enum { MOST = 1 << 26 };
 	const uint64_t all = (uint64_t) pixels * frames;
-	return 4096 + (uint32_t) ((all < MOST_FRAME_PIXELS ? all : MOST_FRAME_PIXELS) / 1024);
+	return 4096 + (uint32_t) ((all < MOST ? all : MOST) / 1024);
 }
 
 /* Read everything in front of the pixels of the large picture. With `colors`, the codes

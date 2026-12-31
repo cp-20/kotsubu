@@ -62,6 +62,26 @@ The usual effort got better, too, and 4 to 7 % of that are left. All of this tak
 | A drawing in an SVG file, 360 pixels | 3 ms | 4 ms | 6 ms |
 | 1000 pixels | 10 ms | 13 ms | 20 ms |
 
+**Long animations convert now, instead of ending with `LIMIT_EXCEEDED`.** An animation can have 2000 frames instead of 1000, and all of them together
+[eight times as many pixels](docs/api.md#limits-for-results) as before. Of the 132 public animations of the benchmark, only one is still refused
+at 360 pixels, and three at 1000:
+
+| Refused | 0.12.0 | Now |
+| --- | ---: | ---: |
+| 132 public animations, 360 pixels | 24 | 1 |
+| The same, 1000 pixels | 43 | 3 |
+
+- **These conversions take time:** of 26 public animations that were refused at 360 pixels, half take more than 64 ms as WebP and 153 as AVIF, and the
+  slowest 137 and 421, on an AMD EPYC 9V74. The slowest file that we could make takes 5 and 10 s. Above the CPU limit of your plan, Cloudflare stops
+  the Worker, and your code can't catch that. [How to refuse such files first](docs/limits.md#long-animations)
+- `format: "auto"` makes WebP files of all animations that were refused until now, because AVIF takes even longer. With `cpuMs: Infinity`, they become AVIF.
+- **`metadata()` of an animation takes 0.16 ms instead of 12,** as a mean for 111 public ones, because it only reads the headers of the frames. So it
+  doesn't notice damaged pixels in them any more. In the Go package, it's as before.
+- Animations where half transparent pixels are drawn in front of others convert faster. Three APNG files that have nothing else took 26 to 41 % less
+  time as WebP, with the same bytes.
+- For an AVIF animation as the source, the limits for its pixels are as before, because reading it takes longer. It can have 2000 frames, too.
+- The Go package has the same limits.
+
 ## 0.12.0
 
 ### Read this before you update

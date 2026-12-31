@@ -28,9 +28,9 @@ theorem resizable_iff (w h outW outH orientation padX padY : Nat) :
 
 theorem acceptable_pictures_iff (frames w h outW outH : Nat) (hw : 1 ≤ w) (hh : 1 ≤ h) (hx : 1 ≤ outW) (hy : 1 ≤ outH) :
     acceptablePictures frames w h outW outH = 1 ↔
-    1 ≤ frames ∧ frames ≤ mostFrames ∧ frames * (w * h) ≤ mostFramePixels ∧
+    1 ≤ frames ∧ frames ≤ mostFrames ∧ frames * (w * h) ≤ mostPicturePixels ∧
     frames * (outW * outH) ≤ mostFrameResults := by
-  show ordered [(1, frames), (frames, mostFrames), (frames, mostFramePixels / (w * h)),
+  show ordered [(1, frames), (frames, mostFrames), (frames, mostPicturePixels / (w * h)),
     (frames, mostFrameResults / (outW * outH))] = 1 ↔ _
   simp [ordered_iff, Nat.le_div_iff_mul_le (Nat.mul_pos hw hh), Nat.le_div_iff_mul_le (Nat.mul_pos hx hy)]
 
@@ -133,8 +133,8 @@ theorem blocks_most (w h side : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) (area :
 /- ---- The claims ---- -/
 
 theorem animations (frames pixels results : Nat) : acceptableFrames frames pixels results = 1 ↔
-    1 ≤ frames ∧ frames ≤ 1000 ∧ pixels ≤ mostFramePixels ∧ results ≤ mostFrameResults := by
-  show ordered [(1, frames), (frames, 1000), (pixels, mostFramePixels), (results, mostFrameResults)] = 1 ↔ _
+    1 ≤ frames ∧ frames ≤ 2000 ∧ pixels ≤ mostFramePixels ∧ results ≤ mostFrameResults := by
+  show ordered [(1, frames), (frames, 2000), (pixels, mostFramePixels), (results, mostFrameResults)] = 1 ↔ _
   simp [ordered_iff]
 
 theorem add_frame (sum canvas part most : Nat) :
@@ -177,7 +177,7 @@ theorem whole (canvas most : Nat) (parts : List Nat) (few : parts.length * canva
 
 theorem avif (frames w h outW outH : Nat) (hw : 1 ≤ w) (hh : 1 ≤ h) (hx : 1 ≤ outW) (hy : 1 ≤ outH) :
     acceptablePictures frames w h outW outH = 1 ↔
-    1 ≤ frames ∧ frames ≤ 1000 ∧ frames * (w * h) ≤ mostFramePixels ∧ frames * (outW * outH) ≤ mostFrameResults :=
+    1 ≤ frames ∧ frames ≤ 2000 ∧ frames * (w * h) ≤ mostPicturePixels ∧ frames * (outW * outH) ≤ mostFrameResults :=
   acceptable_pictures_iff frames w h outW outH hw hh hx hy
 
 theorem fits (r : Request) (hw : 1 ≤ r.w) (hh : 1 ≤ r.h) :

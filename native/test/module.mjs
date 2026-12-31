@@ -122,9 +122,9 @@ function picture(w, h, direction, square = 0) {
 }
 
 function read(data, w, h, frames) {
-    const at = v._malloc(32 + data.length), result = [];
-    v.HEAPU8.set(data, at + 32);
-    const handle = v._movie_open(at + 32, data.length, 0, 0, at, 80);
+    const at = v._malloc(48 + data.length), result = [];
+    v.HEAPU8.set(data, at + 48);
+    const handle = v._movie_open(at + 48, data.length, 0, 0, at, 80);
     assert(handle);
     assert.deepEqual([...v.HEAPU32.subarray(at >>> 2, (at >>> 2) + 3)], [w, h, frames]);
     for (let i = 0; i < frames; i++) {

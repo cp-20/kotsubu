@@ -43,9 +43,14 @@ const enoughTime = 5;
 // With so few pixels in all frames, a WebP file is smaller.
 const fewPixels = 30000;
 
-/** Whether an animation should be a WebP file and not an AVIF file, if it can be both. `pixels` are those of all frames of the result, and
-    there is so many times the usual time. */
-export function staysWebp(kind, bytes, pixels, room) {
+// Up to the usual limit, no animation with more frames becomes AVIF, or if its frames count together with more pixels, before or after they are
+// resized. Most of them would take seconds. With more time, these numbers grow by the same factor.
+const large = { frames: 1000, before: 2 ** 26, after: 2 ** 24 };
+
+/** Whether an animation should be a WebP file and not an AVIF file, if it can be both. There is `room` for so many times the usual time. `pixels`
+    are those of all frames of the result as whole pictures, and `before` and `after` what they count, see docs/api.md. */
+export function staysWebp(kind, bytes, room, pixels, frames, before, after) {
     const { webp, avif } = prices[kind] ?? prices.other, time = ([all, size, area]) => all + size * bytes / 1e5 + area * pixels / 1e6;
-    return pixels <= fewPixels || (time(avif) > enoughTime * room && time(webp) <= enoughTime * room);
+    return pixels <= fewPixels || (time(avif) > enoughTime * room &&
+        (time(webp) <= enoughTime * room || Math.max(frames / large.frames, before / large.before, after / large.after) > Math.max(1, room)));
 }

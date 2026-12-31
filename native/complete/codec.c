@@ -443,6 +443,7 @@ typedef struct {
 	int w, h;                    /* of each canvas */
 	int index;                   /* of the next one */
 	unsigned loops;
+	int pixels, results;         /* what the frames of an animation count together, see frame-sum.h */
 } Sequence;
 
 /* In promises: what it has from sequence_open() on. Only the numbers of a filter change. */
@@ -471,11 +472,12 @@ typedef struct {
 
 /* Do the frames have few enough pixels? Without an animation, all of them are whole pictures. */
 static int
-few_frames(const Animation *a, int w, int h, int frames, const Image *img)
+few_frames(const Animation *a, int w, int h, int frames, const Image *img, int *pixels, int *results)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && object(img, sizeof(Image)) && SIDES(img))
 	needs(a == NULL || (ANIMATION(a) && ANIMATION_NEW(a) && a->w == w && a->h == h))
-	writes()
+	needs(object(pixels, sizeof(int)) && object(results, sizeof(int)))
+	writes(*pixels, *results)
 	gives(!returned || (frames >= 1 && frames <= MOST_FRAMES))
 )
 {
@@ -487,6 +489,8 @@ PROMISE(
 		apng_count(a, &sum);
 	else
 		webp_count(a, &sum);
+	*pixels = sum.pixels;
+	*results = sum.results;
 	return acceptable_frames(frames, sum.pixels, sum.results);
 }
 
@@ -501,7 +505,7 @@ sequence_prepare(Sequence *s, const Animation *from, int w, int h, int frames, u
 	int status = dimensions(img, w, h);
 	if (status)
 		return status;
-	if (!few_frames(from, w, h, frames, img))
+	if (!few_frames(from, w, h, frames, img, &s->pixels, &s->results))
 		return 413;
 	img->general = img->animated = 1;
 	img->frames = frames;
@@ -522,7 +526,7 @@ PROMISE(
 	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
 	needs(from == NULL || (ANIMATION(from) && ANIMATION_NEW(from) && from->w == w && from->h == h))
 	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->shrink == NULL && s->index == 0)
-	writes(s->w, s->h, s->loops, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
+	writes(s->w, s->h, s->loops, s->pixels, s->results, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
 	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
 	gives(!returned || ANY_FILTER(s->img.filter))
 	gives(!returned || ANY_BLOCK(s->img.frame))
@@ -1264,9 +1268,9 @@ movie_close(MovieSource *m)
 	free(m);
 }
 
-/* The words for the caller: the sides of the source, how many frames there are, how often they play, the sides of the result, and
- * where the bytes are that say what the colors mean, and how many. After a failure, the first one is the status. */
-enum { MOVIE_META = 8 };
+/* The words for the caller: those of gif_open(), and where the bytes are that say what the colors mean, and how many. After a failure, the
+ * first one is the status. */
+enum { MOVIE_META = 10 };
 
 /* Like gif_open() and gif_next(). The file stays where it is until movie_close(). `meta` can be in the same block, but not in the file.
  * The bytes for the colors stay as long. They depend on the quality of the result, see finish(). */
@@ -1297,7 +1301,7 @@ movie_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta, int quality)
 	if (quality != 100)
 		a->profile = for_avif(a->profile);
 	memcpy(meta, ((const uint32_t[MOVIE_META]) { img->source_w, img->source_h, a->frames, a->plays, img->width, img->height,
-		(uintptr_t) a->profile.bytes, a->profile.size }), MOVIE_META * sizeof(*meta));
+		m->to.pixels, m->to.results, (uintptr_t) a->profile.bytes, a->profile.size }), MOVIE_META * sizeof(*meta));
 	return m;
 }
 

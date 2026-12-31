@@ -9,7 +9,7 @@ import { profileWith, withProfile } from "../../test/properties/profiles.mjs";
 import { gifFile, many, pngFile } from "./readers/sources.mjs";
 
 // The largest values, see geometry.h
-const MOST_PIXELS = 6000000, MOST_SIDE = 16383, MOST_FRAMES = 1000, MOST_BYTES = 8388608, MOST_PROFILE = 262144;
+const MOST_PIXELS = 6000000, MOST_SIDE = 16383, MOST_FRAMES = 2000, MOST_BYTES = 8388608, MOST_PROFILE = 262144;
 
 // One of so many colors, or a transparent one
 const color = (i, colors) => (Math.imul(i % colors + 43, 0x9e3779b1) & 0xffffff00 | 255) >>> 0;

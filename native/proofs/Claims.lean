@@ -63,9 +63,9 @@ structure Sizes : Prop where
   /-- Pictures have 1 to 8192 pixels in both directions, and not too many. -/
   pictures : ∀ w h pixels : Nat, acceptable w h pixels = 1 ↔
     1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192 ∧ w * h ≤ pixels
-  /-- Animations have up to 1000 frames, whose sums of pixels are limited. -/
+  /-- Animations have up to 2000 frames, whose sums of pixels are limited. -/
   animations : ∀ frames pixels results : Nat, acceptableFrames frames pixels results = 1 ↔
-    1 ≤ frames ∧ frames ≤ 1000 ∧ pixels ≤ mostFramePixels ∧ results ≤ mostFrameResults
+    1 ≤ frames ∧ frames ≤ 2000 ∧ pixels ≤ mostFramePixels ∧ results ≤ mostFrameResults
   /-- The sum is right as far as the limit, whatever the number of frames and their parts. -/
   sums : ∀ (canvas most : Nat) (parts : List Nat),
     parts.foldl (addFrame · canvas · most) 0 =
@@ -76,7 +76,7 @@ structure Sizes : Prop where
   /-- In AVIF files, all frames count as a whole. The sizes are those that passed the checks before. -/
   avif : ∀ frames w h outW outH : Nat, 1 ≤ w → 1 ≤ h → 1 ≤ outW → 1 ≤ outH →
     (acceptablePictures frames w h outW outH = 1 ↔
-      1 ≤ frames ∧ frames ≤ 1000 ∧ frames * (w * h) ≤ mostFramePixels ∧ frames * (outW * outH) ≤ mostFrameResults)
+      1 ≤ frames ∧ frames ≤ 2000 ∧ frames * (w * h) ≤ mostPicturePixels ∧ frames * (outW * outH) ≤ mostFrameResults)
   /-- A result has at least one pixel, is never larger than the picture, and fits
       into the box. -/
   fits : ∀ r : Request, 1 ≤ r.w → 1 ≤ r.h →
@@ -152,7 +152,7 @@ structure Exact : Prop where
   acceptable : ∀ w h pixels, anyInt w → anyInt h → anyInt pixels →
     (Rules.acceptable (int w) (int h) (int pixels)).ok ∧
     (Rules.acceptable (int w) (int h) (int pixels)).value = Rules.acceptable w h pixels
-  addFrame : ∀ sum canvas part most, sum ≤ most + 1 → canvas ≤ 2 ^ 26 → part ≤ canvas → most ≤ 2 ^ 26 →
+  addFrame : ∀ sum canvas part most, sum ≤ most + 1 → canvas ≤ 2 ^ 26 → part ≤ canvas → most ≤ 2 ^ 29 →
     (Rules.addFrame (int sum) (int canvas) (int part) (int most)).ok ∧
     (Rules.addFrame (int sum) (int canvas) (int part) (int most)).value = Rules.addFrame sum canvas part most
   acceptableFrames : ∀ frames pixels results, anyInt frames → anyInt pixels → anyInt results →

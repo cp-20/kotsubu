@@ -57,7 +57,7 @@ def header : String :=
   s!"\tMOST_PIXELS = {mostPixels},\n\tMOST_JPEG_PIXELS = {mostJpegPixels},\n" ++
   s!"\tMOST_RARE_PIXELS = {mostRarePixels},\n\tMOST_PNG_PIXELS = {mostPngPixels},\n" ++
   s!"\tMOST_WHOLE_PIXELS = {mostWholePixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
-  s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n\tMOST_FRAME_PIXELS = {mostFramePixels},\n\tMOST_FRAME_RESULTS = {mostFrameResults},\n" ++
+  s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n\tMOST_FRAME_PIXELS = {mostFramePixels},\n\tMOST_FRAME_RESULTS = {mostFrameResults},\n\tMOST_PICTURE_PIXELS = {mostPicturePixels},\n" ++
   s!"\tFRAME_HEADER = {frameHeader},\n" ++
   s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n\tMOST_PIECE = {mostPiece},\n};\n" ++
   "\nstatic inline int\nlarger(int a, int b)\n{\n\treturn a > b ? a : b;\n}\n" ++

@@ -43,7 +43,7 @@ theorem acceptable_ok (w h pixels : Nat) (hw : w < 2 ^ 31) (hh : h < 2 ^ 31) (hp
   steps acceptable
   omega
 
-theorem add_ok (sum canvas part most : Nat) (hs : sum ≤ most + 1) (hc : canvas ≤ 2 ^ 26) (hp : part ≤ canvas) (hm : most ≤ 2 ^ 26) :
+theorem add_ok (sum canvas part most : Nat) (hs : sum ≤ most + 1) (hc : canvas ≤ 2 ^ 26) (hp : part ≤ canvas) (hm : most ≤ 2 ^ 29) :
     (addFrame (int sum) (int canvas) (int part) (int most)).ok := by
   steps addFrame
   by_cases h : canvas ≤ part + canvas / 16 <;>
@@ -63,7 +63,7 @@ theorem pictures_ok (frames w h outW outH : Nat) (hf : frames < 2 ^ 31) (hw : 1 
   have c := Nat.mul_pos hw.1 hh.1
   have d := Nat.mul_pos hx.1 hy.1
   steps acceptablePictures
-  simp only [num, mostFrames, mostFramePixels, mostFrameResults]
+  simp only [num, mostFrames, mostPicturePixels, mostFrameResults]
   omega
 
 theorem bounded_ok (side bound : Nat) (hs : side < 2 ^ 31) (hb : bound < 2 ^ 31) :

@@ -317,11 +317,13 @@ for (const [from, make] of Object.entries(flatMovie)) if (wants("small changes")
     };
     for (const [name, place] of Object.entries(places)) for (const width of [0, 512, 300]) for (const [format, quality] of [["webp", 80], ["webp", 100], ["png", 100]]) {
         const frames = [all];
-        for (let i = 1; frames.length < 1000; i++) {
+        // As many as there may be, in a part of the cases
+        const times = width === 512 && quality === 80 ? 8 : 1;
+        for (let i = 1; frames.length < 2000; i++) {
             // Every other frame changes the same places back.
             frames.push({ ...place(i >> 1), other: i % 2 });
             const [before, after] = countFrames(w, h, width || w, width || h, frames);
-            if (before <= 2 ** 26 && after <= 2 ** 24) continue;
+            if (before <= 2 ** 26 * times && after <= 2 ** 24 * times) continue;
             frames.pop();
             break;
         }
