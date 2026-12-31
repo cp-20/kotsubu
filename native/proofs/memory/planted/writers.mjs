@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the visit updates the next end marker", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(ACRunUpdate.change 2) i v ws", "(ACRunUpdate.change 2) (i + 1) v ws"],
+    ["the marker visits all records in reverse order", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(ACRunUpdate.change 2) i v ws", "(ACRunUpdate.change 2) i v ws.reverse"],
+    ["the raw copy includes the previous owner", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(ACTail.first (flags xs) stop) stop", "(ACTail.first (flags xs) stop - 1) stop"],
+    ["the end marker is included in the copied string", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(ACTail.first (flags xs) stop) stop", "(ACTail.first (flags xs) stop) (stop + 1)"],
+    ["only initially marked slots keep replacement data", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(after ws i v).odd = true →", "v.odd = true →"],
+    ["the old token is used after a direct overwrite", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "else [updated.token]", "else [v.token]"],
+    ["the replacement queries the following record", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "ACCorrections.join (ACRecord.query i ws).1", "ACCorrections.join (ACRecord.query (i + 1) ws).1"],
+    ["the copied suffix is joined in reverse order", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(chunk xs t stop)\n  else", "(chunk xs t stop).reverse\n  else"],
     ["a marker is sampled one compacted level late", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "xs n (levels scan left).length a.cell", "xs n ((levels scan left).length + 1) a.cell"],
     ["only squares with several new signs are observed", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "→ 0 < (RefinementSigns.note scan a.q).signs →", "→ 1 < (RefinementSigns.note scan a.q).signs →"],
     ["the slot uses the number of squares instead of levels", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "(levels scan left).length a.cell", "left.length a.cell"],
