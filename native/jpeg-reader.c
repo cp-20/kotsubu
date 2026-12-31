@@ -1252,14 +1252,15 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 }
 
 /* The next first coefficient of a progressive scan. Large ones are
- * not in the table with values. */
+ * not in the table with values. Proof: values; separate; z3; any-tables */
 INLINE int
 first(const uint8_t *input, Cursor *in, const uint32_t *values, const uint16_t *table, const Codes *codes, int low)
 PROMISE(
 	needs(object(input, INPUT_ROOM))
 	LOOKS(input, in, 1)
-	needs(object(values, sizeof(*values) << AC_BITS) && IN_TABLES(table, dc) && object(codes, sizeof(*codes)))
+	needs(object(values, sizeof(*values) << AC_BITS) && object(table, sizeof(*table) << DC_BITS) && object(codes, sizeof(*codes)))
 	needs(low >= 0 && low <= 13)
+	tells(INITIAL_SINGLE(in, INITIAL_CELL(values, in)))
 )
 {
 	(void) input;
@@ -1270,6 +1271,7 @@ PROMISE(
 		if (!(e = look16(table, DC_BITS, in)))
 			e = slow_dc(codes, in->bits);
 		change = (int16_t) (difference(e, in->bits) * (1 << low));
+		only_proof(__CPROVER_assert(change == INITIAL_LONG(e, in->bits, low), "a long DC difference is signed before the scan shift");)
 		drop(in, e);
 		refill(in);
 		e = 0;
@@ -1278,7 +1280,19 @@ PROMISE(
 	return change;
 }
 
-/* The next two of them. pairs: the table for that */
+#ifdef CBMC
+/* Without a pair the two calls must advance the same cursor and
+ * return their differences in the order in which they are read. */
+#define first(input_, in_, values_, table_, codes_, low_) ({ \
+	__CPROVER_assert((input_) == input && (in_) == in && (values_) == values && (table_) == table && \
+		(codes_) == codes && (low_) == low && received < 2, "both differences use the selected DC table and cursor"); \
+	int change_ = first(input_, in_, values_, table_, codes_, low_); \
+	separate[received++] = change_; \
+	change_; \
+})
+#endif
+
+/* The next two of them. pairs: the table for that. Proof: values; separate; z3 */
 INLINE void
 first_two(const uint8_t *input, Cursor *in, const uint32_t *pairs, const uint32_t *values, const uint16_t *table, const Codes *codes, int low, int16_t *out)
 PROMISE(
@@ -1289,18 +1303,25 @@ PROMISE(
 	needs(object(pairs, sizeof(*pairs) << AC_BITS) && object(values, sizeof(*values) << AC_BITS) && IN_TABLES(table, dc) && object(codes, sizeof(*codes)))
 	needs(low >= 0 && low <= 13 && object(out, 2 * sizeof(*out)))
 	writes(out[0], out[1])
+	tells(INITIAL_BOTH(in, INITIAL_CELL(pairs, in), low, out))
 )
 {
 	const uint32_t e = look32(pairs, AC_BITS, in);
 	if (__builtin_expect(!e, 0)) {
+		only_proof(int received = 0; int16_t separate[2];)
 		out[0] = first(input, in, values, table, codes, low);
 		out[1] = first(input, in, values, table, codes, low);
+		only_proof(__CPROVER_assert(received == 2 && out[0] == separate[0] && out[1] == separate[1], "the two DC differences stay in input order");)
 		return;
 	}
 	out[0] = PAIR_FIRST(e) * (1 << low);
 	out[1] = PAIR_SECOND(e) * (1 << low);
 	drop(in, e);
 }
+
+#ifdef CBMC
+#undef first
+#endif
 
 /* In promises: an MCU of first coefficients. There is enough input for many. */
 #define IN_FIRSTS(s, in, out) \

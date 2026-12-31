@@ -4,6 +4,20 @@ import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
 export default [
+    ["a short DC entry uses its low half as the change", reader, "first", "int change = VALUE_OF(e);\n\tif (__builtin_expect(STEP_OF(e) == STEP_SLOW, 0))", "int change = (int16_t) e;\n\tif (__builtin_expect(STEP_OF(e) == STEP_SLOW, 0))", gives],
+    ["a long DC difference forgets its low precision", reader, "first", "change = (int16_t) (difference(e, in->bits) * (1 << low));", "change = (int16_t) difference(e, in->bits);", "a long DC difference is signed before the scan shift"],
+    ["the first progressive code keeps one bit", reader, "first", "e = 0;\n\t}\n\tdrop(in, e);\n\treturn change;", "e = 0;\n\t}\n\tdrop(in, e - 1);\n\treturn change;", gives],
+    ["the DC pair begins with the other difference", reader, "first_two", "out[0] = PAIR_FIRST(e) * (1 << low);", "out[0] = PAIR_SECOND(e) * (1 << low);", gives],
+    ["the second paired level uses no shift", reader, "first_two", "out[1] = PAIR_SECOND(e) * (1 << low);", "out[1] = PAIR_SECOND(e);", gives],
+    ["a pair of DC values is read again", reader, "first_two", "out[1] = PAIR_SECOND(e) * (1 << low);\n\tdrop(in, e);", "out[1] = PAIR_SECOND(e) * (1 << low);\n\tdrop(in, 0);", gives],
+    ["a missing DC pair repeats the first full answer", reader, "first_two", "out[1] = first(input, in, values, table, codes, low);", "out[1] = out[0];", "the two DC differences stay in input order"],
+    ["the second unpaired DC change reads another precision", reader, "first_two", "out[1] = first(input, in, values, table, codes, low);", "out[1] = first(input, in, values, table, codes, 0);", "both differences use the selected DC table and cursor"],
+    ["the paired table leaves a stale pair in a short scan", "jpeg-scans.h", "pair_table", "memset(t, 0, sizeof(*t) << AC_BITS);\n\tif (blocks < (uint32_t) table_limits.first)\n\t\treturn;", "if (blocks < (uint32_t) table_limits.first)\n\t\treturn;\n\tmemset(t, 0, sizeof(*t) << AC_BITS);", gives],
+    ["a pair is assembled even when only its first code fits", "jpeg-scans.h", "pair_table", "(int) (second & 63) <= rest", "(int) (second & 63) <= rest + 1", keeps],
+    ["the second lookup starts one bit before the split", "jpeg-scans.h", "pair_table", "const uint32_t second = values[i << n];", "const uint32_t second = values[i << (n ? n - 1 : n)];", keeps],
+    ["the first of the two stored differences keeps the scale", "jpeg-scans.h", "pair_table", "(uint32_t) (VALUE_OF(e) >> low) << 20 | n", "(uint32_t) VALUE_OF(e) << 20 | n", "both differences and both lengths fit the paired DC word"],
+    ["an entry only counts the length of the first code", "jpeg-scans.h", "pair_table", "out[i] = first + (second & 63) +", "out[i] = first +", "both differences and both lengths fit the paired DC word"],
+    ["a packed pair starts its second field in bit nine", "jpeg-scans.h", "pair_table", "VALUE_OF(second) >> low) << 20 >> 12", "VALUE_OF(second) >> low) << 20 >> 11", "both differences and both lengths fit the paired DC word"],
     ["the byte table lists the next bit in place of each set bit", reader, "jpeg_reader_new", "bit_list[i][n++] = j;", "bit_list[i][n++] = j + 1;", keeps],
     ["the last pattern of eight bits has no row", reader, "jpeg_reader_new", "for (int i = 0; i < 256; i++)\n\t\tLOOP(\n\t\t\twrites(i, whole(bit_list))", "for (int i = 0; i < 255; i++)\n\t\tLOOP(\n\t\t\twrites(i, whole(bit_list))", "each bit comes after all the lower bits in its byte"],
     ["one selected bit erases the previous position", reader, "jpeg_reader_new", "bit_list[i][n++] = j;", "bit_list[i][n ? n++ - 1 : n++] = j;", keeps],

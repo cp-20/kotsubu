@@ -39,22 +39,30 @@ _Static_assert(sizeof(uint32_t[4][1 << AC_BITS]) == sizeof(uint64_t[2][MOST_STEP
 #define PAIR_FIRST(e) ((int32_t) (e) >> 20)
 #define PAIR_SECOND(e) ((int32_t) ((e) << 12) >> 20)
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-initial.h"
+#endif
+
 /* values: the table with one of them for each entry. low: their scale there. blocks: how many the
- * scan has */
+ * scan has. Proof: separate; values; z3 */
 STEP void
 pair_table(uint32_t *t, const uint32_t *values, int low, uint32_t blocks)
 PROMISE(
 	needs(object(t, sizeof(*t) << AC_BITS) && object(values, sizeof(*values) << AC_BITS) && low >= 0 && low <= 13)
 	writes(whole(t))
+	gives(blocks >= (uint32_t) table_limits.first || t[PAIR_KEY] == 0)
+	gives((t[PAIR_KEY] & 255) <= AC_BITS)
 )
 {
 	memset(t, 0, sizeof(*t) << AC_BITS);
 	if (blocks < (uint32_t) table_limits.first)
 		return;
 	/* An entry of `values` is there for all bits that can follow its code. */
+	only_proof(unsigned source = PAIR_SIZE;)
 	for (int at = 0, step; at < 1 << AC_BITS; at += step)
 	LOOP(
-		writes(at, step, whole(t))
+		writes(at, step, source, whole(t))
+		keeps(PAIR_STORED(t, values, low, source))
 		keeps(at >= 0 && at < 2 << AC_BITS)
 		lessens((2 << AC_BITS) - at)
 	)
@@ -69,13 +77,29 @@ PROMISE(
 		/* These begin at a multiple of their number. So whatever is in a table, this stays inside. */
 		uint32_t *const out = t + (at & -step);
 		for (int i = 0; i < step; i++)
-		COUNTS(i, step, whole(t))
+		LOOP(
+			writes(i, source, whole(t))
+			keeps(i >= 0 && i <= step)
+			keeps(PAIR_STORED(t, values, low, source))
+			lessens(step - i)
+		)
 		{
 			const uint32_t second = values[i << n];
-			if (STEP_OF(second) != STEP_SLOW && (int) (second & 63) <= rest)
+			if (STEP_OF(second) != STEP_SLOW && (int) (second & 63) <= rest) {
+				only_proof(if (out + i == t + PAIR_KEY) source = (unsigned) at;)
 				out[i] = first + (second & 63) + ((uint32_t) (VALUE_OF(second) >> low) << 20 >> 12);
+			}
+			only_proof(__CPROVER_assert(!PAIR_WORDS(e, second) || out[i] == PAIR_NUMBER(e, second, low),
+				"both differences and both lengths fit the paired DC word");)
 		}
 	}
+	only_proof(
+		if (t[PAIR_KEY]) {
+			const uint32_t e = values[source], same = values[PAIR_KEY];
+			__CPROVER_assert(e != same || t[PAIR_KEY] == PAIR_NUMBER(same, values[PAIR_BEHIND(PAIR_KEY, same)], low),
+				"when the first entry repeats it gives exactly the two codes of this key");
+		}
+	)
 }
 
 enum {
