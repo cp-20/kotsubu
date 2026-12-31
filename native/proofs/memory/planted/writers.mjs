@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["the coefficient reader skips the selected DHT", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "s.tables[PrefixField.selected s table]?", "s.tables[PrefixField.selected s table + 1]?"],
+    ["the coefficient reader uses the following table entry", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "| some a => dht a.table", "| some a => dht (a.table.drop 1)"],
+    ["the amplitude starts just after its first bit", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "highBits file j w.size = .ok w.value", "highBits file (j + 1) w.size = .ok w.value"],
+    ["the coefficient reader returns a neighboring amplitude", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "highBits file j (Signed.width v) = .ok (Signed.payload v) ∧\n      j + Signed.width v = i + (s.stream (Fragments.put", "highBits file j (Signed.width v) = .ok (Signed.payload v + 1) ∧\n      j + Signed.width v = i + (s.stream (Fragments.put"],
+    ["the DC book returns a width with an implicit sign bit", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "(book s side).decode file i = .ok (Signed.width v, j)", "(book s side).decode file i = .ok (Signed.width v + 1, j)"],
+    ["the DC difference is applied without the predictor", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "(previous + v * 2 ^ scan.low)) := by", "(v * 2 ^ scan.low)) := by"],
+    ["DC restoration uses the next approximation bit", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "(previous + v * 2 ^ scan.low)) := by", "(previous + v * 2 ^ (scan.low + 1))) := by"],
+    ["the DC reader switches the component table", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "scan.firstDc (book s side) file previous c", "scan.firstDc (book s (1 - side)) file previous c"],
+    ["the DC cursor advances by the amplitude alone", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "{ c with bit := c.bit + (s.stream (dc s.mode side v)).length }", "{ c with bit := c.bit + Signed.width v }"],
+    ["the AC prefix uses a DC book", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "scan.firstAc (book s (2 + side)) file c", "scan.firstAc (book s side) file c"],
+    ["the AC position counts the first skipped zero twice", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "k := c.k + z }.put", "k := c.k + z + 1 }.put"],
+    ["the AC result goes to the beginning of the scan", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "k := c.k + z }.put", "k := scan.first + z }.put"],
+    ["the sign of an AC amplitude is lost on writeback", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "}.put (v * 2 ^ scan.low)", "}.put (v.natAbs * (2 : Int) ^ scan.low)"],
+    ["the next AC symbol starts one bit late", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "c.bit + (s.stream (ac s.mode side z v)).length,", "c.bit + (s.stream (ac s.mode side z v)).length + 1,"],
     ["a DC token uses thirty-two kinds per component", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(16 * side + Signed.width v)", "(32 * side + Signed.width v)"],
     ["DC changes lose one bit from their short token", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "then put 11 (16 * side", "then put 10 (16 * side"],
     ["an interleaved mean has the wrong tag", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(Kinds.token side (Signed.width v) 11)", "(Kinds.token side (Signed.width v) 10)"],
