@@ -432,6 +432,23 @@ export default [
 ];
 
 export const programs = [
+    ["the JPEG list starts with each occurrence duplicated", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "(rows.map (Insertion.word count)) words", "((rows ++ rows).map (Insertion.word count)) words"],
+    ["the queue receives the symbols instead of their weights", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "Joined.Run up sums (Insertion.weights words)", "Joined.Run up sums (Insertion.symbols words)"],
+    ["the queues stop one parent before the root", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "(last + 1) ⟨[], [.join last a b]⟩", "last ⟨[], [.join last a b]⟩"],
+    ["the depth pass starts one node past the root", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "Parents.Reverse up depth last", "Parents.Reverse up depth (last + 1)"],
+    ["the leaf count skips the final list position", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "List.range ((Insertion.weights words).length + 1)", "List.range (Insertion.weights words).length"],
+    ["shortening misses the saturated row", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "Histogram.Walk 63 r t", "Histogram.Walk 62 r t"],
+    ["the search uses the histogram before shortening", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "Lengths.Last t d ∧ table", "Lengths.Last r d ∧ table"],
+    ["the table reserves a shorter code", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "table = HeaderRows.header words t d", "table = HeaderRows.header words t (d - 1)"],
+    ["the header uses the counters before shortening", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "table = HeaderRows.header words t d", "table = HeaderRows.header words r d"],
+    ["the selected code has only 255 symbol slots", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "a.size = 256 ∧ Listed s c rows ∧\n    made", "a.size = 255 ∧ Listed s c rows ∧\n    made"],
+    ["the numbering pass watches a neighboring code table", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "(s.output c)\n\ndef passes", "(s.output (c + 1))\n\ndef passes"],
+    ["the merged table keeps the frequencies of another table", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "made rows (AlphabetMass.frequency s c)", "made rows (AlphabetMass.frequency s (c + 1))"],
+    ["the final used slot escapes the table construction", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "∀ i, i < s.n → (current s i).code", "∀ i, i + 1 < s.n → (current s i).code"],
+    ["the fourth code table needs no construction record", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "(current s i).code < 4 → selected", "(current s i).code < 3 → selected"],
+    ["a coded kind may carry fifteen extra bits", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "then 16 else 14", "then 16 else 15"],
+    ["a raw kind may carry an extra seventeenth bit", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "then 16 else 14", "then 17 else 14"],
+    ["kind number 512 also uses a slot", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "t.kind < 512 ∧ t.meaning.code", "t.kind ≤ 512 ∧ t.meaning.code"],
     ["a row appends its lengths before all the shorter rows", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "expand r n ++ List.replicate (r n) n", "List.replicate (r n) n ++ expand r n"],
     ["the length of each symbol is advanced one row", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "List.replicate (r n) n\n\ntheorem below", "List.replicate (r n) (n + 1)\n\ntheorem below"],
     ["a header row repeats one more symbol than its count", "proofs/Spec/JpegHeaderRows.lean", "Spec.JpegHeaderRows", "List.replicate (r n) n\n\ntheorem below", "List.replicate (r n + 1) n\n\ntheorem below"],
