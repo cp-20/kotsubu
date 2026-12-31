@@ -93,6 +93,13 @@ test("names in documents exist in the code", () => {
     assert.deepEqual(wrong, []);
 });
 
+// From 0.7.0 to 0.11.0, both READMEs said that all proofs passed "for this version". They are about an older one.
+test("each README names the version that the proofs are about", () => {
+    const [, version] = read("docs/correctness.md").match(/\*\*The proofs are about version (\d+\.\d+\.\d+)\.\*\*/);
+    for (const [file, said] of [["README.md", `proofs passed for version ${version}`], ["README.ja.md", `${version}のコードですべて通りました`]])
+        assert(lines(file).join(" ").replace(/\s+/g, " ").includes(said), `${file} doesn't say "${said}"`);
+});
+
 test("the documents have the right numbers of proofs", async () => {
     const text = lines("docs/correctness.md").join(" "), number = (page, what) => Number(page.match(what)[1]), simd = read("docs/simd.md");
     // native/test/vectors.mjs checks the numbers in docs/simd.md.
