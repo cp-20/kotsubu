@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["a run between signed blocks can never use 31 squares", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "span d ≤ 31", "span d ≤ 30"],
+    ["a missing end leaves an empty square pending", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "d.prior.full = true ∧ d.between = []", "d.prior.full = true ∧ d.between.length = 1"],
+    ["two adjacent complete squares still emit a run", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "output d v b = []", "output d v b = [ACRunUpdate.code 2 1]"],
+    ["a compact end does not use a square", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "span d = 1 ∧", "span d = 0 ∧"],
+    ["one less correction fits in the compact end", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "bs.length ≤ 13 ∧", "bs.length ≤ 12 ∧"],
+    ["a compact end word is sent twice", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "output d v b = [v.token]", "output d v b = [v.token, v.token]"],
+    ["an end can be compact despite a mark", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "v.odd = false ∧ d.between = []", "d.between = []"],
+    ["a separate run omits the first square", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", ".run (span d) := by", ".run (span d - 1) := by"],
+    ["a pending end sends raw words from the wrong blocks", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "checked d v b (ACMany.corrections xs)", "checked d v b (ACMany.corrections xs.reverse)"],
+    ["a separate refinement end is encoded at initial precision", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "(ACManyEnd.words 2 xs)", "(ACManyEnd.words 1 xs)"],
     ["a DC word reserves one more low bit for the amplitude", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "kind 11 a % 16", "kind 12 a % 16"],
     ["the DC table is chosen from the category", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "kind 11 a / 16 = side", "kind 11 a / 8 = side"],
     ["a DC word may claim a twelfth amplitude bit", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "category a ≤ 11", "category a ≤ 12"],
