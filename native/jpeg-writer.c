@@ -2171,18 +2171,37 @@ PROMISE(
 	return wasm_v128_any_true(any);
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-end-tokens.h"
+#endif
+
 /* The tokens for the end of several blocks. Last bits need another one. */
+/* Proof: values; separate; z3 */
 static int
 last_ends(List *l)
 PROMISE(
 	needs(object(l, sizeof(List)) && l->end_count >= 0 && l->end_count <= CHUNK)
 	writes(ALL(l->tokens), ALL(l->odd))
+	ODD_GIVES(returned == 0 || returned == 1)
+	ODD_GIVES(!ODD_WAS(l, ODD_BIT) || ODD_SET(l, ODD_BIT))
+	ODD_GIVES(returned || ODD_SET(l, ODD_BIT) == ODD_WAS(l, ODD_BIT))
 )
 {
 	int odd = 0;
+	only_proof(int seen = 0, marked = ODD_SET(l, ODD_BIT), some = 0;)
 	for (int i = 0; i < l->end_count; i++)
-	COUNTS(i, l->end_count, odd, ALL(l->tokens), ALL(l->odd))
+	LOOP(
+		writes(i, odd, seen, marked, some, ALL(l->tokens), ALL(l->odd))
+		keeps(i >= 0 && i <= l->end_count && seen == i && some == odd && (odd == 0 || odd == 1))
+		keeps(marked == ODD_SET(l, ODD_BIT) && (!entered(marked) || marked) && (odd || marked == entered(marked)))
+		lessens(l->end_count - i)
+	)
 	{
+		only_proof(
+			const int index = l->ends[seen] & 2047, count = l->ends[seen] >> 16;
+			const uint32_t at = l->tokens[ODD_BIT];
+			const int direct = count != 0 && l->tokens[index] / (1u << 23) == 256;
+		)
 		const int number = l->ends[i] % ENTRIES, blocks = l->ends[i] >> 16;
 		if (blocks && l->tokens[number] >> MORE_KIND == END)
 			l->tokens[number] = run_token(blocks);
@@ -2190,7 +2209,18 @@ PROMISE(
 			set_odd(l, number);
 			odd = 1;
 		}
+		only_proof(
+			__CPROVER_assert(ODD_SET(l, ODD_BIT) == (marked || (!direct && index == ODD_BIT)),
+				"a refinement end with corrections or no blocks needs a separate token");
+			__CPROVER_assert(direct && index == ODD_BIT ? END_RUN_SAYS(l->tokens[ODD_BIT], 23, count) : l->tokens[ODD_BIT] == at,
+				"only a plain refinement end becomes the exact block count");
+			__CPROVER_assert(odd == (some || !direct), "a separate refinement end sends the list to the join");
+			marked = ODD_SET(l, ODD_BIT);
+			some = odd;
+			seen++;
+		)
 	}
+	only_proof(__CPROVER_assert(seen == l->end_count, "all exceptional refinement ends are examined");)
 	return odd;
 }
 
