@@ -148,7 +148,7 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
     -- The codes, perhaps at another place
     (block : out.block = start'.block) (place : out.place - start'.place = s.2.out.place - start.place) (bits : c.b = put { s.2 with out := out } 0 1)
     (same : ∀ i : Nat, (i : Int) < s.2.out.place - start.place → c.memory start'.block (start'.place + (i : Int)) = s.1 start.block (start.place + (i : Int)))
-    (symbols : ∀ i, c.symbols i < 256) (weight : sumTo c.uses 280 < 2 ^ 32 - 1) (weight' : sumTo c.fars 40 < 2 ^ 32 - 1) (entries : r.table = (WriteIndexCodes.run fuel c).table)
+    (symbols : ∀ i < 256, c.symbols i < 256) (weight : sumTo c.uses 280 < 2 ^ 32 - 1) (weight' : sumTo c.fars 40 < 2 ^ 32 - 1) (entries : r.table = (WriteIndexCodes.run fuel c).table)
     -- The items, perhaps at another place again
     (block' : out'.block = start''.block) (place' : out'.place - start''.place = (WriteIndexCodes.run fuel c).b.out.place - start'.place) (top : e.to = topOf (WriteIndexCodes.run fuel c).b out')
     (same' : ∀ i : Nat, (i : Int) < (WriteIndexCodes.run fuel c).b.out.place - start'.place → e.memory start''.block (start''.place + (i : Int)) = (WriteIndexCodes.run fuel c).memory start'.block (start'.place + (i : Int)))
@@ -156,13 +156,14 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
     (counted : ∀ i < e.n, item i < 280 → c.uses (item i) ≠ 0) (counted' : ∀ i < e.n, 2072 ≤ item i → item i < 2112 → c.fars (item i - 2072) ≠ 0)
     -- What the items and the colors mean
     (goes : Goes item value (Vp8l.divRoundUp w (2 ^ widthBits n)) e.n (Vp8l.divRoundUp w (2 ^ widthBits n) * h)) (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255)
+    (bytes : ∀ k < Vp8l.divRoundUp w (2 ^ widthBits n) * h, value k < 256)
     (says : ∀ y < h, ∀ x < w, indexAt n w (fun k => c.symbols (value k)) x y < n ∧ a.colors (indexAt n w (fun k => c.symbols (value k)) x y) = pixels (y * stride + x)) :
     (WriteItems.run fuel e).result = 0 ∨ ((WriteItems.run fuel e).result = 1 ∧ (WriteItems.run fuel e).to.used ≤ 7 ∧ start''.place ≤ out'.place ∧ out'.place ≤ (WriteItems.run fuel e).to.out.place ∧
       (WriteItems.run fuel e).to.out.place + 8 ≤ out'.place + (e.room : Int) ∧
       Holding (pictureOf pixels stride w h) (fileOf (fun i => zeroed (WriteItems.run fuel e).memory (WriteItems.run fuel e).to start''.block (start''.place + (i : Int))) (bytesOf start'' (WriteItems.run fuel e).to))) := by
   obtain ⟨v1, q, wrote, low, head⟩ := table_head (memory' := c.memory) width height count sizes few before used enough is block place same
   rw [← bits] at wrote low
-  obtain ⟨v2, stop1, g, there⟩ := WriteIndexCodes.written (a := c) (fuel := fuel) (fun i _ => symbols i) weight weight' wrote (by omega) enough
+  obtain ⟨v2, stop1, g, there⟩ := WriteIndexCodes.written (a := c) (fuel := fuel) symbols weight weight' wrote (by omega) enough
   generalize WriteIndexCodes.run fuel c = u at entries place' top same' there
   -- The table has an entry for each item
   have filled : ∀ j, Kind j → e.table j = if 2113 ≤ j ∧ j < 2240 then entry (rawCode (j - 2112)) else u.table j := fun j kind => by
@@ -241,7 +242,7 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
     by_cases z : a.opaque = 0
     · simp [z]
     · simp [z]
-  obtain ⟨back, rules, bit⟩ := table_reads (value := fun k => c.symbols (value k)) (pixels := pixels) (stride := stride) file (head.agree old) sizes few small words (by omega) codes.1 codes.2 image (fun k => symbols _) says
+  obtain ⟨back, rules, bit⟩ := table_reads (value := fun k => c.symbols (value k)) (pixels := pixels) (stride := stride) file (head.agree old) sizes few small words (by omega) codes.1 codes.2 image (fun k hk => symbols _ (bytes k hk)) says
   have zeros : ∀ i, stop1 + sumTo (fun i => (p i).1) e.n ≤ i → i < 8 * f.size → lowBit f i = .ok 0 := fun i h1 h2 => by
     rw [values i h2, decide_eq_false (by omega), Bool.false_and]; rfl
   refine ⟨?_, ?_, _, back, stop.symm, zeros⟩

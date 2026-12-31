@@ -30,18 +30,18 @@ def finish (s : State) : State := { s with memory := (spill s.memory (put s.b 0 
 theorem run_is (fuel : Nat) (a : State) : run fuel a = finish (loop fuel more1 (step1 fuel) (begun fuel a)) := rfl
 
 /-- **write_index_head() writes the head and two zeros behind it, and gives each index its new number.** -/
-theorem written {a : State} {b fuel : Nat} (bits : a.bits = b) (which : b = 1 ∨ b = 2 ∨ b = 4 ∨ b = 8) (small : ∀ i < 2 ^ b, a.ranks i < 2 ^ b) (bytes : ∀ i, a.symbols i < 256) (enough : 256 ≤ fuel) :
+theorem written {a : State} {b fuel : Nat} (bits : a.bits = b) (which : b = 1 ∨ b = 2 ∨ b = 4 ∨ b = 8) (small : ∀ i < 2 ^ b, a.ranks i < 2 ^ b) (enough : 256 ≤ fuel) :
     spill (WriteTableHead.run fuel (headOf a)).memory (put (WriteTableHead.run fuel (headOf a)).b 0 2) = ((run fuel a).memory, (run fuel a).b) ∧
-      (∀ i, (run fuel a).symbols i < 256) ∧ ∀ i < 256, ∃ x, Joined a.ranks b i 8 x ∧ (run fuel a).symbols i = x % 256 := by
+      ∀ i < 256, ∃ x, Joined a.ranks b i 8 x ∧ (run fuel a).symbols i = x % 256 := by
   have b1 : (begun fuel a).memory = (WriteTableHead.run fuel (headOf a)).memory ∧ (begun fuel a).b = (WriteTableHead.run fuel (headOf a)).b := ⟨rfl, rfl⟩
-  have b2 : (begun fuel a).ranks = a.ranks ∧ (begun fuel a).bits = a.bits ∧ (begun fuel a).symbols = a.symbols ∧ (begun fuel a).i = 0 := ⟨rfl, rfl, rfl, rfl⟩
+  have b2 : (begun fuel a).ranks = a.ranks ∧ (begun fuel a).bits = a.bits ∧ (begun fuel a).i = 0 := ⟨rfl, rfl, rfl⟩
   rw [run_is, ← b1.1, ← b1.2]
   generalize begun fuel a = d at b2 ⊢
-  obtain ⟨r, t, y, i⟩ := b2
+  obtain ⟨r, t, i⟩ := b2
   have all := loop_keeps (more := more1) (step := step1 fuel)
-    (fun s => (s.memory = d.memory ∧ s.b = d.b ∧ s.ranks = d.ranks ∧ s.bits = d.bits) ∧ (∀ i, s.symbols i < 256) ∧ ∃ k : Nat, s.i = k ∧ k ≤ 256 ∧ ∀ i < k, ∃ x, Joined a.ranks b i 8 x ∧ s.symbols i = x % 256)
+    (fun s => (s.memory = d.memory ∧ s.b = d.b ∧ s.ranks = d.ranks ∧ s.bits = d.bits) ∧ ∃ k : Nat, s.i = k ∧ k ≤ 256 ∧ ∀ i < k, ∃ x, Joined a.ranks b i 8 x ∧ s.symbols i = x % 256)
     (fun s => (256 - s.i).toNat) (by
-    rintro s ⟨rest, low, k, now, less, done⟩ m
+    rintro s ⟨rest, k, now, less, done⟩ m
     simp only [more1, decide_eq_true_eq] at m
     have number : (s.i % 2 ^ 32).toNat = k := by omega
     obtain ⟨x, joined, result⟩ := SortedSymbol.joined (a := { s.sortedSymbol with symbol := (s.i % 2 ^ 32).toNat, ranks := s.ranks, bits := s.bits }) (b := b) (fuel := fuel) (by show s.bits = _; rw [rest.2.2.2, t, bits]) which
@@ -50,21 +50,17 @@ theorem written {a : State} {b fuel : Nat} (bits : a.bits = b) (which : b = 1 �
     rw [rest.2.2.1, r, number] at joined
     have symbols : ∀ j, (step1 fuel s).symbols j = if j = k then x % 256 % 2 ^ 8 else s.symbols j := fun j => by
       rw [← result, show k = s.i.toNat by omega]; rfl
-    refine ⟨⟨rest, fun j => ?_, k + 1, by show s.i + 1 = _; omega, by omega, fun j hj => ?_⟩, by show (256 - (s.i + 1)).toNat < _; omega⟩
-    · rw [symbols]
-      by_cases e : j = k
-      · rw [if_pos e]; omega
-      · rw [if_neg e]; exact low j
+    refine ⟨⟨rest, k + 1, by show s.i + 1 = _; omega, by omega, fun j hj => ?_⟩, by show (256 - (s.i + 1)).toNat < _; omega⟩
     · rw [symbols]
       by_cases e : j = k
       · subst e; rw [if_pos rfl]; exact ⟨x, joined, by omega⟩
       · rw [if_neg e]; exact done j (by omega))
-    fuel d ⟨⟨rfl, rfl, rfl, rfl⟩, by rw [y]; exact bytes, 0, i, by omega, fun i hi => absurd hi (Nat.not_lt_zero i)⟩ (by rw [i]; show (256 - (0 : Int)).toNat ≤ _; omega)
+    fuel d ⟨⟨rfl, rfl, rfl, rfl⟩, 0, i, by omega, fun i hi => absurd hi (Nat.not_lt_zero i)⟩ (by rw [i]; show (256 - (0 : Int)).toNat ≤ _; omega)
   generalize loop fuel more1 (step1 fuel) d = s at all ⊢
-  obtain ⟨⟨rest, low, k, now, less, done⟩, stop⟩ := all
+  obtain ⟨⟨rest, k, now, less, done⟩, stop⟩ := all
   simp only [more1, decide_eq_false_iff_not] at stop
   obtain rfl : k = 256 := by omega
-  refine ⟨?_, low, done⟩
+  refine ⟨?_, done⟩
   show _ = ((spill s.memory (put s.b 0 2)).1, (spill s.memory (put s.b 0 2)).2)
   rw [rest.1, rest.2.1]
 
@@ -184,11 +180,11 @@ theorem times_parts (key : Nat → Nat) (n m j : Nat) : timesOf key (n + m) j = 
 theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : WriteLastItems.State} {start start' start'' out : Pointer} {w h n stride fuel : Nat} {v : Nat → Bool} {item value pixels : Nat → Nat} (enough : 2000 ≤ fuel)
     -- write_index_head() gets a table of n colors, and the new place of each one.
     (width : a.w = w) (height : a.h = h) (count : a.count = n) (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (few : 1 ≤ n ∧ n ≤ 256) (words : ∀ i < n, a.colors i < 2 ^ 32) (bits : a.bits = ((8 / 2 ^ widthBits n : Nat) : Int))
-    (ranks : ∀ i < 2 ^ (8 / 2 ^ widthBits n), a.ranks i < 2 ^ (8 / 2 ^ widthBits n)) (bytes : ∀ i, a.symbols i < 256) (before : Wrote start a.memory a.b 0 v) (used : a.b.used = 0)
+    (ranks : ∀ i < 2 ^ (8 / 2 ^ widthBits n), a.ranks i < 2 ^ (8 / 2 ^ widthBits n)) (before : Wrote start a.memory a.b 0 v) (used : a.b.used = 0)
     -- write_index_start() goes on behind it, perhaps at another place.
     (block : out.block = start'.block) (place : out.place - start'.place = (WriteIndexHead.run fuel a).b.out.place - start.place) (next : c.b = { (WriteIndexHead.run fuel a).b with out := out })
     (same : ∀ i : Nat, (i : Int) < (WriteIndexHead.run fuel a).b.out.place - start.place → c.memory start'.block (start'.place + (i : Int)) = (WriteIndexHead.run fuel a).memory start.block (start.place + (i : Int)))
-    (symbols : c.symbols = (WriteIndexHead.run fuel a).symbols) (counted : ∀ j < 4096, c.uses j = timesOf item e.n j)
+    (symbols : ∀ i < 256, c.symbols i = (WriteIndexHead.run fuel a).symbols i) (counted : ∀ j < 4096, c.uses j = timesOf item e.n j)
     -- write_last_items() goes on behind that, perhaps at another place again.
     (block' : e.to.block = start''.block) (place' : e.to.place - start''.place = (WriteIndexStart.run fuel c).b.out.place - start'.place)
     (next' : e.b.bits = (WriteIndexStart.run fuel c).b.bits ∧ e.b.used = (WriteIndexStart.run fuel c).b.used)
@@ -207,40 +203,30 @@ theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : W
     unfold widthBits; split; · decide
     split; · decide
     split <;> decide
-  obtain ⟨head, low, joined⟩ := WriteIndexHead.written bits which ranks bytes (fuel := fuel) (by omega)
+  obtain ⟨head, joined⟩ := WriteIndexHead.written bits which ranks (fuel := fuel) (by omega)
   obtain ⟨s1, s2, s3⟩ := WriteIndexStart.run_is fuel c
   rw [s2] at place' next'
   rw [s1, s2] at same'
   rw [s3] at table
-  rw [← symbols] at low joined
+  have low : ∀ i < 256, c.symbols i < 256 := fun i hi => by
+    obtain ⟨x, _, is⟩ := joined i hi
+    rw [symbols i hi, is]; exact Nat.mod_lt _ (by decide)
   have kinds := goes.kinds
   have less : ∀ i < e.n, item i < 4096 := fun i hi => by rcases kinds i hi with l | l | l <;> omega
   have weight : ∀ m ≤ 4096, sumTo c.uses m ≤ e.n := fun m hm => by rw [sumTo_same fun j hj => counted j (by omega)]; exact times_sum item e.n m
   have used' : ∀ i < e.n, c.uses (item i) ≠ 0 := fun i hi => by rw [counted _ (less i hi)]; have := times_some (key := item) hi; omega
   have index : ∀ y < h, ∀ x < w, indexAt n w (fun k => c.symbols (value k)) x y = a.ranks (indexAt n w value x y) := fun y hy x hx => by
     unfold indexAt
-    let row := Vp8l.divRoundUp w (2 ^ widthBits n)
-    have column : x / 2 ^ widthBits n < row := by
-      unfold row Vp8l.divRoundUp widthBits
-      split
-      · omega
-      split
-      · omega
-      split <;> omega
-    have inside : y * row + x / 2 ^ widthBits n < row * h := calc
-      _ < (y + 1) * row := by rw [Nat.succ_mul]; omega
-      _ ≤ h * row := Nat.mul_le_mul_right _ hy
-      _ = row * h := Nat.mul_comm _ _
-    obtain ⟨z, join, is⟩ := joined _ (small _ inside)
-    dsimp only [row] at is join
-    simp only [is]
+    have byte := small _ (index_byte (bits := widthBits n) hx hy)
+    obtain ⟨z, join, is⟩ := joined _ byte
+    simp only [symbols _ byte, is]
     exact parts_join which ranks join (by rw [together]; exact Nat.mod_lt _ (Nat.two_pow_pos _))
   have short : (WriteIndexCodes.run fuel (WriteIndexStart.codesOf c)).b.used ≤ 7 := by
     have := table_head (a := WriteIndexHead.headOf a) (memory' := c.memory) width height count sizes few before used enough head block place same
     obtain ⟨v1, q, wrote, low1, -⟩ := this
     have wrote : Wrote start' c.memory (put c.b 0 1) (q + 3) v1 := by rw [next]; exact wrote
     have low1 : (put c.b 0 1).used ≤ 8 := by rw [next]; exact low1
-    obtain ⟨_, _, _, there⟩ := WriteIndexCodes.written (a := WriteIndexStart.codesOf c) (fuel := fuel) (fun i _ => low i) (by have := weight 280 (by omega); show sumTo c.uses 280 < _; omega)
+    obtain ⟨_, _, _, there⟩ := WriteIndexCodes.written (a := WriteIndexStart.codesOf c) (fuel := fuel) low (by have := weight 280 (by omega); show sumTo c.uses 280 < _; omega)
       (by have h1 := weight 2112 (by omega); have h2 : sumTo c.uses 2112 = _ := sumTo_behind c.uses 2072 40; show sumTo (fun j => c.uses (2072 + j)) 40 < _; omega) wrote (show (put c.b 0 1).used ≤ 24 by omega) enough
     exact there.used
   have top : topOf e.b e.to = topOf (WriteIndexCodes.run fuel (WriteIndexStart.codesOf c)).b e.to := by unfold topOf; rw [next'.1, next'.2]
@@ -249,7 +235,7 @@ theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : W
     (item := item) (value := value) (pixels := pixels) (stride := stride) enough width height count sizes few words before used head block place (by show put c.b 0 1 = _; rw [next]) same low
     (by have := weight 280 (by omega); show sumTo c.uses 280 < _; omega) (by have h1 := weight 2112 (by omega); have h2 : sumTo c.uses 2112 = _ := sumTo_behind c.uses 2072 40; show sumTo (fun j => c.uses (2072 + j)) 40 < _; omega) rfl
     block' place' top same' table items some number room (fun i hi _ => used' i hi) (fun i hi l l' => by show c.uses (2072 + (item i - 2072)) ≠ 0; rw [show 2072 + (item i - 2072) = item i by omega]; exact used' i hi)
-    goes hint (fun y hy x hx => by
+    goes hint small (fun y hy x hx => by
       have := says y hy x hx
       show indexAt n w (fun k => c.symbols (value k)) x y < n ∧ a.colors (indexAt n w (fun k => c.symbols (value k)) x y) = _
       rw [index y hy x hx]; exact this)

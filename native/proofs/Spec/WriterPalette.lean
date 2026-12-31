@@ -105,11 +105,11 @@ theorem Goes.fits {item value : Nat → Nat} {w h n colors : Nat}
 theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : WriteLastItems.State} {start start' start'' out : Pointer} {w h n stride fuel : Nat} {v : Nat → Bool} {item value pixels : Nat → Nat} (enough : 2000 ≤ fuel)
     -- write_index_head() gets a table of n colors, and the new place of each one.
     (width : a.w = w) (height : a.h = h) (count : a.count = n) (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (few : 1 ≤ n ∧ n ≤ 256) (words : ∀ i < n, a.colors i < 2 ^ 32) (bits : a.bits = ((8 / 2 ^ widthBits n : Nat) : Int))
-    (bytes : ∀ i, a.symbols i < 256) (before : Wrote start a.memory a.b 0 v) (used : a.b.used = 0)
+    (before : Wrote start a.memory a.b 0 v) (used : a.b.used = 0)
     -- write_index_start() goes on behind it, perhaps at another place.
     (block : out.block = start'.block) (place : out.place - start'.place = (WriteIndexHead.run fuel a).b.out.place - start.place) (next : c.b = { (WriteIndexHead.run fuel a).b with out := out })
     (same : ∀ i : Nat, (i : Int) < (WriteIndexHead.run fuel a).b.out.place - start.place → c.memory start'.block (start'.place + (i : Int)) = (WriteIndexHead.run fuel a).memory start.block (start.place + (i : Int)))
-    (symbols : c.symbols = (WriteIndexHead.run fuel a).symbols)
+    (symbols : ∀ i < 256, c.symbols i = (WriteIndexHead.run fuel a).symbols i)
     -- write_last_items() goes on behind that, perhaps at another place again.
     (block' : e.to.block = start''.block) (place' : e.to.place - start''.place = (WriteIndexStart.run fuel c).b.out.place - start'.place)
     (next' : e.b.bits = (WriteIndexStart.run fuel c).b.bits ∧ e.b.used = (WriteIndexStart.run fuel c).b.used)
@@ -123,7 +123,7 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
       Holding (pictureOf pixels stride w h) (fileOf (fun i => (WriteLastItems.run fuel e).memory start''.block (start''.place + (i : Int))) ((e.to.place - start''.place).toNat + (WriteLastItems.run fuel e).result)) := by
   have small := draw.bytes few.2
   obtain ⟨goes, counts⟩ := records.list small
-  exact (table_file enough width height count sizes few words bits (draw.small few.2) bytes before used
+  exact (table_file enough width height count sizes few words bits (draw.small few.2) before used
     block place next same symbols counts block' place' next' same' table.kind items records.positive
     ⟨goes.fits sizes.2.1 sizes.2.2.2, steps⟩ room goes hint small (draw.pixel few.2)).resolve_left success
 

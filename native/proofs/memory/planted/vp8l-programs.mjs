@@ -3,6 +3,15 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the packed byte can follow the last row", "proofs/Spec/WriterTableRead.lean", "Spec.WriterTableRead", "x / 2 ^ bits < Vp8l.divRoundUp w (2 ^ bits) * h", "x / 2 ^ bits + 1 < Vp8l.divRoundUp w (2 ^ bits) * h"],
+    ["the color reader gets one byte less than a full packed raster", "proofs/Spec/WriterTableRead.lean", "Spec.WriterTableRead", "(2 ^ widthBits n) * h, value k < 256)\n    (says : ∀ y", "(2 ^ widthBits n) * h - 1, value k < 256)\n    (says : ∀ y"],
+    ["the literal alphabet skips its last symbol", "proofs/Spec/WriterGoes.lean", "Spec.WriterGoes", "∀ i < 256, symbols i < 256) (few", "∀ i < 255, symbols i < 256) (few"],
+    ["the image has no bound for the first symbol", "proofs/Spec/WriterGoes.lean", "Spec.WriterGoes", "∀ i < 256, symbols i < 256) :", "∀ i < 256, symbols (i + 1) < 256) :"],
+    ["the header initializes only 255 symbols", "proofs/Spec/WriterTableFile.lean", "Spec.WriterTableFile", "∀ i < 256, ∃ x, Joined a.ranks b i 8 x ∧ (run", "∀ i < 255, ∃ x, Joined a.ranks b i 8 x ∧ (run"],
+    ["the header and the code writer agree on the wrong green index", "proofs/Spec/WriterTableFile.lean", "Spec.WriterTableFile", "c.symbols i = (WriteIndexHead.run fuel a).symbols i", "c.symbols i = (WriteIndexHead.run fuel a).symbols (i + 1)"],
+    ["the index image only has a nine-bit bound for each symbol", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "(symbols : ∀ i < 256, c.symbols i < 256)", "(symbols : ∀ i < 256, c.symbols i < 512)"],
+    ["the packed values can name a symbol just past the alphabet", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "* h, value k < 256)", "* h, value k ≤ 256)"],
+    ["the palette writes new indices for only the first 255 bytes", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "(symbols : ∀ i < 256, c.symbols i", "(symbols : ∀ i < 255, c.symbols i"],
     ["the alpha check only bounds the first pixel of each row", "proofs/Spec/WriterPlainWhole.lean", "Spec.WriterPlainWhole", "(words : ∀ r < h, ∀ x < w, pixels (r * stride + x) < 2 ^ 32)", "(words : ∀ r < h, ∀ x < w, pixels (r * stride) < 2 ^ 32)"],
     ["the transparency hint ignores the last row of the rectangle", "proofs/Spec/WriterPlainWhole.lean", "Spec.WriterPlainWhole", "(words : ∀ r < h, ∀ x < w, pixels (r * stride + x) < 2 ^ 32)", "(words : ∀ r < h - 1, ∀ x < w, pixels (r * stride + x) < 2 ^ 32)"],
     ["a WebP difference checks the next color instead of the previous one", "proofs/Spec/WriterColorRead.lean", "Spec.WriterColorRead", "(words : ∀ i < n, colors i < 2 ^ 32) (i : Nat) (inside : i < n)", "(words : ∀ i < n, colors (i + 1) < 2 ^ 32) (i : Nat) (inside : i < n)"],

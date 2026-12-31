@@ -127,7 +127,7 @@ theorem copied {e : Coding} {want : Nat → Color} {distance : Nat} (one : 1 ≤
 
 /-- **After the items of some tokens, a reader has their pixels.** -/
 theorem Goes.followed {value : Nat → Nat} {w h i p : Nat} (goes : Goes item value w i p) (shown : Shown f begin table item c x n) (covers : Covers table item symbols g n)
-    (empty : g.red = .symbol 0 ∧ g.blue = .symbol 0 ∧ g.alpha = .symbol 0) (small : ∀ i, symbols i < 256) (few : i ≤ n) (fits : p ≤ w * h) {d : Decoded} (none : d.pixels.size = 0) :
+    (empty : g.red = .symbol 0 ∧ g.blue = .symbol 0 ∧ g.alpha = .symbol 0) (small : ∀ i < 256, symbols i < 256) (few : i ≤ n) (fits : p ≤ w * h) {d : Decoded} (none : d.pixels.size = 0) :
     ∃ steps ≤ p, ∃ d' : Decoded, d'.pixels.size = p ∧ (∀ j < p, d'.pixels[j]! = indexColor (symbols (value j))) ∧
       ∀ rest, readRest { w, h, cacheBits := 0, group := fun _ _ => g } (steps + rest) d f begin = readRest { w, h, cacheBits := 0, group := fun _ _ => g } rest d' f (begin + sumTo c i) := by
   induction goes with
@@ -136,7 +136,7 @@ theorem Goes.followed {value : Nat → Nat} {w h i p : Nat} (goes : Goes item va
     obtain ⟨steps, less, d', size, all, reads⟩ := ih (by omega) (by omega)
     have word := covers.index i (by omega) (by rw [is]; exact low)
     have first := shown.reads (by omega) word
-    have sym := small (item i)
+    have sym := small (item i) (by rw [is]; exact low)
     have next : readNext { w, h, cacheBits := 0, group := fun _ _ => g } d' f (begin + sumTo c i) = .ok (d'.push { w, h, cacheBits := 0, group := fun _ _ => g } (indexColor (symbols (value p))), begin + sumTo c (i + 1)) := by
       rw [← is]
       simp only [readNext, bind, ReaderT.bind, StateT.bind, Except.bind, pure, ReaderT.pure, StateT.pure, Except.pure, first, sym, if_true, empty.1, empty.2.1, empty.2.2, Code.read]; rfl
@@ -181,7 +181,7 @@ theorem Goes.followed {value : Nat → Nat} {w h i p : Nat} (goes : Goes item va
 
 /-- **If the items go to the last pixel, a reader gets the whole image of indices**, and stops behind the last item. -/
 theorem Goes.image {value : Nat → Nat} {w h : Nat} (goes : Goes item value w n (w * h)) (shown : Shown f begin table item c x n) (covers : Covers table item symbols g n)
-    (empty : g.red = .symbol 0 ∧ g.blue = .symbol 0 ∧ g.alpha = .symbol 0) (small : ∀ i, symbols i < 256) :
+    (empty : g.red = .symbol 0 ∧ g.blue = .symbol 0 ∧ g.alpha = .symbol 0) (small : ∀ i < 256, symbols i < 256) :
     Vp8l.readPixels { w, h, cacheBits := 0, group := fun _ _ => g } f begin = .ok (.make w h fun x y => indexColor (symbols (value (y * w + x))), begin + sumTo c n) := by
   obtain ⟨steps, less, d', size, all, reads⟩ := goes.followed (h := h) shown covers empty small (Nat.le_refl _) (Nat.le_refl _) (d := ⟨#[], .replicate (Vp8l.cacheSize 0) ⟨0, 0, 0, 0⟩⟩) rfl
   have last : ∀ rest, readRest { w, h, cacheBits := 0, group := fun _ _ => g } rest d' f (begin + sumTo c n) = .ok (d', begin + sumTo c n) := fun rest => by

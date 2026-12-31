@@ -24,8 +24,18 @@ theorem value_at {w h : Nat} {value : Nat → Nat → Color} {x y : Nat} (hx : x
   simp only [Grid.make, Array.getElem_ofFn]
   rw [Nat.mul_comm y w, Nat.mul_add_mod, Nat.mod_eq_of_lt hx, Nat.mul_add_div (by omega), Nat.div_eq_of_lt hx, Nat.add_zero]
 
+/-- Every pixel uses a byte in the packed image, including the partial byte at the right edge. -/
+theorem index_byte {w h x y bits : Nat} (hx : x < w) (hy : y < h) :
+    y * Vp8l.divRoundUp w (2 ^ bits) + x / 2 ^ bits < Vp8l.divRoundUp w (2 ^ bits) * h := by
+  have column := round_up (bits := bits) hx
+  let row := Vp8l.divRoundUp w (2 ^ bits)
+  calc
+    _ < (y + 1) * row := by rw [Nat.succ_mul]; exact Nat.add_lt_add_left column _
+    _ ≤ h * row := Nat.mul_le_mul_right _ hy
+    _ = row * h := Nat.mul_comm _ _
+
 /-- **Each pixel gets the color of its index.** -/
-theorem colors_back {colors value pixels : Nat → Nat} {n w h stride : Nat} (small : ∀ k, value k < 256)
+theorem colors_back {colors value pixels : Nat → Nat} {n w h stride : Nat} (small : ∀ k < Vp8l.divRoundUp w (2 ^ widthBits n) * h, value k < 256)
     (says : ∀ y < h, ∀ x < w, indexAt n w value x y < n ∧ colors (indexAt n w value x y) = pixels (y * stride + x)) :
     undoColorIndexing ((List.range' 0 n).map fun j => colorOf (colors j)).toArray w (.make (Vp8l.divRoundUp w (2 ^ widthBits n)) h fun x y => indexColor (value (y * Vp8l.divRoundUp w (2 ^ widthBits n) + x))) = pictureOf pixels stride w h := by
   have count : ((List.range' 0 n).map fun j => colorOf (colors j)).toArray.size = n := by simp
@@ -50,7 +60,7 @@ theorem colors_back {colors value pixels : Nat → Nat} {n w h stride : Nat} (sm
     have green : ∀ s, s < 256 → (indexColor s).g.toNat = s := fun s hs => by
       show s.toUInt8.toNat = s
       simp only [Nat.toUInt8_eq, UInt8.toNat_ofNat']; omega
-    rw [green _ (small _)]
+    rw [green _ (small _ (index_byte (bits := widthBits n) hx hy))]
     show (((List.range' 0 n).map fun j => colorOf (colors j)).toArray[indexAt n w value (j % w) (j / w)]?).getD _ = _
     rw [← is]
     simp [low]
@@ -84,7 +94,7 @@ theorem table_reads {f : File} {v : Nat → Bool} {colors value pixels : Nat →
     (sizes : 1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192) (count : 1 ≤ n ∧ n ≤ 256) (hint : alpha ≤ 1) (words : ∀ i < n, colors i < 2 ^ 32) (inside : q + 3 ≤ stop)
     (group : Vp8l.readGroup 0 f (q + 3) = .ok (g, next)) (strict : Vp8l.strictGroup f 0 (q + 3) = .ok next)
     (main : Vp8l.readPixels { w := Vp8l.divRoundUp w (2 ^ widthBits n), h, cacheBits := 0, group := fun _ _ => g } f next = .ok (.make (Vp8l.divRoundUp w (2 ^ widthBits n)) h fun x y => indexColor (value (y * Vp8l.divRoundUp w (2 ^ widthBits n) + x)), stop))
-    (small : ∀ k, value k < 256) (says : ∀ y < h, ∀ x < w, indexAt n w value x y < n ∧ colors (indexAt n w value x y) = pixels (y * stride + x)) :
+    (small : ∀ k < Vp8l.divRoundUp w (2 ^ widthBits n) * h, value k < 256) (says : ∀ y < h, ∀ x < w, indexAt n w value x y < n ∧ colors (indexAt n w value x y) = pixels (y * stride + x)) :
     readImage f 0 = .ok (pictureOf pixels stride w h, stop) ∧ Vp8l.strictCodes f h 5 w 40 = .ok () ∧ lowBit f 36 = .ok alpha := by
   obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by omega⟩
   have after := head.table.after
