@@ -11,6 +11,11 @@
    show if Workers get slower. Then collect a new benchmark and review any regressions.
    Check both entry points, the release report, third-party notices and the
    HEIC source archives.
+   **Judge the results for all public pictures with the last commit, too, next to those of the last release**: is each one within
+   [the limits for losses](correctness.md#a-correct-result)? No picture may be beyond them only now, unless there is a reason that is written
+   down there. Random pictures in the tests are small, and don't use what is only for large ones. That's why colors in some JPEG
+   files were blurred from 0.4.1 to 0.11.0. The tool isn't in this repository. It judges as
+   [judge.mjs](../native/test/readers/judge.mjs) does, with 360 and 1000 pixels at Q80 and Q90, and takes an hour on ten machines.
 3. Run `npm pack --dry-run` and inspect the allowlisted files. Review the
    tarball and its integrity before publishing. The prepack hook checks
    the native build manifest, file permissions and byte-for-byte agreement

@@ -563,21 +563,21 @@ PROMISE(
 }
 
 /* The coefficients of n blocks. from: the number of the first one in the lists.
- * They are `step` apart in the row. */
+ * They are `step` apart in the row. Those with at most `flat` bits only get their mean. */
 STEP void
-read_few(uint32_t from, int n, const Few *t, const Codes *dc, const Codes *ac, uint64_t *out, int step)
+read_few(uint32_t from, int n, const Few *t, const Codes *dc, const Codes *ac, uint64_t *out, int step, uint32_t flat)
 PROMISE(
 	SOME_BLOCKS(out, n, step, 1)
 	SOME_NUMBERS(from, n)
 	/* For a page, the length of the last block also needs the entry after it. FOR_MCUS leaves room for 16. */
-	needs(!lanes.flat || from + (n - 1) * lanes.parts + 1 < lanes.room)
+	needs(!flat || from + (n - 1) * lanes.parts + 1 < lanes.room)
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
 	writes(whole(out))
 )
 {
 	uint32_t place[GROUP];
 	uint64_t open = 0;
-	const uint32_t parts = lanes.parts, flat = lanes.flat;
+	const uint32_t parts = lanes.parts;
 	for (int i = 0; i < n; i++)
 	LOOP(
 		writes(i, open, whole(place), whole(out))

@@ -95,6 +95,13 @@ for all files of these sets that fit. They are about 1.4 times those of the defa
 - Nothing changes with the default `effort: "balanced"`. Its files have the same bytes.
 - `kotsubu/avif` and the whole package are 10 KB larger, or 6.5 KB with gzip.
 
+### Fixed
+
+- **JPEG files with `quality` 90 or more no longer have blurred colors where a large JPEG file with few bytes gets about 8 times smaller,** such as a scanned
+  page. This began with 0.4.1, and 90 was the default until now. It's not only for scans: of 523 public JPEG files, 6 change with 360 pixels, and 12 with 160.
+  For three of them, colors had up to 1.8 times the error that [our limits](docs/correctness.md#a-correct-result) allow. The files take 1 % more bytes on average and up to 1 ms more. Their letters are
+  as before, and so are all WebP files with losses.
+
 ## 0.11.0
 
 Most files get smaller: animations with `format: "auto"` by half, AVIF files of screenshots and drawings by 11 to 19 %, other AVIF animations by

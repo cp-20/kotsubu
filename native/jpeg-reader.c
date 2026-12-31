@@ -2670,7 +2670,7 @@ PROMISE(
 		if (p->scale && lanes.values)
 			slots_to_row(from + i, n, p->scale, blocks_at(s, i, s->x, n), p->step);
 		else if (p->scale)
-			read_few(from + i, n, &lane_few[p->slot & 1], &lane_codes[p->dc], &lane_codes[p->ac], (uint64_t *) blocks_at(s, i, s->x, n), p->step);
+			read_few(from + i, n, &lane_few[p->slot & 1], &lane_codes[p->dc], &lane_codes[p->ac], (uint64_t *) blocks_at(s, i, s->x, n), p->step, p->component ? 0 : lanes.flat);
 	}
 	if (lanes.values)
 		large_blocks(s, from, n);

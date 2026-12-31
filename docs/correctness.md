@@ -87,7 +87,8 @@ In [vp8/encoder.c](../native/vp8/encoder.c), macroblocks can have finer or coars
 `try_lossless` in [webp.c](../native/webp.c), too. In opaque macroblocks, `sharpen` and what it calls also move colors now. codec.c reads animated WebP and PNG files for AVIF in another way:
 `movie_open`, `movie_next`, `movie_close` and `draw_changes` have no proof, nor what `sequence_open`, `sequence_add`, `add_frames` and
 `add_animation` share with them. Without marks, only a first frame is drawn now, so `animation_next`, `apng_next`, `webp_next` and what they
-call to draw have changed. If a function
+call to draw have changed. `mcus_to_row` in [jpeg-reader.c](../native/jpeg-reader.c) tells `read_few` in
+[jpeg-coefficients.h](../native/jpeg-coefficients.h) which blocks of a page need only their mean. If a function
 with a proof changes, it gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs of its
 callers would be wrong, too, if it broke its promise.
 

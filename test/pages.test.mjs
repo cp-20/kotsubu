@@ -31,3 +31,20 @@ test("letters on a scanned page stay sharp when it gets about 8 times smaller", 
         }
     }
 });
+
+// Most blocks of a page have few bits, and only their mean is read then. For brightness, that saves time and nobody sees it. A color in such a file often
+// belongs to 2 x 2 pixels, so a block of colors is twice as wide and high, and its mean isn't enough: from quality 90 on, a JPEG file has a color for each pixel.
+test("colors on a scanned page stay sharp when it gets about 8 times smaller", async () => {
+    const pixels = page(), color = Buffer.alloc(3 * W * H), raw = { width: W, height: H, channels: 3 };
+    // Weak stripes of 12 pixels
+    for (let i = 0; i < pixels.length; i++) for (let k = 0, side = i % W % 24 < 12 ? 1 : -1; k < 3; k++) color[3 * i + k] = Math.max(0, Math.min(255, pixels[i] - 30 + side * [16, -8, 0][k]));
+    const file = await sharp(color, { raw }).jpeg({ quality: 85 }).toBuffer();
+    for (const height of [180, 200]) {
+        const { data, width } = await convert(file, { format: "jpeg", quality: 90, height });
+        const [wanted, found] = await Promise.all([sharp(file).resize(width, height, { fit: "fill" }), sharp(Buffer.from(data))].map(s => s.removeAlpha().raw().toBuffer())), red = (p, i) => p[3 * i] - p[3 * i + 1];
+        let error = 0, all = 0, mean = 0;
+        for (let i = 0; i < width * height; i++) mean += red(wanted, i) / (width * height);
+        for (let i = 0; i < width * height; i++) error += (red(found, i) - red(wanted, i)) ** 2, all += (red(wanted, i) - mean) ** 2;
+        assert(error < 0.1 * all, `${width} × ${height}: ${(100 * error / all).toFixed(1)} % of the stripes is wrong`);
+    }
+});
