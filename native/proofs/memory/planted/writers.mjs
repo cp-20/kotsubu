@@ -2,6 +2,19 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the choice of queue loses the tie rule", "jpeg-writer.c", "find_depths", "list[next[0]] >> 8 > joined[next[1]]", "list[next[0]] >> 8 >= joined[next[1]]", "the smaller front is consumed once and names its parent"],
+    ["the join compares only half the first weight", "jpeg-writer.c", "find_depths", "list[next[0]] >> 8 > joined[next[1]]", "list[next[0]] >> 9 > joined[next[1]]", "the smaller front is consumed once and names its parent"],
+    ["a queue takes its weight from the preceding pair", "jpeg-writer.c", "find_depths", "from ? joined[next[1]] :", "from ? joined[next[1] ? next[1] - 1 : 0] :", "the smaller front is consumed once and names its parent"],
+    ["the sum includes the low bit of the name", "jpeg-writer.c", "find_depths", "(uint32_t) (list[next[0]] >> 8);", "(uint32_t) (list[next[0]] >> 7);", "the smaller front is consumed once and names its parent"],
+    ["a child points to the following join", "jpeg-writer.c", "find_depths", "above[from][next[from]++] = i;", "above[from][next[from]++] = i + 1;", "the smaller front is consumed once and names its parent"],
+    ["the joined weight loses one occurrence", "jpeg-writer.c", "find_depths", "joined[i] = sum;", "joined[i] = sum - 1;", "the next queue weight is the sum of the pair"],
+    ["the parent of the last pair has depth zero", "jpeg-writer.c", "find_depths", "depth[n - 2] = 1;", "depth[n - 2] = 0;", keeps],
+    ["a joined node is as deep as its parent", "jpeg-writer.c", "find_depths", "depth[i] = depth[above[1][i]] + 1;", "depth[i] = depth[above[1][i]];", keeps],
+    ["a joined node borrows a leaf's parent", "jpeg-writer.c", "find_depths", "depth[above[1][i]] + 1", "depth[above[0][i]] + 1", keeps],
+    ["the depth of a leaf always starts from the first parent", "jpeg-writer.c", "find_depths", "const int d = depth[above[0][i]];", "const int d = depth[above[0][0]];", "a leaf inherits the depth of its own pair"],
+    ["the spare leaf gets an extra level", "jpeg-writer.c", "find_depths", "const int d = depth[above[0][i]];", "const int d = depth[above[0][i]] + (i == 0);", "a leaf inherits the depth of its own pair"],
+    ["the count at each leaf is doubled", "jpeg-writer.c", "find_depths", "depths[d < MOST_DEPTH ? d : MOST_DEPTH]++;", "depths[d < MOST_DEPTH ? d : MOST_DEPTH] += 2;", keeps],
+    ["a large depth is charged to the preceding row", "jpeg-writer.c", "find_depths", "d < MOST_DEPTH ? d : MOST_DEPTH]++", "d < MOST_DEPTH ? d : MOST_DEPTH - 1]++", keeps],
     ["a long pair is dropped after the first removal", "jpeg-writer.c", "shorten_codes", "while (depths[i] > 1)", "while (depths[i] > 2)", keeps],
     ["the search ignores a leaf two levels higher", "jpeg-writer.c", "shorten_codes", "int j = i - 2;", "int j = i - 3;", keeps],
     ["the search can stop on an empty depth of two", "jpeg-writer.c", "shorten_codes", "while (j > 1 && !depths[j])", "while (j > 2 && !depths[j])", "a pair moves to its parent and the nearest shorter leaf splits"],

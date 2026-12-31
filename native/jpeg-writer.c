@@ -2314,44 +2314,71 @@ typedef struct {
 } Code;
 #define CODE(c) ((c).symbols >= 0 && (c).symbols <= 256)
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-tree.h"
+#endif
+
 /* Huffman's way: join the two rarest ones, until only one is left. The list is
  * sorted, and joined ones only get larger, so the rarest are always at the
  * start of one of both lists. Then find out how many codes have each length.
  * There are at least two symbols, with 256 * count + number each. */
-/* Proof: unwind find_depths.0:3 */
+/* Proof: values; separate; z3; unwind find_depths.0:3 */
 static void
 find_depths(const uint64_t *list, int n, uint32_t *depths)
 PROMISE(
 	needs(n >= 2 && n <= 257 && object(list, 8 * n) && object(depths, 4 * (MOST_DEPTH + 1)))
 	writes(whole(depths))
+	gives(depths[TREE_ROW] - before(depths[TREE_ROW]) <= (uint32_t) n)
 )
 {
 	uint32_t joined[256];
 	uint8_t above[2][257], depth[256];
 	int next[2] = { 0, 0 };
+	only_proof(int parent = -1;)
 	for (int i = 0; i < n - 1; i++)
 	LOOP(
-		writes(i, ALL(joined), ALL(above), ALL(next))
+		writes(i, parent, ALL(joined), ALL(above), ALL(next))
 		keeps(i >= 0 && i <= n - 1 && next[0] >= 0 && next[0] <= n && next[1] >= 0 && next[1] <= i && next[0] + next[1] == 2 * i)
+		keeps((!i || next[1] < i) && TREE_PARENT(i))
 		lessens(n - 1 - i)
 	)
 	{
 		uint32_t sum = 0;
+		only_proof(uint32_t picked[2] = { 0 };)
 		for (int j = 0; j < 2; j++) {
+			only_proof(
+				const int leaves = next[0], pairs = next[1], take = TREE_FRONT(i), position = next[take];
+				picked[j] = take ? joined[pairs] : (uint32_t) (list[leaves] >> 8);
+			)
 			const int from = next[1] < i && (next[0] == n || list[next[0]] >> 8 > joined[next[1]]);
 			sum += from ? joined[next[1]] : (uint32_t) (list[next[0]] >> 8);
 			above[from][next[from]++] = i;
+			only_proof(
+				__CPROVER_assert(TREE_TAKEN(i, j), "the smaller front is consumed once and names its parent");
+				if (TREE_Q == take && TREE_ITEM == position) parent = i;
+			)
 		}
 		joined[i] = sum;
+		only_proof(__CPROVER_assert(joined[i] == picked[0] + picked[1], "the next queue weight is the sum of the pair");)
 	}
+	only_proof(__CPROVER_assert(next[0] == n && next[1] == n - 2, "the root is the sole remaining queue entry");)
 	depth[n - 2] = 1;
 	for (int i = n - 3; i >= 0; i--)
-	LOOP(writes(i, ALL(depth)) keeps(i >= -1 && i <= n - 3) lessens(i + 1))
+	LOOP(writes(i, ALL(depth)) keeps(i >= -1 && i <= n - 3 && TREE_REACHED(i)) lessens(i + 1))
 		depth[i] = depth[above[1][i]] + 1;
+	only_proof(const uint32_t start = depths[TREE_ROW]; unsigned hits = 0;)
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, whole(depths))
+	LOOP(
+		writes(i, hits, whole(depths))
+		keeps(i >= 0 && i <= n && hits <= (unsigned) i && depths[TREE_ROW] == start + hits)
+		lessens(n - i)
+	)
 	{
 		const int d = depth[above[0][i]];
+		only_proof(
+			__CPROVER_assert(TREE_Q || TREE_ITEM != i || d == depth[parent], "a leaf inherits the depth of its own pair");
+			if (TREE_LENGTH(i) == TREE_ROW) hits++;
+		)
 		depths[d < MOST_DEPTH ? d : MOST_DEPTH]++;
 	}
 }
