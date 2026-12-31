@@ -71,6 +71,11 @@
 #define FIRST_FOUND 20
 #define PART_FOUND 12
 
+/* In photos, the largest blocks are better than their estimate: up to this part of what smaller ones seem to cost, in %, and whatever their colors are. */
+#ifndef MOST_OF_LARGEST
+#define MOST_OF_LARGEST 143
+#endif
+
 /* When it's the turn of a block, some ways to code it are compared by their bits and errors. An error of 1 / 8 step is worth this
  * many 1 / 8 bits: together, both cost least then for the same score. Its square counts. */
 #ifndef PRICE_OF_ERROR

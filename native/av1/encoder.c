@@ -1252,6 +1252,7 @@ choose_settings(Av1 *a, const Av1Picture *p)
 	const int animated = a->settings.animated, halved = a->scene.halved, quality = a->settings.quality;
 	a->drawn = !animated && !a->lossless && av1_is_drawn(p, a->settings.width, a->settings.height, a->settings.alpha);
 	a->scene.plan.drawn = a->drawn;
+	a->scene.plan.photo = !animated && !a->drawn;
 	if (a->drawn)
 		a->quantizer = quantizer_for(quality, DRAWN_COLORS + halved);
 	a->filters = animated || !FILTERED ? (Filters) { .damping = 3 } : filters_for(a->quantizer);

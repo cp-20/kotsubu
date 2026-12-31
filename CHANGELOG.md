@@ -21,6 +21,9 @@ frame needs, and more from there on if a later one needs that. For public record
 - 31 and 37 of the files are more than 1 % larger, because Q80 was too little: up to 1.6 times at 360 pixels, and 2.2 times at 1000. All bytes together are 11.6 % and 3.3 % less.
 - It takes 0.3 ms longer at 360 pixels and 0.1 at 1000 (medians, of 17 and 22 ms). Animations that get larger take 11 % longer on average.
 - With a `quality`, animations stay the same, byte for byte. `quality: 80` gives the files of before.
+- **AVIF files of photos are 0.5 % smaller with the same look at 360 pixels, and 1 % at 1000,** for no more time. The encoder uses its largest blocks, of 32 × 32
+  pixels, more often. That's the mean of 229 public photos and scans that we didn't tune with. About half of them stay as they are, and
+  a few that are nearly empty become much smaller. All bytes together are 0.2 and 0.4 % fewer.
 
 ## 0.12.0
 

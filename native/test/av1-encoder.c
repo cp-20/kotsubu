@@ -45,6 +45,7 @@ static int wild;
 #define LESS_FOR_LINES (wild ? (int) some(100) : 30)
 #define COLORS_OF_DRAWN (wild ? 1 + (int) some(200) : 50)
 #define LARGE_IN_DRAWN (wild ? (int) some(100) : 25)
+#define MOST_OF_LARGEST (wild ? (int) some(300) : 143)
 #define COST_OF_COLOR 40
 #define COST_OF_LIKELY 2
 #define COST_OF_OTHER 44

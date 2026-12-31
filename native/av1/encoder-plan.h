@@ -42,6 +42,7 @@ typedef struct {
 	int across, down, has_above, has_left;
 	const Search *search;
 	int drawn;                   /* a screenshot, logo or chart, see av1_is_drawn() */
+	int photo;                   /* another still picture */
 	int least_tried;             /* Blocks that cost more are tried in many ways then. */
 	/* Blocks for which a palette was searched since the last one that had one, for the brightness and for the colors */
 	unsigned misses, misses_of_pairs;
@@ -464,6 +465,9 @@ plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top,
 		}
 		all += parts;
 	}
-	if (width >= AREA && height >= AREA && large == 4 && plan32(p, at, left, top, &q[3]) < all && (!colors || has_smooth_colors(planes, AREA >> (colors - 1), q[3].smooth)))
+	if (width < AREA || height < AREA || large < 4)
+		return;
+	const int whole = plan32(p, at, left, top, &q[3]);
+	if (p->photo ? whole < all * MOST_OF_LARGEST / 100 : whole < all && (!colors || has_smooth_colors(planes, AREA >> (colors - 1), q[3].smooth)))
 		memset(p->log, 5, 16);
 }
