@@ -2,6 +2,20 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the short band starts one place before the first AC level", "jpeg-writer.c", "list_low_levels", "const unsigned some = masks[i] >> 1 & 255;", "const unsigned some = masks[i] & 255;", "only an occupied short square can have a leading end and a long run record"],
+    ["the last short coefficient is not counted", "jpeg-writer.c", "list_low_levels", "count += __builtin_popcount(some);\n\t\tplaces =", "count += __builtin_popcount(some & 127);\n\t\tplaces =", "only an occupied short square can have a leading end and a long run record"],
+    ["a short end shares its place with the first coefficient", "jpeg-writer.c", "list_low_levels", "place[count] = (uint8_t) (SIDE * i - 1);", "place[count] = (uint8_t) (SIDE * i);", "the short end lies before the first coefficient of the square"],
+    ["a short end has the first nonzero amplitude", "jpeg-writer.c", "list_low_levels", "level[count] = 0;\n\t\tl->ends[ends]", "level[count] = 1;\n\t\tl->ends[ends]", "the short end lies before the first coefficient of the square"],
+    ["the slot recorded for a short run includes its end", "jpeg-writer.c", "list_low_levels", "(uint32_t) run << 16 | count;", "(uint32_t) run << 16 | (count + 1);", "long short-band runs have their own length and unshifted slot"],
+    ["a two-block short run stays implicit", "jpeg-writer.c", "list_low_levels", "ends += some && run > 1;", "ends += some && run > 2;", "only an occupied short square can have a leading end and a long run record"],
+    ["a short list drops a single pending end", "jpeg-writer.c", "list_low_levels", "count += some && run;", "count += some && run > 1;", "only an occupied short square can have a leading end and a long run record"],
+    ["a short square with its last level keeps an extra end", "jpeg-writer.c", "list_low_levels", "run = (some ? 0 : run) + !(some >> 7);", "run = (some ? 0 : run) + 1;", "a short square with its last place occupied clears the pending count"],
+    ["a short coefficient comes from the mean of the square", "jpeg-writer.c", "list_low_levels", "levels + SQUARE * i + 1), order), 0);", "levels + SQUARE * i), order), 0);", "each short coefficient keeps its signed value and compact position"],
+    ["the compact place restarts at every short square", "jpeg-writer.c", "list_low_levels", "wasm_i8x16_add(order, places), 0);", "wasm_i8x16_add(order, SPLAT8(0)), 0);", "each short coefficient keeps its signed value and compact position"],
+    ["a short list omits the preceding byte of the first square", "jpeg-writer.c", "list_low_levels", "place[-1] = 255;\n#pragma clang loop vectorize", "place[-1] = 0;\n#pragma clang loop vectorize", keeps],
+    ["a later short square overwrites a preceding run", "jpeg-writer.c", "list_low_levels", "ends += some && run > 1;", "if (ends) l->ends[0] = 0;\n\t\tends += some && run > 1;", "a later short run keeps earlier counts"],
+    ["a later short square overwrites a preceding sign", "jpeg-writer.c", "list_low_levels", "count += some && run;", "if (count) level[0] = 2;\n\t\tcount += some && run;", "a later short square keeps all earlier entries"],
+    ["the short list loses its pending suffix", "jpeg-writer.c", "list_low_levels", "*run_before = run;\n\tonly_proof(", "*run_before = 0;\n\tonly_proof(", "the short list returns both lengths and the count after its final square"],
     ["a level list omits the last nonempty group", "jpeg-writer.c", "list_groups", "for (int i = 0; i < groups; i++)\n\tLOOP(\n\t\twrites(i, count, next, filled", "for (int i = 0; i + 1 < groups; i++)\n\tLOOP(\n\t\twrites(i, count, next, filled", "the final entry count includes every group"],
     ["a level list reads the first group twice", "jpeg-writer.c", "list_groups", "const int number = l->group[i];", "const int number = l->group[0];", "each listed group contributes its set bits exactly once"],
     ["a group ignores its highest level bit", "jpeg-writer.c", "list_groups", "const unsigned some = mask[number];", "const unsigned some = mask[number] & 127;", "each listed group contributes its set bits exactly once"],

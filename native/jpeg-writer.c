@@ -1804,9 +1804,13 @@ PROMISE(
 #undef note_ends
 #endif
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-short-list.h"
+#endif
+
 /* The same for places 1 to 8. Here, blocks often have the last level, and ends
  * of no block don't get an entry. */
-/* Proof: any-loads */
+/* Proof: values; separate */
 STEP void
 list_low_levels(List *l, const int8_t *levels, const uint64_t *masks, int n, int *run_before)
 PROMISE(
@@ -1814,21 +1818,33 @@ PROMISE(
 	needs(object(levels, SQUARE * CHUNK) && object(masks, 8 * n))
 	writes(ALL(l->place), ALL(l->level), l->count, ALL(l->ends), l->end_count, *run_before)
 	gives(l->count >= 0 && l->count <= ENTRIES && l->end_count >= 0 && l->end_count <= CHUNK && LONGER_RUN(*run_before))
+	gives(l->place[FRONT - 1] == 255 && l->count <= 9 * n && l->end_count <= n && *run_before <= before(*run_before) + n)
 )
 {
 	uint8_t *const place = l->place + FRONT;
 	int8_t *const level = l->level;
 	int count = 0, ends = 0, run = *run_before;
+	only_proof(int square = 0, written = 0, records = 0, pending = *run_before;)
 	vec places = wasm_i8x16_const_splat(0);
 	place[-1] = 255;
 #pragma clang loop vectorize(disable) unroll(disable)
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, count, ends, run, places, ALL(l->place), ALL(l->level), ALL(l->ends))
+		writes(i, count, ends, run, places, square, written, records, pending, ALL(l->place), ALL(l->level), ALL(l->ends))
 		keeps(i >= 0 && i <= n && count >= 0 && count <= 9 * i && ends >= 0 && ends <= i && run >= 0 && run <= MOST_RUN - CHUNK + i)
+		keeps(square == i && count == written && ends == records && run == pending)
+		keeps(place[-1] == 255 && places.l[0] == SHORT_PLACES(i) && run <= entered(run) + i)
 		lessens(n - i)
 	)
 	{
+		only_proof(
+			const unsigned bits = (masks[square] & 510) / 2;
+			const int has = bits != 0, with_end = has && pending, with_record = has && pending > 1;
+			const int target = written + with_end + SHORT_PREFIX(bits);
+			const uint8_t old_pos = place[SHORT_SLOT];
+			const int8_t old_level = level[SHORT_SLOT];
+			const uint32_t old_end = l->ends[SHORT_END];
+		)
 		const unsigned some = masks[i] >> 1 & 255;
 		place[count] = (uint8_t) (SIDE * i - 1);
 		level[count] = 0;
@@ -1842,10 +1858,29 @@ PROMISE(
 		count += __builtin_popcount(some);
 		places = wasm_i8x16_add(places, SPLAT8(SIDE));
 		IN_ORDER(places);
+		only_proof(
+			__CPROVER_assert(count == written + with_end + __builtin_popcount(bits) && ends == records + with_record,
+				"only an occupied short square can have a leading end and a long run record");
+			__CPROVER_assert(!with_end || (place[written] == (uint8_t) (square * 8 - 1) && level[written] == 0),
+				"the short end lies before the first coefficient of the square");
+			__CPROVER_assert(!with_record || l->ends[records] == ((uint32_t) pending << 16 | written),
+				"long short-band runs have their own length and unshifted slot");
+			__CPROVER_assert(SHORT_END >= records || l->ends[SHORT_END] == old_end, "a later short run keeps earlier counts");
+			__CPROVER_assert(!(bits >> SHORT_BIT & 1) || (target < count && level[target] == levels[SQUARE * square + 1 + SHORT_BIT] &&
+				place[target] == 8 * square + SHORT_BIT), "each short coefficient keeps its signed value and compact position");
+			__CPROVER_assert(SHORT_STAYS(l, written, old_pos, old_level), "a later short square keeps all earlier entries");
+			__CPROVER_assert(run == (!has ? pending + 1 : (bits & 128) ? 0 : 1), "a short square with its last place occupied clears the pending count");
+			square++;
+			written = count;
+			records = ends;
+			pending = run;
+		)
 	}
 	l->count = count;
 	l->end_count = ends;
 	*run_before = run;
+	only_proof(__CPROVER_assert(square == n && written == l->count && records == l->end_count && pending == *run_before,
+		"the short list returns both lengths and the count after its final square");)
 }
 
 #ifdef CBMC
