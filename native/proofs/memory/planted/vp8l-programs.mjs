@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a green cache write takes red from a full slot", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "channel (cache i) 1", "channel (cache i) 2"],
+    ["the green padding repeats slot one", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "(channel (cache 0) 1)", "(channel (cache 1) 1)"],
+    ["the last hit reads the physical slot before its own", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "(member : k ∈ ks) : cache (1 + k)", "(member : k ∈ ks) : cache k"],
+    ["the cache lookup pays for its padding as real green pixels", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "(bytes cache v).take (count tag)", "(bytes cache v).take 3"],
+    ["a physical green lookup uses the following specification slot", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "argb d.cache[k]!", "argb d.cache[k + 1]!"],
+    ["an inactive physical byte is dropped before checking room", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "(bytes cache v).length = 3", "(bytes cache v).length = 2"],
     ["green packed hits give the second slot only ten bits", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "(v >>> 11) &&& 2047", "(v >>> 11) &&& 1023"],
     ["the third green cache address begins in bit twenty-one", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "v >>> 22", "v >>> 21"],
     ["the final one-based green slot accepts an eleventh bit", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "1 + c < 1024 →", "1 + c < 2048 →"],
