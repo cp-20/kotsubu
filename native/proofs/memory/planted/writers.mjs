@@ -657,6 +657,15 @@ export default [
 ];
 
 export const programs = [
+    ["a gray DC block is charged to a color component", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "⟨0, r.levels y x,", "⟨1, r.levels y x,"],
+    ["a gray row repeats the preceding block at its last position", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "block r (x + n) y", "block r (x + n - 1) y"],
+    ["the gray predictor uses its current block", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "r.levels y (x + n - 1) 0", "r.levels y (x + n) 0"],
+    ["the gray predictor forgets its input before a partial row", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "then p 0 else", "then 0 else"],
+    ["a gray DC scan skips the first column of the input", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "r.levels y (x + i) 0", "r.levels y (x + i + 1) 0"],
+    ["an unrelated mean controls the gray difference", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "now - prior p r x y i", "now - prior p r x (y + 1) i"],
+    ["a gray row has its last entry first", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "(List.range n).map", "(List.range n).reverse.map"],
+    ["the gray mean overwrites the blue prediction", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "last p xs 1 = p 1", "last p xs 1 = prior p r x y n"],
+    ["a padded gray row issues another DC word", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "(xs.flatMap Block.raw).length = n", "(xs.flatMap Block.raw).length = n + 1"],
     ["the progressive mean buffer has the sequential slot width", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "flatMap (TokenBuffer.put 0)", "flatMap (TokenBuffer.put 3)"],
     ["the progressive mean directory reverses the input sequence", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "(stream p xs).map some", "(stream p xs).reverse.map some"],
     ["the row has an additional DC word after the last block", "proofs/Spec/JpegMeanBytes.lean", "Spec.JpegMeanBytes", "(stream p xs).length = xs.length", "(stream p xs).length = xs.length + 1"],
