@@ -1258,7 +1258,7 @@ first(const uint8_t *input, Cursor *in, const uint32_t *values, const uint16_t *
 PROMISE(
 	needs(object(input, INPUT_ROOM))
 	LOOKS(input, in, 1)
-	needs(object(values, sizeof(*values) << AC_BITS) && object(table, sizeof(*table) << DC_BITS) && object(codes, sizeof(*codes)))
+	needs(object(values, sizeof(*values) << AC_BITS) && IN_TABLES(table, dc) && object(codes, sizeof(*codes)))
 	needs(low >= 0 && low <= 13)
 	tells(INITIAL_SINGLE(in, INITIAL_CELL(values, in)))
 )
