@@ -84,7 +84,8 @@ In [vp8/encoder.c](../native/vp8/encoder.c), macroblocks can have finer or coars
 `use_steps`, `set_steps`, `set_prices`, `finer_step`, `coarser_step`, `smoothing_for`, `share_of_zeros`, `leave_out_steps`, `sample_picture`, `set_varied`, `strip_at`,
 `strip_of_planes` and `code_row` are new, and `set_quantizers`, `write_settings`, `begin_batch`, `is_plain`, `put_nothing`, `code_macroblock`,
 `take_macroblock`, `code_column`, `code_strip`, `set_scores`, `find_least`, `need_stronger_waves` and `add_picture` have changed for that, and `lossy_open` and
-`try_lossless` in [webp.c](../native/webp.c), too. In opaque macroblocks, `sharpen` and what it calls also move colors now. codec.c reads animated WebP and PNG files for AVIF in another way:
+`try_lossless` in [webp.c](../native/webp.c), too. In opaque macroblocks, `sharpen` and what it calls also move colors now.
+No proof of `add_macroblock`, `vp8_flush` and `hand_over` passes for this version. codec.c reads animated WebP and PNG files for AVIF in another way:
 `movie_open`, `movie_next`, `movie_close` and `draw_changes` have no proof, nor what `sequence_open`, `sequence_add`, `add_frames` and
 `add_animation` share with them. Without marks, only a first frame is drawn now, so `animation_next`, `apng_next`, `webp_next` and what they
 call to draw have changed. `mcus_to_row` in [jpeg-reader.c](../native/jpeg-reader.c) tells `read_few` in

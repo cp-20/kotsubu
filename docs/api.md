@@ -521,9 +521,9 @@ The same number means something else for each picture: at Q80, a blue sky looks 
 lost details that one sees. So without a number, or with `quality: "auto"`, each picture gets its own quality, and none should
 look bad. Kotsubu looks at about 100 to 200 squares of
 16 × 16 pixels, and guesses how well the picture hides losses. That happens for still WebP files, which get between Q50 and Q88,
-and for still AVIF files, which get between Q55 and Q69. AVIF animations get a quality from Q56 to Q66 that
-fits their first frame, or Q69 if that frame needs more. All others get a quality that is enough for nearly all pictures: Q75
-for JPEG, Q80 for WebP animations, and Q80 or Q69 for pictures with less than 16 of these squares.
+and for still AVIF files, which get between Q55 and Q80, or from Q45 on for drawings and screenshots. AVIF animations get a quality
+from Q56 to Q66 that fits their first frame, or Q69 if that frame needs more. All others get a quality that is enough for nearly all
+pictures: Q75 for JPEG, Q80 for WebP animations, and Q80 or Q69 for pictures with less than 16 of these squares.
 
 The goal is 75 points of [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2). The guess is about 3 points off, so
 some files look worse than that. All WebP files together had these sizes compared with Q80. Behind them is how many had less than 71 points,
@@ -536,14 +536,14 @@ and how many would have at Q80:
 | 200 photos, 1000 pixels | -13 % | 3.5 % (1.0 %) |
 | 488 others, 1000 pixels | -20 % | 2.3 % (0.2 %) |
 
-The same for AVIF, compared with Q69, for pictures that its formula wasn't fitted to:
+The same for AVIF, compared with Q69. We fitted the formula ten times, each time without a tenth of the pictures, and counted only these:
 
 | Public pictures | AVIF | Below 71 points |
 | --- | ---: | ---: |
-| 149 photos, 360 pixels | -11 % | 4.0 % (2.0 %) |
-| 363 others, 360 pixels | -14 % | 0.6 % (0.6 %) |
-| 135 photos, 1000 pixels | -6 % | 5.9 % (2.2 %) |
-| 265 others, 1000 pixels | -13 % | 1.5 % (0.4 %) |
+| 443 photos, 360 pixels | -8 % | 1.4 % (1.4 %) |
+| 770 others, 360 pixels | -16 % | 0.8 % (0.4 %) |
+| 423 photos, 1000 pixels | -5 % | 0.7 % (1.9 %) |
+| 604 others, 1000 pixels | -14 % | 0.7 % (0.3 %) |
 
 WebP has one color for 2 × 2 pixels. So a few pictures with very fine patterns of strong colors look
 worse than the guess says. For these, use `lossless: true` or AVIF.

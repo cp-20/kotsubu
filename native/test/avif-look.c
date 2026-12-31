@@ -9,7 +9,7 @@ static int least, between, highest, drawings;
 static void
 check(void)
 {
-	const int width = 1 + some(300), height = 1 + some(300), halved = some(2), animated = !some(3), most = some(4) ? 56 + some(44) : 1 + some(99);
+	const int width = 1 + some(300), height = 1 + some(300), halved = some(2), animated = !some(3), usual = some(4) ? 56 + some(44) : 1 + some(99);
 	const enum LookInput input = some(2) ? LOOK_RGBA : halved ? LOOK_HALVED : LOOK_WHOLE;
 	const size_t blocks = (size_t) ((width + 15) & ~15) * ((height + 15) & ~15), size = input == LOOK_RGBA ? 4 * (size_t) width * height : halved ? blocks / 2 * 3 : 3 * blocks;
 	uint8_t *const data = malloc(size);
@@ -17,24 +17,25 @@ check(void)
 	for (size_t i = 0; i < size; i++)
 		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
 	const Looks l = { data, input, width, height, input != LOOK_RGBA };
-	const int quality = avif_quality(&l, halved, animated, most);
+	const int quality = avif_quality(&l, halved, animated, usual);
 	Look look;
 	find_look(&look, &l);
-	const float target = LOOK_TARGET + (halved ? 0 : animated ? 3 : 2);
 	const int drawn = !animated && av1_is_drawn(&(Av1Picture) { .rgba = input == LOOK_RGBA ? data : NULL, .planes = { data }, .stride = input == LOOK_RGBA ? 4 * width : (width + 15) & ~15 }, width, height, 0);
-	if (most <= LEAST_AVIF || !look.known) {
-		if (quality != most)
-			fail("%d x %d: quality %d instead of %d", width, height, quality, most);
+	const float target = 75 + (animated && !halved ? 3 : 0);
+	const int first = drawn && (width / 16) * (height / 16) >= 80 ? 45 : 55, most = animated ? usual : halved ? 74 : 80;
+	if (!look.known || most <= first) {
+		if (quality != usual)
+			fail("%d x %d: quality %d instead of %d", width, height, quality, usual);
 	}
 	else {
-		if (quality < LEAST_AVIF || quality > most)
+		if (quality < first || quality > most)
 			fail("%d x %d: quality %d of at most %d", width, height, quality, most);
-		else if (quality < most && avif_points(&look, halved, drawn, quality) < target)
+		else if (quality < most && avif_points(&look, halved, animated, drawn, quality) < target)
 			fail("%d x %d, halved %d: quality %d of at most %d is too low", width, height, halved, quality, most);
-		else if (quality > LEAST_AVIF && avif_points(&look, halved, drawn, quality - 1) >= target)
+		else if (quality > first && avif_points(&look, halved, animated, drawn, quality - 1) >= target)
 			fail("%d x %d, halved %d: quality %d is too high", width, height, halved, quality);
 		drawings += drawn;
-		quality == LEAST_AVIF ? least++ : quality < most ? between++ : highest++;
+		quality == first ? least++ : quality < most ? between++ : highest++;
 	}
 	free(data);
 }

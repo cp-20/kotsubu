@@ -19,7 +19,7 @@ function pixels(width, height, noise, flat) {
 }
 const same = (a, b) => Buffer.compare(Buffer.from(a.data), Buffer.from(b.data)) === 0;
 
-for (const [format, least, most] of [["webp", 50, 88], ["avif", 55, enough.avif]]) test(`quality auto gives a still ${format} picture one of the qualities from ${least} to ${most}`, async () => {
+for (const [format, least, most] of [["webp", 50, 88], ["avif", 45, 80]]) test(`quality auto gives a still ${format} picture one of the qualities from ${least} to ${most}`, async () => {
     // AVIF files never are lossless below Q100.
     const found = new Set(), exactness = format === "webp" ? { lossless: false } : {};
     for (const [noise, flat] of [[0, true], [12, false], [60, false]]) {

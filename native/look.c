@@ -319,14 +319,14 @@ look_points(const Look *l, const LookWeights *w, int quality, float step)
 	float sum = w->first + (w->quality + w->busy * l->facts[1] + w->square * q) * q;
 	for (int i = 0; i < LOOK_FACTS; i++)
 		sum += w->facts[i] * l->facts[i];
-	return sum + weighted(w->waves, l->waves, step) + weighted(w->means, l->means, step) + weighted(w->colors, l->colors, step)
+	return sum + weighted(w->waves, l->waves, step) + weighted(w->means + w->busy_means * l->facts[1], l->means, step) + weighted(w->colors, l->colors, step)
 		+ weighted(w->strong_waves, l->strong_waves, step) + weighted(w->strong_means, l->strong_means, step);
 }
 
 static float
 webp_points(const Look *l, int quality)
 {
-	static const LookWeights weights = { 91.379f, { -3.0655f, -0.42338f, -0.53386f, -3.7486f, -0.32024f, -0.43519f, -1.1572f, -0.72936f }, 9.3591f, -246.06f, 1.7155f, 0.89551f, 0.24956f, -6.9765f, -39.464f, 48.547f };
+	static const LookWeights weights = { 91.379f, { -3.0655f, -0.42338f, -0.53386f, -3.7486f, -0.32024f, -0.43519f, -1.1572f, -0.72936f }, 9.3591f, -246.06f, 1.7155f, 0.89551f, 0.24956f, -6.9765f, -39.464f, 48.547f, 0 };
 	/* A wave of the format is twice as long as here. */
 	return look_points(l, &weights, quality, vp8_step(quality) / 2.f);
 }

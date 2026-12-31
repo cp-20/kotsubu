@@ -47,9 +47,9 @@ PROMISE(
 );
 
 /* The weights of a sum that gives the points: of the facts, of what is lost, of (Q - 72) / 20 and its square, and of that times how busy the
- * picture is */
+ * picture is. The last one is for the loss of means, times how busy the picture is: such a loss shows more next to details. */
 typedef struct {
-	float first, facts[LOOK_FACTS], waves, means, quality, square, busy, colors, strong_waves, strong_means;
+	float first, facts[LOOK_FACTS], waves, means, quality, square, busy, colors, strong_waves, strong_means, busy_means;
 } LookWeights;
 /* The points of a file with this quality, probably. `step` is that of its waves if their squares have the same sum as those of the pixels. */
 float look_points(const Look *l, const LookWeights *w, int quality, float step)

@@ -15,7 +15,7 @@ const exact = { webp: choices.lossless, png: ["auto", true] };
 export const fits = (format, lossless = "auto") => (exact[format] ?? ["auto"]).includes(lossless);
 
 /** For quality "auto": nearly all pictures of any kind look good with these qualities, which is 71 points of SSIMULACRA2 or more. A still
-    WebP or AVIF file gets what it needs instead, which can also be a bit more for WebP. This bit tells the C functions so. native/look.h has the goal. */
+    WebP or AVIF file gets what it needs instead, which can also be a bit more. This bit tells the C functions so. native/look.h has the goal. */
 export const enough = { webp: 80, jpeg: 75, "baseline-jpeg": 75, avif: 69 }, look = 1 << 10;
 
 // The time that a conversion should take on Cloudflare, in tenths of a ms, stands above all others. 0 is the usual limit of a free Worker.

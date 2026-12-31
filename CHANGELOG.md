@@ -58,6 +58,10 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
   28 → 21.5 ms. Every pixel is the same as before.
 - **No color profile of 3 KB in results for scans from Canon devices.** `sRGB v1.31 (Canon)` says the same as sRGB, like the profiles that Kotsubu already left out. Two
   scans have 24 and 29 % fewer bytes as WebP with 360 pixels, with the same pixels.
+- **AVIF files without `quality` look more alike.** Screenshots and drawings looked better than they had to, so they can have less than quality 55 now, down
+  to 45, which makes them 3 % and 6 % smaller. Pictures that need more than 69 can get up to 80. Of 1,281 public pictures, 13 have less than 71 points now with 1000
+  pixels, and not 24. With 360, it's 22 and not 18: photos stay the same, but 7 instead of 3 screenshots are below, all with 67 points or more. All files together take
+  2.5 % and 0.8 % fewer bytes. Pictures with more than quality 69, about one in 10, take 2 to 7 % more time.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of
