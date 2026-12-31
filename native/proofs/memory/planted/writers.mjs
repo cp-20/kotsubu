@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["duplicate names are allowed in the first position", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "(unique : names.Nodup)", "(unique : names.tail.Nodup)"],
+    ["the claimed occurrence belongs to the adjacent kind", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "s.kind i = t.kind ∧ s.value i", "s.kind i = t.kind + 1 ∧ s.value i"],
+    ["the value of the following mask entry is used", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "s.value i = t.meaning ∧", "s.value (i + 1) = t.meaning ∧"],
+    ["the same kind is reported at the next position", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "s.kind j = t.kind → j = i)", "s.kind j = t.kind → j = i + 1)"],
+    ["a raw token also has a leading one", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "then Issued.prefixOf s.output t = 0", "then Issued.prefixOf s.output t = 1"],
+    ["the selected table slot is advanced by one", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "s.tables[t.meaning.code]? = some a", "s.tables[t.meaning.code + 1]? = some a"],
+    ["a symbol is duplicated in the length list", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "(a.table.map Prod.fst).count t.meaning.symbol = 1", "(a.table.map Prod.fst).count t.meaning.symbol = 2"],
+    ["a numbered entry is missing at its symbol", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "((number .jpeg a.table).map Prod.fst).count t.meaning.symbol = 1", "((number .jpeg a.table).map Prod.fst).count t.meaning.symbol = 0"],
+    ["the assigned word belongs to another symbol", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "(t.meaning.symbol, w) ∈ number", "(t.meaning.symbol + 1, w) ∈ number"],
+    ["the longest legal codes cannot be assigned", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "1 ≤ w.size ∧ w.size ≤ 16", "1 ≤ w.size ∧ w.size ≤ 15"],
+    ["the code starts one bit too early in the issued word", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "s.output t = 256 * w.value", "s.output t = 128 * w.value"],
+    ["the stored length is off by one", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "s.output t = 256 * w.value + w.size", "s.output t = 256 * w.value + w.size + 1"],
+    ["the joined result loses the highest payload bit", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "⟨t.meaning.plain, t.payload⟩ := by", "⟨t.meaning.plain - 1, t.payload⟩ := by"],
+    ["a restored refinement field has a different value", "proofs/Spec/JpegEntries.lean", "Spec.JpegEntries", "⟨t.meaning.plain, t.payload⟩ := by", "⟨t.meaning.plain, t.payload + 1⟩ := by"],
     ["a single correction bit is treated as absent", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "if w.size = 0 then [] else", "if w.size ≤ 1 then [] else"],
     ["correction bits are emitted twice", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "then [] else [⟨none, w⟩]", "then [] else [⟨none, w⟩, ⟨none, w⟩]"],
     ["a correction word is given a Huffman prefix", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "then [] else [⟨none, w⟩]", "then [] else [⟨some (2, 0), w⟩]"],
