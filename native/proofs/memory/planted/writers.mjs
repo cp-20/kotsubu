@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the final sign test accepts only quiet blocks", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "¬ RefinementQuiet.quiet scan a.q", "RefinementQuiet.quiet scan a.q"],
+    ["a new sign leaves the previous pending span in place", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "run scan (left ++ a :: src) before", "run scan (left ++ src) before"],
+    ["the last signed square is counted twice at the boundary", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "RefinementPending.run s scan a.q (targets src)).length", "RefinementPending.run s scan a.q (a.q :: targets src)).length"],
+    ["the final sign drops its trailing corrections", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "Refine.bits (ACTarget.layout scan q 1).tail ++", "Refine.bits (ACTarget.layout scan q 1).tail.dropLast ++"],
+    ["the previous signs' corrections leak into the suffix", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "= RefinementPending.string scan a.q (targets src)", "= RefinementPending.string scan a.q (targets left ++ targets src)"],
+    ["the previous pending string follows the following squares", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "bits scan (left ++ a :: src) =\n      ACMany.corrections", "bits scan (a :: src ++ left) =\n      ACMany.corrections"],
+    ["the suffix is interpreted in reverse block order", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "ACMany.corrections (RefinementPending.run s scan a.q (targets src))", "ACMany.corrections (RefinementPending.run s scan a.q (targets src)).reverse"],
     ["the final quiet blocks are recorded in reverse order", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "src.map Source.q", "src.reverse.map Source.q"],
     ["the last square can have a sign in a quiet suffix", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "∀ a ∈ src, RefinementQuiet.quiet", "∀ a ∈ src.dropLast, RefinementQuiet.quiet"],
     ["a later square's corrections precede the old string", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "bs ++ RefinementDigits.square scan a.q", "RefinementDigits.square scan a.q ++ bs"],
