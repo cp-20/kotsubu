@@ -605,6 +605,16 @@ export default [
 ];
 
 export const programs = [
+    ["a short end is searched one place too late", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "((query k ws).1, visit", "((query (k + 1) ws).1, visit"],
+    ["the update slips to the next short-band token", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "visit (change 1) k v ws", "visit (change 1) (k + 1) v ws"],
+    ["a record at the requested slot is passed over", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "(earlier : s.index < k)", "(earlier : s.index ≤ k)"],
+    ["the short end lookup accepts a wrapped mask location", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "(small : k < 2048)", "(small : k ≤ 2049)"],
+    ["skip restores the incoming run instead of walking the prefix", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "observation k v (records (finish s left) right)", "observation k v (records s right)"],
+    ["a scan ignores an end at the very first active slot", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "(before : k < s.index)", "(before : k ≤ s.index)"],
+    ["a missing record now stands for an empty end", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "observation k v (records s xs) = (1, v)", "observation k v (records s xs) = (0, v)"],
+    ["the first short end counts its own square", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "observation s.index v (records s (b :: bs)) =\n      (s.pending,", "observation s.index v (records s (b :: bs)) =\n      (s.pending + 1,"],
+    ["the active short list ignores its prefix", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "let ws := records (beginAt run) (left ++ b :: right)", "let ws := records (beginAt run) (b :: right)"],
+    ["two blocks no longer require a short end update", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "observation s.index v ws =\n      (s.pending, if 1 <", "observation s.index v ws =\n      (s.pending, if 2 <"],
     ["the short scan issues two slots for its leading end", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "if front s b then 1 else 0", "if front s b then 2 else 0"],
     ["a short scan discards the previous slot index", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "⟨s.index + (if front", "⟨0 + (if front"],
     ["the last level is left out of a short block", "proofs/Spec/JpegShortNotes.lean", "Spec.JpegShortNotes", "else 0) + b.signs, n,", "else 0) + (b.signs - 1), n,"],
