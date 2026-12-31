@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the slot expansion begins one token late", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "(RefinementChunk.records run dst) 0", "(RefinementChunk.records run dst) 1"],
+    ["the expansion ignores the first square's slots", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "RefinementList.slots [] dst", "RefinementList.slots [] dst.tail"],
+    ["the final end record is omitted", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "(RefinementChunk.records run dst) 0", "(RefinementChunk.records run dst).dropLast 0"],
+    ["a split processes its first note twice", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "(left ++ [b]) = step", "(left ++ [b, b]) = step"],
+    ["the expansion index returns to zero after a split", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "ACJoined.expand ws t.index", "ACJoined.expand ws 0"],
+    ["the internal batch starts with a pending correction digit", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "(inputs scan (beginAt run) [] src)", "(inputs scan (beginAt run) [true] src)"],
+    ["the expanded batch returns its words in reverse order", "proofs/Spec/JpegRefinementExpansion.lean", "Spec.JpegRefinementExpansion", "(inputs scan (beginAt run) [] src).map", "(inputs scan (beginAt run) [] src).reverse.map"],
     ["the input list ends before its last signed square is checked", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "accepted scan bs a ∧ checked", "(src ≠ [] → accepted scan bs a) ∧ checked"],
     ["a sign tests the previous corrections backwards", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "accepted scan bs a ∧ checked", "accepted scan bs.reverse a ∧ checked"],
     ["a quiet square clears the previous string", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "entries scan a.q) bs", "entries scan a.q) []"],
