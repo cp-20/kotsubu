@@ -103,7 +103,7 @@ test("format and quality auto next to files that look as good", async () => {
     assert.equal(row(50, 900).o[0], null, "nobody knows the size below the lowest quality");
     const some = made(), [photo, , screen, film] = some.pictures;
     photo.auto = { k: [5900, 78, "avif"], o: [10_000, 12_000] }; screen.auto = { k: [3000, 80, "webp"], o: [4000, null] };
-    photo.s360.auto = [4.5, 6000, "avif"]; photo.s360.avif = [300, 12_000]; screen.s360.auto = [6, 3000, "webp"]; film.s360.auto = [20, 50_000, "webp"];
+    photo.s360.auto = [4.5, 6000, "avif"]; photo.s360.avif = [300, 12_000]; screen.s360.auto = [6, 3000, "webp"]; film.s360.auto = [20, 50_000, "avif"];
     const auto = automatic(timed(some), 2);
     assert.deepEqual({ ...auto, bytes: auto.bytes.map(v => +v.toFixed(3)), avifs: +auto.avifs.toFixed(2) }, { count: 2, bytes: [.67, 1, 1.2], points: 79, avifs: 1.03, time: [9, 600], within: [.25, .25, 0], picked: .5 });
     assert.equal(automatic(timed(made()), 2), undefined);
@@ -113,6 +113,8 @@ test("format and quality auto next to files that look as good", async () => {
         assert.deepEqual(all("#auto .race").map(r => all(".big", r).map(e => e.textContent)), [["67%", "100%", "120%"], ["25%", "25%", "0%"]]);
         assert.match(text("#auto"), /Its AVIF files are 103% larger than ours, but the usual one takes 600 ms instead of 9\.0 ms/);
         assert.deepEqual(all("#auto .formats strong").map(e => e.textContent), ["−41%", "−25%"]);
+        // The page once said that animations stay WebP files, while more than a third of them were AVIF files.
+        assert.match(text("#auto"), /Kotsubu made AVIF files of 1 of these 1, and/);
     });
     assert(sentences(some, null)["README.md"].some(s => String(s).includes('`quality: "auto"`, 25% do. A still picture then usually takes 33% fewer bytes than a WebP file of another that looks as good. An AVIF file of that one takes 600 ms.')));
 });

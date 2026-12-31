@@ -87,11 +87,11 @@ export function first(data, { style, script, second, bundle } = {}) {
         rows: own.map(x => ({ name: x.name, note: x.note, values: [ratio(1)(x.list), 1], gain: part(ratio(1)(x.list) - 1) })),
     });
     // Three files that look equally good
-    const auto = automatic(all, f), both3 = ["Kotsubu", `${other}, WebP`, `${other}, AVIF`], chosen = auto ? measure({
+    const films = all.filter(p => p.frames > 1), auto = automatic(all, f), both3 = ["Kotsubu", `${other}, WebP`, `${other}, AVIF`], chosen = auto ? measure({
         id: "auto", name: "Format and quality “auto”", claim: `${percent(Math.abs(1 - auto.bytes[0]))} ${auto.bytes[0] < 1 ? "smaller" : "larger"} than WebP at the same quality`, programs: both3, show: percent, all: auto.bytes,
         text: [`With <code>format: "auto"</code> and <code>quality: "auto"</code>, Kotsubu looks at each picture and picks both. These files have the same points of quality, usually ${show(auto.points)}. A WebP file of ${html(other)} is 100%.`, `Its AVIF files are ${Math.abs(auto.avifs) < .05 ? "about as large as ours" : `${percent(Math.abs(auto.avifs))} ${auto.avifs > 0 ? "larger" : "smaller"} than ours`}, but the usual one takes ${ms(auto.time[1])} instead of ${ms(auto.time[0])}.`],
         rows: own.map(x => { const a = automatic(x.all, f); return { name: x.name, note: x.note, values: a ? a.bytes : [], gain: a ? part(a.bytes[0] - 1) : null }; }),
-        foot: `Bars are medians, and the last column compares with its WebP. Both packages got the same small still pictures. Kotsubu picked AVIF for ${percent(auto.picked)} of them, and WebP for the others. For ${html(other)}, we looked for the quality with the same points.`, inside: `<h3>Within the 10 ms of the free plan</h3>${race(both3, auto.within, percent, 1)}<p class="note">${whole(all.length)} pictures, also animations. Those stay WebP files with a fixed quality, and ${html(other)} doesn’t write them as AVIF.</p>`,
+        foot: `Bars are medians, and the last column compares with its WebP. Both packages got the same small still pictures. Kotsubu picked AVIF for ${percent(auto.picked)} of them, and WebP for the others. For ${html(other)}, we looked for the quality with the same points.`, inside: `<h3>Within the 10 ms of the free plan</h3>${race(both3, auto.within, percent, 1)}<p class="note">${whole(all.length)} pictures, also animations. Kotsubu made AVIF files of ${whole(films.filter(p => p.s360?.auto?.[2] === "avif").length)} of these ${whole(films.length)}, and ${html(other)} doesn’t write them as AVIF.</p>`,
     }) : "";
     const worker = bundle && bundles(bundle), upload = worker ? measure({
         id: "bundle", name: "Bundle size", claim: worker.claim, programs, show: size, all: [worker.usual.gzip, worker.other.gzip],
