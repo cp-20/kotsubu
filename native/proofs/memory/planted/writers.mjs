@@ -517,6 +517,14 @@ export default [
 ];
 
 export const programs = [
+    ["the first and last amplitude fragments must fit in one word", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "(Fragments.put p kind table symbol w).length ≤ 2", "(Fragments.put p kind table symbol w).length ≤ 1"],
+    ["an initial level always has just one word", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "(stream mode side op).length ≤ 2", "(stream mode side op).length ≤ 1"],
+    ["a single tail word is reserved for all amplitudes", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "(inputs mode side xs).length ≤ 2 * xs.length", "(inputs mode side xs).length ≤ xs.length + 1"],
+    ["a pending run leaves one more instruction", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "xs = [] := by", "xs = [.skip] := by"],
+    ["a zero run stops the square", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "(pending : 0 < c.ends)", "(pending : 0 ≤ c.ends)"],
+    ["the initial program excludes its last coefficient", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "xs.length ≤ scan.last + 1 - c.k", "xs.length ≤ scan.last - c.k"],
+    ["all initial instructions use the refinement allowance", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "(inputs s.mode side xs).length ≤ 2 *", "(inputs s.mode side xs).length ≤ 1 *"],
+    ["one initial word is missing from a full square", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "length ≤ 126", "length ≤ 125"],
     ["a final raw group is charged twice", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(CorrectionString.tokens bs).length ≤", "(CorrectionString.tokens bs).length + 1 ≤"],
     ["the path has no room for its first correction", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(bits xs)).length ≤ xs.length := by", "(bits xs)).length < xs.length := by"],
     ["a sign has to fit into the gap before it", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "≤ op.path.length + 1", "≤ op.path.length"],
