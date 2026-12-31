@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["a DC table symbol counts sign and amplitude separately", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "Signed.width (differenceAt p xs i b)", "Signed.width (differenceAt p xs i b) + 1"],
+    ["the eleventh bit of a DC amplitude is lost", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "n ≤ 11", "n ≤ 10"],
+    ["the side bit starts at the fifth code bit", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "s.kind j = 16 * b.side + n", "s.kind j = 32 * b.side + n"],
+    ["a DC entry selects the component instead of the side", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "s.value j = ⟨b.side, n, n⟩", "s.value j = ⟨b.channel, n, n⟩"],
+    ["the next unused directory entry names a block", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "inside : j < s.n", "inside : j ≤ s.n"],
+    ["the DC directory points to the block that follows its user", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "∃ i b, xs[i]? = some b", "∃ i b, xs[i + 1]? = some b"],
+    ["a directory entry names the previous amplitude", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "s.kind j = 16 * b.side + size p xs i b", "s.kind j = 16 * b.side + size p xs (i - 1) b"],
+    ["equal DC slots require an equal component number", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "j = l ↔ a.side = b.side", "j = l ↔ a.channel = b.channel"],
+    ["two DC entries with identical size are always shared", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "a.side = b.side ∧ size p xs i a", "size p xs i a"],
+    ["two slots with the same side have identical amplitudes", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "size p xs i a = size p xs k b :=", "differenceAt p xs i a = differenceAt p xs k b :="],
     ["the leading interval drops a pending block", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "bs.length = span d", "bs.length + 1 = span d"],
     ["the leading corrections lose the initial square", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "checked d v b (corrections bs)", "checked d v b (corrections bs.tail)"],
     ["an empty leading interval emits one zero", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "output d v b = []", "output d v b = [0]"],
