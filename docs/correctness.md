@@ -57,7 +57,7 @@ don't wait for them: they need all tests, and somebody starts the proofs by hand
 | Functions with SIMD | z3 | All 3,214 cases passed |
 
 **This doesn't mean that all of the code is proven.** It means that each statement with a proof
-is true for this version, if the things that [we trust](#what-is-proven-and-what-is-tested) are
+is true for that version, if the things that [we trust](#what-is-proven-and-what-is-tested) are
 right. Much has no such statement, and this page names it: whole conversions, for example, nearly
 everything about the pixels of TIFF and SVG files, [some ways through the functions with
 SIMD](#arithmetic), and all of the code that [repacks JPEG files](api.md#repacked-jpeg-files). For
