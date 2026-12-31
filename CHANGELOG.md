@@ -41,17 +41,26 @@ there, also where it would have taken a palette: with letters and thin lines, mu
 pixels, more often. That's the mean of 229 public photos and scans that we didn't tune with. About half of them stay as they are, and
 a few that are nearly empty become much smaller. All bytes together are 0.2 and 0.4 % fewer.
 
-**With `effort: "small"`, AVIF files are 5 to 7 % smaller than with the usual effort of 0.12.0 and the same look.** Until now, that was 2 to 5 %. Where it
-isn't clear if one large block or four small ones are better, the encoder codes an area in both ways, and keeps what costs less. For public pictures that we
-didn't tune with, at the same score of SSIMULACRA2:
+**With `effort: "small"`, still AVIF files are 5 to 12 % smaller than with the usual effort of 0.12.0 and the same look.** Until now, that was 2 to 6 %.
+Where it isn't clear if one large block or four small ones are better, the encoder codes an area in both ways, and keeps what costs less. In screenshots and
+drawings, it also does that for blocks of 4 × 4 pixels, which are new. For public pictures that we didn't tune with, at the same score of SSIMULACRA2:
 
 | Compared with the usual effort of 0.12.0, without `quality` | Before | Now |
 | --- | ---: | ---: |
 | Photos | -2 to -3 % | -5 to -6 % |
-| Screenshots and charts | -4 to -5 % | -6 to -7 % |
-| Drawings and logos | -3 % | -5 to -7 % |
+| Screenshots and charts | -5 to -6 % | -8 to -10 % |
+| Drawings and logos | -5 to -6 % | -10 to -12 % |
 
-On an AMD EPYC 9V74, a photo in a JPEG file takes 12.9 ms instead of 11.3 at 360 pixels, and 65 instead of 55 at 1000. With the usual effort, that's 5 and 20 ms.
+The usual effort got better, too, and 4 to 7 % of that are left. All of this takes longer than before. On an AMD EPYC 9V74:
+
+| | The usual effort now | `"small"` in 0.12.0 | `"small"` now |
+| --- | ---: | ---: | ---: |
+| A photo in a JPEG file, 360 pixels | 5 ms | 11 ms | 13 ms |
+| 1000 pixels | 20 ms | 55 ms | 65 ms |
+| A screenshot, 360 pixels | 5 ms | 7 ms | 10 ms |
+| 1000 pixels | 13 ms | 22 ms | 32 ms |
+| A drawing in an SVG file, 360 pixels | 3 ms | 4 ms | 6 ms |
+| 1000 pixels | 10 ms | 13 ms | 20 ms |
 
 ## 0.12.0
 

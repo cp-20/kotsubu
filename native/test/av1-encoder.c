@@ -51,6 +51,7 @@ static int wild;
 #define SURELY_FOUR(log, drawn) (wild ? (int) some(400) : (log) == 4 ? 140 - 10 * (drawn) : 200 - 50 * (drawn))
 #define SURELY_FLAT (wild ? (int) some(200) : 100)
 #define PROMISING (wild ? (int) some(200) : 105)
+#define LEAST_FOR_FOURTHS (wild ? (int) some(1000) : 200)
 #define CLOSE_PART (wild ? (int) some(50) : 5)
 #define CLOSE_BITS (wild ? (int) some(100) : 30)
 #define COST_OF_COLOR 40

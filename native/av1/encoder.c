@@ -5,6 +5,7 @@
 #include "encoder-blocks.h"
 #include "encoder-colors.h"
 #include "encoder-exact.h"
+#include "encoder-fourths.h"
 #include "encoder-headers.h"
 #include "encoder-hidden.h"
 #include "encoder-later.h"
@@ -125,6 +126,9 @@ flush(Av1 *a, const uint32_t *to)
 	return a->words;
 }
 
+/* The next blocks only need to know this about a mode. */
+static const uint8_t mode_groups[MODES] = { 0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0 };
+
 /* Modes with a direction can be turned by up to 3 steps. */
 INLINE uint32_t *
 put_angle(uint32_t *to, int mode, int steps)
@@ -235,6 +239,20 @@ put_parts(uint32_t *to, const Block *b, const Note *above, const Note *left)
 	return to;
 }
 
+/* How much the colors follow the brightness, section 5.11.45. One of both factors isn't 0. */
+STEP uint32_t *
+put_factors(uint32_t *to, const int factors[2])
+{
+	const int u = factors[0], v = factors[1];
+	const int sign_u = !u ? 0 : u < 0 ? 1 : 2, sign_v = !v ? 0 : v < 0 ? 1 : 2;
+	to = put(to, AT_LUMA_SIGNS, 3 * sign_u + sign_v - 1, 8);
+	if (u)
+		to = put(to, AT_LUMA_FACTOR + 4 * (3 * (sign_u - 1) + sign_v), abs(u) - 1, 16);
+	if (v)
+		to = put(to, AT_LUMA_FACTOR + 4 * (3 * (sign_v - 1) + sign_u), abs(v) - 1, 16);
+	return to;
+}
+
 /* Section 5.11.5, 5.11.7 and 5.11.18 */
 INLINE uint32_t *
 put_head(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, Note above, Note left, int skip, int x, int y)
@@ -243,7 +261,7 @@ put_head(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, Note above, Note 
 	if (a->number)
 		to = put_kind(a, to, kind, x, y, log);
 	if (kind != SAME)
-		to = put(to, AT_SKIP + above.skip + left.skip, skip, 2);
+		to = put(to, AT_SKIP + above.skip[0] + left.skip[0], skip, 2);
 	if (!a->lossless && !x && !y && (!skip || log < 6))
 		to = put_change(a, to);
 	if (a->number && a->later->guides && a->later->guides->used)
@@ -256,20 +274,13 @@ put_head(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, Note above, Note 
 				a->known_above[i][x / 8 + k].count = a->known_left[i][y / 8 + k].count = 0;
 		return to;
 	}
-	to = put(to, a->number ? AT_MODE_LATER + 2 * at_most(log - 2, 3) : AT_MODE + 2 * (5 * above.mode + left.mode), b->mode, MODES);
+	to = put(to, a->number ? AT_MODE_LATER + 2 * at_most(log - 2, 3) : AT_MODE + 2 * (5 * above.mode[0] + left.mode[0]), b->mode, MODES);
 	to = put_angle(to, b->mode, b->steps);
 	if (a->planes > 1) {
 		const int luma = !a->lossless;
 		to = put(to, (luma ? AT_COLOR_MODE_LUMA : AT_COLOR_MODE) + 2 * b->mode, b->color_mode, MODES + luma);
-		if (b->color_mode == FROM_LUMA) {
-			const int u = b->factors[0], v = b->factors[1];
-			const int sign_u = !u ? 0 : u < 0 ? 1 : 2, sign_v = !v ? 0 : v < 0 ? 1 : 2;
-			to = put(to, AT_LUMA_SIGNS, 3 * sign_u + sign_v - 1, 8);
-			if (u)
-				to = put(to, AT_LUMA_FACTOR + 4 * (3 * (sign_u - 1) + sign_v), abs(u) - 1, 16);
-			if (v)
-				to = put(to, AT_LUMA_FACTOR + 4 * (3 * (sign_v - 1) + sign_u), abs(v) - 1, 16);
-		}
+		if (b->color_mode == FROM_LUMA)
+			to = put_factors(to, b->factors);
 		else
 			to = put_angle(to, b->color_mode, b->color_steps);
 	}
@@ -351,7 +362,6 @@ put_block(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, int x, int y)
 {
 	const int log = b->log;
 	Note *const above = a->above + (a->x + x) / 8, *const left = a->left + y / 8;
-	static const uint8_t groups[MODES] = { 0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0 };
 	int any = 0;
 #pragma clang loop unroll(full)
 	for (int plane = 0; plane < PLANES; plane++) {
@@ -364,9 +374,9 @@ put_block(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, int x, int y)
 	if (!any && kind == CHANGED)
 		kind = SAME;
 	to = put_head(a, to, b, kind, *above, *left, !any, x, y);
-	const int transform = b->split && (any || kind == OWN) ? 2 : log;
+	const int transform = b->split && (any || kind == OWN) ? 2 : log, group = mode_groups[b->mode];
 	for (int i = 0; i < 1 << (log - 3); i++)
-		above[i] = left[i] = (Note) { !any, groups[b->mode], log, kind == OWN ? transform : log, transform, !!b->palettes[0] };
+		above[i] = left[i] = (Note) { { !any, !any }, { group, group }, log, kind == OWN ? transform : log, transform, !!b->palettes[0] };
 	for (int i = 0; i < 2 && b->parted && any; i++) {
 		above[i].rest = 3 - b->quartered[2 + i];
 		left[i].rest = 3 - b->quartered[2 * i + 1];
@@ -411,7 +421,7 @@ find_way(Av1 *a, Block *b, uint8_t *at, int x, int y, int number, int most)
 	b->around = around_of(p, at, x, y, 8);
 	prepare_price_list(&a->prices, a->tables, t.kinds > 2);
 	Way ways[2];
-	const int context = AT_MODE + 2 * (5 * a->above[(a->x + x) / 8].mode + a->left[y / 8].mode);
+	const int context = AT_MODE + 2 * (5 * a->above[(a->x + x) / 8].mode[0] + a->left[y / 8].mode[0]);
 	const Way *const w = try_block(&t, at, &p->known[number], context, &b->around, p->search, ways, s->levels[LUMA]);
 	if (!w)
 		return 0;
@@ -624,6 +634,138 @@ code_as_one(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	return code_block(a, put_split(a, to, x, y, log, 0), x, y, log, number);
 }
 
+/* Number i of four blocks with 4 x 4 pixels, at x, y of the superblock. If colors are halved, only the last one has them, for all four. */
+STEP uint32_t *
+put_fourth(Av1 *a, uint32_t *to, const Block *b, int i, int x, int y)
+{
+	Note *const above = a->above + (a->x + x) / 8, *const left = a->left + y / 8;
+	const int u = i & 1, v = i >> 1, halved = a->scene.halved, planes = halved && i < 3 ? 1 : a->planes;
+	const int skip = !b->ends[LUMA][0] && !b->ends[BLUE][0] && !b->ends[RED][0];
+	to = put(to, AT_SKIP + above->skip[u] + left->skip[v], skip, 2);
+	if (!x && !y)
+		to = put_change(a, to);
+	to = put(to, AT_MODE + 2 * (5 * above->mode[u] + left->mode[v]), b->mode, MODES);
+	if (planes > 1) {
+		to = put(to, AT_COLOR_MODE_LUMA + 2 * b->mode, b->color_mode, MODES + 1);
+		if (b->color_mode == FROM_LUMA)
+			to = put_factors(to, b->factors);
+	}
+	above->skip[u] = left->skip[v] = skip;
+	above->mode[u] = left->mode[v] = mode_groups[b->mode];
+	for (int k = 0; k < planes; k++) {
+		const int half = k && halved;
+		if (skip)
+			a->sums_above[k][((a->x + x) >> half) / 4] = a->sums_left[k][(y >> half) / 4] = 0;
+		else
+			to = put_transform(a, to, b, OWN, k, 0, x >> half, y >> half, 2, 0);
+	}
+	return to;
+}
+
+/* Code 8 x 8 pixels as four blocks. Returns NULL if the fast functions can't do that. */
+STEP uint32_t *
+code_fourths(Av1 *a, uint32_t *to, int x, int y)
+{
+	Scene *const s = &a->scene;
+	const int has_above = a->y + y > 0, has_left = a->x + x > a->first, columns = (a->x + x) / 8;
+	uint8_t *corner[PLANES];
+	Guess list[MOST_FOR_FOURTH];
+	vec done[4];
+	find_planes(s, x, y, corner);
+	Trial t = { .tables = a->tables, .prices = &a->prices, .q = s->quantizers, .kinds = MOST_KINDS, .no_above = !has_above, .no_left = !has_left };
+	const Around around = around_of(&s->plan, corner[LUMA], x, y, 8);
+	const int count = list_for_fourth(!has_above, !has_left, list);
+	prepare_price_list(&a->prices, a->tables, 1);
+	load_trial(&t, corner[LUMA], &around);
+	if (to - a->words > MOST_WORDS - WORDS_FOR_TRANSFORM - WORDS_FOR_HEAD)
+		to = flush(a, to);
+	to = put_split(a, to, x, y, 3, 1);
+	for (int i = 0; i < 4; i++) {
+		const int u = i & 1, v = i >> 1;
+		Block b = { .log = 2, .has_above = has_above || v, .has_left = has_left || u };
+		uint8_t *at[PLANES];
+		Guess g;
+		b.ends[LUMA][0] = code_fourth(&t, done, i, AT_MODE + 2 * (5 * a->above[columns].mode[u] + a->left[y / 8].mode[v]), list, count, &g, &b.transforms[0], s->levels[LUMA]);
+		if (b.ends[LUMA][0] < 0)
+			return NULL;
+		b.mode = g.mode;
+		b.angle = g.number < 0 ? 0 : all_angles[g.number];
+		for (int k = 0; k < PLANES; k++)
+			at[k] = corner[k] + 4 * v * PITCH + 4 * u;
+		const vec pixels = wasm_v128_xor(done[i], SPLAT8(-128));
+#define STORE(row) wasm_v128_store32_lane(at[LUMA] + (row) * PITCH, pixels, row)
+		STORE(0), STORE(1), STORE(2), STORE(3);
+#undef STORE
+		if (a->planes > 1 && !s->halved) {
+			if (b.angle)
+				b.around = quarter_of(&around, at[LUMA], i);
+			forward(at[LUMA], s->seen, 2);
+			code_colors(s, &b, at, x + 4 * u, y + 4 * v);
+		}
+		else if (a->planes > 1 && i == 3) {
+			/* The colors are those of all 8 x 8 pixels. */
+			Block all = { .log = 3, .has_above = has_above, .has_left = has_left, .mode = b.mode, .angle = b.angle, .around = around };
+			code_colors(s, &all, corner, x, y);
+			b.color_mode = all.color_mode;
+			for (int k = 0; k < 2; k++) {
+				b.factors[k] = all.factors[k];
+				b.ends[BLUE + k][0] = all.ends[BLUE + k][0];
+			}
+		}
+		to = put_fourth(a, to, &b, i, x + 4 * u, y + 4 * v);
+	}
+	Note *const notes[2] = { a->above + columns, a->left + y / 8 };
+	for (int i = 0; i < 2; i++) {
+		notes[i]->side = notes[i]->transform = notes[i]->rest = 2;
+		notes[i]->palette = 0;
+		a->known_above[i][x / 8].count = a->known_left[i][y / 8].count = 0;
+	}
+	return to;
+}
+
+/* Code 8 x 8 pixels as one block and as four, and keep the better way. */
+STEP uint32_t *
+code_one_or_fourths(Av1 *a, uint32_t *to, int x, int y, int number)
+{
+	/* Halved colors are 4 x 4, and nearly the same in both ways. Then they count later, see code_as_four(). */
+	const int planes = a->scene.halved ? 1 : a->planes;
+	Before before, one;
+	UNKNOWN(before);
+	UNKNOWN(one);
+	if (!a->trying)
+		to = flush(a, to);
+	keep_area(a, &before, x, y, 3, 0);
+	a->trying++;
+	uint32_t *const middle = code_as_one(a, to, x, y, 3, number);
+	const int whole = a->overfull ? 0 : price_of_words(a->tables, to, middle) + price_of_errors(&a->scene, &before, 0, planes, x, y, 3);
+	uint32_t *end = NULL;
+	int parts = INT_MAX;
+	if (!a->overfull && whole >= LEAST_FOR_FOURTHS) {
+		keep_area(a, &one, x, y, 3, 0);
+		keep_area(a, &before, x, y, 3, 1);
+		end = code_fourths(a, middle, x, y);
+		if (end && !a->overfull)
+			parts = price_of_words(a->tables, middle, end) + price_of_errors(&a->scene, &before, 0, planes, x, y, 3);
+		if (whole <= parts)
+			keep_area(a, &one, x, y, 3, 1);
+	}
+	a->trying--;
+	if (a->overfull) {
+		if (a->trying)
+			return a->words;
+		a->overfull = 0;
+		keep_area(a, &before, x, y, 3, 1);
+		to = code_as_one(a, to, x, y, 3, number);
+		a->price = -1;
+		return to;
+	}
+	a->price = at_most(whole, parts);
+	if (whole <= parts)
+		return middle;
+	memmove(to, middle, (end - middle) * sizeof(*to));
+	return to + (end - middle);
+}
+
 /* The same as four areas. If `source` isn't NULL, `cost` gets the price of that, and this stops when it is at least `most`. */
 STEP uint32_t *
 code_as_four(Av1 *a, uint32_t *to, int x, int y, int log, int number, const Before *source, int most, int *cost)
@@ -731,6 +873,8 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	}
 	if ((log == 4 || log == 5) && a->scene.plan.search->thorough && !a->number && !a->lossless && x + (1 << log) <= a->right && y + (1 << log) <= a->bottom)
 		return code_both(a, to, x, y, log, number);
+	if (log == 3 && a->drawn && a->scene.plan.search->thorough)
+		return code_one_or_fourths(a, to, x, y, number);
 	const int half = 1 << log >> 1, inside = x + half < a->right && y + half < a->bottom;
 	const int predictions = a->lossless ? a->exact.of[log - 3][y >> log][x >> log] : 0;
 	const int split = log > 3 && (same ? !inside : a->lossless ? !inside || !is_exact(predictions) : log == 6 || a->scene.plan.log[number] < log);

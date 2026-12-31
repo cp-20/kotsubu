@@ -158,6 +158,10 @@
 #ifndef PROMISING
 #define PROMISING 105
 #endif
+/* In drawn pictures, 8 x 8 pixels that cost at least this as one block are also coded as four. */
+#ifndef LEAST_FOR_FOURTHS
+#define LEAST_FOR_FOURTHS 200
+#endif
 /* The search looks at all predictions and nearly all transforms, but in photos only at four transforms for the predictions that are good for one.
  * Those get exact prices that seem to cost at most this part more than the best one, in %,
  * and some 1 / 8 bits. */

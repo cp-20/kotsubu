@@ -2,10 +2,10 @@
 #pragma once
 #include "encoder-blocks.h"
 
-/* What the next blocks need to know about one, for each 8 pixels. In a later frame, blocks of their own kind take `transform` for
+/* What the next blocks need to know about one, for each 8 pixels, or `skip` and `mode` for each half of them. In a later frame, blocks of their own kind take `transform` for
  * the side of its transforms, and others `rest`. */
 typedef struct {
-	uint8_t skip, mode, side, transform, rest, palette;
+	uint8_t skip[2], mode[2], side, transform, rest, palette;
 } Note;
 
 /* The pixels of an area with a side of 16 or 32, and what is known at its edges */
@@ -25,14 +25,16 @@ copy_there_or_back(void *kept, void *now, size_t bytes, int back)
 	memcpy(back ? now : kept, back ? kept : now, bytes);
 }
 
-/* Copy a square of pixels with a side of 8, 16 or 32 */
+/* Copy a square of pixels with a side of 4, 8, 16 or 32 */
 STEP void
 copy_square(uint8_t *to, int step, const uint8_t *from, int stride, int n)
 {
 #pragma clang loop unroll(disable)
 	for (int y = 0; y < n; y++, to += step, from += stride) {
-		if (n == 8) {
-			memcpy(to, from, 8);
+		if (n < 16) {
+			memcpy(to, from, 4);
+			if (n == 8)
+				memcpy(to + 4, from + 4, 4);
 			continue;
 		}
 		wasm_v128_store(to, wasm_v128_load(from));
