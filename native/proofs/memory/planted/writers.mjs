@@ -495,6 +495,20 @@ export default [
 ];
 
 export const programs = [
+    ["an ordinary end has no constraint on its corrections", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "v.odd = false → bs.length", "v.odd = true → bs.length"],
+    ["a marked end is kept in the provisional slot", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "if marked || needed s", "if !marked || needed s"],
+    ["a recorded correction is folded into its run token", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "if marked || needed s", "if marked && needed s"],
+    ["an empty end emits the next block's code", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "if s.pending = 0 then .covered", "if s.pending = 1 then .covered"],
+    ["the separate end bumps the run length", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "else .run s.pending", "else .run (s.pending + 1)"],
+    ["an unlisted correction is emitted as a bare run", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "else .packed", "else .run 1"],
+    ["an end with no pending run loses the remaining correction bits", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "if n = 0 then raw", "if n = 0 then []"],
+    ["a separate run drops its first correction word", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "else code 2 n :: raw", "else code 2 n :: raw.tail"],
+    ["the join puts the run after the corrections", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "else code 2 n :: raw", "else raw ++ [code 2 n]"],
+    ["the output bitmap takes the opposite branch", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "if v.odd then join n raw", "if !v.odd then join n raw"],
+    ["an unmarked end deletes one correction", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "else [v.token]", "else [v.token / 2 * 2]"],
+    ["the correction bits are packed from newest to oldest", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "(tokens bs).map", "(tokens bs.reverse).map"],
+    ["the ordinary end counts a sign before the old levels", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "= 256 + bs.length := by", "= 257 + bs.length := by"],
+    ["the second phase tests a different pending count", "proofs/Spec/JpegACCorrections.lean", "Spec.JpegACCorrections", "change 2 s.pending v else v", "change 2 (s.pending + 1) v else v"],
     ["a leading slot looks behind its own block", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "marked t.index (notes", "marked (t.index - 1) (notes"],
     ["the final queued slot uses the next start count", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "(notes (beginAt run) (earlier", "(notes (beginAt (run + 1)) (earlier"],
     ["the current occupied block is omitted from the note list", "proofs/Spec/JpegACSlotBytes.lean", "Spec.JpegACSlotBytes", "(earlier ++ b :: suffix))", "(earlier ++ suffix))"],
