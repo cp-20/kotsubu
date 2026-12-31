@@ -53,6 +53,9 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
   thin colored lines, small letters or an object in front of a wall. Pictures that need more than quality 80 can get up to 88. Of 594 public pictures with
   360 pixels, 14 have less than 71 points now, and not 32. With 1000 pixels, it's 13 instead of 32. All together, PNG files take 2 to 3 % more bytes, and
   the original files, which are mostly photos in JPEG files, 2 % less to 2 % more. It takes 0.02 ms.
+- **JPEG files take less time where a result is about 4 or 8 times smaller,** up to 10 %, for example 11.4 → 10.5 ms. Photos of some cameras are faster, too:
+  those with a restart marker behind every 16 blocks, such as from an Olympus TG-4 or TG-6 or a Kodak DC290. At 360 pixels, eight of them took 4 to 23 % less, for example
+  28 → 21.5 ms. Every pixel is the same as before.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of

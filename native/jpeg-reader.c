@@ -2389,16 +2389,18 @@ PROMISE(needs(object(data, end)) writes() gives(returned <= end))
 }
 
 /* How much longer the lanes took for some blocks than the usual way would have,
- * in units of 1/64 nanosecond. The numbers are from measurements of many files. */
+ * in units of 1/64 nanosecond. The numbers are from measurements of many files.
+ * A restart marker ends a turn of the lanes early, but all its rounds count. The usual
+ * way needs some time for it, too. */
 static int
-lanes_loss(int scale, uint32_t blocks, uint32_t bits)
+lanes_loss(int scale, uint32_t blocks, uint32_t bits, uint32_t markers)
 PROMISE(needs(scale >= 0 && scale <= 3) writes())
 {
 	static const struct { uint32_t round, repeated, odd, bit; int block; } time[4] = {
 		{ 1500, 3000, 0, 26, 520 }, { 1560, 3700, 0, 23, 640 }, { 1950, 6200, 720, 39, 740 }, { 2350, 3200, 330, 45, 530 },
 	};
 	return time[scale].round * lanes.rounds + time[scale].repeated * lanes.repeated + time[scale].odd * lanes.odd -
-		time[scale].bit * bits - time[scale].block * blocks;
+		time[scale].bit * bits - time[scale].block * blocks - 10000 * markers;
 }
 
 /* The memory that the lanes need for a scan. scale: of its largest blocks */
@@ -2448,12 +2450,15 @@ PROMISE(needs(object(s, sizeof(*s))) writes() gives(returned >= 0 && returned <=
 }
 
 /* Whether this many bytes are enough for them, and what is between restart
- * markers */
+ * markers. Each marker stops a lane, and some cameras write one behind every 16
+ * blocks. */
 INLINE int
 lanes_help(const Scan *s, const Image *img, size_t size)
 {
-	return !img->careful && size >= (size_t) lane_limits.bytes &&
-		(!s->interval || (uint32_t) s->interval * (uint32_t) s->parts >= (uint32_t) lane_limits.interval);
+	const uint32_t between = (uint32_t) s->interval * (uint32_t) s->parts, blocks = (uint32_t) s->across * (uint32_t) s->down * (uint32_t) s->parts;
+	const int apart = lane_limits.apart[largest_scale(s) > 0];
+	return !img->careful && size >= (size_t) lane_limits.bytes && (!between || between >= (uint32_t) lane_limits.interval ||
+		(between >= (uint32_t) lane_limits.few && (uint64_t) size * between >= (uint64_t) apart * blocks));
 }
 
 /* In promises: what filling the tables of the lanes needs and writes */
@@ -2946,7 +2951,7 @@ PROMISE(
 			a->bit = bit_of(*number_at(lanes.span[0].list));
 			/* Where a detailed part of a picture becomes a plain one, the lists are too
 			 * short once, and much work was in vain. That alone doesn't end the lanes. */
-			const int loss = lanes_loss(largest_scale(s), all * s->parts, lanes.start - a->bit), most = lane_limits.loss - lane_limits.loss / 2;
+			const int loss = lanes_loss(largest_scale(s), all * s->parts, lanes.start - a->bit, s->interval ? all / s->interval : 0), most = lane_limits.loss - lane_limits.loss / 2;
 			s->lane_loss = larger(0, (int) ((uint32_t) s->lane_loss + (loss < most ? loss : most)));
 		}
 		Span *const span = &lanes.span[a->span];

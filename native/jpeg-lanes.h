@@ -37,7 +37,7 @@ enum {
 	MOST_PIECES = 4 * LANES,
 	MOST_MARKS = 512,
 	MOST_SPANS = MOST_MARKS + MOST_PIECES,
-	PIECE_CUTS = 64,               /* the most restart markers in a piece */
+	PIECE_CUTS = 128,              /* the most restart markers in a piece */
 	MCU_BLOCKS = 10,
 	/* Even the shortest codes need less. This ends what makes no progress. */
 	MOST_TURNS = 4096,
@@ -47,9 +47,11 @@ enum {
 /* These only decide how fast it is. The test has small files, so it takes other
  * numbers. */
 typedef struct {
-	int blocks, bytes, interval;   /* The lanes are not worth it for less of a scan, or between restart markers, */
+	int blocks, bytes;             /* The lanes are not worth it for less of a scan, */
 	int short_blocks[2];           /* or for shorter blocks, with narrow and wide tables: bytes of eight of them, */
-	int long_blocks;               /* or for longer ones with 4 x 4 samples: bytes of one */
+	int long_blocks;               /* or for longer ones with 4 x 4 samples: bytes of one, */
+	int interval, few;             /* or for fewer blocks between restart markers. These numbers are for any blocks, and for long ones: */
+	int apart[2];                  /* with so many bytes from marker to marker, for one sample of each block, and for more */
 	int loss;                      /* This much ends them, see lanes_loss(). */
 	uint32_t least, share;         /* bytes to find any MCUs, and to give a lane a part of what another one has */
 	uint32_t first, most;          /* bytes for a lane, up to LANE_BYTES */
@@ -58,7 +60,7 @@ typedef struct {
 } LaneLimits;
 #ifndef LANE_LIMITS
 static const LaneLimits lane_limits = {
-	.blocks = 4096, .bytes = 16384, .interval = 64, .short_blocks = { 9, 22 }, .long_blocks = 40, .loss = 7700000, .least = 1024, .share = 2048, .first = 1024, .most = LANE_BYTES,
+	.blocks = 4096, .bytes = 16384, .short_blocks = { 9, 22 }, .long_blocks = 40, .interval = 64, .few = 16, .apart = { 96, 200 }, .loss = 7700000, .least = 1024, .share = 2048, .first = 1024, .most = LANE_BYTES,
 	.list = LANE_BLOCKS, .marks = MOST_MARKS, .cuts = PIECE_CUTS, .pieces = MOST_PIECES,
 };
 #else
@@ -78,7 +80,8 @@ typedef struct {
 	int met;                       /* it has come to this block of the next one, or NONE */
 	uint32_t seen, other;          /* compared blocks of this and the next one */
 	uint32_t mark;                 /* the next restart marker */
-	uint32_t cuts, cut[PIECE_CUTS]; /* blocks behind restart markers */
+	uint32_t cuts;
+	uint16_t cut[PIECE_CUTS];      /* blocks behind restart markers */
 	int before, next;              /* the pieces on both sides, or NONE */
 } LanePiece;
 

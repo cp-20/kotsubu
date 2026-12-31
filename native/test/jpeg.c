@@ -672,10 +672,15 @@ see_lanes(int found, uint32_t bit, int passed)
 				wrong = "a marker was forgotten";
 		}
 		else if (restart) {
-			if (!marker_follows(bit, mark))
+			if (mark && lanes.mark[mark - 1] * 8 == bit)
+				;
+			else if (!marker_follows(bit, mark))
 				wrong = "there is no marker";
 			else
 				bit = lanes.mark[mark++] * 8;
+			/* In a damaged file, there can be several in a row. The lanes can take them for one. */
+			while (mark < lanes.marks && lanes.mark[mark] * 8 == bit)
+				mark++;
 		}
 		if (last) {
 			/* This can also be the end of the byte in front of the next marker. */
@@ -741,7 +746,8 @@ choose_limits(int lanes)
 {
 	table_limits = !lanes ? (TableLimits) { .first = INT32_MAX, .fine = INT32_MAX, .rough = INT32_MAX } : (TableLimits) { .first = some(4) ? 0 : some(300), .fine = some(4) ? 0 : some(300), .rough = some(4) ? 0 : some(300) };
 	lane_limits = !lanes ? (LaneLimits) { .blocks = INT32_MAX } : (LaneLimits) {
-		.blocks = some(300), .bytes = some(300), .interval = some(20), .short_blocks = { some(32), some(32) }, .long_blocks = some(4) ? 1 << 20 : 1 + some(60), .loss = some(4) ? 1 << 30 : some(1000000),
+		.blocks = some(300), .bytes = some(300), .short_blocks = { some(32), some(32) }, .long_blocks = some(4) ? 1 << 20 : 1 + some(60),
+		.interval = some(20), .few = some(10), .apart = { some(100), some(100) }, .loss = some(4) ? 1 << 30 : some(1000000),
 		.least = LANES + some(200), .share = 4 + some(200), .first = 1 + some(500), .most = 1 + some(some(2) ? LANE_BYTES : 500),
 		.list = some(2) ? LANE_BLOCKS : 2 * ROUNDS + some(200), .marks = some(2) ? MOST_MARKS : 1 + some(20),
 		.cuts = some(2) ? PIECE_CUTS : 1 + some(5), .pieces = LANES + some(MOST_PIECES - LANES + 1),
@@ -1652,13 +1658,54 @@ damage_table(File *f)
 		f->data[from + some(to - from)] = some(3) ? 12 + some(4) : some(256);
 }
 
+/* Remove one of the restart markers, repeat it, move it by some bytes, or change its number, so that they come in another order. It can also
+ * become data, or the end of the picture. */
+static void
+damage_marker(File *f)
+{
+	size_t place = 0;
+	int n = 0;
+	for (size_t i = 2; i + 1 < f->size; i++)
+		if (f->data[i] == 0xff && (f->data[i + 1] & 0xf8) == 0xd0 && !some(++n))
+			place = i;
+	if (!n)
+		return;
+	uint8_t *const at = f->data + place;
+	const size_t behind = f->size - place - 2;
+	switch (some(5)) {
+	case 0:
+		memmove(at, at + 2, behind);
+		f->size -= 2;
+		break;
+	case 1:
+		f->data = realloc(f->data, f->size + 2);
+		memmove(f->data + place + 2, f->data + place, behind + 2);
+		f->size += 2;
+		break;
+	case 2: {
+		const size_t far = 1 + some(12);
+		if (far <= behind) {
+			memmove(at, at + 2, far);
+			at[far] = 0xff;
+			at[far + 1] = 0xd0 + some(8);
+		}
+		break;
+	}
+	case 3:
+		at[1] = some(4) ? 0xd0 + some(8) : some(2) ? 0 : 0xd9;
+		break;
+	default:
+		at[0] = some(256);
+	}
+}
+
 static void
 damage(File *f)
 {
 	f->damaged = 1;
 	for (int i = 1 + some(3); i > 0; i--) {
 		const size_t at = some(f->size), n = 1 + some(8);
-		switch (some(7)) {
+		switch (some(9)) {
 		case 0:
 			f->data[at] ^= 1 << some(8);
 			break;
@@ -1683,6 +1730,11 @@ damage(File *f)
 		case 5:
 			/* The headers are at the start. */
 			f->data[some(smaller(f->size, 700))] = some(256);
+			break;
+		case 6:
+		case 7:
+			for (int k = 1 + some(6); k > 0; k--)
+				damage_marker(f);
 			break;
 		default:
 			damage_table(f);
