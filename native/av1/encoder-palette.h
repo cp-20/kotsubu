@@ -10,7 +10,7 @@ enum {
 	MOST_COLORS = 8,
 	PIXELS_OF_PALETTE = 64,
 	/* The colors of one list with the numbers of its pixels */
-	WORDS_FOR_PALETTE = 256,
+	WORDS_FOR_PALETTE = 384,
 };
 
 typedef struct {
@@ -24,6 +24,12 @@ typedef struct {
 	int others;                  /* how many pixels aren't the most likely one */
 	int cost;                    /* about, in 1 / 8 bits */
 } Palette;
+
+/* The same for 16 x 16 pixels, with a row in each vector */
+typedef struct {
+	Palette list;                /* the colors and what they cost, without pixels */
+	vec symbols[16], places[16];
+} LargePalette;
 
 /* The colors which have been used on one side of a block, for each 8 pixels.
  * The next lists refer to them. */
@@ -39,13 +45,120 @@ put_bits(uint32_t *to, unsigned value, int bits)
 	return to;
 }
 
+/* The symbols of 16 pixels x with these ones around them, for all tables but the one of the edges */
+INLINE vec
+symbols_of(vec x, vec left, vec above, vec corner, vec *table, vec *other)
+{
+	const vec one = SPLAT8(1);
+	const vec sides = wasm_i8x16_eq(left, above), same_left = wasm_i8x16_eq(left, corner), same_above = wasm_i8x16_eq(above, corner);
+	*table = wasm_i8x16_add(wasm_i8x16_add(one, wasm_v128_and(sides, SPLAT8(2))), wasm_v128_and(wasm_v128_or(same_left, same_above), one));
+	const vec by_left = wasm_v128_or(sides, same_left), alone = wasm_v128_or(by_left, same_above);
+	/* The likely ones in their order. If two sides are the same, there are only two. */
+	const vec likely = wasm_v128_bitselect(left, wasm_v128_bitselect(above, wasm_u8x16_min(left, above), same_above), by_left);
+	const vec second = wasm_v128_bitselect(corner, wasm_v128_xor(wasm_v128_xor(left, above), likely), sides);
+	/* All others follow in the order of their numbers. */
+	vec symbol = wasm_i8x16_sub(x, wasm_i8x16_gt(likely, x));
+	symbol = wasm_i8x16_sub(symbol, wasm_v128_andnot(wasm_i8x16_gt(second, x), wasm_i8x16_eq(second, likely)));
+	symbol = wasm_i8x16_sub(symbol, wasm_v128_andnot(wasm_i8x16_gt(corner, x), alone));
+	symbol = wasm_v128_bitselect(SPLAT8(2), symbol, wasm_v128_andnot(wasm_i8x16_eq(x, corner), alone));
+	symbol = wasm_v128_bitselect(one, symbol, wasm_i8x16_eq(x, second));
+	*other = wasm_i8x16_ne(x, likely);
+	return wasm_v128_and(symbol, *other);
+}
+
+/* As find_symbols(), for the numbers in `places` */
+STEP void
+find_large_symbols(LargePalette *p)
+{
+	const vec first = KEPT8(-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), zero = wasm_i8x16_const_splat(0);
+	vec unlikely = zero;
+#define NEXT_PIXEL(x) wasm_i8x16_shuffle(zero, x, 0, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
+	for (int i = 0; i < 16; i++) {
+		const vec x = p->places[i], above = i ? p->places[i - 1] : NEXT_PIXEL(x), edge = wasm_v128_and(above, first);
+		const vec left = wasm_v128_or(NEXT_PIXEL(x), edge), corner = i ? wasm_v128_or(NEXT_PIXEL(above), edge) : left;
+		vec table, other;
+		const vec symbol = symbols_of(x, left, above, corner, &table, &other);
+		table = wasm_v128_andnot(table, i ? first : wasm_i8x16_const_splat(-1));
+		p->symbols[i] = wasm_v128_or(wasm_i16x8_shl(table, 3), symbol);
+		if (!i)
+			unlikely = wasm_v128_andnot(wasm_i8x16_sub(zero, other), first);
+		else
+			unlikely = wasm_i8x16_sub(unlikely, other);
+	}
+#undef NEXT_PIXEL
+	p->list.first = wasm_u8x16_extract_lane(p->places[0], 0);
+	const int others = p->list.others = sum16(wasm_u16x8_extadd_pairwise_u8x16(unlikely));
+	p->list.cost = COST_OF_PALETTE + COST_OF_COLOR * p->list.count + COST_OF_OTHER * others + COST_OF_LIKELY * (256 - others);
+}
+
+/* The least of 16 bytes */
+INLINE int
+least_byte(vec x)
+{
+	x = wasm_u8x16_min(x, swap_halves(x));
+	x = wasm_u8x16_min(x, wasm_u64x2_shr(x, 32));
+	x = wasm_u8x16_min(x, wasm_u32x4_shr(x, 16));
+	return wasm_u8x16_extract_lane(wasm_u8x16_min(x, wasm_u16x8_shr(x, 8)), 0);
+}
+
+/* The colors of 16 x 16 pixels of one plane, as find_palette() */
+STEP void
+find_large_palette(LargePalette *p, const uint8_t *at, int width)
+{
+	vec most = wasm_i8x16_const_splat(0), least = SPLAT8(-1);
+#pragma clang loop unroll(disable)
+	for (int i = 0; i < 16; i++) {
+		const vec x = wasm_v128_load(at + i * PITCH);
+		least = wasm_u8x16_min(least, x);
+		most = wasm_u8x16_max(most, x);
+		p->places[i] = wasm_i8x16_const_splat(0);
+	}
+	p->list.count = 0;
+	for (int n = 0; n < MOST_COLORS; n++) {
+		const int color = least_byte(least);
+		const vec c = bytes_of(at_most(color + width, 255));
+		p->list.colors[0][n] = at_most(color + width / 2, 255);
+		if (!wasm_v128_any_true(wasm_v128_xor(wasm_u8x16_max(most, c), c))) {
+			p->list.count = n + 1;
+			find_large_symbols(p);
+			return;
+		}
+		/* Pixels above this color, and 255 instead of the others. They have at least the next number. */
+		least = SPLAT8(-1);
+#pragma clang loop unroll(disable)
+		for (int i = 0; i < 16; i++) {
+			const vec x = wasm_v128_load(at + i * PITCH), above = wasm_i8x16_ne(wasm_u8x16_max(x, c), c);
+			p->places[i] = wasm_i8x16_sub(p->places[i], above);
+			least = wasm_u8x16_min(least, wasm_v128_or(x, wasm_v128_not(above)));
+		}
+	}
+}
+
+/* As fill_palette() */
+STEP int
+fill_large_palette(const LargePalette *p, uint8_t *at, int write)
+{
+	const vec colors = wasm_v128_load64_zero(p->list.colors[0]);
+	vec sum = wasm_i32x4_const_splat(0);
+#pragma clang loop unroll(disable)
+	for (int i = 0; i < 16; i++, at += PITCH) {
+		const vec x = wasm_v128_load(at), now = wasm_i8x16_swizzle(colors, p->places[i]);
+		const vec error = wasm_v128_or(wasm_u8x16_sub_sat(x, now), wasm_u8x16_sub_sat(now, x));
+		const vec a = wasm_u16x8_extend_low_u8x16(error), b = wasm_u16x8_extend_high_u8x16(error);
+		sum = wasm_i32x4_add(sum, wasm_i32x4_add(wasm_i32x4_dot_i16x8(a, a), wasm_i32x4_dot_i16x8(b, b)));
+		if (write)
+			wasm_v128_store(at, now);
+	}
+	return total(sum);
+}
+
 /* What each pixel costs depends on the ones above, on the left, and above on
  * the left. Their numbers are the most likely ones. `places` are the numbers of
  * all pixels, with two rows in each vector. */
 INLINE void
 find_symbols(Palette *p, const vec *places)
 {
-	const vec first = KEPT8(-1, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0), one = SPLAT8(1);
+	const vec first = KEPT8(-1, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0);
 	vec unlikely = wasm_i8x16_const_splat(0);
 	for (int i = 0; i < 4; i++) {
 		const vec x = places[i], shifted = wasm_i64x2_shl(x, 8);
@@ -61,20 +174,8 @@ find_symbols(Palette *p, const vec *places)
 			left = wasm_v128_or(shifted, wasm_v128_and(above, first));
 			corner = wasm_i64x2_shuffle(left, wasm_v128_or(wasm_i64x2_shl(above, 8), wasm_v128_and(above, first)), 0, 3);
 		}
-		const vec sides = wasm_i8x16_eq(left, above), same_left = wasm_i8x16_eq(left, corner), same_above = wasm_i8x16_eq(above, corner);
-		vec table = wasm_i8x16_add(wasm_i8x16_add(one, wasm_v128_and(sides, SPLAT8(2))), wasm_v128_and(wasm_v128_or(same_left, same_above), one));
-		/* The likely ones in their order. If two sides are the same, there are only two. */
-		const vec by_left = wasm_v128_or(sides, same_left), alone = wasm_v128_or(by_left, same_above);
-		const vec likely = wasm_v128_bitselect(left, wasm_v128_bitselect(above, wasm_u8x16_min(left, above), same_above), by_left);
-		const vec second = wasm_v128_bitselect(corner, wasm_v128_xor(wasm_v128_xor(left, above), likely), sides);
-		/* All others follow in the order of their numbers. */
-		vec symbol = wasm_i8x16_sub(x, wasm_i8x16_gt(likely, x));
-		symbol = wasm_i8x16_sub(symbol, wasm_v128_andnot(wasm_i8x16_gt(second, x), wasm_i8x16_eq(second, likely)));
-		symbol = wasm_i8x16_sub(symbol, wasm_v128_andnot(wasm_i8x16_gt(corner, x), alone));
-		symbol = wasm_v128_bitselect(SPLAT8(2), symbol, wasm_v128_andnot(wasm_i8x16_eq(x, corner), alone));
-		symbol = wasm_v128_bitselect(one, symbol, wasm_i8x16_eq(x, second));
-		const vec other = wasm_i8x16_ne(x, likely);
-		symbol = wasm_v128_and(symbol, other);
+		vec table, other;
+		const vec symbol = symbols_of(x, left, above, corner, &table, &other);
 		/* Pixels at the edges have a table of their own. */
 		table = wasm_v128_andnot(table, i ? first : wasm_v128_or(first, wasm_i64x2_const(-1, 0)));
 		p->symbols[i] = wasm_v128_or(wasm_i16x8_shl(table, 3), symbol);
@@ -283,16 +384,16 @@ put_partners(uint32_t *to, const uint8_t *colors, int count)
 
 /* The list of colors of a block, after the symbol which says that it has one */
 STEP uint32_t *
-put_palette(uint32_t *to, const Palette *p, int colors, const KnownColors *above, const KnownColors *left)
+put_palette(uint32_t *to, const Palette *p, int colors, int log, const KnownColors *above, const KnownColors *left)
 {
-	to = put(to, AT_PALETTE_SIZE + colors, p->count - 2, 7);
+	to = put(to, AT_PALETTE_SIZE + 2 * colors + log - 3, p->count - 2, 7);
 	to = put_colors(to, p->colors[0], p->count, above, left, colors);
 	return colors ? put_partners(to, p->colors[1], p->count) : to;
 }
 
-/* Which color each pixel has: along diagonals, from their upper right end */
+/* Which color each pixel has: along diagonals, from their upper right end. `large` is the palette of 16 x 16 pixels, or NULL. */
 STEP uint32_t *
-put_pixels(uint32_t *to, const Palette *p, int colors)
+put_pixels(uint32_t *to, const Palette *p, int colors, const LargePalette *large)
 {
 	static const uint8_t tables[MOST_COLORS + 1][2] = {
 		[2] = { AT_INDEX2 - AT_INDEX2, 5 }, [3] = { AT_INDEX3 - AT_INDEX2, 5 }, [4] = { AT_INDEX4 - AT_INDEX2, 5 }, [5] = { AT_INDEX5 - AT_INDEX2, 5 },
@@ -305,12 +406,24 @@ put_pixels(uint32_t *to, const Palette *p, int colors)
 	const uint32_t base = WORD(AT_INDEX2 + tables[n][0] + (colors ? tables[n][1] : 0), n);
 	const vec place = wasm_i16x8_splat(base >> WORD_PLACE), rate = bytes_of(base), most = bytes_of(base >> WORD_LEAST);
 	const vec wide = bytes_of(n == 8 ? 7 << 4 : 0);
-	for (int i = 0; i < PIXELS_OF_PALETTE - 1; i += 16) {
-		const vec order = wasm_v128_load(diagonals8 + i);
-		vec x = wasm_i8x16_swizzle(p->symbols[0], order);
-		x = wasm_v128_or(x, wasm_i8x16_swizzle(p->symbols[1], wasm_i8x16_sub(order, SPLAT8(16))));
-		x = wasm_v128_or(x, wasm_i8x16_swizzle(p->symbols[2], wasm_i8x16_sub(order, SPLAT8(32))));
-		x = wasm_v128_or(x, wasm_i8x16_swizzle(p->symbols[3], wasm_i8x16_sub(order, SPLAT8(48))));
+	const int count = large ? 256 : PIXELS_OF_PALETTE;
+	uint8_t all[256];
+	all[255] = 0;
+	for (int sum = 1, i = 0; large && sum < 31; sum++)
+#pragma clang loop unroll(disable)
+		for (int x = at_most(sum, 15); x >= 0 && sum - x < 16; x--)
+			all[i++] = ((const uint8_t *) large->symbols)[16 * (sum - x) + x];
+	for (int i = 0; i < count - 1; i += 16) {
+		vec x;
+		if (large)
+			x = wasm_v128_load(all + i);
+		else {
+			const vec order = wasm_v128_load(diagonals8 + i);
+			x = wasm_i8x16_swizzle(p->symbols[0], order);
+			x = wasm_v128_or(x, wasm_i8x16_swizzle(p->symbols[1], wasm_i8x16_sub(order, SPLAT8(16))));
+			x = wasm_v128_or(x, wasm_i8x16_swizzle(p->symbols[2], wasm_i8x16_sub(order, SPLAT8(32))));
+			x = wasm_v128_or(x, wasm_i8x16_swizzle(p->symbols[3], wasm_i8x16_sub(order, SPLAT8(48))));
+		}
 		const vec twice = wasm_i8x16_add(x, x), least = wasm_i8x16_sub(most, wasm_v128_and(wasm_i8x16_add(twice, twice), SPLAT8(7 << 2)));
 		const vec offset = wasm_i8x16_add(twice, wasm_v128_and(twice, wide));
 		const vec a = zip_low8(rate, least), b = zip_high8(rate, least);
@@ -320,5 +433,5 @@ put_pixels(uint32_t *to, const Palette *p, int colors)
 		wasm_v128_store(to + i + 4, zip_high16(a, c));
 		wasm_v128_store(to + i, zip_low16(a, c));
 	}
-	return to + PIXELS_OF_PALETTE - 1;
+	return to + count - 1;
 }

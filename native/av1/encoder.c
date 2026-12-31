@@ -137,12 +137,12 @@ put_palettes(Av1 *a, uint32_t *to, const Block *b, int x, int y, int context)
 			continue;
 		to = put(to, i ? AT_PALETTE_COLOR + !!b->palettes[0] : AT_PALETTE + 3 * (b->log - 3) + context, !!p, 2);
 		if (p)
-			to = put_palette(to, p, i, y ? &a->known_above[i][x] : &none, a->x > a->first || x ? &a->known_left[i][y] : &none);
+			to = put_palette(to, p, i, b->log, y ? &a->known_above[i][x] : &none, a->x > a->first || x ? &a->known_left[i][y] : &none);
 	}
 	for (int i = 0; i < 2; i++) {
 		KnownColors now = { 0 };
 		if (b->palettes[i]) {
-			to = put_pixels(to, b->palettes[i], i);
+			to = put_pixels(to, b->palettes[i], i, i ? NULL : b->large);
 			now.count = b->palettes[i]->count;
 			memcpy(now.colors, b->palettes[i]->colors[0], MOST_COLORS);
 		}
@@ -450,6 +450,13 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 		b.palettes[0] = &p->palettes[number];
 		fill_palette(b.palettes[0], at[LUMA], 1);
 		forward8(at[LUMA], s->seen);
+	}
+	else if (log == 4 && p->has_large[number / 4]) {
+		b.large = &p->large_palettes[number / 4];
+		b.palettes[0] = &b.large->list;
+		b.angle = 0;
+		fill_large_palette(b.large, at[LUMA], 1);
+		forward16(at[LUMA], s->seen);
 	}
 	else if (log == 3 && p->known[number].tried && find_way(a, &b, at[LUMA], x, y, number))
 		;

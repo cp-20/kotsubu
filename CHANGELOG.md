@@ -41,6 +41,9 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
   file with all colors, or if a lossy one seemed to be smaller. Of 764 public pictures that aren't JPEG files, with 360 pixels, 76 change without
   `quality`, and take 15 % less. All pictures together have 1.6 % fewer bytes on average, and take 0.1 ms more. Four get larger, by 3.5 % at most. With `quality: 90`,
   144 change, by 22 %. Those that had losses before look better. In others, colors at edges move by up to 6 of 255 levels: `lossless: true` keeps all of them.
+- **AVIF files of drawings and logos are 0.4 to 1.6 % smaller with the same look, and 1 to 5 % with `quality: 90`.** Those of screenshots get 0.3 to 0.5 %
+  smaller, and 1 % with `quality: 90`. The encoder looks at the colors, too, when it chooses the size of a block, and can use one palette for
+  16 × 16 pixels. That takes up to 0.03 ms more at 360 pixels. Photos stay as they are.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of

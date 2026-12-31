@@ -285,6 +285,7 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 			costs[1] = costs[2] = costs[3] = INT32_MAX;
 			try_all &= closer;
 		}
+		p->has_large[quarter] = 0;
 		for (int i = 4 * quarter; i < 4 * quarter + 4; i++) {
 			const int across = across_of(i), down = down_of(i);
 			if (across >= width || down >= height)

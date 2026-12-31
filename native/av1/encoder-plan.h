@@ -11,6 +11,7 @@ enum { AREA = 32 };              /* planned at once, the side of the largest blo
 /* How the brightness of 8 x 8 pixels is coded: with one transform, four, or
  * without a loss */
 enum Parts { WHOLE, SPLIT, WITH_PALETTE };
+enum { MOST_COST = 1 << 24 };    /* more than any block costs */
 
 /* What the plan knows about 8 x 8 pixels: the best straight modes for one transform and for four, how much less one costs, and how
  * the brightness changes */
@@ -32,6 +33,8 @@ typedef struct {
 	/* Slanted predictions of the blocks, or 0. The largest ones have none. */
 	uint8_t angle8[16], angle16[4];
 	Palette palettes[16];
+	LargePalette large_palettes[4];
+	uint8_t has_large[4];        /* 1 if a quarter has one palette */
 	/* Around the superblock, for each plane: the pixels above it, and the one before these. How much of the tile starts at the
 	 * same place, and if there is something of the tile above and on the left */
 	const uint8_t *above[PLANES];
@@ -213,7 +216,8 @@ plan8(Plan *p, const uint8_t *at, int number, int x, int y, const Quantizer q[SI
 	k->gain = parts - whole;
 	p->parts[number] = parts < whole ? SPLIT : WHOLE;
 	p->angle8[number] = (parts < whole ? slanted_parts : slanted_whole) ? angle : 0;
-	/* Where the last blocks had no palettes, only some are searched. */
+	/* Where the last blocks had no palettes, only some are searched. The count is 0 if there are too many colors, also for a larger block. */
+	p->palettes[number].count = 1;
 	if (least > least_for_palette(at, q->usual / 8) && (++p->misses < MOST_MISSES || !(p->misses & 3))) {
 		Palette *const palette = &p->palettes[number];
 		find_palette(palette, at, 0);
@@ -408,6 +412,19 @@ down_of(int i)
 	return (i >> 1 & 1) * 8 + (i >> 3) * 16;
 }
 
+/* What 16 x 16 pixels cost as one block with a palette, or MOST_COST if they have too many colors */
+STEP int
+plan_large_palette(LargePalette *p, const uint8_t *at, int step)
+{
+	find_large_palette(p, at, 0);
+	if (!p->list.count) {
+		find_large_palette(p, at, step / 8);
+		if (p->list.count)
+			p->list.cost += (int) (83.2f * 64 * (float) fill_large_palette(p, (uint8_t *) at, 0) / ((float) step * (float) step));
+	}
+	return p->list.count > 1 ? p->list.cost + COST_OF_BLOCK : MOST_COST;
+}
+
 /* The area is at left, top of the superblock. `colors` is 1 if there are any, or 2 if they are halved. `width` and `height` say how much of the area is inside of the
  * picture. */
 STEP void
@@ -420,16 +437,26 @@ plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top,
 		const int x = across_of(4 * quarter), y = down_of(4 * quarter);
 		if (x >= width || y >= height)
 			continue;
-		int parts = 0, small = 0;
+		int parts = 0, small = 0, with = 0, too_many = 0;
 		for (int i = 4 * quarter; i < 4 * quarter + 4; i++) {
 			if (across_of(i) < width && down_of(i) < height)
 				parts += plan8(p, at + down_of(i) * PITCH + across_of(i), i, left + across_of(i), top + down_of(i), q);
 			small += p->parts[i] != WHOLE;
+			with += p->parts[i] == WITH_PALETTE;
+			too_many |= !p->palettes[i].count;
 		}
-		if (x + 16 <= width && y + 16 <= height && small <= MOST_SMALL) {
-			const int whole = plan16(p, at + y * PITCH + x, quarter, left + x, top + y, parts, &q[2]);
-			const int seems = whole + (p->drawn ? whole * LARGE_IN_DRAWN / 100 : 0);
-			if (seems < parts && !(p->drawn && want_small_blocks(planes, colors, x, y, quantizers[OF_COLORS], parts - seems))) {
+		p->has_large[quarter] = 0;
+		if (x + 16 <= width && y + 16 <= height && (small <= MOST_SMALL || with)) {
+			const uint8_t *const here = at + y * PITCH + x;
+			int whole = small > MOST_SMALL ? MOST_COST : plan16(p, here, quarter, left + x, top + y, parts, &q[2]);
+			if (p->drawn)
+				whole += whole * LARGE_IN_DRAWN / 100;
+			const int palette = with && p->drawn && !too_many ? plan_large_palette(&p->large_palettes[quarter], here, q->usual) : MOST_COST;
+			if (palette < whole) {
+				p->has_large[quarter] = 1;
+				whole = palette;
+			}
+			if (whole < parts && !(p->drawn && want_small_blocks(planes, colors, x, y, quantizers[OF_COLORS], parts - whole))) {
 				memset(p->log + 4 * quarter, 4, 4);
 				large++;
 				parts = whole;

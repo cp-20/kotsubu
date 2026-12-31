@@ -74,7 +74,7 @@ const MODES = [
     ["TYPE16", 5, ["Intra_Tx_Type_Set2"]],
     ["PALETTE", 2, ["Palette_Y_Mode"], (i) => i % 6 < 3],
     ["PALETTE_COLOR", 2, ["Palette_Uv_Mode"]],
-    ["PALETTE_SIZE", 7, ["Palette_Y_Size", "Palette_Uv_Size"], (i) => i % 7 === 0],
+    ["PALETTE_SIZE", 7, ["Palette_Y_Size", "Palette_Uv_Size"], (i) => i % 7 === 0 || i % 7 === 2],
     ...[2, 3, 4, 5, 6, 7, 8].map((n) => [
         `INDEX${n}`,
         n,

@@ -43,6 +43,7 @@ typedef struct {
 	int ends[PLANES][MOST_PARTS]; /* for each transform, one more than the number of the last wave, or 0 */
 	uint8_t transforms[MOST_PARTS]; /* of the brightness, enum Transform */
 	const Palette *palettes[2];  /* for flat modes, or NULL */
+	const LargePalette *large;   /* the first one, for 16 x 16 pixels */
 } Block;
 
 INLINE void
