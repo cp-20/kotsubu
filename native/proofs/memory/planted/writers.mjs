@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["a first AC program emits the operations in reverse", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "xs.flatMap (stream mode side)", "xs.reverse.flatMap (stream mode side)"],
+    ["one instruction is skipped during token collection", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "xs.flatMap (stream mode side)", "(xs.drop 1).flatMap (stream mode side)"],
+    ["the action program always uses the brightness book", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "xs.flatMap (stream mode side)", "xs.flatMap (stream mode 0)"],
+    ["an AC program leaves out the last update", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "xs.foldl (advance s scan side) c", "xs.dropLast.foldl (advance s scan side) c"],
+    ["the program forgets the incoming bit position", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "xs.foldl (advance s scan side) c", "xs.foldl (advance s scan side) { c with bit := 0 }"],
+    ["the last available coefficient is treated as outside the band", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "| nil {c : Cursor} : scan.last < c.k", "| nil {c : Cursor} : scan.last ≤ c.k"],
+    ["an instruction is accepted after the end of a block", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "c.k ≤ scan.last → c.ends = 0", "c.k ≤ scan.last → c.ends ≤ 1"],
+    ["the next instruction starts one bit late", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "Valid s scan side (advance s scan side c op) xs", "Valid s scan side { (advance s scan side c op) with bit := c.bit + 1 } xs"],
+    ["appending two token lists swaps their output intervals", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "= s.stream xs ++ s.stream ys :=", "= s.stream ys ++ s.stream xs :="],
+    ["the final bit count includes a fill bit", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "(play s scan side c xs).bit = c.bit +", "(play s scan side c xs).bit = c.bit + 1 +"],
+    ["a stopped cursor must have passed two blocks", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "∨ 0 < (play s scan side c xs).ends", "∨ 1 < (play s scan side c xs).ends"],
+    ["one less available step is claimed sufficient", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "(enough : scan.last < c.k + fuel", "(enough : scan.last ≤ c.k + fuel"],
+    ["the block reader stops at sixty-three codes", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "(book s (2 + side)) file) 64 c", "(book s (2 + side)) file) 63 c"],
+    ["the end-to-end block reader uses the other AC table", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "(book s (2 + side)) file) 64 c", "(book s (3 - side)) file) 64 c"],
     ["a signed event is emitted for the previous AC run", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "Events.ac mode side z v", "Events.ac mode side (z - 1) v"],
     ["a level is emitted with the opposite sign", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "Events.ac mode side z v", "Events.ac mode side z (-v)"],
     ["a complete zero run is sent as an end of block", "proofs/Spec/JpegBandStep.lean", "Spec.JpegBandStep", "| .skip => EndCodes.skip mode side", "| .skip => EndCodes.stop side"],
