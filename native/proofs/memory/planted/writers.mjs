@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the first sign gets an extra end before it", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "words s scan d v = []", "words s scan d v ≠ []"],
+    ["the first pending interval starts one word too early", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "(before.length + j) z", "(before.length + j - 1) z"],
+    ["the incoming run starts at the previous byte", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "(s.stream before).length", "(s.stream before).length - 8"],
+    ["the prefix uses the first signed square as a quiet block", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "RefinementSquares.blocks scan (waiting d)) bit", "RefinementSquares.blocks scan (waiting d ++ [d.next])) bit"],
+    ["the first-sign run omits the old blocks", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "RefinementSquares.result scan (waiting d),", "RefinementSquares.result scan d.left,"],
+    ["a bit of the first sign enters the correction run", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "bit + (s.stream ws).length, 0", "bit + (s.stream ws).length + 1, 0"],
+    ["the leading run has an outstanding block on return", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "(s.stream ws).length, 0", "(s.stream ws).length, 1"],
     ["the old correction batch follows the new prefix", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "d.old ++ d.left", "d.left ++ d.old"],
     ["the previous run can include an extra square", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "d.old.length ≤ 32735", "d.old.length ≤ 32736"],
     ["the current list can contain a thirty-third square", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "(batch d).length ≤ 32", "(batch d).length ≤ 33"],
