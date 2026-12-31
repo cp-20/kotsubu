@@ -55,3 +55,9 @@ anything(any_other_row);
 #define HAS_FREQUENCY(used, n, number, i, list, of, many, at, sum) (!HAS_SLOT(used, n, number) || \
 	(LIST_POSITION(list, of, many, SLOT_SYMBOL(used), at, sum) && \
 		(KIND_SLOT >= (i) || !(uint32_t) (sum) || (at) || (many) == 256)))
+
+/* A row cannot add a symbol with no contributing slot. The
+ * choice of this row is independent of the watched kind. */
+#define LIST_ORIGIN(list, many, used, number, source, until) (CODE_ROW > (many) ? (source) == -1 : \
+	(source) >= 0 && (source) < (until) && (used)[source].meaning.code == (number) && \
+	(used)[source].meaning.symbol == LIST_SYMBOL(list, CODE_ROW))

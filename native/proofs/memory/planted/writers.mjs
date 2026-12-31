@@ -2,6 +2,10 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a symbol from the other table can be added to this one", "jpeg-writer.c", "use_code", "if (used[i].meaning.code == number && of[symbol] && symbols < 256)", "if (of[symbol] && symbols < 256)", keeps],
+    ["the source of each weighted word is the next used kind", "jpeg-writer.c", "use_code", "if (symbols == CODE_ROW) origin = i;", "if (symbols == CODE_ROW) origin = i + 1;", keeps],
+    ["a later symbol can replace the first contributing slot", "jpeg-writer.c", "use_code", "if (symbols == CODE_ROW) origin = i;", "if (symbols >= CODE_ROW) origin = i;", keeps],
+    ["the first weighted word has no source", "jpeg-writer.c", "use_code", "if (symbols == CODE_ROW) origin = i;", "if (symbols == CODE_ROW && symbols != 1) origin = i;", keeps],
     ["a tied pair of weights may ignore the symbol byte", "jpeg-writer.c", "insert_symbol", "for (; list[at - 1] > now; at--)", "for (; list[at - 1] >> 8 > now >> 8; at--)", "only larger words move past the new one"],
     ["the first symbol stays ahead of a lighter one", "jpeg-writer.c", "insert_symbol", "for (; list[at - 1] > now; at--)", "for (; at > 2 && list[at - 1] > now; at--)", "only larger words move past the new one"],
     ["a lighter symbol may be moved to the right", "jpeg-writer.c", "insert_symbol", "for (; list[at - 1] > now; at--)", "for (; at > 1 && list[at - 1] < now; at--)", keeps],

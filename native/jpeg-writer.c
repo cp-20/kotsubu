@@ -2720,12 +2720,13 @@ PROMISE(
 					got->frequency += counts[used[i].kind % 512];
 			)
 		}
-	only_proof(int row = 0;)
+	only_proof(int row = 0, origin = -1;)
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, row, symbols, ALL(of), ALL(list))
+		writes(i, row, origin, symbols, ALL(of), ALL(list))
 		keeps(i >= 0 && i <= n && symbols >= 0 && symbols <= 256)
 		keeps(LIST_DISTINCT(list, of, symbols))
+		keeps(LIST_ORIGIN(list, symbols, used, number, origin, i))
 		keeps(HAS_FREQUENCY(used, n, number, i, list, of, symbols, row, got->frequency))
 		lessens(n - i)
 	)
@@ -2734,7 +2735,10 @@ PROMISE(
 		if (used[i].meaning.code == number && of[symbol] && symbols < 256) {
 			list[++symbols] = (uint64_t) of[symbol] << 8 | symbol;
 			of[symbol] = 0;
-			only_proof(if (HAS_SLOT(used, n, number) && symbol == SLOT_SYMBOL(used)) row = symbols;)
+			only_proof(
+				if (symbols == CODE_ROW) origin = i;
+				if (HAS_SLOT(used, n, number) && symbol == SLOT_SYMBOL(used)) row = symbols;
+			)
 		}
 	}
 	if (!symbols)
