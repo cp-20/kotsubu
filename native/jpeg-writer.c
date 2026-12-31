@@ -1590,26 +1590,39 @@ typedef struct {
 } Kinds;
 #define KINDS_OF(k, n) ((k).some >> ((n) - 1) <= 1)
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-blocks.h"
+#endif
+
 /* Find the groups of 8 places which have levels in this band, and add the
  * place for an end to all blocks where it's needed. Levels in `others` don't
  * have a token. Returns the number of groups. */
+/* Proof: values; separate; no-tables; parts 6; batch 24 */
 STEP int
 find_groups(List *l, const uint64_t *masks, const uint64_t *others, int n, uint64_t band, uint64_t front, Kinds *kinds)
 PROMISE(
 	needs(n >= 1 && n <= CHUNK && object(l, sizeof(List)) && object(masks, 8 * (n + 1)) && object(others, 8 * (n + 1)) && object(kinds, sizeof(Kinds)))
 	writes(ALL(l->group), ALL(l->mask), ALL(l->own_mask), *kinds)
 	gives(returned >= 0 && returned <= GROUPS && KINDS_OF(*kinds, n))
+	LIST_GIVES(LIST_BLOCK >= n || LIST_MASKS(l, masks, others, band, front, LIST_BLOCK))
+	LIST_GIVES(LIST_BLOCK >= n || LIST_FLAGS(masks, others, band, kinds->some, kinds->full, LIST_BLOCK))
+	LIST_GIVES(LIST_BLOCK < n || (((kinds->some | kinds->full) >> LIST_BLOCK) & 1) == 0)
 )
 {
 	const vec bands = wasm_i64x2_splat((int64_t) band), fronts = wasm_i64x2_splat((int64_t) front), zero = wasm_i64x2_const_splat(0);
 	int groups = 0;
 	uint32_t none = 0, full = 0;
 	uint64_t numbers = 0;
+	only_proof(int inspected = 0, reserved = 0;)
 #pragma clang loop vectorize(disable) unroll(disable)
 	for (int i = 0; i < n; i += 2)
 	LOOP(
-		writes(i, groups, none, full, numbers, ALL(l->group), ALL(l->mask), ALL(l->own_mask))
+		writes(i, groups, none, full, numbers, inspected, reserved, ALL(l->group), ALL(l->mask), ALL(l->own_mask))
 		keeps(i >= 0 && i % 2 == 0 && i <= n + 1 && groups >= 0 && groups <= SIDE * i)
+		keeps(((uint64_t) (none | full) >> i) == 0)
+		keeps(numbers == GROUP_OFFSET(i) && groups == reserved && inspected == (i < n ? i : n))
+		keeps(LIST_BLOCK >= i || LIST_MASKS(l, masks, others, band, front, LIST_BLOCK))
+		keeps(LIST_BLOCK >= i || LIST_FLAGS(masks, others, band, ~none, full, LIST_BLOCK))
 		lessens(n + 1 - i)
 	)
 	{
@@ -1628,11 +1641,16 @@ PROMISE(
 	}
 	const uint32_t all = (uint32_t) (((uint64_t) 1 << n) - 1);
 	*kinds = (Kinds) { ~none & all, full & all };
+	only_proof(__CPROVER_assert(inspected == n && reserved == groups, "the final group count covers exactly the real squares");)
 	return groups;
 }
 
 #ifdef CBMC
 #include "proofs/memory/jpeg-list-groups.h"
+#endif
+
+#ifdef CBMC
+#undef add_ones
 #endif
 
 /* Put the levels of these groups on the list. */
