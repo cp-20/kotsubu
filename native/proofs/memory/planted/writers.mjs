@@ -471,6 +471,20 @@ export default [
 ];
 
 export const programs = [
+    ["the final run width includes one plain bit", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "a / 4096", "a / 2048"],
+    ["the final run ends the first field at seven bits", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "width a - 8", "width a - 7"],
+    ["the high eight bits of a pending run go last", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "2 ^ extra a * (a % 256) + b % 256", "2 ^ extra a * (b % 256) + a % 256"],
+    ["only seven low bits of the final raw token remain", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "(a % 256) + b % 256", "(a % 256) + b % 128"],
+    ["the final run uses the reserved width fifteen", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "width a < 15", "width a ≤ 15"],
+    ["a final run disguises a nonzero magnitude", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "a / 256 % 16 = 0", "a / 256 % 8 = 0"],
+    ["the final raw field does not have to fit", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "b % 256 < 2 ^ extra a) ∧", "b % 256 ≤ 2 ^ extra a) ∧"],
+    ["the low byte of an absent suffix is arbitrary", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "then b = 0 else b /", "then b < 256 else b /"],
+    ["the raw suffix reserves its symbol for a new level", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "16 * extra a - 1", "16 * extra a - 2"],
+    ["the final count omits the leading one", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "2 ^ width a + tail a b = n", "tail a b = n"],
+    ["the longest run allows only five more bits", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "extra a ≤ 6", "extra a ≤ 5"],
+    ["the pair is stored in reverse order", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "then [a] else [a, b]", "then [a] else [b, a]"],
+    ["the shortest final run has a second word", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "then [a] else [a, b]", "then [a, b] else [a, b]"],
+    ["an initial run of 512 blocks fits in one word", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "if n ≤ 511 then 1 else 2", "if n ≤ 512 then 1 else 2"],
     ["an initial pending count equal to zero is implicit", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "decide (run = 1)", "decide (run = 0)"],
     ["a plain inherited end is two blocks long", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "s.pending = 1", "s.pending = 2"],
     ["a leading end does not use a rank", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "then 0 else 1 + b.signs", "then 0 else b.signs"],
