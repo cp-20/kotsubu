@@ -200,7 +200,10 @@ static const Search searches[] = {
 	[EFFORT_FAST] = { INT_MAX, INT_MAX, INT_MAX, 1, 0, 0, INT_MAX, INT_MAX, 0, 0, 1, 0, 0 },
 	[EFFORT_SMALL] = { 100, 200, 24, 0.5f, 2, 3, 60, 60, INT_MAX, -INT_MAX, 0, 1, MOST_GUESSES },
 };
-/* Letters and lines need the best prediction more than photos do, so drawn pictures get this with EFFORT_BALANCED. */
+/* Still pictures get one of these with EFFORT_BALANCED. In photos, slanted lines in blocks of 16 x 16 pixels save 0.3 % and take 3 % of the time,
+ * and few blocks gain from many ways. Scans of text do, so some blocks still find out. */
+static const Search search_of_photo = { 200, INT_MAX, 100, 0.8f, 0.5f, 2, 300, 2000, 150, -400, 0.2f, 0, 0 };
+/* Letters and lines need the best prediction more. */
 static const Search search_of_drawn = { 200, 300, 100, 0.8f, 0.5f, 2, 100, 100, 0, 0, 0.2f, 0, 3 };
 
 /* A list of colors, each of them, and each pixel that has the most likely one or another one */

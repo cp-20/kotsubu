@@ -1530,11 +1530,10 @@ choose_settings(Av1 *a, const Av1Picture *p)
 	a->drawn = !animated && !a->lossless && av1_is_drawn(p, a->settings.width, a->settings.height, a->settings.alpha);
 	a->scene.plan.drawn = a->drawn;
 	a->scene.plan.photo = !animated && !a->drawn;
-	if (a->drawn) {
+	if (a->drawn)
 		a->quantizer = quantizer_for(quality, DRAWN_COLORS + halved);
-		if (a->settings.effort == EFFORT_BALANCED)
-			a->scene.plan.search = &search_of_drawn;
-	}
+	if (!animated && a->settings.effort == EFFORT_BALANCED)
+		a->scene.plan.search = a->drawn ? &search_of_drawn : &search_of_photo;
 	a->filters = animated || !FILTERED ? (Filters) { .damping = 3 } : filters_for(a->quantizer);
 	/* A strong filter between blocks takes faint steps for errors. In drawings, they belong to the picture: light gray next to white, for example. For
 	 * most of them, more than this brings nothing, and some lose up to 18 points of SSIMULACRA2. */

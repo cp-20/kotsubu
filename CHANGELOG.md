@@ -37,9 +37,10 @@ there, also where it would have taken a palette: with letters and thin lines, mu
 - Without `quality`, the guess knows about this, so screenshots get smaller and look as before. Many drawings have the lowest quality that there is already, so
   they also look better.
 
-**AVIF files of photos are 0.5 % smaller with the same look at 360 pixels, and 1 % at 1000,** for no more time. The encoder uses its largest blocks, of 32 × 32
-pixels, more often. That's the mean of 229 public photos and scans that we didn't tune with. About half of them stay as they are, and
-a few that are nearly empty become much smaller. All bytes together are 0.2 and 0.4 % fewer.
+**AVIF files of photos are 0.7 % smaller with the same look at 360 pixels, and 0.9 % at 1000, and take a little less time.** The encoder uses its largest
+blocks, of 32 × 32 pixels, more often. And it leaves out what hardly ever helps in a photo: palettes in most blocks, and slanted lines in blocks of 16 × 16 pixels.
+That's the mean of 223 public photos and scans that we didn't tune with. A few that are nearly empty become much smaller. All bytes together are 0.2 and
+0.4 % fewer. On an AMD EPYC 9V74, a photo in a JPEG file takes 4.5 ms instead of 4.6 at 360 pixels, and 17.1 instead of 17.8 at 1000.
 
 **With `effort: "small"`, still AVIF files are 5 to 12 % smaller than with the usual effort of 0.12.0 and the same look.** Until now, that was 2 to 6 %.
 Where it isn't clear if one large block or four small ones are better, the encoder codes an area in both ways, and keeps what costs less. In screenshots and
