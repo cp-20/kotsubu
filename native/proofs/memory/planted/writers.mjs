@@ -2,6 +2,22 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the mean appears again in the AC positions", "jpeg-writer.c", "put_levels", "uint64_t mask = b->masks[0][block] & ~(uint64_t) 1;", "uint64_t mask = b->masks[0][block];", keeps],
+    ["the first AC slot is removed with the mean", "jpeg-writer.c", "put_levels", "uint64_t mask = b->masks[0][block] & ~(uint64_t) 1;", "uint64_t mask = b->masks[0][block] & ~(uint64_t) 3;", keeps],
+    ["every list of levels comes from block zero", "jpeg-writer.c", "put_levels", "const int8_t *const levels = b->levels + SQUARE * block;", "const int8_t *const levels = b->levels;", keeps],
+    ["the first AC token starts at the second slot", "jpeg-writer.c", "put_levels", "int place = 1, n = 0;", "int place = 2, n = 0;", keeps],
+    ["a small negative level is looked up with the opposite sign", "jpeg-writer.c", "put_levels", "LEVEL_TOKENS[(uint8_t) levels[k]]", "LEVEL_TOKENS[(uint8_t) -levels[k]]", keeps],
+    ["the small level adds one to the number of preceding zeros", "jpeg-writer.c", "put_levels", "zeros = k - place, token = LEVEL_TOKENS", "zeros = k - place + 1, token = LEVEL_TOKENS", keeps],
+    ["an escape for a large value becomes a complete token", "jpeg-writer.c", "put_levels", "if (zeros > 15 || !token)", "if (zeros > 15)", keeps],
+    ["sixteen zeros can fit in a single run field", "jpeg-writer.c", "put_levels", "if (zeros > 15 || !token)", "if (zeros > 16 || !token)", keeps],
+    ["a fast token for chroma uses the brightness table", "jpeg-writer.c", "put_levels", "token + (zeros << (4 + LESS_PLAIN)) + (set << LESS_PLAIN)", "token + (zeros << (4 + LESS_PLAIN))", keeps],
+    ["the length of a zero run overlaps the width of a small level", "jpeg-writer.c", "put_levels", "token + (zeros << (4 + LESS_PLAIN))", "token + (zeros << (3 + LESS_PLAIN))", keeps],
+    ["the slow AC token has its zeros but the level of its block mean", "jpeg-writer.c", "put_levels", "t + n, b, SQUARE * block + k, k - place, set", "t + n, b, SQUARE * block, k - place, set", keeps],
+    ["the slow AC token uses the wrong class of component", "jpeg-writer.c", "put_levels", "t + n, b, SQUARE * block + k, k - place, set", "t + n, b, SQUARE * block + k, k - place, set ^ 256", keeps],
+    ["the last large level suppresses following nonzero levels", "jpeg-writer.c", "put_levels", "place = k + 1;\n\t\tmask &= mask - 1;", "place = k + 1;\n\t\tmask = 0;", keeps],
+    ["a block ending at slot sixty-two loses its end marker", "jpeg-writer.c", "put_levels", "if (place < SQUARE)\n\t\tt[n++] = set << LESS_PLAIN;", "if (place < SQUARE - 1)\n\t\tt[n++] = set << LESS_PLAIN;", gives],
+    ["the last slot is followed by an extra end marker", "jpeg-writer.c", "put_levels", "if (place < SQUARE)\n\t\tt[n++] = set << LESS_PLAIN;", "if (place <= SQUARE)\n\t\tt[n++] = set << LESS_PLAIN;", gives],
+    ["a chroma end marker has no table selector", "jpeg-writer.c", "put_levels", "if (place < SQUARE)\n\t\tt[n++] = set << LESS_PLAIN;", "if (place < SQUARE)\n\t\tt[n++] = 0;", gives],
     ["the choice of queue loses the tie rule", "jpeg-writer.c", "find_depths", "list[next[0]] >> 8 > joined[next[1]]", "list[next[0]] >> 8 >= joined[next[1]]", "the smaller front is consumed once and names its parent"],
     ["the join compares only half the first weight", "jpeg-writer.c", "find_depths", "list[next[0]] >> 8 > joined[next[1]]", "list[next[0]] >> 9 > joined[next[1]]", "the smaller front is consumed once and names its parent"],
     ["a queue takes its weight from the preceding pair", "jpeg-writer.c", "find_depths", "from ? joined[next[1]] :", "from ? joined[next[1] ? next[1] - 1 : 0] :", "the smaller front is consumed once and names its parent"],

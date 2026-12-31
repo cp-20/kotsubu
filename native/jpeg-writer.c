@@ -1440,28 +1440,44 @@ PROMISE(
 	return (int) (put_level(t + n, set | zeros << 4, 0, abs(level) < LARGE ? level : b->large[at / SQUARE * SQUARE + PLACE[at % SQUARE]], LESS_PLAIN) - t);
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-issued.h"
+#endif
+
 /* The levels of a block for a scan with everything. There are up to two tokens
  * for each place, and one for the end. Returns their number. */
 enum { MOST_TOKENS = 2 * SQUARE + 1 };
+/* Proof: values; separate; parts 4 */
 INLINE int
-put_levels(uint16_t *t, const Blocks *b, int block, int set)
+put_levels(uint16_t *t, const Blocks *b, int block, int set only_proof(, Issued *issued))
 PROMISE(
 	needs(object(t, 2 * MOST_TOKENS) && (set == 0 || set == 256))
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && LEVELS(b) && LARGE_ONES(b) && MASK(b, 0) && block >= 0 && block < b->count)
-	writes(whole(t))
+	needs(object(issued, sizeof(*issued)))
+	writes(bytes(t, 2 * MOST_TOKENS), *issued)
 	gives(returned >= 0 && returned <= MOST_TOKENS)
+	TOKEN_GIVES(ISSUE_FINISHED(t, b, block, set, ISSUE_ALL(b, block), returned, *issued))
 )
 {
 	uint64_t mask = b->masks[0][block] & ~(uint64_t) 1;
 	const int8_t *const levels = b->levels + SQUARE * block;
 	int place = 1, n = 0;
+	only_proof(const uint64_t all = ISSUE_ALL(b, block); Issued which = { 0 };)
 #define LEFT(mask, place) ((place) >= 1 && (place) <= SQUARE && ((place) == SQUARE ? (mask) == 0 : ((mask) & (((uint64_t) 1 << ((place) & 63)) - 1)) == 0))
 	for (;;)
-	LOOP(writes(mask, place, n, whole(t)) keeps(LEFT(mask, place) && n >= 0 && n <= 2 * place) lessens(mask))
+	LOOP(
+		writes(mask, place, n, bytes(t, 2 * MOST_TOKENS), which)
+		keeps(LEFT(mask, place) && n >= 0 && n <= 2 * place)
+		keeps(ISSUE_RANGE(all, mask, place, n))
+		keeps(ISSUE_SO_FAR(t, b, block, set, all, place, n, which))
+		lessens(mask)
+	)
 	{
 		for (; mask; mask &= mask - 1)
 		LOOP(
-			writes(mask, place, n, whole(t))
+			writes(mask, place, n, bytes(t, 2 * MOST_TOKENS), which)
+			keeps(ISSUE_RANGE(all, mask, place, n))
+			keeps(ISSUE_SO_FAR(t, b, block, set, all, place, n, which))
 			keeps(LEFT(mask, place) && n >= 0 && n <= 2 * place && mask <= entered(mask))
 			lessens(mask)
 		)
@@ -1469,17 +1485,22 @@ PROMISE(
 			const int k = __builtin_ctzll(mask), zeros = k - place, token = LEVEL_TOKENS[(uint8_t) levels[k]];
 			if (zeros > 15 || !token)
 				break;
+			only_proof(const int from = n;)
 			t[n++] = token + (zeros << (4 + LESS_PLAIN)) + (set << LESS_PLAIN);
+			only_proof(if (ISSUE_MATCH(k, from, n)) which = (Issued) { k, place - 1, from, n, 0 };)
 			place = k + 1;
 		}
 		if (!mask)
 			break;
 		/* With this call inside of the loop above, V8 would keep all values on the stack. */
 		const int k = __builtin_ctzll(mask);
+		only_proof(const int from = n;)
 		n += put_rare_level(t + n, b, SQUARE * block + k, k - place, set);
+		only_proof(if (ISSUE_MATCH(k, from, n)) which = (Issued) { k, place - 1, from, n, 0 };)
 		place = k + 1;
 		mask &= mask - 1;
 	}
+	only_proof(which.next = place; *issued = which;)
 	if (place < SQUARE)
 		t[n++] = set << LESS_PLAIN;
 	return n;
@@ -4175,7 +4196,8 @@ PROMISE(
 		const int block = block_of_mcu(w, mcu, i), mean = b->means[block], change = mean - (int16_t) s->before[component];
 		s->before[component] = mean;
 		count += (int) (put_level(t + count, set | MEAN, 4, change, LESS_PLAIN) - (t + count));
-		count += put_levels(t + count, b, block, set);
+		only_proof(Issued issued;)
+		count += put_levels(t + count, b, block, set only_proof(, &issued));
 		if (i == all - 1) {
 			i = -1;
 			mcu++;
@@ -4388,7 +4410,8 @@ PROMISE(
 		const int mean = w->blocks.means[first + i], change = mean - (int16_t) s->before[0];
 		s->before[0] = mean;
 		count += (int) (put_level(t + count, MEAN, 4, change, LESS_PLAIN) - (t + count));
-		count += put_levels(t + count, &w->blocks, first + i, 0);
+		only_proof(Issued issued;)
+		count += put_levels(t + count, &w->blocks, first + i, 0 only_proof(, &issued));
 	}
 	return count;
 }
