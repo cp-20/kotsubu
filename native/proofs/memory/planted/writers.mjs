@@ -459,6 +459,19 @@ export default [
 ];
 
 export const programs = [
+    ["an earlier end contributes a zero to a JPEG sign", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| .first _ | .blank => true", "| .first _ | .blank => false"],
+    ["the old correction is complemented in the register", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| .old _ b => b", "| .old _ b => !b"],
+    ["only thirteen preceding entries are kept", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", ":: recent xs i).take 14", ":: recent xs i).take 13"],
+    ["the most recent correction comes from the next entry", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "bit (xs i) :: recent", "bit (xs (i + 1)) :: recent"],
+    ["the previous bits enter in chronological order", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "(bit (xs i) :: recent xs i).take 14", "(recent xs i ++ [bit (xs i)]).take 14"],
+    ["the raw corrections begin one entry early", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "raw xs start n ++ [bit (xs (start + n))]", "raw xs start n ++ [bit (xs (start + n - 1))]"],
+    ["the logical decoder reads a flipped correction", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| .old _ b => some b", "| .old _ b => some (!b)"],
+    ["the decoded path consumes a following sign bit", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "[correction (xs (start + n))]", "[correction (xs (start + n + 1))]"],
+    ["an end incorrectly includes the preceding one", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| none => ((recent xs stop).take n).reverse", "| none => ((recent xs stop).take (n + 1)).reverse"],
+    ["the low bit of a JPEG end is sent first", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| none => ((recent xs stop).take n).reverse", "| none => (recent xs stop).take n"],
+    ["a negative sign is encoded as a leading one", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| some false => false ::", "| some false => true ::"],
+    ["a positive sign fails to retain the preceding one", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| some true => ((recent xs stop).take (n + 1)).reverse", "| some true => ((recent xs stop).take n).reverse"],
+    ["positive and negative signs are reversed in the recovered field", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "= positive :: bits (path", "= (!positive) :: bits (path"],
     ["a gap is ignored unless two words follow it", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "w < words ∧ population", "w + 2 < words ∧ population"],
     ["a group checks only its first fifteen entries", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "population own (16 * w) 16 = 0", "population own (16 * w) 15 = 0"],
     ["a singleton is taken as a correction gap", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "population own (16 * w) 16 = 0", "population own (16 * w) 16 = 1"],
