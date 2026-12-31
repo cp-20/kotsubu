@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["a new sign leaves the preceding corrections intact", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "if token c then []", "if token c then bs"],
+    ["the next old correction is prepended", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "bs ++ [bit c]", "bit c :: bs"],
+    ["a correction bit is inverted as it enters the pending list", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "bs ++ [bit c]", "bs ++ [!(bit c)]"],
+    ["a counted entry is one without an owned slot", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "(cs.filter token).length", "(cs.filter (fun c => !(token c))).length"],
+    ["the copied list starts one entry late", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "cs[i]? = some c → xs i", "cs[i]? = some c → xs (i + 1)"],
+    ["the new owned slot is included in its correction suffix", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "(n + 1) = n + 1 := by", "(n + 1) = n := by"],
+    ["an old level advances the correction start", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "(n + 1) = first (flags xs) n := by", "(n + 1) = first (flags xs) n + 1 := by"],
+    ["the final rank omits the last level", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "rank (flags xs) cs.length", "rank (flags xs) (cs.length - 1)"],
+    ["the final pending string starts with an extra bit", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "= pending cs [] := by", "= pending cs [true] := by"],
     ["the first sign gets an extra end before it", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "words s scan d v = []", "words s scan d v ≠ []"],
     ["the first pending interval starts one word too early", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "(before.length + j) z", "(before.length + j - 1) z"],
     ["the incoming run starts at the previous byte", "proofs/Spec/JpegRefinementBeginning.lean", "Spec.JpegRefinementBeginning", "(s.stream before).length", "(s.stream before).length - 8"],
