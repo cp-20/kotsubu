@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["a DC difference uses the mean of its own block as predictor", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "last p (xs.take i) b.channel", "last p (xs.take (i + 1)) b.channel"],
+    ["a color DC difference uses the brightness predictor", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "last p (xs.take i) b.channel", "last p (xs.take i) 0"],
+    ["a DC kind moves the table bit into the category", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "16 * side + n", "8 * side + n"],
+    ["all DC inputs use the first code table", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "⟨side, n, n⟩", "⟨0, n, n⟩"],
+    ["the DC symbol is one size too high", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "⟨side, n, n⟩", "⟨side, n + 1, n⟩"],
+    ["one bit is left out of the DC payload", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "Signed.masked d⟩", "Signed.masked d / 2⟩"],
+    ["the next DC block owns each logical input", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "(stream p xs)[i]?", "(stream p xs)[i + 1]?"],
+    ["the DC input has at most ten amplitude bits", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "natAbs < 2048", "natAbs < 1024"],
+    ["two stored words are needed for a mean", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "b.raw = [word]", "b.raw = [word, word]"],
+    ["a different directory entry can name the same DC input", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "tail i k → k = j", "tail i k → k = j + 1"],
     ["a gray DC block is charged to a color component", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "⟨0, r.levels y x,", "⟨1, r.levels y x,"],
     ["a gray row repeats the preceding block at its last position", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "block r (x + n) y", "block r (x + n - 1) y"],
     ["the gray predictor uses its current block", "proofs/Spec/JpegMeanGray.lean", "Spec.JpegMeanGray", "r.levels y (x + n - 1) 0", "r.levels y (x + n) 0"],
