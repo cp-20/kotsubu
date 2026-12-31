@@ -495,6 +495,18 @@ export default [
 ];
 
 export const programs = [
+    ["the first exceptional run index loses one bit", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "w % 2048", "w % 1024"],
+    ["a recorded end updates the next token", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "if slot w = k", "if slot w + 1 = k"],
+    ["the record updates all later tokens in the same list", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "if slot w = k", "if slot w ≤ k"],
+    ["an update treats the entire record as its count", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "change (blocks w) v", "change w v"],
+    ["the written count comes from the low word", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "change (blocks w) v", "change (number w) v"],
+    ["a second update runs without a record", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "| [] => v", "| [] => change 1 v"],
+    ["the next run erases an earlier update", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "else v) ws", "else change 0 v) ws"],
+    ["an end is visited once for each sign", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "if d = 0 ∧ needed s", "if d ≤ b.signs ∧ needed s"],
+    ["the first sign of the next block stays untouched too", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "(inside : d ≤ b.signs) :\n    visit", "(inside : d ≤ b.signs + 1) :\n    visit"],
+    ["the run visitor updates the list past its last slot", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "(few : (left ++ b :: right).length ≤ 32)\n    (fit : ∀ a ∈ left ++ b :: right, a.signs ≤ 63)\n    (d : Nat)", "(few : (left ++ b :: right).length ≤ 33)\n    (fit : ∀ a ∈ left ++ b :: right, a.signs ≤ 63)\n    (d : Nat)"],
+    ["the final update always uses the implicit single block", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "change (query t.index records).1 v", "change 1 v"],
+    ["the first end is looked up under its following sign", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "query t.index records", "query (t.index + 1) records"],
     ["an end record shifts the block count by fifteen places", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "s.pending * 65536", "s.pending * 32768"],
     ["the recorded token is the following token", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "s.pending * 65536 + s.index", "s.pending * 65536 + s.index + 1"],
     ["the two bytes naming a run lose their top token bits", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "w % 65536", "w % 256"],
