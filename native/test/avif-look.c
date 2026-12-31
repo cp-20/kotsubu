@@ -4,7 +4,7 @@
 #include "../avif-look.c"
 
 /* How often each way was taken */
-static int least, between, highest;
+static int least, between, highest, drawings;
 
 static void
 check(void)
@@ -20,7 +20,8 @@ check(void)
 	const int quality = avif_quality(&l, halved, most);
 	Look look;
 	find_look(&look, &l);
-	const float target = LOOK_TARGET + (halved ? 0 : 3);
+	const float target = LOOK_TARGET + (halved ? 0 : 2);
+	const int drawn = av1_is_drawn(&(Av1Picture) { .rgba = input == LOOK_RGBA ? data : NULL, .planes = { data }, .stride = input == LOOK_RGBA ? 4 * width : (width + 15) & ~15 }, width, height, 0);
 	if (most <= LEAST_AVIF || !look.known) {
 		if (quality != most)
 			fail("%d x %d: quality %d instead of %d", width, height, quality, most);
@@ -28,10 +29,11 @@ check(void)
 	else {
 		if (quality < LEAST_AVIF || quality > most)
 			fail("%d x %d: quality %d of at most %d", width, height, quality, most);
-		else if (quality < most && avif_points(&look, halved, quality) < target)
+		else if (quality < most && avif_points(&look, halved, drawn, quality) < target)
 			fail("%d x %d, halved %d: quality %d of at most %d is too low", width, height, halved, quality, most);
-		else if (quality > LEAST_AVIF && avif_points(&look, halved, quality - 1) >= target)
+		else if (quality > LEAST_AVIF && avif_points(&look, halved, drawn, quality - 1) >= target)
 			fail("%d x %d, halved %d: quality %d is too high", width, height, halved, quality);
+		drawings += drawn;
 		quality == LEAST_AVIF ? least++ : quality < most ? between++ : highest++;
 	}
 	free(data);
@@ -43,8 +45,8 @@ main(int argc, char **argv)
 	const int n = rounds(argc, argv, 300);
 	for (int i = 0; i < 4 * n; i++)
 		check();
-	if (n >= 20 && (least < n / 10 || between < n / 10 || highest < n / 10))
-		fail("some ways are too rare: %d, %d, %d", least, between, highest);
+	if (n >= 20 && (least < n / 10 || between < n / 10 || highest < n / 10 || drawings < n / 10))
+		fail("some ways are too rare: %d, %d, %d, %d", least, between, highest, drawings);
 	printf("the look of AVIF: %d pictures\n", 4 * n);
 	return finish();
 }

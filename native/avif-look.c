@@ -3,17 +3,24 @@
 #include "avif-look.h"
 #include "av1/encoder.h"
 
-/* So many points more than the target are wanted for whole colors, because drawings and screenshots are harder to guess. That is as good as
- * measuring the file and coding it once more if it's 2 points too low, which would take up to twice the time. */
-#define MORE_FOR_WHOLE 3
+/* So many points more than the target are wanted for whole colors, because drawings and screenshots are harder to guess. */
+#define MORE_FOR_WHOLE 2
 
 static float
-avif_points(const Look *l, int halved, int quality)
+avif_points(const Look *l, int halved, int drawn, int quality)
 {
 	static const LookWeights weights = { 97.567f, { 0.41989f, -1.6995f, -1.084f, -2.5506f, -0.53374f, 0.12658f, -1.1697f, -1.0625f }, -52.789f, -195.85f, -6.0407f, -2.0612f, 1.5591f };
 	/* Text and thin lines on flat ground look worse than both of them alone: for flat and busy blocks in one picture, and that times (Q - 72) / 20 */
 	static const float lines[2] = { -1.1369f, 1.1996f };
-	return look_points(l, &weights, quality, av1_step(quality, halved, 0)) + (lines[0] + lines[1] * (quality - 72) / 20.f) * l->facts[0] * l->facts[1];
+	return look_points(l, &weights, quality, av1_step(quality, halved, drawn)) + (lines[0] + lines[1] * (quality - 72) / 20.f) * l->facts[0] * l->facts[1];
+}
+
+/* Whether the writer will take the settings for drawings. */
+static int
+is_drawn(const Looks *l)
+{
+	const Av1Picture p = l->input <= LOOK_RGBA ? (Av1Picture) { .rgba = l->data, .stride = 4 * l->width } : (Av1Picture) { .planes = { l->data }, .stride = (l->width + 15) & ~15 };
+	return av1_is_drawn(&p, l->width, l->height, 0);
 }
 
 int
@@ -23,8 +30,9 @@ avif_quality(const Looks *l, int halved, int most)
 	if (most <= LEAST_AVIF)
 		return most;
 	find_look(&look, l);
+	const int drawn = look.known && is_drawn(l);
 	int quality = LEAST_AVIF;
-	while (look.known && quality < most && avif_points(&look, halved, quality) < LOOK_TARGET + (halved ? 0 : MORE_FOR_WHOLE)) LOOP(lessens(most - quality))
+	while (look.known && quality < most && avif_points(&look, halved, drawn, quality) < LOOK_TARGET + (halved ? 0 : MORE_FOR_WHOLE)) LOOP(lessens(most - quality))
 		quality++;
 	return look.known ? quality : most;
 }

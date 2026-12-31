@@ -38,6 +38,9 @@ By butteraugli, another measure, it's 9 to 14 % for the first two. The times are
 The same `quality` looks as before on average, and files are smaller: all of these together by 3 to 5 % at Q50, and by 8 to 11 % at Q90.
 Single pictures differ. This is about still pictures. Animations stay nearly as they were.
 
+- **Fewer AVIF files with `quality: "auto"` look bad.** The guess knows the new settings. Of 512 public pictures at 360 pixels that no formula was
+  fitted to, 8 have less than 71 points of SSIMULACRA2 instead of 15. At 1000 pixels, it's 12 of 400 instead of 9. Files of photos are 1 % smaller than
+  in 0.10.0, and all others are as large as before.
 - With `effort: "small"`, still AVIF files are now 2 to 5 % smaller than usual instead of 1 %, and take about twice as long.
 - `kotsubu/write/avif` has 96 KB after gzip instead of 81.
 

@@ -467,15 +467,15 @@ and for still AVIF files, which get between Q55 and Q69. All others get a qualit
 for JPEG, and Q80 or Q69 for WebP and AVIF animations, and for pictures with less than 16 of these squares.
 
 The goal is 75 points of [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2). The guess is about 3 points off, so
-some files look worse than that. For public pictures, the files had these sizes compared with Q80 for WebP and Q69 for AVIF.
-Behind them is how many had less than 71 points, and how many would have at Q80 or Q69:
+some files look worse than that. For public pictures that no formula was fitted to, the files had these sizes compared with Q80 for
+WebP and Q69 for AVIF. Behind them is how many had less than 71 points, and how many would have at Q80 or Q69:
 
-| Pictures | Used to find the formulas | WebP | Below 71 points | AVIF | Below 71 points |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 51 photos, 360 pixels | no | -13 % | 3.9 % (2.0 %) | -12 % | 0 % (0 %) |
-| 125 others, 360 pixels | no | -19 % | 3.2 % (0 %) | -18 % | 0.8 % (0 %) |
-| 34 or 35 photos, 1000 pixels | yes | -11 % | 11.4 % (8.6 %) | -11 % | 5.9 % (5.9 %) |
-| 35 to 52 others, 1000 pixels | yes | -15 % | 1.9 % (0 %) | -17 % | 0 % (0 %) |
+| Pictures | WebP | Below 71 points | AVIF | Below 71 points |
+| --- | ---: | ---: | ---: | ---: |
+| 149 photos, 360 pixels | -12 % | 6.0 % (2.7 %) | -11 % | 4.0 % (2.0 %) |
+| 363 others, 360 pixels | -18 % | 3.0 % (0.3 %) | -14 % | 0.6 % (0.6 %) |
+| 135 photos, 1000 pixels | -6 % | 6.7 % (3.7 %) | -6 % | 5.9 % (2.2 %) |
+| 265 others, 1000 pixels | -17 % | 4.2 % (0.8 %) | -13 % | 1.5 % (0.4 %) |
 
 Looking at a picture takes about 0.1 ms.
 
