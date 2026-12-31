@@ -689,6 +689,15 @@ export default [
 ];
 
 export const programs = [
+    ["the mean traversal resets predictors at every list", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "(MeanList.stream p bs)", "(MeanList.stream MeanFile.initial bs)"],
+    ["the initial scan omits the first group", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "gs.flatMap InitialGroups.raw", "gs.tail.flatMap InitialGroups.raw"],
+    ["the refinement stream starts with a pending block", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "RefinementCalls.actual scan 0 cs", "RefinementCalls.actual scan 1 cs"],
+    ["the sequential interpretation reads blocks backwards", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "(inputs s.mode p bs)", "(inputs s.mode p bs.reverse)"],
+    ["the sequential traversal uses the mean format", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "(mode : s.mode = 3)", "(mode : s.mode = 0)"],
+    ["the indexed word returns the following field", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "xs[i]? = some (unpack s x j) ∧ ∀ k", "xs[i + 1]? = some (unpack s x j) ∧ ∀ k"],
+    ["a directory use comes from the next token position", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "∃ i x : Nat, ws[i]?", "∃ i x : Nat, ws[i + 1]?"],
+    ["the common inverse misses the last word", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "PhysicalLookup.recover s ws", "PhysicalLookup.recover s ws.dropLast"],
+    ["the two readings need agree only after dropping their first word", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "(second : Observed s ws ys)", "(second : Observed s ws.tail ys)"],
     ["the group suffix precedes its nonzero levels", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "g.stored.flatten ++ g.suffix", "g.suffix ++ g.stored.flatten"],
     ["the last word of an initial run is missing", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "g.stored.flatten ++ g.suffix", "g.stored.flatten ++ g.suffix.dropLast"],
     ["the run length in the field list counts an extra block", "proofs/Spec/JpegInitialGroups.lean", "Spec.JpegInitialGroups", "s.mode g.blocks scan", "s.mode (g.blocks + 1) scan"],
