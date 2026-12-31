@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["an adjacent marked end uses the opposite branch", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "choose marked (ACTarget.layout", "choose (!marked) (ACTarget.layout"],
+    ["a decoded end leaves one extra bit", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "⟨bit + (s.stream", "⟨bit + 1 + (s.stream"],
+    ["a sign at the end carries one run into the next square", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "0, scan.last + 1", "1, scan.last + 1"],
+    ["the last position is counted a second time", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "0, scan.last + 1", "0, scan.last"],
+    ["a corrected square keeps its coarse values", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "ACSource.array scan q scan.low", "ACSource.array scan q scan.high"],
+    ["adjacent refinement words are looked up relative to the end", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "(left.length + i) x", "(right.length + i) x"],
+    ["the first refinement byte discards the preceding partial byte", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "(w.bits .jpeg).length + (s.stream left).length\n    ACBytes.read", "(s.stream left).length\n    ACBytes.read"],
+    ["the adjacent sign reader is given the preceding stream twice", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "ACFinish.file s left right raw w tail back", "ACFinish.file s left left raw w tail back"],
+    ["the adjacent interval sends its last word first", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "raw ++ RefinementNotice.output d v b", "RefinementNotice.output d v b ++ raw"],
+    ["the compact sign count starts one frequency late", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "scan.first (scan.last + 1 - scan.first)", "(scan.first + 1) (scan.last + 1 - scan.first)"],
     ["a DC difference uses the mean of its own block as predictor", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "last p (xs.take i) b.channel", "last p (xs.take (i + 1)) b.channel"],
     ["a color DC difference uses the brightness predictor", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "last p (xs.take i) b.channel", "last p (xs.take i) 0"],
     ["a DC kind moves the table bit into the category", "proofs/Spec/JpegMeanPoint.lean", "Spec.JpegMeanPoint", "16 * side + n", "8 * side + n"],
