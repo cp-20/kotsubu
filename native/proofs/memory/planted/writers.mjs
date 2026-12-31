@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["the scan always emits one more block at close", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "RefinementClose.raw n", "RefinementClose.raw (n + 1)"],
+    ["the next call reuses the incoming count", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "written scan got.2 ps", "written scan n ps"],
+    ["the first field in every call is discarded", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "got.1 ++ written", "got.1.tail ++ written"],
+    ["the first written word is doubled", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "got.1 ++ written", "got.1.take 1 ++ got.1 ++ written"],
+    ["the final run forgets a pending block", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "RefinementClose.words s.mode old", "RefinementClose.words s.mode old.tail"],
+    ["the interpreted run restarts at each call", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "fields s scan (next s scan old p.call) ps", "fields s scan [] ps"],
+    ["the encoded vector uses the initial AC mode", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "(fields s scan old ps).map (TokenBuffer.value s.mode)", "(fields s scan old ps).map (TokenBuffer.value 1)"],
+    ["the starting run contains a phantom block", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "written scan 0 ps =", "written scan 1 ps ="],
+    ["the number of stored words includes a terminator", "proofs/Spec/JpegRefinementVector.lean", "Spec.JpegRefinementVector", "(written scan 0 ps).length =", "(written scan 0 ps).length + 1 ="],
     ["the close uses the initial scan's shape", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "Events.fits s.mode (RefinementClose.words", "Events.fits 1 (RefinementClose.words"],
     ["the maximum pending count gains one on a correction flush", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "suffix (mode : s.mode = 2) (small : old.length ≤ 32767)", "suffix (mode : s.mode = 2) (small : old.length ≤ 32768)"],
     ["the limit silently excludes the last legal counter", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "pending + p.call.src.length ≤ 32767", "pending + p.call.src.length ≤ 32766"],
