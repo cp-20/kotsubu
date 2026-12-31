@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the checks replay the next call with the previous count", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "observed scan (words scan n c).2 cs", "observed scan n cs"],
+    ["the stored stream loses its closing run", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "| n, [] => RefinementClose.raw n", "| _, [] => []"],
+    ["a physical call repeats its final word before the next batch", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "(words scan n c).1 ++ actual", "(words scan n c).1 ++ (words scan n c).1.take 1 ++ actual"],
+    ["the output reuses the count on entry", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "actual scan (words scan n c).2 cs", "actual scan n cs"],
+    ["the physical calls use 16-bit slots", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "(TokenBuffer.put 2)", "(TokenBuffer.put 1)"],
+    ["the traversal appends an extra initial pending block", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "(actual scan 0 cs).flatMap", "(actual scan 1 cs).flatMap"],
+    ["the next range starts in the last word of the previous call", "proofs/Spec/JpegRefinementCalls.lean", "Spec.JpegRefinementCalls", "drop got.1.length", "drop (got.1.length - 1)"],
     ["the initial notes ignore the actual count", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "ACNotes.beginAt run", "ACNotes.beginAt 0"],
     ["markers are checked in reverse level order", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "watched scan b.src b.stored.cells", "watched scan b.src.reverse b.stored.cells"],
     ["the rows were saved with the pre-guard run count", "proofs/Spec/JpegRefinementStored.lean", "Spec.JpegRefinementStored", "records scan (input n) b", "records scan n b"],
