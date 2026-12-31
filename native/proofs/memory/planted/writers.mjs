@@ -615,6 +615,19 @@ export default [
 ];
 
 export const programs = [
+    ["a large negative JPEG level is stored with a positive sign", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "if v < 0 then -(n : Int) else (n : Int)", "if v < 0 then (n : Int) else (n : Int)"],
+    ["a large JPEG marker loses its second correction bit", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "signedAmount v (124 + v.natAbs % 4)", "signedAmount v (124 + v.natAbs % 2)"],
+    ["the first large JPEG marker starts one level early", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "if v.natAbs < 124 then v else", "if v.natAbs < 123 then v else"],
+    ["the large JPEG value is read from the saturated byte", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "then byte v else v", "then byte v else byte v"],
+    ["a gap of fifteen zeros forces an extra initial slot", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "decide (15 < gap ∨", "decide (14 < gap ∨"],
+    ["the initial marker excludes exactly 124", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "124 ≤ (byte v).natAbs", "124 < (byte v).natAbs"],
+    ["the sign is shifted down by one more bit", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "signedAmount v (v.natAbs / 2 ^ low)", "signedAmount v (v.natAbs / 2 ^ (low + 1))"],
+    ["the preceding zeros are counted as amplitude bits", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", ":= (16 * gap + Signed.width v) * 256", ":= (8 * gap + Signed.width v) * 256"],
+    ["the size of the initial kind replaces its amplitude", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "* 256 + Signed.payload v", "* 256 + Signed.width v"],
+    ["the plain word uses the coefficient before shifting", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "else .plain (direct gap (shifted low (byte v)))", "else .plain (direct gap (byte v))"],
+    ["the marked join counts the next occupied place among its zeros", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "pack true (pieces gap (shifted low (fetch v)))", "pack true (pieces (gap + 1) (shifted low (fetch v)))"],
+    ["the physical slot omits its leading run of sixteen zeros", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "(slot low gap v) = pieces gap (shifted low v)", "(slot low gap v) = pieces (gap % 16) (shifted low v)"],
+    ["an ordinary slot remains marked after the word is formed", "proofs/Spec/JpegInitialCode.lean", "Spec.JpegInitialCode", "= pack (flagged gap v) (pieces gap (shifted low v))", "= pack true (pieces gap (shifted low v))"],
     ["the first full skip appears after seventeen zeros", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "one : 16 ≤ gap", "one : 17 ≤ gap"],
     ["the second full skip uses the first word again", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "32 ≤ gap → xs[1]?", "32 ≤ gap → xs[0]?"],
     ["the third full skip points past the amplitude", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "48 ≤ gap → xs[2]?", "48 ≤ gap → xs[3]?"],
