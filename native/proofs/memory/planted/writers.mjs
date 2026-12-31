@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["the DC-only stream predicts all colors from blue", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "Means.words b.side (p b.channel)", "Means.words b.side (p b.side)"],
+    ["a progressive scan sends the following DC fields first", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "one p b ++ stream (advance p b) xs", "stream (advance p b) xs ++ one p b"],
+    ["a DC-only scan resets the other predictors", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "stream (advance p b) xs", "stream (fun _ => b.q 0) xs"],
+    ["a progressive DC record has two identical slots", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "b.raw = [a]", "b.raw = [a, a]"],
+    ["a progressive DC record uses the component as its table", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "MeanField.Says b.side", "MeanField.Says b.channel"],
+    ["the record contains the difference from the wrong predictor", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "b.q 0 - p b.channel", "b.q 0 - p b.side"],
+    ["the second DC chunk uses the initial predictors", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "stream (last p xs) ys", "stream p ys"],
+    ["the second DC chunk is checked in reverse", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "checked (last p xs) ys", "checked (last p xs) ys.reverse"],
+    ["the DC-only output is split after seven bits", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "(TokenBuffer.value s.mode)", "(TokenBuffer.value 3)"],
+    ["a DC-only chunk ends with a separate run", "proofs/Spec/JpegMeanList.lean", "Spec.JpegMeanList", "(xs.flatMap Block.raw).length = xs.length", "(xs.flatMap Block.raw).length = xs.length + 1"],
     ["the byte difference is taken without wraparound", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "current % 256 + 256 -", "current % 256 -"],
     ["a wrapped distance uses the seven low bits", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "previous % 256) % 256", "previous % 256) % 128"],
     ["the preceding place is counted twice", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "c.basePlace + size", "2 * c.basePlace + size"],
