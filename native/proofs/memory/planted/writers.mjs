@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["a color call uses the first column as its complete history", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "last p (MeanChunk.row r per w 0 y x)", "last p (MeanChunk.row r per w 0 y 1)"],
+    ["the gray predictor comes from the previous row", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "last p (MeanGray.row r 0 y x)", "last p (MeanGray.row r 0 (y - 1) x)"],
+    ["a color call keeps the words of the following call", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "512 w k) (words k)", "512 w k) (words (k + 1))"],
+    ["a gray call records the row number as its buffer index", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "1024 w k) (words k)", "1024 w k) (words y)"],
+    ["the colored conclusion loses the actual starting state", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "MeanChunk.all p r per w 0 y w", "MeanChunk.all (fun _ => 0) r per w 0 y w"],
+    ["the gray conclusion starts on the next row", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "MeanGray.all p r 0 y w", "MeanGray.all p r 0 (y + 1) w"],
+    ["the physical call length counts one extra chroma value", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "n * (per * per + 2) ≤", "n * (per * per + 3) ≤"],
+    ["a color prefix ends one block early", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "take (n * (per * per + 2))", "take (n * (per * per + 2) - 1)"],
+    ["one gray call includes the next sample", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "(words k).take n", "(words k).take (n + 1)"],
+    ["the gray buffer records the first group again", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "(MeanGray.row r x y n).flatMap", "(MeanGray.row r 0 y n).flatMap"],
     ["a bound on the first AC value replaces a bound on brightness", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "range (b.q 0)", "range (b.q 1)"],
     ["a DC prefix may extend past the observed row", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "y w) (left : x ≤ w) :\n    within (last p (MeanChunk", "y w) (left : x ≤ w + 1) :\n    within (last p (MeanChunk"],
     ["a DC prefix takes the next row's levels", "proofs/Spec/JpegMeanBounds.lean", "Spec.JpegMeanBounds", "MeanChunk.row r per w 0 y x", "MeanChunk.row r per w 0 (y + 1) x"],
