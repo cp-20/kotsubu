@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["an ordinary single end has the run encoding", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "¬ direct d v ∧", "direct d v ∧"],
+    ["an end record includes the next signed square", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "xs.length = span d ∧", "xs.length + 1 = span d ∧"],
+    ["the correction interval ignores the last pending block", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "checked d v b (corrections xs)", "checked d v b (corrections xs.dropLast)"],
+    ["the end note supplies the words in reverse order", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "= output d v b := by", "= (output d v b).reverse := by"],
+    ["a correction word is looked up before its preceding signs", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "(left.length + j) y", "j y"],
+    ["a pending interval begins on a byte boundary", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "(w.bits .jpeg).length +", "(w.bits .jpeg).length / 8 * 8 +"],
+    ["the file repeats the entire end record", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "left right raw w tail back", "left right (raw ++ raw) w tail back"],
+    ["a correction string misses the first square", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "data (x :: xs) i", "data xs i"],
+    ["the second square gets the levels of the first one", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "(x :: xs).map (updated scan)", "(x :: x :: xs).map (updated scan)"],
+    ["a completed end interval leaves one square pending", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "(s.stream words).length, 0)", "(s.stream words).length, 1)"],
     ["a run between signed blocks can never use 31 squares", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "span d ≤ 31", "span d ≤ 30"],
     ["a missing end leaves an empty square pending", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "d.prior.full = true ∧ d.between = []", "d.prior.full = true ∧ d.between.length = 1"],
     ["two adjacent complete squares still emit a run", "proofs/Spec/JpegRefinementCases.lean", "Spec.JpegRefinementCases", "output d v b = []", "output d v b = [ACRunUpdate.code 2 1]"],
