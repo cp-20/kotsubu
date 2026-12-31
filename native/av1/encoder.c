@@ -589,7 +589,7 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 		if (a->number)
 			plan_changes(a->later, &a->scene, a->planes > 1, x, y, a->right - x, a->bottom - y);
 		else
-			plan_area(plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, x, y, a->right - x, a->bottom - y, a->scene.quantizers[0]);
+			plan_area(plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, x, y, a->right - x, a->bottom - y, a->scene.quantizers);
 	}
 	const int half = 1 << log >> 1, inside = x + half < a->right && y + half < a->bottom;
 	const int predictions = a->lossless ? a->exact.of[log - 3][y >> log][x >> log] : 0;
@@ -1244,6 +1244,7 @@ choose_settings(Av1 *a, const Av1Picture *p)
 {
 	const int animated = a->settings.animated, halved = a->scene.halved, quality = a->settings.quality;
 	a->drawn = !animated && !a->lossless && av1_is_drawn(p, a->settings.width, a->settings.height, a->settings.alpha);
+	a->scene.plan.drawn = a->drawn;
 	if (a->drawn)
 		a->quantizer = quantizer_for(quality, DRAWN_COLORS + halved);
 	a->filters = animated || !FILTERED ? (Filters) { .damping = 3 } : filters_for(a->quantizer);

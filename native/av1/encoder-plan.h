@@ -38,6 +38,7 @@ typedef struct {
 	uint8_t corner[PLANES];
 	int across, down, has_above, has_left;
 	const Search *search;
+	int drawn;                   /* a screenshot, logo or chart, see av1_is_drawn() */
 	int least_tried;             /* Blocks that cost more are tried in many ways then. */
 	/* Blocks for which a palette was searched since the last one that had one, for the brightness and for the colors */
 	unsigned misses, misses_of_pairs;
@@ -321,6 +322,52 @@ plan32(Plan *p, const uint8_t *at, int x, int y, const Quantizer *q)
 	return plan_large(at, p->of32, 5, p->has_above || y, p->has_left || x, q) + cost_of_lost(p->of32, p->of16, q) + COST_OF_32 + COST_OF_BLOCK;
 }
 
+/* Whether all pixels of an area with a side of 8 or 16 are the same */
+INLINE int
+is_one_color(const uint8_t *at, int n)
+{
+	const vec first = wasm_v128_load8_splat(at);
+	vec other = wasm_i8x16_const_splat(0);
+#pragma clang loop unroll(disable)
+	for (int i = 0; i < n; i++)
+		other = wasm_v128_or(other, wasm_v128_xor(n > 8 ? wasm_v128_load(at + i * PITCH) : wasm_v128_load64_splat(at + i * PITCH), first));
+	return !wasm_v128_any_true(other);
+}
+
+/* Whether the colors of 16 x 16 pixels cost at least `most` more in one block than in four */
+STEP int
+is_large_worse(uint8_t *const at[PLANES], int halved, const Quantizer q[SIZES], int most)
+{
+	const int half = 8 >> halved, large = halved ? 1 : 2, count = halved ? 2 : 8;
+	int more = 0;
+	vec waves[32];
+	for (int k = BLUE; k <= RED; k++) {
+		forward(at[k], waves, 2 + large);
+		more += cost_of(waves, 4 * count, q[large].cost);
+	}
+	/* Each small block takes something from that, so most areas are clear before all of them. */
+	for (int i = 0; i < 8 && more >= most; i++) {
+		forward(at[BLUE + (i & 1)] + (i >> 1 & 1) * half + (i >> 2) * half * PITCH, waves, 1 + large);
+		more -= cost_of(waves, count, q[large - 1].cost);
+	}
+	return more >= most;
+}
+
+/* Whether the colors of a drawn picture want small blocks for the 16 x 16 pixels at x, y of an area, where the brightness costs `more` in them.
+ * `colors` are as in plan_area(). */
+INLINE int
+want_small_blocks(uint8_t *const planes[PLANES], int colors, int x, int y, const Quantizer q[SIZES], int more)
+{
+	if (!colors)
+		return 0;
+	const int halved = colors - 1, from = (y >> halved) * PITCH + (x >> halved);
+	uint8_t *const at[PLANES] = { NULL, planes[BLUE] + from, planes[RED] + from };
+	/* Many areas of a drawing have none, or only one. */
+	if (is_one_color(at[BLUE], 16 >> halved) && is_one_color(at[RED], 16 >> halved))
+		return 0;
+	return is_large_worse(at, halved, q, more * 100 / COLORS_OF_DRAWN);
+}
+
 /* Whether the largest blocks keep the colors of an area: no pixel is far from
  * the mean of the two next to it, in both directions. */
 STEP int
@@ -364,9 +411,10 @@ down_of(int i)
 /* The area is at left, top of the superblock. `colors` is 1 if there are any, or 2 if they are halved. `width` and `height` say how much of the area is inside of the
  * picture. */
 STEP void
-plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top, int width, int height, const Quantizer q[SIZES])
+plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top, int width, int height, const Quantizer (*quantizers)[SIZES])
 {
 	const uint8_t *const at = planes[LUMA];
+	const Quantizer *const q = quantizers[OF_LUMA];
 	int all = 0, large = 0;
 	for (int quarter = 0; quarter < 4; quarter++) {
 		const int x = across_of(4 * quarter), y = down_of(4 * quarter);
@@ -380,7 +428,8 @@ plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top,
 		}
 		if (x + 16 <= width && y + 16 <= height && small <= MOST_SMALL) {
 			const int whole = plan16(p, at + y * PITCH + x, quarter, left + x, top + y, parts, &q[2]);
-			if (whole < parts) {
+			const int seems = whole + (p->drawn ? whole * LARGE_IN_DRAWN / 100 : 0);
+			if (seems < parts && !(p->drawn && want_small_blocks(planes, colors, x, y, quantizers[OF_COLORS], parts - seems))) {
 				memset(p->log + 4 * quarter, 4, 4);
 				large++;
 				parts = whole;

@@ -109,6 +109,14 @@
 #define MOST_MISSES 24
 #endif
 
+/* In drawn pictures, colors change at edges where the brightness may stay. So the plan adds this part of what the colors cost more in
+ * one block of 16 x 16 pixels than in four, in %. And small blocks will find better ways than the plan sees, so the brightness of a
+ * large one counts this much more, in %. */
+#ifndef COLORS_OF_DRAWN
+#define COLORS_OF_DRAWN 50
+#define LARGE_IN_DRAWN 25
+#endif
+
 /* First, estimates show the best predictions. Four transforms cost this much more than their waves say, and ways that seem to cost at
  * most this much more than the best one get exact prices. */
 #ifndef COST_OF_FOUR
