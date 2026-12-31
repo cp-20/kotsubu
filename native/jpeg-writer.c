@@ -1875,7 +1875,10 @@ typedef struct {
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && (n) >= 1 && (n) <= CHUNK && (first) >= 0 && (first) <= (b)->count - (n)) \
 	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MASK(b, 2) && LARGE_ONES(b)) \
 	needs(object(l, sizeof(List)) && object(room, 4 * TOKENS)) \
-	writes((s)->run, *(l), whole(room)) \
+	needs(object(batch, sizeof(TokenBatch))) \
+	writes((s)->run, *(l), whole(room), *batch) \
+	gives(batch->ready && batch->words == returned.count && batch->pending == (s)->run) \
+	gives(batch->joined == (returned.in_room != 0)) \
 	gives(LONGER_RUN((s)->run) && returned.count >= 0) \
 	gives(returned.count <= (returned.in_room ? (type_ == LAST ? TOKENS : 2 * TOKENS) : ENTRIES + 160)) \
 )
@@ -2089,12 +2092,18 @@ PROMISE(
 #undef next_odd
 #endif
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-batches.h"
+#endif
+
 /* The first bits of the levels in a band, for n blocks */
+/* Proof: separate; z3 */
 STEP Tokens
-first_tokens(Scan *s, const Plan *p, const Blocks *b, int from, int n, List *l, uint16_t *room)
+first_tokens(Scan *s, const Plan *p, const Blocks *b, int from, int n, List *l, uint16_t *room only_proof(, TokenBatch *batch))
 SCAN_TOKENS(s, p, b, from, n, l, room, FIRST)
 {
 	static const uint64_t NO_OTHERS[CHUNK + 1];
+	only_proof(START_BATCH(NO_OTHERS);)
 	const int8_t *const levels = b->levels + SQUARE * from;
 	const uint64_t *const masks = b->masks[p->low] + from;
 	if (p->to == SIDE)
@@ -2107,6 +2116,13 @@ SCAN_TOKENS(s, p, b, from, n, l, room, FIRST)
 	only_proof(int length;)
 	return (Tokens) { first_join(l, b, from, p, room only_proof(, &length)), 1 };
 }
+
+#ifdef CBMC
+#undef first_join
+#undef first_ends
+#undef first_kinds
+#undef list_low_levels
+#endif
 
 /* ---- Last bits ----
  *
@@ -2557,11 +2573,27 @@ PROMISE(
 #undef next_odd
 #endif
 
+#ifdef CBMC
+#define list_own(...) BATCH_OWN(__VA_ARGS__)
+#define last_kinds(...) BATCH_KINDS(__VA_ARGS__)
+#define mark_gaps(...) BATCH_GAPS(__VA_ARGS__)
+#define last_ends(...) BATCH_ENDS(__VA_ARGS__)
+#define last_join(...) BATCH_JOIN(__VA_ARGS__)
+#define entry_with(...) BATCH_ENTRY(__VA_ARGS__)
+#define put_last_bits(...) BATCH_BITS(__VA_ARGS__)
+#define memcpy(...) BATCH_COPY(__VA_ARGS__)
+#endif
+
 /* One more bit for all levels of n blocks */
+/* Proof: separate; z3 */
 STEP Tokens
-last_tokens(Scan *s, const Plan *p, const Blocks *b, int from, int n, List *l, uint32_t *room)
+last_tokens(Scan *s, const Plan *p, const Blocks *b, int from, int n, List *l, uint32_t *room only_proof(, TokenBatch *batch))
 SCAN_TOKENS(s, p, b, from, n, l, room, LAST)
 {
+	only_proof(
+		START_BATCH(b->masks[p->low + 1] + from);
+		int separate_gaps = 0, flush = 0, corrections = 0;
+	)
 	const int low = p->low;
 	list_levels(l, b->levels + SQUARE * from, b->masks[low] + from, b->masks[low + 1] + from, n, p->from, &s->run);
 	const int gaps = list_own(l, low);
@@ -2587,6 +2619,18 @@ SCAN_TOKENS(s, p, b, from, n, l, room, LAST)
 	}
 	return (Tokens) { count, in_room };
 }
+
+#ifdef CBMC
+#undef list_levels
+#undef list_own
+#undef last_kinds
+#undef mark_gaps
+#undef last_ends
+#undef last_join
+#undef entry_with
+#undef put_last_bits
+#undef memcpy
+#endif
 
 /* ---- Codes ---- */
 
@@ -4597,8 +4641,9 @@ SCANS(w, s, p, g, LONGER_RUN(s->run) && (p->type == FIRST || p->type == LAST) &&
 		const int now = smaller(n - at, CHUNK);
 		if (s->run > MOST_RUN - CHUNK && !end_run(w, s, p, g))
 			return 0;
-		const Tokens t = p->type == FIRST ? first_tokens(s, p, &w->blocks, first + at, now, w->list, w->tokens)
-			: last_tokens(s, p, &w->blocks, first + at, now, w->list, (uint32_t *) w->tokens);
+		only_proof(TokenBatch batch;)
+		const Tokens t = p->type == FIRST ? first_tokens(s, p, &w->blocks, first + at, now, w->list, w->tokens only_proof(, &batch))
+			: last_tokens(s, p, &w->blocks, first + at, now, w->list, (uint32_t *) w->tokens only_proof(, &batch));
 		if (!use_tokens(s, p->type, t.in_room ? (const void *) w->tokens : w->list->tokens, t.count, g))
 			return 0;
 	}
