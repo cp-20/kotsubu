@@ -615,6 +615,18 @@ export default [
 ];
 
 export const programs = [
+    ["the first full skip appears after seventeen zeros", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "one : 16 ≤ gap", "one : 17 ≤ gap"],
+    ["the second full skip uses the first word again", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "32 ≤ gap → xs[1]?", "32 ≤ gap → xs[0]?"],
+    ["the third full skip points past the amplitude", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "48 ≤ gap → xs[2]?", "48 ≤ gap → xs[3]?"],
+    ["a fourth skip is not inspected", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "short : gap < 64", "short : gap ≤ 64"],
+    ["the amplitude is read before its complete skips", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "symbol : xs[gap / 16]?", "symbol : xs[0]?"],
+    ["the raw word is taken from the symbol position", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "xs[gap / 16 + 1]?", "xs[gap / 16]?"],
+    ["the interval consumes one extra amplitude", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "size : xs.length = gap / 16 + 1", "size : xs.length = gap / 16 + 2"],
+    ["the continuation precedes the word with its table entry", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "then [a] else [a, b]", "then [a] else [b, a]"],
+    ["the full run gets the code of fifteen explicit zeros and a sign", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "(side * 256 + 240) * 2 ^ p", "(side * 256 + 241) * 2 ^ p"],
+    ["the amplitude forgets its table side", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "(Events.ac mode side (gap % 16) v).map", "(Events.ac mode 0 (gap % 16) v).map"],
+    ["the checked interval is reconstructed with one more preceding zero", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "(Gaps.coding gap v)).map", "(Gaps.coding (gap + 1) v)).map"],
+    ["the checked interval is replayed as a refinement list", "proofs/Spec/JpegCheckedAC.lean", "Spec.JpegCheckedAC", "(Gaps.coding gap v)).map (TokenBuffer.value mode)", "(Gaps.coding gap v)).map (TokenBuffer.value 2)"],
     ["the initial letter reads only three bits of its category", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "kind p a % 16", "kind p a % 8"],
     ["the observed JPEG table starts at half its stride", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "table : kind p a / 256 = side", "table : kind p a / 128 = side"],
     ["the observed JPEG run strides across only eight places", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(gap / 16 : Nat)", "(gap / 8 : Nat)"],
