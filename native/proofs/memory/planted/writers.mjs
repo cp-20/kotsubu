@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the input list ends before its last signed square is checked", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "accepted scan bs a ∧ checked", "(src ≠ [] → accepted scan bs a) ∧ checked"],
+    ["a sign tests the previous corrections backwards", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "accepted scan bs a ∧ checked", "accepted scan bs.reverse a ∧ checked"],
+    ["a quiet square clears the previous string", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "entries scan a.q) bs", "entries scan a.q) []"],
+    ["the writer puts later fields before the new sign", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "words scan s bs a ++ inputs scan (step s (note scan a.q)) (carry scan bs a) src", "inputs scan (step s (note scan a.q)) (carry scan bs a) src ++ words scan s bs a"],
+    ["the writer advances the state a second time", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "words scan s bs a ++ inputs scan (step s (note scan a.q))", "words scan s bs a ++ inputs scan (step (step s (note scan a.q)) (note scan a.q))"],
+    ["a split applies the following notes instead of the preceding ones", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "walk s (RefinementPairs.notes scan left)", "walk s (RefinementPairs.notes scan right)"],
+    ["the final signed square can follow 32768 held squares", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "s.pending + src.length ≤ 32767", "s.pending + src.length ≤ 32769"],
+    ["the quiet case swallows the next source block", "proofs/Spec/JpegRefinementInside.lean", "Spec.JpegRefinementInside", "(carry scan bs a) src := by", "(carry scan bs a) src.tail := by"],
     ["a square with a new sign need not have a valid end cell", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "0 < (note scan a.q).signs →", "1 < (note scan a.q).signs →"],
     ["the sign slots are expanded in reverse", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "x.signs.map RefinementSlots.slot", "x.signs.reverse.map RefinementSlots.slot"],
     ["the reserved slot index does not advance", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "s.index + (RefinementList.one bs x).length", "s.index"],
