@@ -1728,8 +1728,13 @@ PROMISE(
 	}
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-full-list.h"
+#endif
+
 /* Make a list for n blocks of a band which goes up to the last level. *run
  * becomes the number of blocks which end after the last token. */
+/* Proof: values; separate; z3 */
 STEP void
 list_levels(List *l, const int8_t *levels, const uint64_t *masks, const uint64_t *others, int n, int from, int *run)
 PROMISE(
@@ -1740,16 +1745,37 @@ PROMISE(
 )
 {
 	Kinds k;
+	only_proof(
+		Kinds seen = { 0 };
+		const int prior = *run;
+		int found = -1, placed = 0, noted = 0;
+	)
 	list_groups(l, levels, find_groups(l, masks, others, n, ~(uint64_t) 0 << from, (uint64_t) 1 << (from - 1), &k));
 	l->end_count = 0;
 	if (!k.some) {
 		*run += n;
+		only_proof(__CPROVER_assert(placed && !noted && !seen.some && !l->end_count && *run == prior + n,
+			"a chunk without its own signs extends the run without emitting ends");)
 		return;
 	}
 	note_ends(l, k, *run);
 	const int last = 31 - __builtin_clz(k.some);
 	*run = n - last - (k.full >> last & 1);
+	only_proof(
+		__CPROVER_assert(noted && LAST_OCCUPIED(seen, last, n),
+			"the last occupied square separates the emitted ends from the pending run");
+		__CPROVER_assert(*run == n - 1 - last + !(seen.full & (1u << (last & 31))),
+			"include the last occupied square in the run only when it has a tail");
+		__CPROVER_assert(l->end_count == NOTE_COUNT(seen, prior) && NOTE_INITIAL(l, seen, prior),
+			"the list retains the initial end and the count from all occupied squares");
+	)
 }
+
+#ifdef CBMC
+#undef find_groups
+#undef list_groups
+#undef note_ends
+#endif
 
 /* The same for places 1 to 8. Here, blocks often have the last level, and ends
  * of no block don't get an entry. */

@@ -2,6 +2,16 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the group finder lists the prior pass instead of the current one", "jpeg-writer.c", "list_levels", "find_groups(l, masks, others, n,", "find_groups(l, others, masks, n,", "the full list finds both masks for every square of this chunk"],
+    ["the full band starts one place early", "jpeg-writer.c", "list_levels", "~(uint64_t) 0 << from,", "~(uint64_t) 0 << (from - 1),", "the band runs to the last level with one place just before it"],
+    ["the full band moves its end into the first place", "jpeg-writer.c", "list_levels", "(uint64_t) 1 << (from - 1), &k)", "(uint64_t) 1 << from, &k)", "the band runs to the last level with one place just before it"],
+    ["the list omits its last group", "jpeg-writer.c", "list_levels", "(from - 1), &k));", "(from - 1), &k) / 2);", "append precisely the groups that were found to the same list"],
+    ["the trailing empty squares forget the incoming run", "jpeg-writer.c", "list_levels", "*run += n;", "*run = n;", "a chunk without its own signs extends the run without emitting ends"],
+    ["a chunk without signs emits an end", "jpeg-writer.c", "list_levels", "l->end_count = 0;\n\tif (!k.some)", "l->end_count = 1;\n\tif (!k.some)", "a chunk without its own signs extends the run without emitting ends"],
+    ["the first occupied square forgets earlier pending ends", "jpeg-writer.c", "list_levels", "note_ends(l, k, *run);", "note_ends(l, k, 0);", "pending ends start at the incoming run and use both original flags"],
+    ["count pending squares after the first sign instead of the last", "jpeg-writer.c", "list_levels", "31 - __builtin_clz(k.some);", "__builtin_ctz(k.some);", "the last occupied square separates the emitted ends from the pending run"],
+    ["a square ending with its own sign is counted in the tail", "jpeg-writer.c", "list_levels", "*run = n - last - (k.full >> last & 1);", "*run = n - last;", "include the last occupied square in the run only when it has a tail"],
+    ["the preceding end count is lost on return", "jpeg-writer.c", "list_levels", "*run = n - last - (k.full >> last & 1);", "*run = n - last - (k.full >> last & 1);\n\tl->end_count = 0;", "the list retains the initial end and the count from all occupied squares"],
     ["an initial chunk reads levels of the first block again", "jpeg-writer.c", "first_tokens", "levels = b->levels + SQUARE * from;\n\tconst uint64_t *const masks = b->masks[p->low] + from;", "levels = b->levels;\n\tconst uint64_t *const masks = b->masks[p->low] + from;", "list every block of this chunk at the requested bit position"],
     ["the short initial list uses the unshifted mask", "jpeg-writer.c", "first_tokens", "list_low_levels(l, levels, masks, n, &s->run);", "list_low_levels(l, levels, b->masks[0] + from, n, &s->run);", "list every block of this chunk at the requested bit position"],
     ["compact places are used for a complete band", "jpeg-writer.c", "first_tokens", "if (p->to == SIDE)", "if (p->to != SIDE)", "compact places are only for the short initial band"],
