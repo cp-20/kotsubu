@@ -79,6 +79,7 @@ func TestErrors(t *testing.T) {
 		"half a picture":     {picture[:len(picture)/2], nil, ErrDecodeFailed},
 		"HEIC":               {heic, nil, ErrUnsupportedFormat},
 		"negative width":     {picture, &Options{Width: -1}, ErrInvalidOptions},
+		"Accept for WebP":    {picture, &Options{Format: WebP, Accept: "image/webp"}, ErrInvalidOptions},
 		"large height":       {picture, &Options{Height: 8193}, ErrInvalidOptions},
 		"quality":            {picture, &Options{Quality: 101}, ErrInvalidOptions},
 		"output":             {picture, &Options{Format: "gif"}, ErrInvalidOptions},

@@ -60,9 +60,20 @@ test("a header names AVIF and WebP, and refuses the common formats", () => {
 
 test("accept is only for auto, and both are checked", async () => {
     const file = await picture("shape", 40, 30);
-    for (const options of [{ accept: chrome }, { format: "webp", accept: null }, { format: "auto", accept: ["jpg"] }, { format: "auto", accept: 1 }, { format: "auto", quality: 0 }])
+    for (const options of [{ format: "webp", accept: chrome }, { format: "webp", accept: null }, { accept: ["jpg"] }, { format: "auto", accept: ["jpg"] }, { format: "auto", accept: 1 }, { format: "auto", quality: 0 }])
         for (const call of [convert, optimize]) await assert.rejects(call(file, options), code("INVALID_OPTIONS"));
     await assert.rejects(full.metadata(file, { accept: chrome }), code("INVALID_OPTIONS"));
+});
+
+test("with accept, nobody has to ask for the format auto", async () => {
+    for (const kind of ["photo", "drawing", "shape"]) {
+        const file = await picture(kind, 300, 200);
+        for (const accept of [chrome, oldSafari, "*/*", ["avif"], ["jpeg", "png"]]) for (const call of [convert, optimize])
+            assert.deepEqual(await call(file, { accept }), await call(file, { format: "auto", quality: "auto", accept }), `${kind} for ${accept}`);
+        // A request without this header gets what everybody gets who says nothing.
+        for (const accept of [undefined, null]) assert.deepEqual(await convert(file, { accept }), await convert(file), kind);
+    }
+    assert.deepEqual(await convert(movie(), { accept: null }), await convert(movie()));
 });
 
 test("each result has a format that was accepted, looks like its source, and is rarely larger than another one", async () => {

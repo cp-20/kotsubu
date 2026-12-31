@@ -18,7 +18,7 @@ import (
 var src = []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#39f"/></svg>`)
 
 func Example() {
-	out, err := kotsubu.Convert(context.Background(), src, &kotsubu.Options{Width: 360, Height: 360, Quality: 80})
+	out, err := kotsubu.Convert(context.Background(), src, &kotsubu.Options{Width: 360, Height: 360})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func ExampleConvert_auto() {
 	// The format and the quality follow from the picture and from what a browser can show.
 	for _, accept := range []string{"image/avif,image/webp,*/*;q=0.8", "*/*"} {
 		out, err := kotsubu.Convert(context.Background(), src, &kotsubu.Options{
-			Width: 100, Format: kotsubu.AutoFormat, Accept: accept, Quality: kotsubu.AutoQuality,
+			Width: 100, Accept: accept,
 		})
 		if err != nil {
 			log.Fatal(err)
@@ -106,7 +106,7 @@ func Example_server() {
 			http.Error(w, "The picture is too large.", http.StatusRequestEntityTooLarge)
 			return
 		}
-		out, err := kotsubu.Convert(r.Context(), src, &kotsubu.Options{Width: 800, Quality: 80})
+		out, err := kotsubu.Convert(r.Context(), src, &kotsubu.Options{Width: 800})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return

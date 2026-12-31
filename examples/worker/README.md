@@ -1,7 +1,7 @@
 # A thumbnail Worker
 
 Send the original bytes in a POST body. This Worker returns a WebP that
-fits inside 128 × 128 at quality 90. Small images keep their dimensions.
+fits inside 128 × 128. Small images keep their dimensions.
 Animated GIFs stay animated. Multipart forms and URL fetching are outside
 this example.
 

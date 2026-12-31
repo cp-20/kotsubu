@@ -23,7 +23,7 @@ export function options(input = {}, operation, usual) {
         if (operation === "metadata" ? !size : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, format = usual, quality = 90, accept, lossless } = input;
+    const { width, height, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
@@ -33,7 +33,7 @@ export function options(input = {}, operation, usual) {
         invalid('Quality must be an integer from 1 to 100, or "auto".');
     const automatic = format === "auto";
     if (accept !== undefined && !automatic)
-        invalid('The option accept needs format: "auto".');
+        invalid('With the option accept, the format can only be "auto".');
     if (!automatic && !outputs.includes(format) && !(operation === "optimize" && format === "svg"))
         invalid("Unsupported output format.");
     const ways = chosen(input);

@@ -27,7 +27,8 @@ for (const [name, color] of Object.entries(drawings)) for (const sampling of Obj
         const files = await both(color, sampling), different = [], seen = new Map();
         for (const format of ["webp", "jpeg", "png"]) for (const width of [w, 100]) {
             for (const colors of ["auto", "simple", "fine"]) for (const effort of ["fast", "balanced", "small"]) {
-                const [one, other] = await Promise.all(files.map(file => convert(file, { format, width, colors, effort })));
+                // Only a JPEG file tells that it has losses already, and quality "auto" looks at that.
+                const [one, other] = await Promise.all(files.map(file => convert(file, { format, width, colors, effort, quality: 90 })));
                 if (!Buffer.from(one.data).equals(Buffer.from(other.data))) different.push(`${format}, ${width} pixels, colors ${colors}, effort ${effort}: ${one.data.length} and ${other.data.length} bytes`);
                 seen.set(`${format} ${width} ${colors} ${effort}`, Buffer.from(one.data).toString("latin1"));
             }

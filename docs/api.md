@@ -56,9 +56,9 @@ All options are optional. The first four are usually enough. An unknown key or v
 | --- | --- | --- |
 | `width` | Integer from 1 to 8192. Maximum display width in pixels. | Unbounded within codec limits |
 | `height` | Integer from 1 to 8192. Maximum display height in pixels. | Unbounded within codec limits |
-| `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"`, or `"auto"` for [the smallest one](#the-smallest-format) | `"webp"` |
-| `accept` | For `"auto"`: the `Accept` header of a request, or a list of formats. | WebP, JPEG and PNG |
-| `quality` | Integer from 1 to 100, or [`"auto"`](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `90` |
+| `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"`, or `"auto"` for [the smallest one](#the-smallest-format) | `"webp"`, or `"auto"` with `accept` |
+| `accept` | For the format `"auto"`: the `Accept` header of a request, or a list of formats. | WebP, JPEG and PNG |
+| `quality` | Integer from 1 to 100, or `"auto"` for [what each picture needs](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `"auto"` |
 | `effort` | `"fast"`, `"balanced"`, `"small"`. Time against bytes, for about the same look. | `"balanced"` |
 | `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
 | `lossless` | `"auto"`, `true`, `false`. Whether a WebP file keeps the exact pixels. PNG only takes `"auto"` and `true`, all others only `"auto"`. | `"auto"` |
@@ -74,15 +74,15 @@ returns the original, a repacked JPEG file or a vector.
 
 | You want | Set | What you give up |
 | --- | --- | --- |
-| A smaller file | A lower `quality`, such as 80 | Small details |
-| No bad pictures, and few bytes | [`quality: "auto"`](#one-look-for-all-pictures) | About 0.1 ms for WebP |
+| Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about twice as large, or 1.5 times with `accept` |
+| A smaller file | A low `quality`, such as 50 | The look |
 | A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 5 % for still AVIF files, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP, 70 % for drawings as PNG and 100 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 3 to 5 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
 | Cleaner thin colored lines | `colors: "fine"` for JPEG below Q90, and for WebP from GIF recordings | About 10 % more bytes for JPEG, and 2 to 3 ms more for a recording |
-| The smallest format that a browser shows | `format: "auto"` with [`accept`](#the-smallest-format) | Time, if that is AVIF: on our server, about 1 ms more for a photo with a width of 360 pixels, and 8 ms for 1000. A Worker needs [about twice as long](limits.md) |
-| Exact pixels | `lossless: true` for WebP | Bytes: photos are 5 to 6 times as large as at Q90, and 7 to 10 times as large as at Q80 |
+| The smallest format that a browser shows | [`accept`](#the-smallest-format) | Time, if that is AVIF: on our server, about 1 ms more for a photo with a width of 360 pixels, and 8 ms for 1000. A Worker needs [about twice as long](limits.md) |
+| Exact pixels | `lossless: true` for WebP | Bytes: photos are about 10 times as large, and 5 to 6 times as large as at Q90 |
 
 The percentages are sums for public pictures of each kind, with a width of 360 or 1000 pixels at
 Q80 and Q90. A single file can differ. With `effort: "small"`, a lossy one can also grow, because it
@@ -92,7 +92,7 @@ keeps more of the picture. The worst of our random pictures, a smooth one, got 7
 `colors`, also where they change nothing.
 
 - `metadata` accepts only `width` and `height`.
-- `accept` without `format: "auto"` is an error.
+- `accept` makes `"auto"` the usual format. With any other format, it's an error.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
   to vector representations.
 - The lite entry cannot read AVIF or HEIC, or write AVIF. Its TypeScript
@@ -100,14 +100,14 @@ keeps more of the picture. The worst of our random pictures, a smooth one, got 7
 
 ### The smallest format
 
-With `format: "auto"`, Kotsubu picks the format that is probably the smallest for this picture at the same look. `accept`
+With `accept`, Kotsubu picks the format that is probably the smallest for this picture at the same look. It
 says what the program at the other end can show:
 
 ```js
 import { convert } from "kotsubu";
 
 const { data, contentType } = await convert(request.body, {
-    width: 800, quality: 80, format: "auto", accept: request.headers.get("Accept"),
+    width: 800, accept: request.headers.get("Accept"),
 });
 return new Response(data, { headers: { "Content-Type": contentType, "Vary": "Accept" } });
 ```
@@ -116,7 +116,7 @@ return new Response(data, { headers: { "Content-Type": contentType, "Vary": "Acc
 | --- | --- |
 | The `Accept` header of a request | AVIF and WebP, each only if the header names it, and JPEG and PNG |
 | A list, such as `["avif", "webp"]` | These formats |
-| Nothing, `undefined` or `null` | WebP, JPEG and PNG, but no AVIF |
+| `undefined` or `null`, or nothing | The same as WebP, JPEG and PNG. So a request without a header gets a WebP file |
 
 With AVIF and WebP, photos usually become AVIF. Drawings, icons and screenshots with large flat areas become WebP
 without losses, and pictures with few pixels WebP, too. With WebP but without AVIF, the result is always WebP. With JPEG and PNG
@@ -126,10 +126,10 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
   `q=0` is left out. All other weights are the same, because the smallest file is better for everybody. A
   header that makes no sense is no error, and counts like `*/*`.
 - **Only the writers of your entry count.** If none of them is accepted, you get its default format instead of an error.
-- **`quality`** is about the look: the result is about as good as a lossy WebP file with this number. So an AVIF file for 80
+- **`quality`** isn't needed: each format gets the quality [that is enough](#one-look-for-all-pictures). A number is about the look:
+  the result is about as good as a lossy WebP file with it. So an AVIF file for 80
   is the one of `format: "avif"` with 68, and a JPEG file the one with 76. These are medians, and single pictures differ.
   At 100, or with `lossless: true`, all pixels stay exact, and the result is WebP or else PNG.
-  [`quality: "auto"`](#one-look-for-all-pictures) works here, too: each format gets the quality that is enough.
 - **Opaque animations** become AVIF if that is accepted. For public recordings, these files are less than
   half as large as WebP. They take 3 to 4 times as long, so an animation stays WebP if only that is probably ready in 10 ms, as
   below. It also does with at most 30,000 pixels in all frames, or if it's too large for the AVIF writer.
@@ -189,7 +189,7 @@ scripts. Without it, both others can be larger in rare cases.
 import { optimize, type ImageInput } from "kotsubu";
 
 async function saveBytes(input: ImageInput) {
-  const image = await optimize(input, { quality: 95 });
+  const image = await optimize(input, { width: 800 });
   if (image.action === "encoded") {
     console.log(image.width, image.height, image.frames);
   }
@@ -279,7 +279,7 @@ second. The pictures cover JPEG, PNG, WebP, GIF and SVG input with WebP output,
 and JPEG and PNG output. The code for other formats, such as TIFF, AVIF and HEIC,
 still compiles on its first use.
 
-If you use `format: "auto"` or `"avif"`, say so: `await warmUp({ format: "auto" });`. Then it also makes a few AVIF files. This adds
+If you use `accept` or the format `"auto"` or `"avif"`, say so: `await warmUp({ format: "auto" });`. Then it also makes a few AVIF files. This adds
 about 6 ms to the start, and the first photo that becomes AVIF with 360 pixels takes 10 ms of CPU time instead of 13 (medians in
 workerd on an AMD EPYC 9V74). In `kotsubu/avif`, `warmUp()` does that anyway. `format` is the only option, and the other formats change nothing.
 
@@ -473,7 +473,8 @@ The last two don't happen with `lossless: false`.
 ### One look for all pictures
 
 The same number means something else for each picture: at Q80, a blue sky looks perfect, and a photo of grass has
-lost details that one sees. With `quality: "auto"`, no picture should look bad. Kotsubu looks at about 100 to 200 squares of
+lost details that one sees. So without a number, or with `quality: "auto"`, each picture gets its own quality, and none should
+look bad. Kotsubu looks at about 100 to 200 squares of
 16 × 16 pixels, and guesses how well the picture hides losses. That happens for still WebP files, which get between Q50 and Q80,
 and for still AVIF files, which get between Q55 and Q69. AVIF animations get a quality from Q56 to Q66 that
 fits their first frame, or Q69 if that frame needs more. All others get a quality that is enough for nearly all pictures: Q75

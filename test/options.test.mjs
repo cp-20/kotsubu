@@ -63,11 +63,13 @@ test("valid bounds include both ends, either side on its own and very thin image
     }
 });
 
-test("quality defaults to 90, changes lossy encodings and leaves PNG alone", async () => {
+test("quality is \"auto\" without a number, changes lossy encodings and leaves PNG alone", async () => {
     const file = png(73, 47, true);
     for (const format of ["webp", "jpeg", "baseline-jpeg", "avif", "png"]) {
         const encode = async quality => (await full.convert(file, { format, quality })).data;
-        assert.deepEqual(await encode(undefined), await encode(90), format);
+        assert.deepEqual(await encode(undefined), await encode("auto"), format);
+        // 90 was the default until 0.11.0.
+        (format === "png" ? assert.deepEqual : assert.notDeepEqual)(await encode(undefined), await encode(90), format);
         const low = await encode(1), high = await encode(100);
         if (format === "png") assert.deepEqual(low, high);
         else assert.notDeepEqual(low, high, format);

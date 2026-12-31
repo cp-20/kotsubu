@@ -2,6 +2,32 @@
 
 ## 0.12.0
 
+### Read this before you update
+
+**Without `quality`, each picture now gets the quality that it needs, and not 90 any more.** Files are about half as large, and small details can be
+missing. Nearly all pictures still look good, which is 71 points of SSIMULACRA2 or more. The new default is the same as `quality: "auto"`,
+in all formats and in the Go package.
+
+| 593 public still pictures, 360 pixels | Bytes, all together | Points, on average | Below 71 points |
+| --- | ---: | ---: | ---: |
+| WebP, the usual format | -46 % | 89.8 → 80.5 | 0 → 31 |
+| `accept` with AVIF and WebP | -33 % | 89.7 → 82.6 | 0 → 4 |
+| `format: "jpeg"` | -47 % | 90.1 → 80.6 | 0 → 13 |
+| `format: "avif"` | -48 % | 90.6 → 80.9 | 0 → 2 |
+
+With 1000 pixels, it's about the same: 44 % and 33 % fewer bytes for the first two, and 7 and 6 points less. Photos lose the most, 11 points as WebP. 57 public
+recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
+
+- **To get the files of before, write `quality: 90`,** or `Quality: 90` in Go. If you set a number already, nothing changes. PNG files, `lossless: true` and
+  `metadata()` are as before, too.
+- **`accept` alone is enough now.** `convert(input, { accept: request.headers.get("Accept") })` means `format: "auto"`, and was an error until now. So the short
+  call for the web gives the smallest files. Without `accept` and `format`, you still get WebP.
+- If you keep results in a cache, new ones are different from old ones. Change the key if you don't want both.
+- In Go, a `Quality` of 0 means `kotsubu.AutoQuality`, and `Accept` without a `Format` means `kotsubu.AutoFormat`.
+
+### New
+
+- The TypeScript declarations of `format: "auto"` take `quality: "auto"`, which already worked.
 - **Lossless WebP files that aren't drawings are smaller with `lossless: true`.** Each square of 8 × 8 pixels has its own prediction now, one of
   eight instead of six, and the factors between the colors are chosen by about how many bits they save. Of 777 public screenshots, icons, charts and
   drawings with 360 pixels, 92 get smaller, by 5.1 % and in 0.35 ms more, and none gets more than 0.2 % larger. Files with more than 160,000 pixels

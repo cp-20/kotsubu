@@ -9,7 +9,7 @@ const webp = x => assert.equal(Buffer.from(x.data).toString("ascii", 8, 12), "WE
 const throwsCode = (fn, code) => assert.rejects(fn, e => e instanceof KotsubuError && e.code === code);
 const size = x => [x.width, x.height, x.frames];
 
-test("typed views respect offsets, options preserve aspect ratio, defaults use Q90 WebP", async () => {
+test("typed views respect offsets, options preserve aspect ratio, defaults make WebP", async () => {
     const input = png(), boxed = Buffer.concat([Buffer.alloc(31), input, Buffer.alloc(33)]);
     const bytes = boxed.subarray(31, 31 + input.length);
     const a = await convert(bytes, { width: 20, height: 19 });
@@ -18,7 +18,7 @@ test("typed views respect offsets, options preserve aspect ratio, defaults use Q
     assert.equal(a.format,"webp");
     assert.equal(a.contentType, "image/webp");
     assert.equal(a.action, "encoded");
-    const b = await lite.convert(Uint8Array.from(input).buffer, { width:20, quality:90 });
+    const b = await lite.convert(Uint8Array.from(input).buffer, { width:20, quality:"auto" });
     assert.deepEqual(a, b);
     assert.deepEqual(size(await convert(bytes, { width: 1000 })), [60,40,1]);
     assert.deepEqual(size(await metadata(bytes, { height:10 })), [15,10,1]);
@@ -162,7 +162,7 @@ test("warmUp can convert its pictures in both entries and does not change other 
     assert.deepEqual(during, before);
     await Promise.all([warmUp({ format: "auto" }), warmUp({ format: "avif" }), warmUp({}), lite.warmUp({ format: "auto" }), lite.warmUp({ format: "png" })]);
     assert.deepEqual(await run(), before);
-    for (const options of [null, 3, "auto", { format: "bmp" }, { format: "svg" }, { width: 9 }, { accept: ["avif"] }])
+    for (const options of [null, 3, "auto", { format: "bmp" }, { format: "svg" }, { width: 9 }, { quality: 80 }, { accept: ["avif"] }])
         await throwsCode(() => warmUp(options), "INVALID_OPTIONS");
     await throwsCode(() => lite.warmUp({ format: "avif" }), "UNSUPPORTED_FORMAT");
 });

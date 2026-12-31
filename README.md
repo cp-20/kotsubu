@@ -25,20 +25,20 @@ import { convert } from "kotsubu/lite";
 const image = await convert(await readFile("input.gif"), {
   width: 128,
   height: 128,
-  quality: 90,
 });
 await writeFile("thumbnail.webp", image.data);
 console.log(image.width, image.height, image.frames);
 ```
 
 This fits the image inside 128 × 128 without cropping or enlarging the
-raster. An animated GIF stays animated. The default is WebP at quality 90.
-Below 100, a WebP file can lose small details, and an animation can leave out small
+raster. An animated GIF stays animated. The default is WebP with the quality that this picture needs to
+look good, and no more bytes than that takes. To keep small details, too, set `quality: 90`: then files are about twice as large.
+Below 100, a WebP file can lose some of them, and an animation can leave out small
 changes. Use `lossless: true` for lossless WebP encoding of the **resized pixels**.
 Resizing still discards detail.
 
 For the web, let Kotsubu pick the smallest format that the browser shows, such as AVIF for photos:
-`convert(input, { width: 800, format: "auto", accept: request.headers.get("Accept") })`.
+`convert(input, { width: 800, accept: request.headers.get("Accept") })`.
 [What it picks, and what a cache needs](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#the-smallest-format)
 
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
@@ -59,7 +59,7 @@ import { readFile } from "node:fs/promises";
 import { optimize } from "kotsubu";
 
 const bytes = await readFile("input.png");
-const result = await optimize(bytes, { width: 256, quality: 95 });
+const result = await optimize(bytes, { width: 256 });
 console.log(result.action, result.contentType, result.data.byteLength);
 ```
 
@@ -75,10 +75,11 @@ and use `result.contentType` when serving bytes. For untrusted uploads, prefer
 
 | If | Set |
 | --- | --- |
-| a file is too large | a lower `quality`, such as 80. For the same look, `effort: "small"` saves 1 to 3 %, and takes longer |
+| small details are missing | `quality: 90`. Files get about twice as large |
+| a file is too large | `effort: "small"`, which saves 1 to 3 % for the same look, and takes longer. Or a low `quality`, such as 50 |
 | a conversion takes too long | a smaller `width` or `height`. For PNG files, `effort: "fast"` saves 7 to 17 % |
 | thin colored lines look dirty | `colors: "fine"`, for JPEG files and GIF recordings |
-| you need the exact pixels | `lossless: true`, for WebP. Photos get 4 to 5 times as large |
+| you need the exact pixels | `lossless: true`, for WebP. Photos get about 10 times as large |
 
 [What each option does, and what it costs](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#which-option-to-change)
 
@@ -106,7 +107,7 @@ export default {
 };
 ```
 
-With `format: "auto"` or `"avif"`, call `warmUp({ format: "auto" })` from an entry that writes AVIF. The start takes about 6 ms more
+With `accept` or `format: "avif"`, call `warmUp({ format: "auto" })` from an entry that writes AVIF. The start takes about 6 ms more
 then, and the first AVIF file is ready sooner.
 
 The [complete Worker example](https://github.com/cp-20/kotsubu/tree/main/examples/worker)

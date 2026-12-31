@@ -131,7 +131,7 @@ for (const [kind, w, h, ...results] of large) for (const options of results) tes
     if (kind.startsWith("pixel") || ["avif", "auto", "simple"].includes(options.format)) return;
     // Both attempts together, and what the first one finds if it has enough memory
     const instances = [], api = createAPI({ core: () => (instances.push(smaller()), instances.at(-1)) });
-    const [result, best] = [await api.convert(file, options), await unlimited.convert(file, options)];
+    const asked = { quality: 90, ...options }, [result, best] = [await api.convert(file, asked), await unlimited.convert(file, asked)];
     // The simple way has other bytes, but the same pixels if none are lost.
     if (!instances.some(v => v._exhausted())) assert(Buffer.from(best.data).equals(result.data));
     else if (options.quality === 100 && !options.format) assert((await pixels(result.data)).equals(await pixels(best.data)));

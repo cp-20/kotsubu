@@ -135,6 +135,15 @@ const liteAutomatic: "webp" | "jpeg" | "png" = (await lite.convert(bytes, { form
 const someAutomatic: "webp" | "jpeg" = (await some.convert(bytes, { format: "auto", accept: header })).format;
 const avifAutomatic: "avif" = (await avifOnly.convert(bytes, { format: "auto" })).format;
 await optimize(bytes, { format: "auto", accept: header, quality: 80, effort: "small" });
+await convert(bytes, { format: "auto", accept: header, quality: "auto" });
+// With `accept`, the format is "auto" also if nobody says so.
+const wanted: "avif" | "webp" | "jpeg" | "png" = (await convert(bytes, { accept: header, width: 9 })).format;
+// @ts-expect-error It can also be another one than WebP.
+const alsoWebp: "webp" = (await convert(bytes, { accept: header })).format;
+const wantedOf: "avif" | "webp" = (await convert(bytes, { accept: ["avif", "webp"] })).format;
+const someWanted: "webp" | "jpeg" = (await some.convert(bytes, { accept: header })).format;
+const liteWanted: "webp" | "jpeg" | "png" = (await lite.convert(bytes, { accept: header, quality: 80 })).format;
+await optimize(bytes, { accept: header });
 const key: string = accepted(header).join();
 // @ts-expect-error `accept` is only for the format "auto".
 await convert(bytes, { format: "webp", accept: header });

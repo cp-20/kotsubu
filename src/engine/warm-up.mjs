@@ -110,7 +110,7 @@ function recording() {
 
 export async function warmUp(convert, { reads, writes, usual, format: wanted }) {
     // Without a part of kotsubu that a conversion needs, there is no result, and also none of the conversions that begin with it.
-    const make = async (input, width, format = usual, quality = 80) => input && reads.has(identify(input)) && writes.has(format)
+    const make = async (input, width, format = usual, quality = "auto") => input && reads.has(identify(input)) && writes.has(format)
         ? (await convert(input, { width, format, quality })).data : undefined;
     const file = base64 => Uint8Array.from(atob(base64), letter => letter.charCodeAt());
     for (let i = 0, random = 1; i < noise.length; i++) {
@@ -140,7 +140,7 @@ export async function warmUp(convert, { reads, writes, usual, format: wanted }) 
     await make(await make(large, 90, "png"), 60, "png");
     await make(await make(large, 90, "webp", 100), 48);
     // Only on request, because this takes 6 ms more: photos as AVIF, with a module of its own. If AVIF is the usual format, all of the above did that.
-    if ((wanted === "avif" || wanted === "auto") && usual !== "avif") for (let i = 0; i < 3; i++) await make(large, 180, "avif", 68);
+    if ((wanted === "avif" || wanted === "auto") && usual !== "avif") for (let i = 0; i < 3; i++) await make(large, 180, "avif");
     // Nearly every Worker reads the URL of its request. The first use of this class
     // takes 0.2 ms, which belongs to the start and not to that request.
     new URL("http://a/b").pathname;

@@ -19,15 +19,14 @@ import { convert } from "kotsubu/lite";
 const image = await convert(await readFile("input.gif"), {
   width: 128,
   height: 128,
-  quality: 90,
 });
 await writeFile("thumbnail.webp", image.data);
 console.log(image.width, image.height, image.frames);
 ```
 
-この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。Q100未満のWebPでは細部が失われることがあり、アニメーションでは小さな変化が省かれることもあります。`lossless: true` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
+この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はWebPで、画質は画像ごとに、きれいに見えて無駄のない値を選びます。細部まで残したいときは `quality: 90` を指定してください (ファイルは約2倍になります)。Q100未満のWebPでは細部が失われることがあり、アニメーションでは小さな変化が省かれることもあります。`lossless: true` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
 
-Webでは、ブラウザが表示できる中で一番小さい形式をKotsubuに選ばせることもできます。写真ならAVIFなどです: `convert(input, { width: 800, format: "auto", accept: request.headers.get("Accept") })`。[何が選ばれるか、キャッシュに何が必要か](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#the-smallest-format)
+Webでは、ブラウザが表示できる中で一番小さい形式をKotsubuに選ばせることもできます。写真ならAVIFなどです: `convert(input, { width: 800, accept: request.headers.get("Accept") })`。[何が選ばれるか、キャッシュに何が必要か](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#the-smallest-format)
 
 `kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
 
@@ -44,7 +43,7 @@ import { readFile } from "node:fs/promises";
 import { optimize } from "kotsubu";
 
 const bytes = await readFile("input.png");
-const result = await optimize(bytes, { width: 256, quality: 95 });
+const result = await optimize(bytes, { width: 256 });
 console.log(result.action, result.contentType, result.data.byteLength);
 ```
 
@@ -56,10 +55,11 @@ console.log(result.action, result.contentType, result.data.byteLength);
 
 | 困っていること | 変えるもの |
 | --- | --- |
-| ファイルが大きい | `quality` を80などに下げる。見た目を保つなら `effort: "small"` で1〜3%小さくなり、時間は延びる |
+| 細部が消えている | `quality: 90`。ファイルは約2倍の大きさになる |
+| ファイルが大きい | `effort: "small"` なら同じ見た目で1〜3%小さくなり、時間は延びる。または `quality` を50などに下げる |
 | 変換に時間がかかる | `width` か `height` を小さくする。PNGなら `effort: "fast"` で7〜17%短くなる |
 | 細い色の線が濁る | `colors: "fine"` (JPEGと、GIFの録画) |
-| 画素を変えたくない | WebPで `lossless: true`。写真は4〜5倍の大きさになる |
+| 画素を変えたくない | WebPで `lossless: true`。写真は約10倍の大きさになる |
 
 それぞれの働きと代償は、[APIの説明](docs/api.md#which-option-to-change) (英語) にあります。
 

@@ -14,7 +14,7 @@ arm64](https://github.com/tetratelabs/wazero/pull/2508) that stops some conversi
 ```go
 import kotsubu "github.com/cp-20/kotsubu/go"
 
-out, err := kotsubu.Convert(ctx, src, &kotsubu.Options{Width: 360, Height: 360, Quality: 80})
+out, err := kotsubu.Convert(ctx, src, &kotsubu.Options{Width: 360, Height: 360})
 if err != nil {
 	return err
 }
@@ -22,7 +22,7 @@ if err != nil {
 ```
 
 The picture fits inside of 360 × 360 pixels, without cropping, and only SVG files grow. `nil` instead of the options
-means WebP at quality 90 in the same size.
+means WebP in the same size, with the quality that this picture needs to look good.
 
 | Function | Result |
 | --- | --- |
@@ -35,11 +35,12 @@ It reads JPEG, PNG, GIF, WebP, TIFF, BMP and SVG files up to 8 MiB (SVG: 1 MiB),
 
 ## Smaller files
 
-`AutoFormat` picks the format and `AutoQuality` the quality for each picture:
+With the header `Accept`, each picture gets the format that is probably the smallest. The quality is always the one that this picture
+needs, unless you set a number: `Quality: 90` keeps small details, too, and makes files 1.5 to 2 times as large.
 
 ```go
 out, err := kotsubu.Convert(ctx, src, &kotsubu.Options{
-	Width: 800, Format: kotsubu.AutoFormat, Accept: r.Header.Get("Accept"), Quality: kotsubu.AutoQuality,
+	Width: 800, Accept: r.Header.Get("Accept"),
 })
 w.Header().Set("Content-Type", out.ContentType)
 w.Header().Set("Vary", "Accept")
@@ -73,7 +74,7 @@ func thumbnail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The image is too large.", http.StatusRequestEntityTooLarge)
 		return
 	}
-	out, err := kotsubu.Convert(r.Context(), src, &kotsubu.Options{Width: 360, Height: 360, Quality: 80})
+	out, err := kotsubu.Convert(r.Context(), src, &kotsubu.Options{Width: 360, Height: 360})
 	switch {
 	case errors.Is(err, kotsubu.ErrUnsupportedFormat):
 		http.Error(w, "Please send a JPEG, PNG, GIF, WebP, TIFF, BMP or SVG file.", http.StatusUnsupportedMediaType)

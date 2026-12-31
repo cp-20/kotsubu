@@ -31,7 +31,7 @@ var contentTypes = map[Format]string{
 	TIFF: "image/tiff", BMP: "image/bmp", AVIF: "image/avif", HEIC: "image/heic",
 }
 
-// AutoQuality is a value for Options.Quality. It looks at a still picture first, and gives the file the quality that this picture needs:
+// AutoQuality is the default of Options.Quality, like 0. It looks at a still picture first, and gives the file the quality that this picture needs:
 // WebP from 50 to 80, and AVIF from 55 to 69. Other files get a fixed one, which is enough for nearly all pictures.
 const AutoQuality = -1
 
@@ -74,14 +74,15 @@ type Options struct {
 	// The picture fits inside of Width and Height, from 1 to 8192, and keeps its proportions. 0 means no bound.
 	// Only SVG files grow.
 	Width, Height int
-	// Format of the result: WebP (the default), PNG, JPEG, BaselineJPEG or AutoFormat. Optimize also takes SVG.
+	// Format of the result: WebP, PNG, JPEG, BaselineJPEG, AVIF or AutoFormat. Optimize also takes SVG. The default is AutoFormat with Accept,
+	// and WebP without it.
 	Format Format
-	// Accept is only for AutoFormat: the header Accept of a request, which says what the program at the other end can show. WebP only
+	// Accept is for AutoFormat: the header Accept of a request, which says what the program at the other end can show. WebP only
 	// counts if it is in there. Without a header, it counts. The answer then depends on that header, so caches need "Vary: Accept".
 	Accept string
-	// Quality from 1 to 100. The default is 90. WebP is lossless at 100, and below that if it takes about as few bytes.
-	// PNG ignores it. With AutoFormat, the result looks about as good as a lossy WebP file with this number. AutoQuality
-	// finds a quality for each picture.
+	// Quality from 1 to 100, where 90 keeps small details, too. The default is AutoQuality, which finds a quality for each picture.
+	// WebP is lossless at 100, and below that if it takes about as few bytes. PNG ignores the quality. With AutoFormat, the result looks
+	// about as good as a lossy WebP file with this number.
 	Quality  int
 	Effort   Effort
 	Colors   Colors
@@ -140,15 +141,18 @@ func (o *Options) settings(op operation) (settings, error) {
 	if s.width < 0 || s.width > maxSide || s.height < 0 || s.height > maxSide {
 		return s, invalid("Width and Height must be from 1 to %d, or 0 for no bound.", maxSide)
 	}
-	auto := s.quality == AutoQuality
-	if s.quality == 0 || auto {
+	auto := s.quality == 0 || s.quality == AutoQuality
+	if auto {
 		s.quality = 90
 	}
 	if s.quality < 1 || s.quality > 100 {
 		return s, invalid("Quality must be from 1 to 100, 0 for the default, or AutoQuality.")
 	}
+	if o.Accept != "" && s.format == "" {
+		s.format = AutoFormat
+	}
 	if o.Accept != "" && s.format != AutoFormat {
-		return s, invalid("Accept needs the format AutoFormat.")
+		return s, invalid("With Accept, the format can only be AutoFormat.")
 	}
 	switch s.format {
 	case "":

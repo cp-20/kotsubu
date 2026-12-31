@@ -481,8 +481,8 @@ for (const kind of ["png", "tiffFax"]) test(`a ${kind} file with more than 12 mi
 test("the largest results", async () => {
     const source = flat.jpeg(8000, 6000);
     for (const [options, w, h] of [
-        [{}, 2828, 2121], [{ quality: 100 }, 1788, 1341], [{ format: "png" }, 2828, 2121], [{ format: "jpeg", quality: 100 }, 2828, 2121],
-        [{ format: "avif" }, 2828, 2121], [{ format: "avif", quality: 100 }, 1788, 1341],
+        [{}, 2828, 2121], [{ quality: 90 }, 2828, 2121], [{ quality: 100 }, 1788, 1341], [{ format: "png" }, 2828, 2121], [{ format: "jpeg", quality: 100 }, 2828, 2121],
+        [{ format: "avif" }, 2828, 2121], [{ format: "avif", quality: 90 }, 2828, 2121], [{ format: "avif", quality: 100 }, 1788, 1341],
     ]) {
         const result = await convert(source, { ...options, width: w });
         assert.deepEqual([result.width, result.height], [w, h]);

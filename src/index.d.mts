@@ -19,19 +19,25 @@ export type Accept = string | null | undefined | readonly ImageFormat[];
 export type AcceptedFormat<A, O extends OutputFormat = OutputFormat, D extends OutputFormat = "webp"> =
     A extends readonly (infer F)[] ? [Extract<F, O & AutoFormat>] extends [never] ? D : Extract<F, O & AutoFormat> : O & AutoFormat;
 
-/** Let Kotsubu pick the format that is probably the smallest at the same look. */
-export interface AutoOptions<A extends Accept = Accept> extends Omit<ConvertOptions, "format"> {
+/** Let Kotsubu pick the format that is probably the smallest at the same look. With `accept`, nobody has to write the format. */
+export type AutoOptions<A extends Accept = Accept> = Omit<ConvertOptions, "format"> & ({
     format: "auto";
     /** The Accept header of the request, or a list of formats. AVIF and WebP only count if a header names them, JPEG and PNG unless it refuses them. */
     accept?: A;
-    /** 1–100, default 90. The result looks about as good as a lossy WebP file with this quality, whatever its format is. */
-    quality?: number;
-}
+} | {
+    format?: "auto";
+    /** The Accept header of the request, or a list of formats. AVIF and WebP only count if a header names them, JPEG and PNG unless it refuses them. */
+    accept: A;
+});
 
 export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends ResizeOptions {
-    /** Defaults to WebP. */
+    /** Defaults to WebP, or to "auto" with the option accept. */
     format?: F;
-    /** 1–100, default 90. WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes, unless lossless is false. PNG ignores quality. "auto": enough for each picture, so that nearly all look good, and no more bytes than that takes. */
+    /**
+     * Default "auto": enough for each picture, so that nearly all look good, and no more bytes than that takes. Or 1–100, where 90 keeps small details, too.
+     * WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes, unless lossless is false. PNG ignores quality.
+     * With format "auto", the result looks about as good as a lossy WebP file with this number, whatever its format is.
+     */
     quality?: number | "auto";
     /** Time against bytes, for about the same look. "fast" also makes pictures smaller with a shorter filter, so pixels differ slightly, and promises nothing about the losses of lossy files. "small" is smaller in total, but takes longer: often about twice as long for animations without losses, and 6 times for some small ones. Default "balanced". */
     effort?: "fast" | "balanced" | "small";
