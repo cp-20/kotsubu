@@ -3,6 +3,17 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the WebP table history stops at a different hand", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "Visits fetch s [] s", "Visits fetch s [] { s with hand := s.hand + 1 }"],
+    ["a needed table is always probed from slot zero", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "SlotSearch.find s.dir k s.hand", "SlotSearch.find s.dir k 0"],
+    ["the chosen slot is one further than the search returned", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "some (pos, hand))", "some (pos + 1, hand))"],
+    ["the cache records the entry after the fetched group", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "hand (fetch k)) xs t", "hand (fetch (k + 1))) xs t"],
+    ["a miss does not advance the probe position", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "store s c needed hand (fetch", "store s c needed s.hand (fetch"],
+    ["the logged tile request becomes the next group", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "Visits fetch s (k :: xs) t", "Visits fetch s ((k + 1) :: xs) t"],
+    ["the saved bytes of a repeated tile come from another slot", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "t.bank (t.dir.slot k) = source k ∧\n    SlotSearch", "t.bank (t.dir.slot k + 1) = source k ∧\n    SlotSearch"],
+    ["a repeat charges a new read after the line is finished", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "charge t k = t.misses := by\n  have had", "charge t k = k :: t.misses := by\n  have had"],
+    ["the final step has not loaded its final group", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "t.dir.hit k ∧ t.bank (t.dir.slot k) = source k ∧ charge", "t.dir.hit (k + 1) ∧ t.bank (t.dir.slot k) = source k ∧ charge"],
+    ["an accepted request stream has one additional read", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "Requests slots ks t.dir t.misses", "Requests slots ks t.dir (0 :: t.misses)"],
+    ["every request is served twice on a tile line", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "Visits fetch (clear before ks) xs t", "Visits fetch (clear before ks) (xs ++ xs) t"],
     ["a line reset marks every table as used", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "marked := fun _ => false", "marked := fun _ => true"],
     ["a line reset loses slot to group references", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "group := s.dir.group", "group := fun _ => 0"],
     ["a new WebP line shifts every group directory entry", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "slot := s.dir.slot", "slot := fun g => s.dir.slot g + 1"],
