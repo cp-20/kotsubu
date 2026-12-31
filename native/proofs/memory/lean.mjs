@@ -87,6 +87,7 @@ const programs = [
         target: "ProfileFollowed.lean", space: "Kotsubu.Spec.Profile.Followed", what: "profile-tags.h", functions: /^profile_(samples|tag|primary|curve|place|sum)$/ },
     { source: "proofs/memory/jpeg-zero-runs.h", knows: "KNOWS_ZERO_RUNS", uses: "all", target: "JpegZeroFollowed.lean", space: "Kotsubu.Spec.Jpeg.ZeroFollowed", what: "jpeg-zero-runs.h", functions: /^jpeg_run_(passed|index|between|before|left)$/ },
     { source: "proofs/memory/jpeg-tokens.h", knows: "KNOWS_RARE_TOKENS", uses: "all", target: "JpegTokensFollowed.lean", space: "Kotsubu.Spec.Jpeg.TokensFollowed", what: "jpeg-tokens.h", functions: /^jpeg_token_(zeros|field|sign)$/ },
+    { source: "proofs/memory/jpeg-last.h", knows: "KNOWS_LAST", uses: "all", target: "JpegLastFollowed.lean", space: "Kotsubu.Spec.Jpeg.LastFollowed", what: "jpeg-last.h", functions: /^jpeg_last_(number|length|shift|distance)$/ },
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
 
