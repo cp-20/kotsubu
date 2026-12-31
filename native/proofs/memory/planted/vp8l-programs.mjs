@@ -3,6 +3,16 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["one active counter can wrap when the next symbol arrives", "proofs/Spec/WriterSymbols.lean", "Spec.WriterSymbols", "(room : ∀ j < 4096, base j + n < 2 ^ 32)", "(room : ∀ j < 4095, base j + n < 2 ^ 32)"],
+    ["the last count has no capacity guarantee", "proofs/Spec/WriterSymbols.lean", "Spec.WriterSymbols", "(room : ∀ j < 4096, a.uses j + a.n < 2 ^ 32)", "(room : ∀ j < 4095, a.uses j + a.n < 2 ^ 32)"],
+    ["a fresh frequency table can have one unseen counter", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(zero : ∀ j < 4096, uses j = 0)", "(zero : ∀ j < 4095, uses j = 0)"],
+    ["the counter restarts one item too far after a move", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "a.items i = words (first + i)", "a.items i = words (first + i + 1)"],
+    ["the second slice can lose a prior count", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(begin : ∀ j < 4096, a.uses j = prior j)", "(begin : ∀ j < 4096, a.uses j = prior (j + 1))"],
+    ["the count of one symbol comes from a neighbor", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "uses j = (CountItems.run fuel a).uses j", "uses j = (CountItems.run fuel a).uses (j + 1)"],
+    ["the count is allowed to stop just short of the final item", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(enough : n ≤ fuel)", "(enough : n ≤ fuel + 1)"],
+    ["a count covers the next item instead of the current one", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "fun i s => timesOf item i s, said", "fun i s => timesOf item (i + 1) s, said"],
+    ["the count notes use an adjacent stored word", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "(items : ∀ i < n, words i = 8 * item i)", "(items : ∀ i < n, words (i + 1) = 8 * item i)"],
+    ["the first drawing token must occupy two items", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "first behind count distance code) : 0 < n := by", "first behind count distance code) : 1 < n := by"],
     ["a packed counter includes the third bit of a word", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "((word >>> 3) &&& 4095) = k", "((word >>> 2) &&& 4095) = k"],
     ["an item count keeps only the low eleven bits", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "((word >>> 3) &&& 4095) = k", "((word >>> 3) &&& 2047) = k"],
     ["a packed item counter can wrap on the last increment", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(fits : n < 2 ^ 32)", "(fits : n ≤ 2 ^ 32)"],

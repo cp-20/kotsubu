@@ -25,12 +25,26 @@ structure Notes (item value uses : Nat → Nat) (w h n : Nat) (words : Nat → N
     (after k s + if ((words k >>> 3) &&& 4095) = s then 1 else 0) % 2 ^ 32
   last : ∀ s < 4096, uses s = after n s
 
+/-- Construct the search and counter record directly from calls of the
+    generated count_items program. The zero, increment and final count
+    facts follow from the slices. The caller need not supply them. -/
+def Notes.of_calls {item value uses words : Nat → Nat} {w h n fuel : Nat}
+    {there : Nat → Prop} {first behind count distance code : Nat → Nat}
+    (said : Said item value w n (w * h) there first behind count distance code)
+    (calls : CountCalls words fuel n uses) (items : ∀ i < n, words i = 8 * item i)
+    (small : ∀ k < w * h, value k < 256) (enough : n ≤ fuel) (fits : n + 4 < 2 ^ 32) :
+    Notes item value uses w h n words := by
+  have kinds := (said.goes said.positive small).kinds
+  refine ⟨there, first, behind, count, distance, code, fun i s => timesOf item i s, said,
+    fun s _ => rfl, ?_, calls.frequencies fits enough items kinds⟩
+  intro s hs k hk
+  have bound := Nat.le_trans (sumTo_has (f := timesOf item k) hs) (times_sum item k 4096)
+  rw [counted_symbol (items k hk) (kinds k hk), Nat.mod_eq_of_lt (by split <;> omega)]
+  rfl
+
 theorem Notes.positive {item value uses words : Nat → Nat} {w h n : Nat} (r : Notes item value uses w h n words) :
     0 < n := by
-  have start := r.said.start.1
-  have bound := (r.said.inside 0 start).2
-  have more := r.said.nonempty 0 start
-  omega
+  exact r.said.positive
 
 /-- The end of the list accounts for both the rectangular image and all
     frequency counters, including those of symbols that were never used. -/

@@ -142,7 +142,7 @@ theorem small_place {k : Nat} (h : k < 4096) : (Int.bmod ((k : Nat) : Int) (2 ^ 
   · rw [Int.bmod_def]; split <;> omega
   · rw [Int.bmod_def]; split <;> omega
 
-theorem bump_is {uses base key : Nat → Nat} {i n : Nat} (h : ∀ j, uses j = base j + timesOf key i j) (room : ∀ j, base j + n < 2 ^ 32) (low : i < n) :
+theorem bump_is {uses base key : Nat → Nat} {i n : Nat} (h : ∀ j, uses j = base j + timesOf key i j) (room : ∀ j < 4096, base j + n < 2 ^ 32) (low : i < n) (inside : key i < 4096) :
     ∀ j, bump uses (key i) j = base j + timesOf key (i + 1) j := by
   have most : ∀ i j, timesOf key i j ≤ i := by
     intro i j
@@ -154,7 +154,7 @@ theorem bump_is {uses base key : Nat → Nat} {i n : Nat} (h : ∀ j, uses j = b
   by_cases e : j = key i
   · subst e
     rw [if_pos rfl, if_pos rfl, h]
-    have := most i (key i); have := room (key i); omega
+    have := most i (key i); have := room (key i) inside; omega
   · rw [if_neg e, if_neg (Ne.symm e), h]; omega
 
 theorem four_keys (g : Nat → Nat) (small : ∀ j < 4, g j < 2 ^ 16) : (partsOf 16 4 g >>> 3) &&& 4095 = g 0 / 8 % 4096 ∧ (partsOf 16 4 g >>> 19) &&& 4095 = g 1 / 8 % 4096 ∧
@@ -199,7 +199,7 @@ theorem step1_i (fuel : Nat) (s : State) : (step1 fuel s).i = (s.i + 4) % 2 ^ 32
   rfl
 
 /-- **count_items() counts each item once.** -/
-theorem counts {a : State} {fuel : Nat} (small : ∀ i < a.n, a.items i < 2 ^ 16) (room : ∀ j, a.uses j + a.n < 2 ^ 32) (few : a.n + 4 < 2 ^ 32) (enough : a.n ≤ fuel) :
+theorem counts {a : State} {fuel : Nat} (small : ∀ i < a.n, a.items i < 2 ^ 16) (room : ∀ j < 4096, a.uses j + a.n < 2 ^ 32) (few : a.n + 4 < 2 ^ 32) (enough : a.n ≤ fuel) :
     ∀ j, (run fuel a).uses j = a.uses j + timesOf (fun i => a.items i / 8 % 4096) a.n j := by
   have first := loop_keeps (more := more1) (step := step1 fuel)
     (fun s => s.items = a.items ∧ s.n = a.n ∧ s.i ≤ a.n ∧ ∀ j, s.uses j = a.uses j + timesOf (fun i => a.items i / 8 % 4096) s.i j) (fun s => a.n - s.i) (by
@@ -211,10 +211,10 @@ theorem counts {a : State} {fuel : Nat} (small : ∀ i < a.n, a.items i < 2 ^ 16
     have low : ∀ y, y % 4096 < 4096 := fun y => Nat.mod_lt _ (by decide)
     unfold placeOf at uses
     rw [k0, k1, k2, k3, (small_place (low _)).1, (small_place (low _)).1, (small_place (low _)).1, (small_place (low _)).1, items] at uses
-    have b1 := bump_is now room (show s.i < a.n by omega)
-    have b2 := bump_is b1 room (show s.i + 1 < a.n by omega)
-    have b3 := bump_is b2 room (show s.i + 1 + 1 < a.n by omega)
-    have b4 := bump_is b3 room (show s.i + 1 + 1 + 1 < a.n by omega)
+    have b1 := bump_is now room (show s.i < a.n by omega) (Nat.mod_lt _ (by decide))
+    have b2 := bump_is b1 room (show s.i + 1 < a.n by omega) (Nat.mod_lt _ (by decide))
+    have b3 := bump_is b2 room (show s.i + 1 + 1 < a.n by omega) (Nat.mod_lt _ (by decide))
+    have b4 := bump_is b3 room (show s.i + 1 + 1 + 1 < a.n by omega) (Nat.mod_lt _ (by decide))
     have step : (step1 fuel s).i = s.i + 4 := by rw [step1_i]; omega
     refine ⟨⟨items, n, by omega, fun j => ?_⟩, by omega⟩
     rw [step, uses]; exact b4 j)
@@ -230,7 +230,7 @@ theorem counts {a : State} {fuel : Nat} (small : ∀ i < a.n, a.items i < 2 ^ 16
     rw [key, (small_place (Nat.mod_lt _ (by decide))).2] at uses
     have step : (step2 fuel s).i = s.i + 1 := by show (s.i + 1) % 2 ^ 32 = _; omega
     refine ⟨⟨items, n, by omega, fun j => ?_⟩, by omega⟩
-    rw [step, uses]; exact bump_is now room m j)
+    rw [step, uses]; exact bump_is now room m (Nat.mod_lt _ (by decide)) j)
     fuel _ first.1 (Nat.le_trans (Nat.sub_le _ _) enough)
   intro j
   show (loop fuel more2 (step2 fuel) (loop fuel more1 (step1 fuel) { a with i := 0 })).uses j = _

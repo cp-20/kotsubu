@@ -120,4 +120,51 @@ theorem counted_all {item uses : Nat → Nat} {after : Nat → Nat → Nat} {n :
       · split <;> omega
   exact (go n (Nat.le_refl _)).1
 
+/-- The first token consumes at least one item, even when it is a copy. -/
+theorem Said.positive {item value : Nat → Nat} {w n all : Nat} {there : Nat → Prop}
+    {first behind count distance code : Nat → Nat}
+    (said : Said item value w n all there first behind count distance code) : 0 < n := by
+  have bound := (said.inside 0 said.start.1).2
+  have more := said.nonempty 0 said.start.1
+  omega
+
+/-! ## Consecutive calls of count_items
+
+The item buffer and the frequency table can both move. A call gets
+only its own consecutive slice, and begins with the counters returned
+by the preceding call. The first call begins with a cleared table. -/
+
+/-- Each step appends the slice actually given to count_items. -/
+inductive CountCalls (words : Nat → Nat) (fuel : Nat) : Nat → (Nat → Nat) → Prop where
+  | clear {uses : Nat → Nat} (zero : ∀ j < 4096, uses j = 0) : CountCalls words fuel 0 uses
+  | append {first : Nat} {prior uses : Nat → Nat} (before : CountCalls words fuel first prior)
+      (a : CountItems.State) (slice : ∀ i < a.n, a.items i = words (first + i))
+      (begin : ∀ j < 4096, a.uses j = prior j)
+      (finish : ∀ j < 4096, uses j = (CountItems.run fuel a).uses j) :
+      CountCalls words fuel (first + a.n) uses
+
+/-- The counters after any division into calls are the frequencies of
+    the entire list. No unseen slot or padding item is inspected. -/
+theorem CountCalls.frequencies {words item uses : Nat → Nat} {n fuel : Nat}
+    (calls : CountCalls words fuel n uses) (fits : n + 4 < 2 ^ 32) (enough : n ≤ fuel)
+    (items : ∀ i < n, words i = 8 * item i) (kinds : ∀ i < n, Kind (item i)) :
+    ∀ j < 4096, uses j = timesOf item n j := by
+  induction calls with
+  | clear zero => exact fun j hj => zero j hj
+  | @append first prior uses before a slice begin finish ih =>
+    have start := ih (by omega) (by omega) (fun i hi => items i (by omega)) (fun i hi => kinds i (by omega))
+    have room : ∀ j < 4096, a.uses j + a.n < 2 ^ 32 := fun j hj => by
+      have bound := Nat.le_trans (sumTo_has (f := timesOf item first) hj) (times_sum item first 4096)
+      rw [begin j hj, start j hj]; omega
+    have key : ∀ i < a.n, a.items i < 2 ^ 16 ∧ a.items i / 8 % 4096 = item (first + i) := fun i hi => by
+      have h : first + i < first + a.n := by omega
+      rw [slice i hi, items _ h]
+      rcases kinds _ h with x | x | x <;> constructor <;> omega
+    have many := CountItems.counts (a := a) (fuel := fuel) (fun i hi => (key i hi).1) room (by omega) (by omega)
+    intro j hj
+    rw [finish j hj, many j, begin j hj, start j hj, times_parts item first a.n j]
+    refine congrArg (Nat.add (timesOf item first j)) (sumTo_same ?_)
+    intro i hi
+    simp only [(key i hi).2]
+
 end Kotsubu.Spec.Writer.Followed
