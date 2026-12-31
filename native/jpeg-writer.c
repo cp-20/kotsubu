@@ -1971,18 +1971,37 @@ PROMISE(
 }
 
 /* The tokens for the end of several blocks */
+#ifdef CBMC
+#include "proofs/memory/jpeg-end-tokens.h"
+#endif
+
+/* Proof: values; separate; z3 */
 static int
 first_ends(List *l)
 PROMISE(
 	needs(object(l, sizeof(List)) && l->end_count >= 0 && l->end_count <= CHUNK)
 	writes(ALL(l->tokens), ALL(l->odd))
+	ODD_GIVES(returned == 0 || returned == 1)
+	ODD_GIVES(!ODD_WAS(l, ODD_BIT) || ODD_SET(l, ODD_BIT))
+	ODD_GIVES(returned || ODD_SET(l, ODD_BIT) == ODD_WAS(l, ODD_BIT))
 )
 {
 	uint16_t *const t = (uint16_t *) l->tokens;
 	int odd = 0;
+	only_proof(int checked = 0, marked = ODD_SET(l, ODD_BIT), some = 0;)
 	for (int i = 0; i < l->end_count; i++)
-	COUNTS(i, l->end_count, odd, ALL(l->tokens), ALL(l->odd))
+	LOOP(
+		writes(i, odd, checked, marked, some, ALL(l->tokens), ALL(l->odd))
+		keeps(i >= 0 && i <= l->end_count && checked == i && some == odd && (odd == 0 || odd == 1))
+		keeps(marked == ODD_SET(l, ODD_BIT) && (!entered(marked) || marked) && (odd || marked == entered(marked)))
+		lessens(l->end_count - i)
+	)
 	{
+		only_proof(
+			const int index = l->ends[checked] & 2047, count = l->ends[checked] >> 16;
+			const uint16_t at = END_HALF(l, ODD_BIT);
+			const int single = count > 0 && count < 512;
+		)
 		const int number = l->ends[i] % ENTRIES, blocks = l->ends[i] >> 16;
 		if (blocks && blocks <= SHORT_RUN)
 			put_run(t + number, blocks);
@@ -1990,9 +2009,24 @@ PROMISE(
 			set_odd(l, number);
 			odd = 1;
 		}
+		only_proof(
+			__CPROVER_assert(ODD_SET(l, ODD_BIT) == (marked || (!single && index == ODD_BIT)),
+				"only an empty or long initial run needs a separate token");
+			__CPROVER_assert(single && index == ODD_BIT ? END_RUN_SAYS(END_HALF(l, ODD_BIT), 8, count) : END_HALF(l, ODD_BIT) == at,
+				"only the selected initial end becomes the exact block count");
+			__CPROVER_assert(odd == (some || !single), "a separate initial end sends the list to the join");
+			marked = ODD_SET(l, ODD_BIT);
+			some = odd;
+			checked++;
+		)
 	}
+	only_proof(__CPROVER_assert(checked == l->end_count, "all exceptional initial ends are examined");)
 	return odd;
 }
+
+#ifdef CBMC
+#undef put_run
+#endif
 
 /* The tokens for the level of entry i, which has place k in this block. Returns
  * how many there are. */
@@ -2312,10 +2346,6 @@ PROMISE(
 	}
 	return wasm_v128_any_true(any);
 }
-
-#ifdef CBMC
-#include "proofs/memory/jpeg-end-tokens.h"
-#endif
 
 /* The tokens for the end of several blocks. Last bits need another one. */
 /* Proof: values; separate; z3 */
