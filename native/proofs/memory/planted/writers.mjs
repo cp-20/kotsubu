@@ -531,6 +531,18 @@ export default [
 ];
 
 export const programs = [
+    ["the pending count is replaced by the number of entries", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "xs) n run t).1", "xs) n n t).1"],
+    ["the physical suffix is stored backwards", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "xs) n run t).1 w tail back", "xs) n run t).1.reverse w tail back"],
+    ["the tail overwrites the tokens of the next block", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "ACFinish.file s a z", "ACFinish.file s a []"],
+    ["the physical masks are read from the following byte", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "ACWindow.flags xs) n run t", "ACWindow.flags xs) (n + 1) run t"],
+    ["the first read starts one bit too late", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "buf bs i 0", "buf bs (i + 1) 0"],
+    ["the first square has an end inherited from an earlier scan", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "buf bs i 0", "buf bs i 1"],
+    ["the raw part discards the previous partial byte", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "let i := (w.bits .jpeg).length + (s.stream a).length", "let i := (s.stream a).length"],
+    ["the stored run survives the last raw word", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "map (TokenBuffer.value s.mode), 0)", "map (TokenBuffer.value s.mode), bs.length)"],
+    ["two more blocks are charged for the suffix", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "(b :: bs).length t w tail back", "((b :: bs).length + 2) t w tail back"],
+    ["the last cursor skips another code bit", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "i + count, 0)", "i + count + 1, 0)"],
+    ["the last old block receives no correction", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "(b :: bs).map (updated scan)", "(b :: bs).map Block.levels"],
+    ["the run remains open after all of its corrections", "proofs/Spec/JpegACManyBytes.lean", "Spec.JpegACManyBytes", "i + count, 0)", "i + count, 1)"],
     ["a run is read using the other component's table", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "book s 2) file) 64 (beginAt b i 0) = .ok (beginAt b j n)) :\n    scan.square", "book s 3) file) 64 (beginAt b i 0) = .ok (beginAt b j n)) :\n    scan.square"],
     ["the first block uses a new bit in addition to the end code", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "file 0 (beginAt b j n) := by", "file 0 (beginAt b (j + 1) n) := by"],
     ["the run is decremented before the first square", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "file 0 (beginAt b j n) := by", "file 0 (beginAt b j (n - 1)) := by"],
