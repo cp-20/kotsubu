@@ -635,6 +635,18 @@ export default [
 ];
 
 export const programs = [
+    ["the sequential file begins with stale mean values", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "State := fun _ => 0", "State := fun _ => 1"],
+    ["the inverse reads sequential blocks from right to left", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "(bs.flatMap Block.raw).flatMap", "(bs.reverse.flatMap Block.raw).flatMap"],
+    ["sequential storage uses refinement strides", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "(TokenBuffer.put 3)", "(TokenBuffer.put 2)"],
+    ["the reader starts each square in a separately emptied file", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "(bs.flatMap Block.raw) out", "(bs.flatMap Block.raw).tail out"],
+    ["the preceding squares come from the rest of the walk", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "early := left.map", "early := right.map"],
+    ["the reader gives chroma the brightness tables", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "s b.side width width", "s 0 width width"],
+    ["the predictor uses the other chroma component", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "(prev q.part)", "(prev (q.part + 1))"],
+    ["a square ignores the previously held bits", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "(out.bits .jpeg).length +", "(out.bits .jpeg).length * 0 +"],
+    ["the returned file offset repeats the first bit of the next square", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "⟨off + (s.stream", "⟨off + 1 + (s.stream"],
+    ["the scan walk exchanges rows and columns", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "(parts s per) w h).flatten", "(parts s per) h w).flatten"],
+    ["gray levels come from the adjacent strip", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "r.levels p.2 p.1", "r.levels (p.2 + 1) p.1"],
+    ["the last gray row is skipped", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "Jpeg.alone w h).flatten", "Jpeg.alone w (h - 1)).flatten"],
     ["the byte inverse indexes the first byte after a token", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "data.drop (i * TokenBuffer.size s.mode)", "data.drop (i * TokenBuffer.size s.mode + 1)"],
     ["a short token is searched by its plain field", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "let kind := high", "let kind := low"],
     ["the physical inverse skips the last directory slot", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "(List.range s.n).find? (fun k", "(List.range (s.n - 1)).find? (fun k"],
