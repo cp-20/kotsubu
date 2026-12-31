@@ -623,6 +623,19 @@ export default [
 ];
 
 export const programs = [
+    ["the mean symbol uses the AC category half", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "kind 7 a / 16 % 16", "kind 7 a % 16"],
+    ["the DC layout splits after eight amplitude bits", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "category a - 7", "category a - 8"],
+    ["the DC symbol carries the raw tag", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "kind 7 a % 16 = 11", "kind 7 a % 16 = 15"],
+    ["the other DC table is selected", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "kind 7 a / 256 = side", "kind 7 a / 256 = 1 - side"],
+    ["the raw DC suffix has an extra bit", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "15 + 16 * (more a - 1)", "15 + 16 * more a"],
+    ["a zero difference has a continuation", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "then b = 0", "then b = 1"],
+    ["a mean without a category may include one bit", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "low 7 b < 2 ^ category a", "low 7 b < 2 ^ (category a + 1)"],
+    ["the mean change has the opposite sign", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "(2 ^ category a : Nat) = v", "(2 ^ category a : Nat) = -v"],
+    ["the leading symbol uses the following DC table", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "Kinds.token side (Signed.width v) 11 = kind", "Kinds.token (side + 1) (Signed.width v) 11 = kind"],
+    ["the first fragment uses six bits of a mean", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "(Fragments.first 7 (Events.amplitude v)).value", "(Fragments.first 6 (Events.amplitude v)).value"],
+    ["a DC raw continuation is stored as an initial AC token", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "TokenBuffer.value 3 (Fragments.raw", "TokenBuffer.value 1 (Fragments.raw"],
+    ["a long DC difference gives its suffix first", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "else [a, b]", "else [b, a]"],
+    ["a sequential mean receives the separate DC layout", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "(Events.dc 3 side v).map", "(Events.dc 0 side v).map"],
     ["the preceding mark may coincide with the current level", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "p < i ∧", "p ≤ i ∧"],
     ["an empty AC place is eligible as a predecessor", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "p = 0 ∨ q p ≠ 0", "p = 0 ∨ q p = 0"],
     ["the first occupied position after a mark can be missed", "proofs/Spec/JpegSequentialMask.lean", "Spec.JpegSequentialMask", "p < j → j < i", "p + 1 < j → j < i"],
