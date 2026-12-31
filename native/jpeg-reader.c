@@ -5017,6 +5017,7 @@ PROMISE(
 	gives(!NO_SUMS_THEN(s, before) || NO_SUMS(s))
 	gives(returned || (s->parts >= count && s->parts <= MOST_PARTS))
 	gives(returned || (PARTS_NAMED(s, p, count) && ORDERED_PARTS(r, s, p, count, count, order)))
+	gives(returned || FIRST_RUN(s))
 	gives(returned || SEEN_IN_SCAN(r, s, before))
 	gives(returned || !USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
@@ -5030,6 +5031,7 @@ PROMISE(
 		keeps(!NO_SUMS_THEN(s, entered) || NO_SUMS(s))
 		keeps(i >= 0 && i <= count && s->parts >= i && s->parts <= MOST_PARTS)
 		keeps(PARTS_NAMED(s, p, i))
+		keeps(FIRST_RUN(s))
 		keeps(ORDERED_PARTS(r, s, p, count, i, order))
 		keeps(SEEN_IN_SCAN(r, s, entered))
 		keeps(!USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
@@ -5062,6 +5064,7 @@ PROMISE(
 	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt ALSO(begun_says) ALSO(coded_say))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || NEXT_NUMBER(r))
+	gives(returned || ROW_GROUPS(r->scan))
 	gives(returned || SEEN_IN_SCAN(r, r->scan, before))
 	gives(returned || NEXT_CODES(r))
 	gives(returned || r->arithmetic || r->lossless || r->deep || !r->scan->coding)
@@ -5096,10 +5099,24 @@ PROMISE(
 	/* first_row() knows only one more table for up to five other blocks. */
 	const int others = s->part->blocks;
 	int mixed = s->parts - others > 5;
+	only_proof(int different = -1;)
 	for (int i = others; i < s->parts; i++)
-	LOOP(writes(i, mixed) keeps(i >= others) lessens(s->parts - i))
+	LOOP(
+		writes(i, mixed, different)
+		keeps(i >= others)
+		keeps(mixed || SECOND_RUN(s, others, i))
+		keeps(!mixed || s->parts - others > 5 || (different >= others && different < i && different < s->parts &&
+			PART_AT(s, different).slot != PART_AT(s, others).slot))
+		lessens(s->parts - i)
+	)
+	{
 		mixed |= s->part[i].slot != s->part[others].slot;
+		only_proof(if (s->part[i].slot != s->part[others].slot) different = i;)
+	}
 	s->mixed = mixed;
+	only_proof(__CPROVER_assert(ROW_GROUPS(s), "two sets of codes suffice for the first row");)
+	only_proof(__CPROVER_assert(!s->mixed || s->parts - others > 5 || (different >= others && different < s->parts &&
+		PART_AT(s, different).slot != PART_AT(s, others).slot), "a mixed row has a sixth later block or a different slot");)
 	const Component *const c = &r->component[s->part->component & 3];
 	s->averages = !s->coding && !r->progressive && !c->scale && !r->component[(r->components - 1) & 3].scale &&
 		count == r->components && (count == 1 || (s->parts >= 3 &&

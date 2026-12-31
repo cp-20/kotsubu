@@ -4,6 +4,12 @@ import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
 export default [
+    ["the first initial group uses the second shared slot", "jpeg-reader.c", "add_components", "p[2 + 2 * i], slot, count == 1);", "p[2 + 2 * i], i ? slot : 1, count == 1);", keeps],
+    ["the fast row accepts six blocks after the first group", "jpeg-reader.c", "start_scan", "s->parts - others > 5;\n\tonly_proof(int different", "s->parts - others > 6;\n\tonly_proof(int different", keeps],
+    ["the last slot erases a difference in an earlier block", "jpeg-reader.c", "start_scan", "mixed |= s->part[i].slot", "mixed = s->part[i].slot", keeps],
+    ["the row tests the first group instead of the other slots", "jpeg-reader.c", "start_scan", "mixed |= s->part[i].slot != s->part[others].slot;", "mixed |= s->part[i].slot != s->part[0].slot;", keeps],
+    ["all initial rows are sent to the common table reader", "jpeg-reader.c", "start_scan", "s->mixed = mixed;", "s->mixed = 0;", "two sets of codes suffice for the first row"],
+    ["the single slot case is treated as several tables", "jpeg-reader.c", "start_scan", "s->mixed = mixed;", "s->mixed = 1;", "a mixed row has a sixth later block or a different slot"],
     ["the first DC pair uses the second component's table", "jpeg-reader.c", "first_mcu", "first_two(input, in, scan_pairs[0], shared[0].ac", "first_two(input, in, scan_pairs[1], shared[0].ac", "the pair uses the selected part and the next two places"],
     ["the DC pair over the common color slots starts at the first output", "jpeg-reader.c", "first_mcu", "pairs, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low, out + i);", "pairs, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low, out);", "the pair uses the selected part and the next two places"],
     ["the common pair reads the DC codes of the initial component", "jpeg-reader.c", "first_mcu", "first_two(input, in, pairs, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes]", "first_two(input, in, pairs, b[1].ac, b[1].dc, &s->codes[b[0].dc_codes]", "the pair uses the selected part and the next two places"],

@@ -178,6 +178,16 @@ PROMISE(
 #define PART_NAMED(s, k, p, n) (PART_AT(s, k).slot < (n) && PART_AT(s, k).dc < AC && PART_AT(s, k).ac >= AC && PART_AT(s, k).ac < MOST_CODES && \
 	(PART_AT(s, k).dc << 4 | (PART_AT(s, k).ac - AC)) == (p)[2 + 2 * PART_AT(s, k).slot])
 #define PARTS_NAMED(s, p, n) (whichever(any_scan_part, (s)->parts, PART_NAMED(s, any_scan_part, p, n)) && whichever(any_other_part, (s)->parts, PART_NAMED(s, any_other_part, p, n)))
+/* The first run is an entire component. Two more parts can be compared
+ * independently of that run, for the groups used by first_row(). */
+#define FIRST_RUN(s) (any_scan_part != 0 || !(s)->parts || ((s)->part[0].slot == 0 && \
+	(s)->part[0].blocks >= 1 && (s)->part[0].blocks <= (s)->parts && \
+	whichever(any_other_part, (s)->part[0].blocks, PART_AT(s, any_other_part).slot == 0 && SAME_CODES(s, 0, any_other_part))))
+#define LATER_MATCHES(s, k, from, n) ((k) < (from) || (k) >= (n) || PART_AT(s, k).slot == PART_AT(s, from).slot)
+#define SECOND_RUN(s, from, n) ((s)->parts - (from) <= 5 && LATER_MATCHES(s, any_scan_part, from, n) && LATER_MATCHES(s, any_other_part, from, n))
+#define ROW_GROUPS(s) (FIRST_RUN(s) && ((s)->mixed || ((s)->parts - (s)->part[0].blocks <= 5 && \
+	(any_scan_part != (s)->parts - 1 || whichever(any_other_part, (s)->parts, any_other_part < (s)->part[0].blocks || \
+	(PART_AT(s, any_scan_part).slot == PART_AT(s, any_other_part).slot && SAME_CODES(s, any_scan_part, any_other_part)))))))
 /* These are the parts of a component, behind those that were there. */
 #define CODES_STAY(b, was) ((b).dc == was((b).dc) && (b).ac == was((b).ac) && (b).slot == was((b).slot))
 #define PLACE_STAYS(b, was) ((b).component == was((b).component) && (b).scale == was((b).scale) && (b).step == was((b).step) && \
