@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["the suffix observes the following coefficient", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "xs (k + early.length + n)", "xs (k + early.length + n + 1)"],
+    ["the previous coefficient tells if a path is empty", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "write xs blocks (n + 1) k early", "write xs blocks n k early"],
+    ["an old level with a correction counts as a final sign", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "= .first p := by", "= .old 1 p := by"],
+    ["a full block means the operation list is empty", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "(ACTarget.layout scan q n).tail = []", "(ACTarget.layout scan q n).ops = []"],
+    ["the full bit means a sign still needs an end", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "(note scan q).full = true", "(note scan q).full = false"],
+    ["the final unsent position is outside a pending run", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", ".first ≤ scan.last ↔ (note", ".first < scan.last ↔ (note"],
+    ["the owner count includes one more intervening square", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "length (note scan q).full between =", "length (note scan q).full (between + 1) ="],
+    ["an empty signed tail consumes another square", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "between + (decide", "between + 1 + (decide"],
+    ["the reported span skips the final pending position", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "q n).first ≤ scan.last)).toNat", "q n).first < scan.last)).toNat"],
     ["the pending tail starts one coefficient beyond its cursor", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "⟨c.k, c.levels, xs⟩", "⟨c.k + 1, c.levels, xs⟩"],
     ["the pending tail begins with an empty array", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "⟨c.k, c.levels, xs⟩", "⟨c.k, #[], xs⟩"],
     ["the suffix replays the corrections in reverse", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "⟨c.k, c.levels, xs⟩", "⟨c.k, c.levels, xs.reverse⟩"],
