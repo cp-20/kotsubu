@@ -88,10 +88,14 @@ theorem write_cons {f tables tokens t bits rest}
   cases h : tokens.mapM (emit f (tables.map fun a => number f a.table)) <;> simp [h] at tail ⊢
   exact tail
 
-/-- The decoding result depends only on the bits in this interval.
-    The first token can start anywhere in a byte. -/
-theorem write_read {f : Format} {tables : Array Alphabet} {ts : List Token}
-    (validTables : tables.all fun a => a.kind.format = f && valid a.kind a.size a.table)
+/-- Validity is needed only at the table selected by a coded
+    token. A plain field needs no table at all. -/
+def Token.suitable (f : Format) (tables : Array Alphabet) (t : Token) : Prop :=
+  ∀ k s, t.code = some (k, s) → ∀ a, tables[k]? = some a →
+    a.kind.format = f ∧ valid a.kind a.size a.table
+
+theorem write_read_used {f : Format} {tables : Array Alphabet} {ts : List Token}
+    (used : ∀ t ∈ ts, Token.suitable f tables t)
     (fits : ts.all (·.fits tables)) :
     ∃ bits, write f tables ts = some bits ∧
       ∀ file i, Feeds f file i bits →
@@ -100,7 +104,8 @@ theorem write_read {f : Format} {tables : Array Alphabet} {ts : List Token}
   | nil => exact ⟨[], rfl, fun _ _ _ => rfl⟩
   | cons t ts ih =>
     rw [List.all_cons, Bool.and_eq_true] at fits
-    obtain ⟨tail, written, decode⟩ := ih fits.2
+    obtain ⟨validHead, validTail⟩ := List.forall_mem_cons.mp used
+    obtain ⟨tail, written, decode⟩ := ih validTail fits.2
     obtain ⟨code, extra⟩ := t
     have fit := fits.1
     simp only [Token.fits, Bool.and_eq_true, decide_eq_true_eq] at fit
@@ -118,8 +123,7 @@ theorem write_read {f : Format} {tables : Array Alphabet} {ts : List Token}
       obtain ⟨k, s⟩ := code
       obtain ⟨a, here, present⟩ := (Option.any_eq_true ..).mp fit.2
       simp only [Bool.and_eq_true, decide_eq_true_eq] at present
-      have validA := Array.all_eq_true_iff_forall_mem.mp validTables a (Array.mem_of_getElem? here)
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at validA
+      have validA := validHead k s rfl a here
       obtain ⟨w, assigned, readW⟩ := read_code validA.1 validA.2 present.1
       refine ⟨(w.bits f ++ extra.bits f) ++ tail, write_cons ?_ written, ?_⟩
       · simp [emit, Array.getElem?_map, here, assigned]
@@ -133,6 +137,19 @@ theorem write_read {f : Format} {tables : Array Alphabet} {ts : List Token}
         split <;> rename_i h <;> simp only [h, ite_true, ite_false] at val ⊢ <;>
           rw [val, read_bind] <;> simp [Nat.add_assoc]
 
+/-- The decoding result depends only on the bits in this interval.
+    The first token can start anywhere in a byte. -/
+theorem write_read {f : Format} {tables : Array Alphabet} {ts : List Token}
+    (validTables : tables.all fun a => a.kind.format = f && valid a.kind a.size a.table)
+    (fits : ts.all (·.fits tables)) :
+    ∃ bits, write f tables ts = some bits ∧
+      ∀ file i, Feeds f file i bits →
+        read f tables file i (ts.map Token.step) = .ok (ts, i + bits.length) := by
+  apply write_read_used _ fits
+  intro t ht k s code a here
+  have ok := Array.all_eq_true_iff_forall_mem.mp validTables a (Array.mem_of_getElem? here)
+  simpa only [Bool.and_eq_true, decide_eq_true_eq] using ok
+
 theorem tokens : Tokens := by
   intro f tables ts front back validTables fits
   obtain ⟨bits, written, correct⟩ := write_read validTables fits
@@ -142,5 +159,8 @@ theorem tokens : Tokens := by
   rw [Nat.zero_add] at feed
   simp only [recovers, unpack_pack, Except.bind, correct _ _ feed]
   simp [Except.toOption]
+
+/-- info: 'Kotsubu.Spec.Writer.write_read_used' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms write_read_used
 
 end Kotsubu.Spec.Writer

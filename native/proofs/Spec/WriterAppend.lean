@@ -80,6 +80,14 @@ private theorem part_bits {w : Word} {i n : Nat} (f : Format) (h : i + n ≤ w.s
   congr 1
   split <;> omega
 
+/-- A field may be split inside a token. The first part can
+    depend on its prefix and the rest on the decoding context. -/
+theorem Word.parts (f : Format) (w : Word) {n m : Nat} (size : n + m = w.size) :
+    (w.part f 0 n).bits f ++ (w.part f n m).bits f = w.bits f := by
+  have same := segment_add f w 0 n m
+  rw [Nat.zero_add, size, segment_all] at same
+  rw [part_bits f (by omega), part_bits f (by omega), same]
+
 private theorem complete_prefix (f : Format) (w : Word) (k : Nat) (h : 8 * k ≤ w.size) :
     octets f ((List.range k).map fun j => (w.part f (8 * j) 8).value.toUInt8) =
       segment f w 0 (8 * k) := by
@@ -223,5 +231,8 @@ theorem pieces_write {f : Format} {tables : Array Alphabet} {ts : List Token}
       rw [List.flatMap_cons, List.flatMap_cons, ← List.append_assoc]
       apply write_cons _ written
       simp [emit, Array.getElem?_map, here, assigned]
+
+/-- info: 'Kotsubu.Spec.Writer.Word.parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Word.parts
 
 end Kotsubu.Spec.Writer

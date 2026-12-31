@@ -432,6 +432,18 @@ export default [
 ];
 
 export const programs = [
+    ["validity is checked on the table following the selected table", "proofs/Spec/WriterRecover.lean", "Spec.WriterRecover", "∀ a, tables[k]? = some a →", "∀ a, tables[k + 1]? = some a →"],
+    ["only the following symbol asks for a valid table", "proofs/Spec/WriterRecover.lean", "Spec.WriterRecover", "t.code = some (k, s) →", "t.code = some (k, s + 1) →"],
+    ["a coded token may select a wrong bit order", "proofs/Spec/WriterRecover.lean", "Spec.WriterRecover", "a.kind.format = f ∧ valid a.kind a.size a.table", "a.kind.format = .jpeg ∧ valid a.kind a.size a.table"],
+    ["the selected table uses one more symbol in its bound", "proofs/Spec/WriterRecover.lean", "Spec.WriterRecover", "a.kind.format = f ∧ valid a.kind a.size a.table", "a.kind.format = f ∧ valid a.kind (a.size + 1) a.table"],
+    ["the first token escapes the table requirement", "proofs/Spec/WriterRecover.lean", "Spec.WriterRecover", "(used : ∀ t ∈ ts, Token.suitable f tables t)", "(used : ∀ t ∈ ts.tail, Token.suitable f tables t)"],
+    ["the last token ends one bit too late", "proofs/Spec/WriterRecover.lean", "Spec.WriterRecover", "read f tables file i (ts.map Token.step) = .ok (ts, i + bits.length) := by\n  induction ts with", "read f tables file i (ts.map Token.step) = .ok (ts, i + bits.length + 1) := by\n  induction ts with"],
+    ["the first field starts after the sign", "proofs/Spec/WriterAppend.lean", "Spec.WriterAppend", "(w.part f 0 n).bits f ++", "(w.part f 1 n).bits f ++"],
+    ["the first field drops its low bit", "proofs/Spec/WriterAppend.lean", "Spec.WriterAppend", "(w.part f 0 n).bits f ++", "(w.part f 0 (n - 1)).bits f ++"],
+    ["the correction field skips its high bit", "proofs/Spec/WriterAppend.lean", "Spec.WriterAppend", "++ (w.part f n m).bits f", "++ (w.part f (n + 1) m).bits f"],
+    ["the corrections stop one bit early", "proofs/Spec/WriterAppend.lean", "Spec.WriterAppend", "++ (w.part f n m).bits f", "++ (w.part f n (m - 1)).bits f"],
+    ["the correction bits are reversed", "proofs/Spec/WriterAppend.lean", "Spec.WriterAppend", "++ (w.part f n m).bits f", "++ ((w.part f n m).bits f).reverse"],
+    ["the two parts leave one bit unaccounted for", "proofs/Spec/WriterAppend.lean", "Spec.WriterAppend", "(size : n + m = w.size)", "(size : n + m + 1 = w.size)"],
     ["the JPEG list starts with each occurrence duplicated", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "(rows.map (Insertion.word count)) words", "((rows ++ rows).map (Insertion.word count)) words"],
     ["the queue receives the symbols instead of their weights", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "Joined.Run up sums (Insertion.weights words)", "Joined.Run up sums (Insertion.symbols words)"],
     ["the queues stop one parent before the root", "proofs/Spec/JpegConstruction.lean", "Spec.JpegConstruction", "(last + 1) ⟨[], [.join last a b]⟩", "last ⟨[], [.join last a b]⟩"],
