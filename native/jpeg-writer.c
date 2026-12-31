@@ -4355,7 +4355,12 @@ PROMISE(
 	gives(LONGER_RUN((s)->run) && GOAL_STAYS(g)) \
 )
 
+#if defined(CBMC) && defined(VALUES)
+#include "proofs/memory/jpeg-end-write.h"
+#endif
+
 /* Blocks which ended without a token for it get one now. */
+/* Proof: values; separate; z3 */
 static int
 end_run(const Writer *w, Scan *s, const Plan *p, const Goal *g)
 PROMISE(
@@ -4366,6 +4371,7 @@ PROMISE(
 	gives(s->run == 0 && GOAL_STAYS(g))
 )
 {
+	only_proof(const int pending = s->run;)
 	const int run = s->run;
 	if (!run)
 		return 1;
@@ -4376,6 +4382,8 @@ PROMISE(
 	}
 	return use_tokens(s, p->type, w->tokens, (int) (put_run(w->tokens, run) - w->tokens), g);
 }
+
+#undef use_tokens
 
 /* A scan with all components for a row of MCUs */
 static int

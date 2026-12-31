@@ -2,6 +2,20 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the final refinement is sent to the initial scan", "jpeg-writer.c", "end_run", "return use_tokens(s, LAST, &token, 1, g);", "return use_tokens(s, FIRST, &token, 1, g);", "the unfinished run goes to the current scan and leaves no pending blocks"],
+    ["a pending initial run is sent as a mean", "jpeg-writer.c", "end_run", "return use_tokens(s, p->type, w->tokens, (int) (put_run", "return use_tokens(s, MEANS, w->tokens, (int) (put_run", "the unfinished run goes to the current scan and leaves no pending blocks"],
+    ["the final run stays pending after its tokens are passed on", "jpeg-writer.c", "end_run", "s->run = 0;\n\tif (p->type == LAST)", "s->run = 1;\n\tif (p->type == LAST)", "the unfinished run goes to the current scan and leaves no pending blocks"],
+    ["the final refinement claims no token", "jpeg-writer.c", "end_run", "return use_tokens(s, LAST, &token, 1, g);", "return use_tokens(s, LAST, &token, 0, g);", "one final refinement token names the exact number of blocks"],
+    ["the final refinement changes a low bit of the run", "jpeg-writer.c", "end_run", "const uint32_t token = run_token(run);", "const uint32_t token = run_token(run) ^ 1;", "one final refinement token names the exact number of blocks"],
+    ["the last refinement size moves to the unused bits", "jpeg-writer.c", "end_run", "const uint32_t token = run_token(run);", "const uint32_t token = run_token(run) >> 1;", "one final refinement token names the exact number of blocks"],
+    ["the longest final run lacks its second word", "jpeg-writer.c", "end_run", "(int) (put_run(w->tokens, run) - w->tokens), g);", "(int) (put_run(w->tokens, run) - w->tokens) & 1, g);", "the first token of a final run gives its width and whether a raw token follows"],
+    ["the final run writes a nonzero AC magnitude", "jpeg-writer.c", "end_run", "return put(t, size << 4, run - (1 << size), size, PLAIN);", "return put(t, (size << 4) + 1, run - (1 << size), size, PLAIN);", "the first token of a final run gives its width and whether a raw token follows"],
+    ["the raw end word reports one more plain bit", "jpeg-writer.c", "end_run", "((RAW | (rest - 1) << 4) << plain |", "((RAW | rest << 4) << plain |", "the raw word of a final run has exactly the low bits still missing"],
+    ["a final raw word is given a Huffman code", "jpeg-writer.c", "end_run", "((RAW | (rest - 1) << 4) << plain |", "((14 | (rest - 1) << 4) << plain |", "the raw word of a final run has exactly the low bits still missing"],
+    ["the raw suffix of the final run leaves a high bit set", "jpeg-writer.c", "end_run", "bits & ((1 << rest) - 1)", "(bits & ((1 << rest) - 1)) | (1 << rest)", "the raw word of a final run has exactly the low bits still missing"],
+    ["the low bit of the final raw field is reversed", "jpeg-writer.c", "end_run", "bits & ((1 << rest) - 1)", "(bits & ((1 << rest) - 1)) ^ 1", "the two parts of a final run restore its original number of blocks"],
+    ["the longest run loses a high bit before its raw field", "jpeg-writer.c", "end_run", "kind << plain | bits >> rest", "kind << plain | (bits >> rest & 127)", "the two parts of a final run restore its original number of blocks"],
+    ["the final initial run includes its leading bit", "jpeg-writer.c", "end_run", "return put(t, size << 4, run - (1 << size), size, PLAIN);", "return put(t, size << 4, run, size, PLAIN);", "the two parts of a final run restore its original number of blocks"],
     ["a run lookup passes the requested token", "jpeg-writer.c", "blocks_of", "(int) (l->ends[*next] & 0xffff) < number", "(int) (l->ends[*next] & 0xffff) <= number", keeps],
     ["a run lookup stops at the token before the request", "jpeg-writer.c", "blocks_of", "(int) (l->ends[*next] & 0xffff) < number", "(int) (l->ends[*next] & 0xffff) + 1 < number", gives],
     ["an end cursor reads the block count as the token number", "jpeg-writer.c", "blocks_of", "(int) (l->ends[*next] & 0xffff) < number", "(int) (l->ends[*next] >> 16) < number", keeps],
