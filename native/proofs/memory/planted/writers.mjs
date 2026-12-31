@@ -635,6 +635,19 @@ export default [
 ];
 
 export const programs = [
+    ["the row leaves a hole after the selected square", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "b.words m (last p xs) ++", "b.words m (last p xs) ++ b.words m (last p xs) ++"],
+    ["the row restarts after the selected square", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "advance (last p xs) b) ys", "advance p b) ys"],
+    ["the selected square uses a predictor from the start of the scan", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "b.words m (last p xs) ++", "b.words m p ++"],
+    ["a row word is fetched one place early", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "p xs) i x :=", "p xs) (i - 1) x :="],
+    ["flattening the JPEG squares swaps the first and last", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "let r := xs.flatMap", "let r := xs.reverse.flatMap"],
+    ["the physical count leaves the last word out", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "r.length = (inputs", "r.length + 1 = (inputs"],
+    ["the byte packer takes the next row in reverse", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "(xs.flatMap Block.raw) w tail back =", "(xs.flatMap Block.raw).reverse w tail back ="],
+    ["the shared file omits the current block", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "((xs ++ b :: ys).flatMap", "((xs ++ ys).flatMap"],
+    ["the first held bit of a row is counted twice", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", ":= (w.bits .jpeg).length +", ":= (w.bits .jpeg).length + 1 +"],
+    ["a square starts after the words instead of their bits", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "(s.stream (inputs s.mode p xs)).length", "(inputs s.mode p xs).length"],
+    ["the color predictor comes from the table number", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "file start (last p xs b.channel)", "file start (last p xs b.side)"],
+    ["the reader counts the decoded square twice", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "start + (s.stream here).length", "start + 2 * (s.stream here).length"],
+    ["the block drops its last coefficient", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "(Dense.collect b.q 1 63)", "(Dense.collect b.q 1 62)"],
     ["the JPEG kind directory leaves its last entry unused", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "j < s.n ∧ s.kind j", "j + 1 < s.n ∧ s.kind j"],
     ["the slot number is compared to a token's plain bits", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "s.kind j = high s.mode", "s.kind j = low s.mode"],
     ["two neighboring symbols share the same directory position", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "s.kind j = high", "s.kind (j / 2) = high"],
