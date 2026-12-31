@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["the assumed AC order allows the band to start after its end", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "scan.first ≤ scan.last ∧", "scan.first ≤ scan.last + 1 ∧"],
+    ["the refinement array has a sixty-fifth entry", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "scan.last < 64 ∧", "scan.last ≤ 64 ∧"],
+    ["the level may have one more bit than permitted", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "1 + scan.low ≤ scan.bits + 2", "scan.low ≤ scan.bits + 2"],
+    ["one signed array entry comes from the following frequency", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "program scan (cells scan q) blocks", "program scan (cells scan (fun i => q (i + 1))) blocks"],
+    ["the block count offered to the AC writer is decremented", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "program scan (cells scan q) blocks", "program scan (cells scan q) (blocks - 1)"],
+    ["the refinement output loses the last symbol bit", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "⟨bit + (s.stream (inputs s.mode scan q blocks)).length,", "⟨bit + (s.stream (inputs s.mode scan q blocks)).length - 1,"],
+    ["the current square does not reduce the pending end count", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "ACRun.pending blocks (layout scan q blocks),", "ACRun.pending blocks (layout scan q blocks) + 1,"],
+    ["the next AC coefficient is still the last frequency", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "scan.last + 1, array scan q scan.low⟩", "scan.last, array scan q scan.low⟩"],
+    ["the result at the finer scale is discarded", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "scan.last + 1, array scan q scan.low⟩", "scan.last + 1, array scan q (scan.low + 1)⟩"],
+    ["a two-square end counter may start from zero", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "(count : 0 < blocks ∧ blocks ≤ 32767) :\n    allowed", "(count : 0 ≤ blocks ∧ blocks ≤ 32767) :\n    allowed"],
+    ["a sequential layout is supplied to the AC refinement packer", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "mode : s.mode = 2", "mode : s.mode = 3"],
+    ["the original signed array is recovered one scan too early", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "(low : scan.low = 0)", "(low : scan.low = 1)"],
     ["the selected end run is one square short", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "p.endKind = kind p.tail blocks", "p.endKind = kind p.tail (blocks - 1)"],
     ["the end kind ignores all final corrections", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "p.endKind = kind p.tail blocks", "p.endKind = kind [] blocks"],
     ["a preceding sign uses the end count too", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "specified blocks (prepend op p)", "specified (blocks + 1) (prepend op p)"],
