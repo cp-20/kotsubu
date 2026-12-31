@@ -451,6 +451,20 @@ export default [
 ];
 
 export const programs = [
+    ["covered squares drop their raw corrections", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "| .covered => CorrectionString.tokens bs", "| .covered => []"],
+    ["the correction bits carried by an end are reversed", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "| .packed => [last (CorrectionString.word bs)]", "| .packed => [last (CorrectionString.word bs.reverse)]"],
+    ["a progressive end excludes the current square in the file", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "Events.run mode n ++ CorrectionString.tokens bs", "Events.run mode (n - 1) ++ CorrectionString.tokens bs"],
+    ["a refinement end sends the corrections before the run count", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "Events.run mode n ++ CorrectionString.tokens bs", "CorrectionString.tokens bs ++ Events.run mode n"],
+    ["a covered band ends despite one remaining free place", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "| .covered => scan.last < c.k", "| .covered => scan.last ≤ c.k"],
+    ["a packed end carries fourteen corrections", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "bs.length ≤ 13", "bs.length ≤ 14"],
+    ["an end with corrections can be read after a previous end", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "c.ends = 0 ∧ bs.length", "c.ends ≤ 1 ∧ bs.length"],
+    ["a common end with no blocks can be sent in refinement", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "0 < n ∧ n ≤ 32767", "0 ≤ n ∧ n ≤ 32767"],
+    ["an end count needs one more bit than the header describes", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "0 < n ∧ n ≤ 32767", "0 < n ∧ n ≤ 32768"],
+    ["a pending run is decremented twice before corrections", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "| .covered => c.ends", "| .covered => c.ends - 1"],
+    ["the packed end tells the next block to stop too", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "| .packed => 1", "| .packed => 2"],
+    ["the refinement run is increased by one on the reading side", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "| .run n => n", "| .run n => n + 1"],
+    ["the final correction starts one bit beyond the symbol", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "Feeds .jpeg file j bs ∧", "Feeds .jpeg file (j + 1) bs ∧"],
+    ["a refinement end is allowed to exhaust the symbol budget early", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "room : scan.last < c.k + fuel", "room : scan.last ≤ c.k + fuel"],
     ["a refinement block emits instructions in reverse order", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "ops.flatMap words", "ops.reverse.flatMap words"],
     ["a refinement block loses its first instruction", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "ops.flatMap words", "(ops.drop 1).flatMap words"],
     ["two sign instructions appear in the original bits but are applied in reverse order", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "ops.foldl (advance s scan) c", "ops.reverse.foldl (advance s scan) c"],
