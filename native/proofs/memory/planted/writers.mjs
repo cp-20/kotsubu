@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the forced end is present even with no carried squares", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "if n = 0 then []", "if n = 0 then [0]"],
+    ["the forced end includes the first block of the next run", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "[ACRunUpdate.code 2 n]", "[ACRunUpdate.code 2 (n + 1)]"],
+    ["the forced run chooses the initial scan code", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "[ACRunUpdate.code 2 n]", "[ACRunUpdate.code 1 n]"],
+    ["the closing token omits the last held square", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "Events.run m old.length", "Events.run m (old.length - 1)"],
+    ["the largest held count may be one above the JPEG limit", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "(mode : s.mode = 2) (short : old.length ≤ 32767)", "(mode : s.mode = 2) (short : old.length ≤ 32768)"],
+    ["the count word is placed after an extra token", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "(left.length + j) y", "(left.length + j + 1) y"],
+    ["the forced end returns the old arrays in reverse order", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "(old.map (ACMany.updated scan)", "(old.reverse.map (ACMany.updated scan)"],
+    ["the forced run leaves a block pending", "proofs/Spec/JpegRefinementClose.lean", "Spec.JpegRefinementClose", "i + (s.stream ws).length, 0", "i + (s.stream ws).length, 1"],
     ["the held limit allows an extra square after a chunk", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "old.length ≤ 32735", "old.length ≤ 32736"],
     ["a flush may read the saved correction masks only when absent", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "flushes o → ACTailWords.saved", "¬ flushes o → ACTailWords.saved"],
     ["the surviving run drops its first held square", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "then pending else []", "then pending.tail else []"],
