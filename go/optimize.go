@@ -101,8 +101,19 @@ func fit(width, height, mostWidth, mostHeight int) (int, int) {
 // converted converts a file. With AutoFormat, an animation can get another format than a still picture.
 func (e *Engine) converted(ctx context.Context, file []byte, kind Format, s settings, needed int) (result, error) {
 	out, err := e.attempt(ctx, file, kind, s, needed)
-	if err == nil && out.status == statusConversion && s.moving != nil {
-		return e.attempt(ctx, file, kind, *s.moving, needed)
+	if err != nil || out.status != statusConversion || s.moving == nil && s.format != AVIF {
+		return out, err
+	}
+	if s.moving != nil {
+		s = *s.moving
+	}
+	if s.format != AVIF {
+		return e.attempt(ctx, file, kind, s, needed)
+	}
+	out, err = e.movie(ctx, file, kind, s)
+	// Too large for an AVIF file, or it should be another one
+	if s.instead != nil && err == nil && out.status == statusLimit {
+		return e.attempt(ctx, file, kind, *s.instead, needed)
 	}
 	return out, err
 }

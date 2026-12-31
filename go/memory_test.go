@@ -16,7 +16,8 @@ func TestMemoryStays(t *testing.T) {
 	count = max(count, 2000)
 	e := testEngine(t)
 	whole := pngOf(noisy(120, 80))
-	files := [][]byte{whole, jpegOf(noisy(160, 100)), whole[:len(whole)/2],
+	moving := film(90, 60, 4)
+	files := [][]byte{whole, jpegOf(noisy(160, 100)), whole[:len(whole)/2], moving, moving[:len(moving)*2/3],
 		[]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><circle cx="40" cy="30" r="20" fill="#38d"/></svg>`)}
 	used := func() uint64 {
 		runtime.GC()
@@ -32,7 +33,7 @@ func TestMemoryStays(t *testing.T) {
 			go func() {
 				defer all.Done()
 				for i := int(next.Add(1)); i <= count; i = int(next.Add(1)) {
-					e.Convert(context.Background(), files[i%len(files)], &Options{Width: 1 + i%90, Format: []Format{WebP, PNG, JPEG, AVIF}[i%4]})
+					e.Convert(context.Background(), files[i%len(files)], &Options{Width: 1 + i%90, Format: []Format{WebP, PNG, JPEG, AVIF}[i/len(files)%4]})
 				}
 			}()
 		}

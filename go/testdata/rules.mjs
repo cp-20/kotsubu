@@ -3,6 +3,7 @@
 import sharp from "sharp";
 import { flatJpeg, png, svg } from "../../test/inputs.mjs";
 import { source } from "../../test/memory-cases.mjs";
+import { moving } from "./films.mjs";
 
 const text = (...parts) => Buffer.from(parts.join("")), space = 'xmlns="http://www.w3.org/2000/svg"';
 const shape = '<rect width="9" height="9" fill="#f00"/>', drawing = `<svg ${space} width="20" height="10">${shape}</svg>`;
@@ -92,6 +93,7 @@ export const rules = [
     // Planes with both kinds of colors, pixels, transparent ones, a color profile, and pictures for which WebP is shorter than AVIF
     ...stills.flatMap(([name, file]) => [{ format: "avif" }, { format: "avif", quality: 100 }, { format: "avif", quality: 30, colors: "fine", effort: "small" }, { format: "avif", quality: 95, colors: "simple", effort: "fast" }, { format: "avif", quality: "auto", width: 111 },
         ...[80, "auto"].flatMap(quality => [{}, { effort: "small" }, { height: 90 }].map(more => ({ format: "auto", accept: "image/avif,image/webp", quality, ...more })))].map(options => [name, file, "convert", options])),
+    ...moving,
     // This only fits with ways that need less memory.
     ["an animation of the largest size", source("fullDeepMovie", 1448, 1448), "convert", { width: 1447, quality: 100 }],
     ["too much", Buffer.alloc((8 << 20) + 1, "BM"), "convert", {}],

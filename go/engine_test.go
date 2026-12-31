@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"math"
@@ -39,6 +40,30 @@ func pngOf(m image.Image) []byte {
 func jpegOf(m image.Image) []byte {
 	var b bytes.Buffer
 	if err := jpeg.Encode(&b, m, nil); err != nil {
+		panic(err)
+	}
+	return b.Bytes()
+}
+
+// film makes a GIF animation in which a square moves.
+func film(w, h, frames int) []byte {
+	all := gif.GIF{}
+	for i := range frames {
+		m := image.NewPaletted(image.Rect(0, 0, w, h), color.Palette{color.NRGBA{40, 90, 160, 255}, color.NRGBA{240, 200, 80, 255}, color.NRGBA{60, 100, 170, 255}})
+		for y := range h {
+			for x := range w {
+				switch {
+				case x >= 7*i && x < 7*i+h/3 && y > h/3 && y < 2*h/3:
+					m.SetColorIndex(x, y, 1)
+				case (x/9+y/7)%2 == 0:
+					m.SetColorIndex(x, y, 2)
+				}
+			}
+		}
+		all.Image, all.Delay = append(all.Image, m), append(all.Delay, 7)
+	}
+	var b bytes.Buffer
+	if err := gif.EncodeAll(&b, &all); err != nil {
 		panic(err)
 	}
 	return b.Bytes()
@@ -89,7 +114,8 @@ func TestErrors(t *testing.T) {
 		"effort":             {picture, &Options{Effort: "none"}, ErrInvalidOptions},
 		"lossless JPEG":      {picture, &Options{Format: JPEG, Lossless: Exact}, ErrInvalidOptions},
 		"lossless AVIF":      {picture, &Options{Format: AVIF, Lossless: Exact}, ErrInvalidOptions},
-		"AVIF animation":     {animation, &Options{Format: AVIF}, ErrUnsupportedConversion},
+		"JPEG animation":     {animation, &Options{Format: JPEG}, ErrUnsupportedConversion},
+		"large animation":    {film(1600, 1600, 2), &Options{Format: AVIF}, ErrLimitExceeded},
 	} {
 		out, err := Convert(context.Background(), c.file, c.options)
 		var typed *Error
@@ -222,21 +248,31 @@ func TestInterruptible(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Close()
-	src := pngOf(noisy(1500, 1500))
-	slow := &Options{Effort: Small, Quality: 100}
-	start := time.Now()
-	if _, err := e.Convert(context.Background(), src, slow); err != nil {
-		t.Fatal(err)
-	}
-	whole := time.Since(start)
-	ctx, stop := context.WithTimeout(context.Background(), whole/10)
-	defer stop()
-	start = time.Now()
-	if _, err := e.Convert(ctx, src, slow); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("%v after %v of %v", err, time.Since(start), whole)
-	}
-	if took := time.Since(start); took > whole/2 {
-		t.Errorf("It went on for %v of %v.", took, whole)
+	for _, slow := range []struct {
+		src     []byte
+		options *Options
+	}{
+		{pngOf(noisy(1500, 1500)), &Options{Effort: Small, Quality: 100}},
+		{film(600, 500, 24), &Options{Effort: Small, Format: AVIF}},
+	} {
+		// The first one also compiles the code.
+		if _, err := e.Convert(context.Background(), film(90, 70, 2), slow.options); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := e.Convert(context.Background(), slow.src, slow.options); err != nil {
+			t.Fatal(err)
+		}
+		whole := time.Since(start)
+		ctx, stop := context.WithTimeout(context.Background(), whole/10)
+		defer stop()
+		start = time.Now()
+		if _, err := e.Convert(ctx, slow.src, slow.options); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%v after %v of %v", err, time.Since(start), whole)
+		}
+		if took := time.Since(start); took > whole/2 {
+			t.Errorf("It went on for %v of %v.", took, whole)
+		}
 	}
 	if _, err := e.Convert(context.Background(), pngOf(noisy(9, 9)), nil); err != nil {
 		t.Error(err)
@@ -283,6 +319,57 @@ func TestAVIF(t *testing.T) {
 	// It can't become a source.
 	if _, err := e.Convert(context.Background(), files[0], nil); !errors.Is(err, ErrUnsupportedFormat) {
 		t.Error(err)
+	}
+}
+
+// An animation needs both modules at the same time. With one turn, nobody may wait for a second one.
+func TestAVIFAnimations(t *testing.T) {
+	src := film(160, 120, 8)
+	var wanted []byte
+	for _, concurrency := range []int{1, 3} {
+		e, err := New(context.Background(), Config{Concurrency: concurrency})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all sync.WaitGroup
+		files := make([][]byte, 12)
+		for i := range files {
+			all.Add(1)
+			go func() {
+				defer all.Done()
+				if i%3 == 2 {
+					// This one ends in the middle of the frames.
+					if _, err := e.Convert(context.Background(), src[:len(src)*2/3], &Options{Format: AVIF}); !errors.Is(err, ErrDecodeFailed) {
+						t.Error(err)
+					}
+					return
+				}
+				out, err := e.Convert(context.Background(), src, &Options{Width: 120, Format: AutoFormat, Accept: "image/avif,image/webp", Quality: AutoQuality})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if out.Format != AVIF || out.Width != 120 || out.Height != 90 || out.Frames != 8 || identify(out.Data) != AVIF {
+					t.Errorf("%s with %d frames, %d × %d", out.Format, out.Frames, out.Width, out.Height)
+				}
+				files[i] = out.Data
+			}()
+		}
+		all.Wait()
+		if wanted == nil {
+			wanted = files[0]
+		}
+		for i, file := range files {
+			if i%3 != 2 && !bytes.Equal(file, wanted) {
+				t.Error("The animations are different when many are made at the same time.")
+			}
+		}
+		if n, m := len(e.raster.idle), len(e.avif.idle); n == 0 || n > concurrency || m == 0 || m > concurrency {
+			t.Errorf("%d and %d instances for %d turns", n, m, concurrency)
+		}
+		if err := e.Close(); err != nil {
+			t.Error(err)
+		}
 	}
 }
 
@@ -350,6 +437,7 @@ func FuzzConvert(f *testing.F) {
 	f.Add(jpegOf(noisy(20, 10)), uint8(5), uint8(1), uint8(100))
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"), uint8(0), uint8(2), uint8(90))
 	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0h9v9z" fill="#ff0000"/></svg>`), uint8(9), uint8(3), uint8(0))
+	f.Add(film(30, 20, 3), uint8(20), uint8(4), uint8(60))
 	f.Fuzz(func(t *testing.T, src []byte, width, kind, quality uint8) {
 		formats := []Format{WebP, PNG, JPEG, BaselineJPEG, AVIF}
 		o := &Options{Width: int(width), Quality: int(quality), Format: formats[kind%5], Effort: efforts[kind/5%3]}

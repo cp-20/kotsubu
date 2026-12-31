@@ -31,7 +31,7 @@ means WebP in the same size, with the quality that this picture needs to look go
 | `Metadata` | Format, dimensions and number of frames |
 
 It reads JPEG, PNG, GIF, WebP, TIFF, BMP and SVG files up to 8 MiB (SVG: 1 MiB), and writes WebP, AVIF, JPEG and PNG.
-**It can't read AVIF and HEIC, or write AVIF animations.** The npm package can.
+**It can't read AVIF and HEIC.** The npm package can.
 
 ## Smaller files
 
@@ -46,10 +46,14 @@ w.Header().Set("Content-Type", out.ContentType)
 w.Header().Set("Vary", "Accept")
 ```
 
-- If the header names AVIF and WebP, photos usually become AVIF, and drawings and small pictures WebP. Animations become WebP.
+- If the header names AVIF and WebP, photos usually become AVIF, and drawings and small pictures WebP. Opaque animations become AVIF,
+  which makes recordings of screens half as large. Transparent ones become WebP, because Safari on older iPhones and Macs shows them wrong as AVIF.
+- **For the smallest files, add `CPUTime: kotsubu.Unlimited`.** Without it, a photo or an animation stays WebP if AVIF would probably take too long for a free
+  Cloudflare Worker, and `Optimize` leaves large JPEG files as they are. A server has no such limit, but both packages make the same files. A duration
+  such as `50 * time.Millisecond` is a limit of your own.
 - With only one of them, the result has that format. Without a header, it is WebP.
 - With neither, it is JPEG for photos, PNG for transparent pictures and animations, and the smaller one for drawings.
-- A still WebP file gets a quality from 50 to 80, a still AVIF file one from 55 to 69, and other files a fixed one.
+- A still WebP file gets a quality from 50 to 80, an AVIF file one from 55 to 69, and other files a fixed one.
   [How it works](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#one-look-for-all-pictures)
 
 What `Optimize` has chosen is in `out.Action`: `Encoded`, `Repacked`, `Original` or `Shorter`.
@@ -106,6 +110,7 @@ curl --data-binary @photo.jpg localhost:8080 -o thumbnail.webp
   engine with `Interruptible: true` stops it, but all its conversions take two to four times as long.
 - Each conversion needs up to 64 MiB of memory, and up to 128 MiB if it writes an AVIF file. Most need much less: a program that converts photos
   one after the other has about 30 MB for results of 360 pixels. At 2000 pixels, it's 41 MB for WebP files and 74 for AVIF files at Q80.
+  Recordings of screens with 1000 pixels need 38 MB as WebP, and 63 as AVIF.
   For fewer conversions at the same time, make an engine of your own:
 
 ```go
@@ -115,8 +120,6 @@ out, err := engine.Convert(ctx, src, nil)
 
 - wazero compiles for amd64 and arm64. On other processors with 64 bits it interprets the code, which is much slower. With 32 bits,
   this package doesn't work.
-- **Some work is left out so that a conversion fits into the 10 ms of a free Cloudflare Worker,** as in the npm package. A server usually has more time. Then set `CPUTime: kotsubu.Unlimited`, or a
-  duration such as `50 * time.Millisecond`: more pictures become AVIF files with `Accept`, and `Optimize` gets more JPEG files smaller.
 - `Optimize` is no sanitizer for SVG files. For drawings of strangers, prefer `Convert`.
 
 ## Options and errors

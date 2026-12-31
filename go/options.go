@@ -17,14 +17,15 @@ const (
 	// The result has the format JPEG.
 	BaselineJPEG Format = "baseline-jpeg"
 	// AutoFormat is only for Options. It picks the format that is probably the smallest for this picture at the same look: AVIF or WebP if
-	// Options.Accept allows them, and otherwise JPEG or PNG. Animations become WebP files, or without that PNG files.
+	// Options.Accept allows them, and otherwise JPEG or PNG. Animations become AVIF files if they are opaque and that doesn't take
+	// too long, see Options.CPUTime, and otherwise WebP files, or without that PNG files.
 	AutoFormat Format = "auto"
 	// SVG as an output is only for Optimize, and only from another SVG file.
 	SVG  Format = "svg"
 	GIF  Format = "gif"
 	TIFF Format = "tiff"
 	BMP  Format = "bmp"
-	// AVIF is only for still pictures. This package can write it, but not read it.
+	// This package can write AVIF, but not read it.
 	AVIF Format = "avif"
 	// HEIC is recognized, but this package can't read or write it.
 	HEIC Format = "heic"
@@ -35,8 +36,8 @@ var contentTypes = map[Format]string{
 	TIFF: "image/tiff", BMP: "image/bmp", AVIF: "image/avif", HEIC: "image/heic",
 }
 
-// AutoQuality is the default of Options.Quality, like 0. It looks at a still picture first, and gives the file the quality that this picture needs:
-// WebP from 50 to 80, and AVIF from 55 to 69. Other files get a fixed one, which is enough for nearly all pictures.
+// AutoQuality is the default of Options.Quality, like 0. It looks at a still picture first, or at the first frame of an AVIF animation, and gives the
+// file the quality that this picture needs: WebP from 50 to 80, and AVIF from 55 to 69. Other files get a fixed one, which is enough for nearly all pictures.
 const AutoQuality = -1
 
 // Effort weighs time against bytes, for about the same look.
@@ -114,6 +115,8 @@ type settings struct {
 	// Only with AutoFormat: what somebody can show, and what an animation gets
 	shown  map[Format]bool
 	moving *settings
+	// Only for an AVIF file of an animation: what it gets if that isn't the better choice
+	instead *settings
 }
 
 // look is the bit in ways for a quality that follows from the picture.

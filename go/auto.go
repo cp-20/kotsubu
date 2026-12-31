@@ -99,9 +99,14 @@ func (s *settings) pick(exactly bool) {
 			moving = PNG
 		}
 	}
-	other := as(moving)
+	other, movie := as(moving), as(AVIF)
 	*s = as(still)
 	s.moving = &other
+	// Files of AVIF animations are much smaller, but Safari doesn't know which pixels are transparent.
+	if s.shown[AVIF] && !exactly && moving != AVIF {
+		movie.instead = &other
+		s.moving = &movie
+	}
 }
 
 // shows tells whether the result can have this format. Without AutoFormat, all of them are fine.

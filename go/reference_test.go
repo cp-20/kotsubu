@@ -159,7 +159,7 @@ func TestSameAsJavaScript(t *testing.T) {
 	compare(t, testEngine(t), 1)
 }
 
-// Where wazero can't compile, it interprets the code. That takes long, so this is only for a part of the files.
+// Where wazero can't compile, it interprets the code. That takes long, so this is only for a part of the small files.
 func TestInterpreter(t *testing.T) {
 	e, err := newEngine(context.Background(), Config{}, wazero.NewRuntimeConfigInterpreter())
 	if err != nil {
@@ -169,7 +169,7 @@ func TestInterpreter(t *testing.T) {
 	compare(t, e, 20)
 }
 
-// compare looks at every file, or at one of so many.
+// compare looks at every file, or at one of so many that are small.
 func compare(t *testing.T, e *Engine, every int) {
 	pipe := openReference(t)
 	type task struct {
@@ -208,7 +208,7 @@ func compare(t *testing.T, e *Engine, every int) {
 		}()
 	}
 	in := bufio.NewReaderSize(pipe, 1<<20)
-	for i := 0; ; i++ {
+	for i := 0; ; {
 		line, err := readBlock(in)
 		if err == io.EOF {
 			break
@@ -224,9 +224,13 @@ func compare(t *testing.T, e *Engine, every int) {
 			t.Error(err)
 			break
 		}
+		if small := len(j.file) < 1<<18 && j.Result.Width*j.Result.Height*j.Result.Frames < 1<<18; every > 1 && !small {
+			continue
+		}
 		if i%every == 0 {
 			tasks <- j
 		}
+		i++
 	}
 	close(tasks)
 	workers.Wait()

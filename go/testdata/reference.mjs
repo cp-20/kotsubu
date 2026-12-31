@@ -17,23 +17,7 @@ function modules() {
     const folder = "../../dist/wasm/", parts = readdirSync(new URL(folder, import.meta.url)).filter(name => /^(read|write)-.*wasm$/.test(name)), avif = load(folder + "avif-write.wasm");
     return [joined(load(folder + "core.wasm"), parts.map(name => load(folder + name))), () => instantiate(avif)];
 }
-// The Go package doesn't write AVIF animations. So nobody can open one here on the way to AVIF, and then the last thing that happened is no limit.
-let refused;
-const [core, avif] = modules(), api = createAPI({ avif, core() {
-    const module = core(), refuse = place => (...values) => {
-        refused = true;
-        module.HEAPU32[values[place] >>> 2] = 413;
-        return 0;
-    };
-    module._gif_open = refuse(4);
-    module._movie_open = refuse(4);
-    const convert = module._proxy_convert;
-    module._proxy_convert = (...values) => {
-        refused = false;
-        return convert(...values);
-    };
-    return module;
-} });
+const [core, avif] = modules(), api = createAPI({ avif, core });
 
 function write(bytes) {
     const length = Buffer.alloc(4);
@@ -46,13 +30,12 @@ function write(bytes) {
 async function add(name, file, operation, options) {
     const bytes = new Uint8Array(file);
     let result;
-    refused = false;
     try {
         const { data, ...rest } = await api[operation](bytes, options);
         result = { ...rest, ...data && { size: data.length, sha256: createHash("sha256").update(data).digest("hex") } };
     } catch (error) {
         if (!error.code) throw error;
-        result = { code: refused && error.code === "LIMIT_EXCEEDED" ? "UNSUPPORTED_CONVERSION" : error.code };
+        result = { code: error.code };
     }
     // JSON has no Infinity.
     write(Buffer.from(JSON.stringify({ name, operation, options: options.cpuMs === Infinity ? { ...options, cpuMs: -1e9 } : options, kind: identify(bytes), result })));

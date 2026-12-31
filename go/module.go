@@ -38,9 +38,12 @@ type instance struct {
 	memory    api.Memory
 	exhausted api.Function
 	// Of raster
-	malloc, convert, convertSVG, repack, below, freeOutput api.Function
+	malloc, free, convert, convertSVG, repack, below, freeOutput api.Function
+	// Readers for animations: open, next and close
+	gif, movie [3]api.Function
 	// Of avif
-	stillPixels, stillWrite, stillFree api.Function
+	stillPixels, stillWrite, stillFree                                           api.Function
+	movingStart, movingColors, movingPixels, movingAdd, movingFinish, movingFree api.Function
 }
 
 func instantiate(ctx context.Context, r wazero.Runtime, code wazero.CompiledModule) (*instance, error) {
@@ -48,18 +51,33 @@ func instantiate(ctx context.Context, r wazero.Runtime, code wazero.CompiledModu
 	if err != nil {
 		return nil, err
 	}
+	readers := func(name string) (all [3]api.Function) {
+		for i, step := range []string{"_open", "_next", "_close"} {
+			all[i] = m.ExportedFunction(name + step)
+		}
+		return all
+	}
 	return &instance{
 		module: m, memory: m.Memory(),
-		exhausted:   m.ExportedFunction("exhausted"),
-		malloc:      m.ExportedFunction("malloc"),
-		convert:     m.ExportedFunction("proxy_convert"),
-		convertSVG:  m.ExportedFunction("svg_convert"),
-		repack:      m.ExportedFunction("proxy_repack"),
-		below:       m.ExportedFunction("webp_below"),
-		freeOutput:  m.ExportedFunction("free_output"),
-		stillPixels: m.ExportedFunction("still_pixels"),
-		stillWrite:  m.ExportedFunction("still_write"),
-		stillFree:   m.ExportedFunction("still_free"),
+		exhausted:    m.ExportedFunction("exhausted"),
+		malloc:       m.ExportedFunction("malloc"),
+		free:         m.ExportedFunction("free"),
+		convert:      m.ExportedFunction("proxy_convert"),
+		convertSVG:   m.ExportedFunction("svg_convert"),
+		repack:       m.ExportedFunction("proxy_repack"),
+		below:        m.ExportedFunction("webp_below"),
+		freeOutput:   m.ExportedFunction("free_output"),
+		stillPixels:  m.ExportedFunction("still_pixels"),
+		stillWrite:   m.ExportedFunction("still_write"),
+		stillFree:    m.ExportedFunction("still_free"),
+		gif:          readers("gif"),
+		movie:        readers("movie"),
+		movingStart:  m.ExportedFunction("moving_start"),
+		movingColors: m.ExportedFunction("moving_colors"),
+		movingPixels: m.ExportedFunction("moving_pixels"),
+		movingAdd:    m.ExportedFunction("moving_add"),
+		movingFinish: m.ExportedFunction("moving_finish"),
+		movingFree:   m.ExportedFunction("moving_free"),
 	}, nil
 }
 

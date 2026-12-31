@@ -51,8 +51,8 @@ which saves 6 % without any loss.
 - 10 is the default and changes nothing. A conversion never fails because of this number, and the same options always give the same file.
 - `effort: "small"` had no limit for the time, and still has none, unless you set `cpuMs`, too.
 
-**The Go package can write AVIF files.** That works with `Format: kotsubu.AVIF`, and `kotsubu.AutoFormat` picks AVIF for a still picture if
-`Accept` names it. So photos get smaller for most browsers. The files have the same bytes as those of the npm package.
+**The Go package can write AVIF files.** That works with `Format: kotsubu.AVIF`, and `kotsubu.AutoFormat` picks AVIF for photos and
+opaque animations if `Accept` names it. So these get smaller for most browsers. The files have the same bytes as those of the npm package.
 
 - The code for this is a module of its own, which only compiles when the first AVIF file is needed. That takes 35 ms with four CPUs of an AMD EPYC 9V74, and
   70 ms with one. Programs that never write AVIF start as fast as before. They get 0.24 MB larger.
@@ -60,7 +60,11 @@ which saves 6 % without any loss.
 - The writer has a memory of its own: 4 MiB for a photo at 360 pixels, 4 to 6 at 1000, and 7 at 2000. From Q75 on, it's 21 MiB at 2000 pixels, because the
   file then has the color of each pixel. At most, a conversion can now need 128 MiB instead of 64.
 - After photos at Q80, one after the other, a Go program had 30 MB at 360 pixels, 39 at 1000 and 74 at 2000. With WebP files, that's 27, 32 and 41 MB.
-- Animations can't become AVIF there yet. `AutoFormat` makes WebP or PNG files of them, and `Format: kotsubu.AVIF` gives the error `ErrUnsupportedConversion`.
+- With `AutoFormat`, public recordings of screens take 55 % fewer bytes at 360 pixels than as WebP files, and 52 % at 1000 pixels. No animation got larger.
+  That takes about three times as long as WebP at 360 pixels, and four times at 1000. It's twice the time of the npm package. After such recordings, a program had 41 MB
+  at 360 pixels and 63 at 1000, instead of 36 and 38 with WebP.
+- As with the npm package, an animation stays WebP if it is transparent, very small, or if only WebP is probably ready within 10 ms on a free Worker. `CPUTime: kotsubu.Unlimited`
+  leaves out the last rule, and so does `Effort: kotsubu.Small`, whose files are the smallest.
 
 **With `effort: "small"`, AVIF animations in which things move are up to 46 % smaller.** Until now, a frame could only move as a whole.
 Now each block can tell where it was in the last frame, also in quarters of a pixel, and blocks with an edge can be split for its difference.

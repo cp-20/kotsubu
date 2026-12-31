@@ -198,15 +198,31 @@ func (e *Engine) take(ctx context.Context, from *module) (*instance, error) {
 
 // do runs one step of a conversion with an instance of raster or avif. The second result tells whether that needed more memory than it can have.
 func (e *Engine) do(ctx context.Context, from *module, step func(context.Context, *instance) (result, error)) (out result, refused bool, err error) {
-	if err = ctx.Err(); err != nil {
-		return
+	refused, err = e.turn(ctx, func() (bool, error) {
+		var full bool
+		var err error
+		out, full, err = e.step(ctx, from, step)
+		return full, err
+	})
+	return
+}
+
+// turn waits until fewer conversions run than there may be.
+func (e *Engine) turn(ctx context.Context, work func() (bool, error)) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	select {
 	case e.turns <- struct{}{}:
 	case <-ctx.Done():
-		return out, false, ctx.Err()
+		return false, ctx.Err()
 	}
 	defer func() { <-e.turns }()
+	return work()
+}
+
+// step is do without waiting. A step can have another one inside, with an instance of the other module.
+func (e *Engine) step(ctx context.Context, from *module, step func(context.Context, *instance) (result, error)) (out result, refused bool, err error) {
 	always := context.WithoutCancel(ctx)
 	m, err := e.take(always, from)
 	if err != nil {
