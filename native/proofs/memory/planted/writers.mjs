@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the final signed suffix may still contain a sign", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "signed scan a ∧ quiet scan rest", "signed scan a ∧ quiet scan (a :: rest)"],
+    ["a quiet square enters at the front of the pending list", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "old ++ [RefinementSource.block scan a.q]", "[RefinementSource.block scan a.q] ++ old"],
+    ["a new sign retains the entire previous run", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "else RefinementPending.run s scan a.q []", "else old ++ RefinementPending.run s scan a.q []"],
+    ["the pending list restarts at each concatenation", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "remaining s scan (remaining s scan old left) right", "remaining s scan [] right"],
+    ["quiet batch membership drops the first old block", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "= more scan old src", "= more scan old.tail src"],
+    ["the final signed square contributes another quiet copy", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "= RefinementPending.run s scan a.q (targets src)", "= RefinementPending.run s scan a.q (a.q :: targets src)"],
+    ["the outstanding quiet squares are read in reverse", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "= RefinementPending.run s scan a.q (targets src)", "= RefinementPending.run s scan a.q (targets src).reverse"],
     ["a run with old corrections may cross the batch boundary", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "ACMany.corrections old = []", "(ACMany.corrections old).tail = []"],
     ["the new batch is put before the carried squares", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "old ++ RefinementSquares.blocks scan (targets src)", "RefinementSquares.blocks scan (targets src) ++ old"],
     ["the first pending square is inserted twice", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "old ++ RefinementSquares.blocks scan (targets src)", "old.take 1 ++ old ++ RefinementSquares.blocks scan (targets src)"],
