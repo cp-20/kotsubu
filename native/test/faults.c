@@ -5,6 +5,22 @@
 
 #define PROVE __attribute__((used, visibility("default")))
 
+/* Two four-byte writes can overlap on the private stack. The last
+ * one wins. Leave the other bytes as they were. */
+PROVE void
+packed_entries(const uint8_t *in, uint8_t *out, int fault)
+{
+	uint8_t local[8];
+	__builtin_memcpy(local, in, 8);
+	const int a = in[0] & 3, b = 1 + (in[1] & 3);
+	__builtin_memcpy((fault == 3 ? out : local) + a, in + 8, 4);
+	__builtin_memcpy(local + b, in + (fault == 1 ? 8 : 12), 4);
+	if (fault == 2)
+		local[7] = 0;
+	if (fault != 3)
+		__builtin_memcpy(out, local, 8);
+}
+
 /* A sum of all pixels so far, as for the filter Sub of PNG */
 PROVE void
 running_sum(const uint8_t *in, uint8_t *out, int n, int fault)

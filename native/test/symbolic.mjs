@@ -828,6 +828,7 @@ export class Machine {
     choose = null;
     replaced = {};
     stored = null;
+    stackChoices = 0;
     isReal = true;
     joined = false;
     tables = [];
@@ -965,7 +966,35 @@ export class Machine {
         return new Set(addresses.keys().filter(i => !this.given.has(i) && !this.margins.has(i) && !this.module.constants.has(i)));
     }
 
+    /** A packed list on the private stack can have its next slot at several addresses.
+     * Enumerate the exact choices on this path. Only a final unsat permits the write.
+     * Preserve the old byte unless this store actually selects it, even for overlaps. */
+    putOnStack(address, parts) {
+        using solver = new Solver("QF_BVFP");
+        solver.add(this.condition());
+        const choices = [];
+        for (;;) {
+            const answer = solver.check();
+            if (answer === "unsat") break;
+            if (answer !== "sat" || choices.length >= this.stackChoices) throw new Stuck("could not enumerate all stack destinations");
+            const value = solver.value(address)?.value;
+            const at = Number(value);
+            if (value == null || !Number.isSafeInteger(at) || !this.module.stack.has(at) || !this.module.stack.has(at + parts.length - 1)) {
+                throw new Stuck("a computed destination is not entirely on the stack");
+            }
+            choices.push(at);
+            solver.add(address.ne(at));
+        }
+        for (const at of choices) {
+            const selected = address.eq(at), old = this.bytesAt(at, parts.length);
+            const bytes = parts.map((part, i) => same(part, old[i]) ? part :
+                new Part(If(selected, term(join([part]), 8), term(join([old[i]]), 8)), 0));
+            this.put(at, bytes);
+        }
+    }
+
     put(address, parts) {
+        if (!isKnown(address) && this.stackChoices && !this.stored) return this.putOnStack(address, parts);
         if (!isKnown(address)) throw new Stuck(`the address depends on the data: ${String(address).replace(/\s+/g, " ").slice(0, 1500)}`);
         const others = this.stored?.(address, parts);
         if (others) this.isReal = false;

@@ -21,6 +21,28 @@ function fault(cases, f, name) {
     FAULTS.push(...casesOf("FAULTS", cases.map(values => values.slice(0, -1)), f, name).map((job, i) => ({ ...job, reason: cases[i].at(-1) })));
 }
 
+// Overlapping writes must keep the old byte at other addresses. Checking a finite number of destinations never
+// allows an unexamined choice or a computed store to ordinary output memory.
+fault([[0, 4, null], [1, 4, WRONG], [2, 4, WRONG], [0, 3, "could not enumerate all stack destinations"],
+    [3, 4, "a computed destination is not entirely on the stack"]], function* packed_entries(execute, wrong, choices) {
+    const prepare = m => {
+        m.stackChoices = choices;
+        m.input = samples(m, "x", IN, 16);
+        return [IN, OUT, wrong];
+    };
+    for (const m of execute(prepare)) {
+        const x = m.input, want = x.slice(0, 8);
+        for (const k of [0, 1]) {
+            const start = x[k].and(3).add(k);
+            for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+                const at = i + j + k;
+                want[at] = If(start.eq(i + k), x[8 + k * 4 + j], want[at]);
+            }
+        }
+        yield* zip(m.read(OUT, 8), want);
+    }
+});
+
 // With 5 pixels, there is no difference between fault 1 and the right code.
 fault([[3, 0, null], [9, 0, null], [5, 1, null], [6, 1, WRONG], [4, 2, SILENT], [4, 3, STRAY], [4, 4, STRAY]], function* running_sum(execute, n, wrong) {
     const prepare = m => {
