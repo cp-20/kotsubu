@@ -40,7 +40,7 @@ still_write(int quality, int ways)
 	const int halved = still.input == AVIF_PIXELS ? COLORS_IN(ways) == COLORS_SIMPLE : still.input == AVIF_HALVED;
 	static const enum LookInput inputs[] = { [AVIF_PIXELS] = LOOK_RGBA, [AVIF_HALVED] = LOOK_HALVED, [AVIF_WHOLE] = LOOK_WHOLE };
 	if (LOOK_IN(ways) && quality < 100)
-		quality = avif_quality(&(Looks) { still.pixels, inputs[still.input], still.width, still.height, still.input != AVIF_PIXELS }, halved, quality);
+		quality = avif_quality(&(Looks) { still.pixels, inputs[still.input], still.width, still.height, still.input != AVIF_PIXELS }, halved, 0, quality);
 	const AvifSettings settings = { .width = still.width, .height = still.height, .quality = quality, .input = still.input, .halved = halved, .frames = 1, .plays = 1,
 		.effort = EFFORT_IN(ways), .colors = still.pixels + avif_input_size(still.width, still.height, still.input), .colors_size = still.colors_size };
 	AvifWriter *const w = avif_new(&settings);

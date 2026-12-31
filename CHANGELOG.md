@@ -22,8 +22,8 @@ The times are means on an AMD EPYC 9V74. No file got larger.
 - An animation that is too large for the AVIF writer becomes WebP.
 - **If you use `accepted()` as a part of a cache key, old answers stay as they are,** and new ones are AVIF files.
 
-**`quality: "auto"` also looks at AVIF animations.** They get the quality that their first frame needs as a still picture, plus 1. If that frame needs more
-than Q65, it stays Q69. For 129 public animations, files are 13 to 18 % smaller than with Q69 for all, and one more
+**`quality: "auto"` also looks at AVIF animations.** They get a quality from Q56 to Q66 that fits their first frame. If that frame needs more,
+it stays Q69. For 129 public animations, files are 13 to 18 % smaller than with Q69 for all, and one more
 has a frame with less than 71 points.
 
 **AVIF files of screenshots and drawings are 11 to 19 % smaller with the same look.** The encoder now tries several ways for blocks with

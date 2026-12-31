@@ -49,17 +49,20 @@ test("everything else gets a quality that is enough for nearly all pictures", as
 
 test("an AVIF animation gets a quality from its first frame, or the usual one if that needs much", async () => {
     const size = [400, 300], film = async (...kinds) => sharp(await Promise.all(kinds.map(kind => pixels(...size, ...kind).png().toBuffer())), { join: { animated: true } }).webp({ lossless: true, delay: kinds.map(() => 90), loop: 0 }).toBuffer();
-    const calm = [12, false], busy = [60, false], flat = [0, true], found = [];
-    for (const kinds of [[calm, busy], [flat, calm], [busy, calm]]) {
-        const file = await film(...kinds), auto = await convert(file, { format: "avif", quality: "auto" });
-        assert.equal(auto.frames, 2);
-        // The same first frame as a still picture
-        const first = await pixels(...size, ...kinds[0]).png().toBuffer(), still = await convert(first, { format: "avif", quality: "auto" });
-        let quality = 55;
-        while (!same(still, await convert(first, { format: "avif", quality }))) assert(++quality <= enough.avif);
-        quality = quality > 65 ? enough.avif : quality + 1;
-        assert(same(auto, await convert(file, { format: "avif", quality })), `Q${quality}`);
-        found.push(quality);
+    const calm = [12, false], busy = [60, false], flat = [0, true], kinds = [calm, busy, flat], found = [];
+    for (const kind of kinds) {
+        const qualities = [];
+        for (const next of kinds.filter(other => other !== kind)) {
+            const file = await film(kind, next), auto = await convert(file, { format: "avif", quality: "auto" });
+            assert.equal(auto.frames, 2);
+            let quality = 56;
+            while (!same(auto, await convert(file, { format: "avif", quality }))) assert(++quality <= enough.avif);
+            assert(quality <= 66 || quality === enough.avif, `Q${quality}`);
+            qualities.push(quality);
+        }
+        // Later frames don't matter.
+        assert.equal(qualities[0], qualities[1]);
+        found.push(qualities[0]);
     }
     assert(new Set(found).size > 1, String(found));
     assert(found.some(q => q < enough.avif));

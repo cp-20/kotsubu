@@ -75,7 +75,7 @@ first_frame(void)
 {
 	AvifSettings *const s = &moving.settings;
 	if (moving.look) {
-		const int first = avif_quality(&(Looks) { moving.pixels[0], LOOK_RGBA, s->width, s->height, 0 }, s->halved, s->quality);
+		const int first = avif_quality(&(Looks) { moving.pixels[0], LOOK_RGBA, s->width, s->height, 0 }, s->halved, 1, s->quality);
 		if (first <= MOST_FIRST && first < s->quality)
 			s->quality = first + 1;
 	}

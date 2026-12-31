@@ -3,8 +3,10 @@
 #include "avif-look.h"
 #include "av1/encoder.h"
 
-/* So many points more than the target are wanted for whole colors, because drawings and screenshots are harder to guess. */
+/* So many points more than the target are wanted for whole colors, because drawings and screenshots are harder to guess. Animations of drawings have
+ * smaller steps than still ones. The guess for them has the steps of still photos, and this margin fits to that. */
 #define MORE_FOR_WHOLE 2
+#define MORE_FOR_ANIMATED 3
 
 static float
 avif_points(const Look *l, int halved, int drawn, int quality)
@@ -24,15 +26,15 @@ is_drawn(const Looks *l)
 }
 
 int
-avif_quality(const Looks *l, int halved, int most)
+avif_quality(const Looks *l, int halved, int animated, int most)
 {
 	Look look;
 	if (most <= LEAST_AVIF)
 		return most;
 	find_look(&look, l);
-	const int drawn = look.known && is_drawn(l);
+	const int drawn = look.known && !animated && is_drawn(l), more = halved ? 0 : animated ? MORE_FOR_ANIMATED : MORE_FOR_WHOLE;
 	int quality = LEAST_AVIF;
-	while (look.known && quality < most && avif_points(&look, halved, drawn, quality) < LOOK_TARGET + (halved ? 0 : MORE_FOR_WHOLE)) LOOP(lessens(most - quality))
+	while (look.known && quality < most && avif_points(&look, halved, drawn, quality) < LOOK_TARGET + more) LOOP(lessens(most - quality))
 		quality++;
 	return look.known ? quality : most;
 }

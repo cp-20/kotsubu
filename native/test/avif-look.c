@@ -9,7 +9,7 @@ static int least, between, highest, drawings;
 static void
 check(void)
 {
-	const int width = 1 + some(300), height = 1 + some(300), halved = some(2), most = some(4) ? 56 + some(44) : 1 + some(99);
+	const int width = 1 + some(300), height = 1 + some(300), halved = some(2), animated = !some(3), most = some(4) ? 56 + some(44) : 1 + some(99);
 	const enum LookInput input = some(2) ? LOOK_RGBA : halved ? LOOK_HALVED : LOOK_WHOLE;
 	const size_t blocks = (size_t) ((width + 15) & ~15) * ((height + 15) & ~15), size = input == LOOK_RGBA ? 4 * (size_t) width * height : halved ? blocks / 2 * 3 : 3 * blocks;
 	uint8_t *const data = malloc(size);
@@ -17,11 +17,11 @@ check(void)
 	for (size_t i = 0; i < size; i++)
 		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
 	const Looks l = { data, input, width, height, input != LOOK_RGBA };
-	const int quality = avif_quality(&l, halved, most);
+	const int quality = avif_quality(&l, halved, animated, most);
 	Look look;
 	find_look(&look, &l);
-	const float target = LOOK_TARGET + (halved ? 0 : 2);
-	const int drawn = av1_is_drawn(&(Av1Picture) { .rgba = input == LOOK_RGBA ? data : NULL, .planes = { data }, .stride = input == LOOK_RGBA ? 4 * width : (width + 15) & ~15 }, width, height, 0);
+	const float target = LOOK_TARGET + (halved ? 0 : animated ? 3 : 2);
+	const int drawn = !animated && av1_is_drawn(&(Av1Picture) { .rgba = input == LOOK_RGBA ? data : NULL, .planes = { data }, .stride = input == LOOK_RGBA ? 4 * width : (width + 15) & ~15 }, width, height, 0);
 	if (most <= LEAST_AVIF || !look.known) {
 		if (quality != most)
 			fail("%d x %d: quality %d instead of %d", width, height, quality, most);
