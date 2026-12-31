@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["a blank suffix still needs a new sign", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "| _, 0 => false", "| _, 0 => true"],
+    ["the last new level is skipped by the lookahead", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "| .first _ => true", "| .first _ => false"],
+    ["the lookahead jumps over a coefficient", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "| _ => upcoming xs (i + 1) n", "| _ => upcoming xs (i + 2) n"],
+    ["the lookahead includes the next square", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "j < i + n ∧ ∃ p", "j ≤ i + n ∧ ∃ p"],
+    ["the lookahead searches for old coefficients", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "xs j = .first p", "xs j = .old 1 p"],
+    ["a full refinement square receives an extra end", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "if path.isEmpty then .covered", "if path.isEmpty then .packed"],
+    ["an inline end absorbs fourteen bits", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "else if blocks = 1 ∧ (bits path).length ≤ 13", "else if blocks = 1 ∧ (bits path).length ≤ 14"],
+    ["two squares share an end without a count", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "else if blocks = 1 ∧ (bits path).length ≤ 13", "else if blocks ≤ 2 ∧ (bits path).length ≤ 13"],
+    ["the writer appends a run for the next square too", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "else .run blocks", "else .run (blocks + 1)"],
+    ["the trailing corrections are reversed", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "⟨[], kind path blocks, path⟩", "⟨[], kind path blocks, path.reverse⟩"],
+    ["an empty previous run can supply the next end", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "(live : 0 < pending)", "(live : 0 ≤ pending)"],
+    ["the current block is optional in the end count", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "count : 0 < blocks ∧ blocks ≤ 32767", "count : 0 ≤ blocks ∧ blocks ≤ 32767"],
     ["a new level is inserted behind all later signs", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "ops := op :: p.ops", "ops := p.ops ++ [op]"],
     ["the first instruction is repeated", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "ops := op :: p.ops", "ops := op :: op :: p.ops"],
     ["the program ignores a covered final frequency", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "last < k ∨ 0 < pending", "last ≤ k ∨ 0 < pending"],
