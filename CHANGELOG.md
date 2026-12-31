@@ -25,48 +25,7 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 - If you keep results in a cache, new ones are different from old ones. Change the key if you don't want both.
 - In Go, a `Quality` of 0 means `kotsubu.AutoQuality`, and `Accept` without a `Format` means `kotsubu.AutoFormat`.
 
-### New
-
-- [The documentation](docs/api.md#formats) now names the systems that show transparent AVIF animations wrong. iOS 26.5 and macOS 26.7.3 show them right.
-- The TypeScript declarations of `format: "auto"` take `quality: "auto"`, which already worked.
-- **Lossless WebP files that aren't drawings are smaller with `lossless: true`.** Each square of 8 × 8 pixels has its own prediction now, one of
-  eight instead of six, and the factors between the colors are chosen by about how many bits they save. Of 777 public screenshots, icons, charts and
-  drawings with 360 pixels, 92 get smaller, by 5.1 % and in 0.35 ms more, and none gets more than 0.2 % larger. Files with more than 160,000 pixels
-  only change with `effort: "small"`, and so do those that would take more than the 10 ms of Workers Free with it.
-- **Black transparent pixels can have another color with `lossless: true`, also in their own size.** They stay transparent. The encoder gives them the color
-  that its prediction expects, which takes no space. Transparent pixels of another color keep it, as before.
-- With `effort: "small"`, lossless files with up to 360,000 pixels are written in all ways, and the smallest one stays. With all of this, 132 of the 777 files
-  take 5.9 % less with 360 pixels, and 1.5 ms more.
-- **More screenshots and drawings become lossless WebP files with slightly fewer colors.** Until now, Kotsubu rarely tried this next to a lossless
-  file with all colors, or if a lossy one seemed to be smaller. Of 764 public pictures that aren't JPEG files, with 360 pixels, 76 change without
-  `quality`, and take 15 % less. All pictures together have 1.6 % fewer bytes on average, and take 0.1 ms more. Four get larger, by 3.5 % at most. With `quality: 90`,
-  144 change, by 22 %. Those that had losses before look better. In others, colors at edges move by up to 6 of 255 levels: `lossless: true` keeps all of them.
-- **AVIF files of drawings and logos are 0.4 to 1.6 % smaller with the same look, and 1 to 5 % with `quality: 90`.** Those of screenshots get 0.3 to 0.5 %
-  smaller, and 1 % with `quality: 90`. The encoder looks at the colors, too, when it chooses the size of a block, and can use one palette for
-  16 × 16 pixels. That takes up to 0.03 ms more at 360 pixels. Photos stay as they are.
-- **Colored letters and thin lines look better in lossy WebP files with `quality` from 80 to 90.** Such a file has one color for 2 × 2 pixels, so edges
-  between strong colors showed more or less light than the source has. Now these colors move a little to make up for that, and the steps can be coarser for
-  the same look. For 925 public pictures with 360 pixels, files with `quality: 90` have 1 to 2 % fewer bytes at about the same points. At exactly the
-  same points, that's 6 % less for screenshots, 8 % for drawings, 1.9 % for photos and 1 % for scans and prints. At 80, it's 3.4, 3.1, 0.7 and 0.5 %. For
-  photos in JPEG files it starts at 85, with 1 % at 90. It takes up to 0.1 ms with 360 pixels. Without `quality`, hardly anything changes.
-- **Fewer WebP files look bad without `quality`.** The guess now also counts colors that get lost, and a few bad squares on much empty ground, such as
-  thin colored lines, small letters or an object in front of a wall. Pictures that need more than quality 80 can get up to 88. Of 594 public pictures, 18 have
-  less than 71 points now with 360 pixels, and not 20, and 11 instead of 21 with 1000 pixels. If the source is a PNG file that has this size already, it's 14 instead of 32, and
-  13 instead of 32. The original files, which are mostly photos in JPEG files, become 2 % smaller to 2 % larger, and such PNG files 2 to 3 % larger. It takes 0.02 ms.
-- **JPEG files take less time where a result is about 4 or 8 times smaller,** up to 10 %, for example 11.4 → 10.5 ms. Photos of some cameras are faster, too:
-  those with a restart marker behind every 16 blocks, such as from an Olympus TG-4 or TG-6 or a Kodak DC290. At 360 pixels, eight of them took 4 to 23 % less, for example
-  28 → 21.5 ms. Every pixel is the same as before.
-- **No color profile of 3 KB in results for scans from Canon devices.** `sRGB v1.31 (Canon)` says the same as sRGB, like the profiles that Kotsubu already left out. Two
-  scans have 24 and 29 % fewer bytes as WebP with 360 pixels, with the same pixels.
-- **AVIF files without `quality` look more alike.** Screenshots and drawings looked better than they had to, so they can have less than quality 55 now, down
-  to 45, which makes them 3 % and 6 % smaller. Pictures that need more than 69 can get up to 80. Of 1,281 public pictures, 13 have less than 71 points now with 1000
-  pixels, and not 24. With 360, it's 22 and not 18: photos stay the same, but 7 instead of 3 screenshots are below, all with 67 points or more. All files together take
-  2.5 % and 0.8 % fewer bytes. Pictures with more than quality 69, about one in 10, take 2 to 7 % more time.
-- **JPEG files without `quality` get what each picture needs, too,** from quality 60 to 88, and not 75 for all. If one color for 2 × 2 pixels isn't good enough, for example
-  for thin red lines, a file gets the color of each pixel. Of 1,282 public pictures, 26 have less than 71 points now with 360 pixels, and not 39, and 28 instead of 37 with
-  1000. Only 4 and 3 of these are photos, and not 16 and 14. With 1000 pixels, 12 instead of 10 screenshots are below. All files together take 3 % fewer bytes: drawings
-  10 to 12 %, screenshots 3 to 7 %, photos about as many as before. It takes about 0.1 ms. If you
-  write `colors: "simple"` or `"fine"`, the colors stay as you say, and only the quality follows the picture.
+### New options and formats
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of
@@ -77,6 +36,42 @@ which saves 6 % without any loss.
 - 10 is the default and changes nothing. A conversion never fails because of this number, and the same options always give the same file.
 - `effort: "small"` had no limit for the time, and still has none, unless you set `cpuMs`, too.
 
+**The Go package can write AVIF files.** That works with `Format: kotsubu.AVIF`, and `kotsubu.AutoFormat` picks AVIF for photos and
+opaque animations if `Accept` names it. So these get smaller for most browsers. The files have the same bytes as those of the npm package.
+
+- With `AutoFormat`, public recordings of screens take 55 % fewer bytes at 360 pixels than as WebP files, and 52 % at 1000 pixels. No animation got larger.
+  That takes about three times as long as WebP at 360 pixels, and four times at 1000. It's twice the time of the npm package. As with the npm package, an animation stays
+  WebP if it is transparent, very small, or if only WebP is probably ready within 10 ms on a free Worker. `CPUTime: kotsubu.Unlimited` leaves out the last rule, and so
+  does `Effort: kotsubu.Small`, whose files are the smallest.
+- A still AVIF file takes about twice as long as with the npm package in Node.js: 7.7 ms on average for 64 public pictures at 360 pixels, where WebP takes 5.4.
+- The code for this is a module of its own, which only compiles when the first AVIF file is needed. That takes 35 ms with four CPUs of an AMD EPYC 9V74, and
+  70 ms with one. Programs that never write AVIF start as fast as before. They get 0.24 MB larger.
+- The writer has a memory of its own: 4 MiB for a photo at 360 pixels, 4 to 6 at 1000, and 7 at 2000. From Q75 on, it's 21 MiB at 2000 pixels, because the
+  file then has the color of each pixel. At most, a conversion can now need 128 MiB instead of 64.
+- After photos at Q80, one after the other, a Go program had 30 MB at 360 pixels, 39 at 1000 and 74 at 2000. With WebP files, that's 27, 32 and 41 MB. After
+  recordings of screens, it had 41 MB at 360 pixels and 63 at 1000, instead of 36 and 38 with WebP.
+
+### Smaller files and a better look
+
+**`quality: "auto"`, which is the default now, guesses better what a picture needs.** The table compares it with `quality: "auto"` before these changes, for the original files
+of public pictures. Below 71 points of SSIMULACRA2, one can see that something is missing:
+
+| | Pictures | Bytes, 360 / 1000 pixels | Below 71 points, 360 pixels | 1000 pixels |
+| --- | ---: | ---: | ---: | ---: |
+| WebP | 594 | -2 % / +2 % | 20 → 18 | 21 → 11 |
+| AVIF | 1,281 | -0.8 % / -2.5 % | 18 → 22 | 24 → 13 |
+| JPEG | 1,282 | -3.5 % / -2.9 % | 39 → 26 | 37 → 28 |
+
+- **WebP:** the guess also counts colors that get lost, and a few bad squares on much empty ground, such as thin colored lines, small letters or an object in front of
+  a wall. Pictures that need more than quality 80 can get up to 88. For PNG files that have this size already, it's 14 pictures instead of 32 and 13 instead of 32, for 2 to 3 % more
+  bytes.
+- **AVIF:** screenshots and drawings looked better than they had to, so they can have less than quality 55 now, down to 45, which makes them 3 % and 6 % smaller. With 360 pixels, 7
+  screenshots instead of 3 are below 71 points for that, all with 67 or more. Pictures that need more than 69 can get up to 80. That's about one in 10, and they take 2 to 7 %
+  more time.
+- **JPEG:** each picture gets a quality from 60 to 88, and not 75 for all. If one color for 2 × 2 pixels isn't good enough, for example for thin red lines, a file gets the color of
+  each pixel. Drawings get 10 to 12 % smaller, and screenshots 3 to 7 %. Only 4 and 3 photos are below 71 points, and not 16 and 14. It takes about 0.1 ms. If you
+  write `colors: "simple"` or `"fine"`, the colors stay as you say, and only the quality follows the picture.
+
 **`accept` chooses better between AVIF and WebP for screenshots, drawings and charts.** Kotsubu guesses from the pixels which file will be smaller. That guess was wrong by
 up to nine times for pictures with large areas of one color, and many of them became WebP files that were far too large. Public ones get 1.4 % smaller
 now on average, and take about as long. Single files can get larger.
@@ -85,20 +80,25 @@ now on average, and take about as long. Single files can get larger.
 - With `cpuMs: Infinity` or `effort: "small"`, Kotsubu makes both files and takes the smaller one. With 1000 pixels, drawings get 16 % smaller
   than without this, and take 9 ms longer.
 
-**The Go package can write AVIF files.** That works with `Format: kotsubu.AVIF`, and `kotsubu.AutoFormat` picks AVIF for photos and
-opaque animations if `Accept` names it. So these get smaller for most browsers. The files have the same bytes as those of the npm package.
+**More screenshots and drawings become lossless WebP files with slightly fewer colors.** Until now, Kotsubu rarely tried this next to a lossless
+file with all colors, or if a lossy one seemed to be smaller. Of 764 public pictures that aren't JPEG files, with 360 pixels, 76 change without
+`quality`, and take 15 % less. All pictures together have 1.6 % fewer bytes on average, and take 0.1 ms more. Four get larger, by 3.5 % at most. With `quality: 90`,
+144 change, by 22 %. Those that had losses before look better. In others, colors at edges move by up to 6 of 255 levels: `lossless: true` keeps all of them.
 
-- The code for this is a module of its own, which only compiles when the first AVIF file is needed. That takes 35 ms with four CPUs of an AMD EPYC 9V74, and
-  70 ms with one. Programs that never write AVIF start as fast as before. They get 0.24 MB larger.
-- An AVIF file takes about twice as long as with the npm package in Node.js: 7.7 ms on average for 64 public pictures at 360 pixels, where WebP takes 5.4.
-- The writer has a memory of its own: 4 MiB for a photo at 360 pixels, 4 to 6 at 1000, and 7 at 2000. From Q75 on, it's 21 MiB at 2000 pixels, because the
-  file then has the color of each pixel. At most, a conversion can now need 128 MiB instead of 64.
-- After photos at Q80, one after the other, a Go program had 30 MB at 360 pixels, 39 at 1000 and 74 at 2000. With WebP files, that's 27, 32 and 41 MB.
-- With `AutoFormat`, public recordings of screens take 55 % fewer bytes at 360 pixels than as WebP files, and 52 % at 1000 pixels. No animation got larger.
-  That takes about three times as long as WebP at 360 pixels, and four times at 1000. It's twice the time of the npm package. After such recordings, a program had 41 MB
-  at 360 pixels and 63 at 1000, instead of 36 and 38 with WebP.
-- As with the npm package, an animation stays WebP if it is transparent, very small, or if only WebP is probably ready within 10 ms on a free Worker. `CPUTime: kotsubu.Unlimited`
-  leaves out the last rule, and so does `Effort: kotsubu.Small`, whose files are the smallest.
+**Colored letters and thin lines look better in lossy WebP files with `quality` from 80 to 90.** Such a file has one color for 2 × 2 pixels, so edges
+between strong colors showed more or less light than the source has. Now these colors move a little to make up for that, and the steps can be coarser for
+the same look. At exactly the same points, 925 public pictures with 360 pixels and `quality: 90` have 6 % fewer bytes for screenshots, 8 % for drawings, 1.9 % for photos and 1 % for
+scans and prints. At 80, it's 3.4, 3.1, 0.7 and 0.5 %. For photos in JPEG files it starts at 85, with 1 % at 90. It takes up to 0.1 ms with 360 pixels.
+
+**Lossless WebP files that aren't drawings are smaller with `lossless: true`.** Each square of 8 × 8 pixels has its own prediction now, one of
+eight instead of six, and the factors between the colors are chosen by about how many bits they save. Of 777 public screenshots, icons, charts and
+drawings with 360 pixels, 92 get smaller, by 5.1 % and in 0.35 ms more, and none gets more than 0.2 % larger. Files with more than 160,000 pixels
+only change with `effort: "small"`, and so do those that would take more than the 10 ms of Workers Free with it.
+
+- Black transparent pixels can have another color with `lossless: true`, also if the picture keeps its size. They stay transparent. The encoder gives them the color
+  that its prediction expects, which takes no space. Transparent pixels of another color keep it, as before.
+- With `effort: "small"`, lossless files with up to 360,000 pixels are written in all ways, and the smallest one stays. With all of this, 132 of the 777 files
+  take 5.9 % less with 360 pixels, and 1.5 ms more.
 
 **With `effort: "small"`, AVIF animations in which things move are up to 46 % smaller.** Until now, a frame could only move as a whole.
 Now each block can tell where it was in the last frame, also in quarters of a pixel, and blocks with an edge can be split for its difference.
@@ -112,10 +112,21 @@ Files at the same score of SSIMULACRA2, against `effort: "small"` of 0.11.0:
 | 18 newer public recordings, only looked at when all was done | 18 | -9 % | -8 % | -38 % to +3.8 % | not measured |
 
 The worst frame of each file improved about as much. Eight of the 100 files grew by more than 0.5 %. The times are means on an AMD EPYC 9V74,
-for all files of these sets that fit. They are about 1.4 times those of the default.
+for all files of these sets that fit. They are about 1.4 times those of the default. Nothing changes with the default `effort: "balanced"`.
 
-- Nothing changes with the default `effort: "balanced"`. Its files have the same bytes.
-- `kotsubu/avif` and the whole package are 10 KB larger, or 6.5 KB with gzip.
+**Smaller things:**
+
+- AVIF files of drawings and logos are 0.4 to 1.6 % smaller with the same look, and 1 to 5 % with `quality: 90`. Those of screenshots get 0.3 to 0.5 %
+  smaller, and 1 % with `quality: 90`. The encoder looks at the colors, too, when it chooses the size of a block, and can use one palette for
+  16 × 16 pixels. That takes up to 0.03 ms more at 360 pixels. Photos stay as they are.
+- Results for scans from Canon devices don't have a color profile of 3 KB any more. `sRGB v1.31 (Canon)` says the same as sRGB, like the profiles that Kotsubu already left out. Two
+  scans have 24 and 29 % fewer bytes as WebP with 360 pixels, with the same pixels.
+
+### Faster
+
+- **JPEG files take less time where a result is about 4 or 8 times smaller,** up to 10 %, for example 11.4 → 10.5 ms. Photos of some cameras are faster, too:
+  those with a restart marker behind every 16 blocks, such as from an Olympus TG-4 or TG-6 or a Kodak DC290. At 360 pixels, eight of them took 4 to 23 % less, for example
+  28 → 21.5 ms. Every pixel is the same as before.
 
 ### Fixed
 
@@ -123,6 +134,8 @@ for all files of these sets that fit. They are about 1.4 times those of the defa
   page. This began with 0.4.1, and 90 was the default until now. It's not only for scans: of 523 public JPEG files, 6 change with 360 pixels, and 12 with 160.
   For three of them, colors had up to 1.8 times the error that [our limits](docs/correctness.md#a-correct-result) allow. The files take 1 % more bytes on average and up to 1 ms more. Their letters are
   as before, and so are all WebP files with losses.
+- The TypeScript declarations of `format: "auto"` take `quality: "auto"`, which already worked.
+- [The documentation](docs/api.md#formats) now names the systems that show transparent AVIF animations wrong. iOS 26.5 and macOS 26.7.3 show them right.
 
 ## 0.11.0
 
