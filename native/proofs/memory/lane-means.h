@@ -50,6 +50,13 @@ anything(any_lane_address);
  * and a pair of chroma predictors in each word. The four sums can be
  * checked in their actual rows before the next component is written. */
 #define FOUR_HALF(v, i) ((uint16_t) wasm_i16x8_extract_lane(v, i))
+/* A block row can have four or six parts. Split on six parts, so
+ * the other case also checks every unsupported number of parts. */
+#ifdef FOUR_HEIGHT
+#define FOUR_LAYOUT(parts) needs(((parts) == 6) == FOUR_HEIGHT)
+#else
+#define FOUR_LAYOUT(parts)
+#endif
 #define FOUR_SPLAT(v) (FOUR_HALF(v, 0) == FOUR_HALF(v, 2) && FOUR_HALF(v, 0) == FOUR_HALF(v, 4) && FOUR_HALF(v, 0) == FOUR_HALF(v, 6) && \
 	FOUR_HALF(v, 1) == FOUR_HALF(v, 3) && FOUR_HALF(v, 1) == FOUR_HALF(v, 5) && FOUR_HALF(v, 1) == FOUR_HALF(v, 7))
 /* The eight lanes continue one or two independent modular sums. */

@@ -1053,11 +1053,11 @@ PROMISE(
 
 /* store_firsts() for four MCUs at once, if there are only averages, and the colors have
  * half as many columns and maybe half as many rows. Nearly all cameras write such
- * photos. Returns how many MCUs it did. Proof: values; no-tables; separate; parts 8 */
+ * photos. Returns how many MCUs it did. Proof: values; no-tables; separate; cases FOUR_HEIGHT; parts 8 */
 INLINE int
 store_fours(const Scan *s, uint32_t *sums, const int16_t *changes, int x, int n)
 PROMISE(
-	SCAN(s) SCAN_OUTPUT(s)
+	SCAN(s) SCAN_OUTPUT(s) FOUR_LAYOUT(s->parts)
 	needs(!s->coding && object(sums, SUMS) && object(changes, sizeof(*changes) * GROUP * MOST_PARTS))
 	needs(n >= 1 && n <= GROUP && x >= 0 && x < s->across && n <= s->across - x)
 	writes(whole(sums), whole(s->coefficients))
