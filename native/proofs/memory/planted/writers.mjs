@@ -420,6 +420,23 @@ export default [
 ];
 
 export const programs = [
+    ["a length histogram starts with an extra leaf", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "r k = ds.count k", "r k = ds.count k + 1"],
+    ["a replacement removes only one of two deepest entries", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "  (r k + 2 ^ 32 - 2 * mark k i + mark k (i - 1) + 2 * mark k (j + 1) - mark k j) % 2 ^ 32", "  (r k + 2 ^ 32 - mark k i + mark k (i - 1) + 2 * mark k (j + 1) - mark k j) % 2 ^ 32"],
+    ["a replacement writes the parent at the child depth", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "  (r k + 2 ^ 32 - 2 * mark k i + mark k (i - 1) + 2 * mark k (j + 1) - mark k j) % 2 ^ 32", "  (r k + 2 ^ 32 - 2 * mark k i + mark k i + 2 * mark k (j + 1) - mark k j) % 2 ^ 32"],
+    ["splitting a short code makes a single child", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "  (r k + 2 ^ 32 - 2 * mark k i + mark k (i - 1) + 2 * mark k (j + 1) - mark k j) % 2 ^ 32", "  (r k + 2 ^ 32 - 2 * mark k i + mark k (i - 1) + mark k (j + 1) - mark k j) % 2 ^ 32"],
+    ["the original leaf stays after the split", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "- mark k j) %", "- 0 * mark k j) %"],
+    ["the sum wraps before the 257th leaf", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "- mark k j) % 2 ^ 32", "- mark k j) % 256"],
+    ["the search can run out at the second row", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "stopped : j = 1", "stopped : j = 2"],
+    ["the nearest candidate may be skipped", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "j < k → k + 1 < i", "j + 1 < k → k + 1 < i"],
+    ["a search may split the parent of the current pair", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "gap : j + 1 < i", "gap : j + 1 ≤ i"],
+    ["the search may split row zero", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "positive : 1 ≤ j", "positive : 0 ≤ j"],
+    ["the descent can leave an unprocessed pair", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "→ r i ≤ 1 → Walk", "→ r i ≤ 2 → Walk"],
+    ["the walk stops with one extra depth", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "Walk 16 r r", "Walk 17 r r"],
+    ["the descent skips the next shorter depth", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "Walk (i - 1) r t", "Walk (i - 2) r t"],
+    ["a replacement can target a missing pair", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "→ 2 ≤ r i → Search", "→ 0 ≤ r i → Search"],
+    ["a repeated pass reads the old histogram", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "Walk i s t → Walk i r t", "Walk i r t → Walk i r t"],
+    ["the final scan begins one below the top row", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "(run : Walk 63 r t)", "(run : Walk 62 r t)"],
+    ["the last row is limited to fifteen bits", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "es.length = ds.length ∧ records t es ∧ ∀ k ∈ es, k ≤ 16", "es.length = ds.length ∧ records t es ∧ ∀ k ∈ es, k ≤ 15"],
     ["the last unmoved symbol may be heavier than the new word", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "last ≤ key", "last ≤ key + 1"],
     ["a shifted word may be lighter than the incoming one", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "x ∈ right, key < x", "x ∈ right, key ≤ x + 1"],
     ["the first word occupies two positions", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "Moved [key] [key]", "Moved [key] [key, key]"],
