@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["the first colored row uses the state after itself", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "(MeanRows.color r per w y))", "(MeanRows.color r per w (y + 1)))"],
+    ["each gray row resets to the initial state", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "(last MeanFile.initial (SequentialFile.plain r w y))", "MeanFile.initial"],
+    ["an observed color scan drops its final row", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "y < h → MeanWrites.color", "y + 1 < h → MeanWrites.color"],
+    ["the gray input checks a different row", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", ")) r w y (words y)", ")) r w (y + 1) (words y)"],
+    ["the joined observation uses wider color rows", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "MeanRows.colored MeanFile.initial r per w h", "MeanRows.colored MeanFile.initial r per (w + 1) h"],
+    ["one extra gray row is declared written", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "MeanRows.plain MeanFile.initial r w h", "MeanRows.plain MeanFile.initial r w (h + 1)"],
+    ["the colored directory describes only the first row", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "(MeanRows.color r per w h)))", "(MeanRows.color r per w 1)))"],
+    ["the gray directory uses the color traversal", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "(SequentialFile.plain r w h)))", "(MeanRows.color r 1 w h)))"],
+    ["the emitted colored means are attributed to the wrong sampling", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "MeanBytes.Sent s MeanFile.initial (MeanRows.color r per", "MeanBytes.Sent s MeanFile.initial (MeanRows.color r 2"],
+    ["the emitted gray means start with a nonzero DC prediction", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "MeanBytes.Sent s MeanFile.initial (SequentialFile.plain", "MeanBytes.Sent s (fun _ => 1) (SequentialFile.plain"],
     ["a color call uses the first column as its complete history", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "last p (MeanChunk.row r per w 0 y x)", "last p (MeanChunk.row r per w 0 y 1)"],
     ["the gray predictor comes from the previous row", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "last p (MeanGray.row r 0 y x)", "last p (MeanGray.row r 0 (y - 1) x)"],
     ["a color call keeps the words of the following call", "proofs/Spec/JpegMeanWrites.lean", "Spec.JpegMeanWrites", "512 w k) (words k)", "512 w k) (words (k + 1))"],
