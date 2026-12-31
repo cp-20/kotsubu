@@ -3,6 +3,16 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the same slot visits may start with an extra miss", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "(b : Visits fetch s xs u) : t = u", "(b : Visits fetch { s with misses := 0 :: s.misses } xs u) : t = u"],
+    ["the second request list runs first", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "(xs ++ ys) u := by", "(ys ++ xs) u := by"],
+    ["a pause repeats the first table request", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "Visits fetch u ys t := by", "Visits fetch u (xs ++ ys) t := by"],
+    ["one key of a line can be dropped after use", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "∀ k ∈ xs, k ∈ ks := by", "∀ k ∈ xs, k ∈ ks.tail := by"],
+    ["the ready list misses the most recent key", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "xs.reverse ++ seen", "xs.reverse.tail ++ seen"],
+    ["a paused trace resets the hand to the first slot", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "Visits fetch u ys t ∧ u.dir", "Visits fetch { u with hand := 0 } ys t ∧ u.dir"],
+    ["a request after a pause uses the next bank", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "u.bank (u.dir.slot k)", "u.bank (u.dir.slot k + 1)"],
+    ["a hit after a pause advances the hand", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "some (u.dir.slot k, u.hand)", "some (u.dir.slot k, u.hand + 1)"],
+    ["a hit after a pause costs another read", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "charge u k = u.misses", "charge u k = k :: u.misses"],
+    ["an earlier miss disappears from the request budget", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "xs.length + s.misses.length", "xs.length"],
     ["one WebP table is inaccessible to the tile line", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "(names ks).length ≤ slots ∧", "(names ks).length < slots ∧"],
     ["every distinct group adds one extra reread", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "reads + (names ks).length ≤ budget", "reads + (names ks).length + 1 ≤ budget"],
     ["the picture records all requests as misses", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "final (reads + t.misses.length)", "final (reads + xs.length)"],
