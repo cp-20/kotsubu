@@ -42,9 +42,20 @@ const noise = () => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) >>> 24;
 const tile = Array.from({ length: 256 }, () => 100 + 4 * (noise() >> 4));
 const wave = (x, y) => 128 + 60 * Math.sin(x / 23) * Math.cos(y / 31);
 
+// How many pixels of a lossless file with fewer colors are different. No pixel moves by more than 6 levels, as one sees it, and alpha stays the same.
+const changes = (a, b, name) => {
+    let changed = 0;
+    for (let i = 0; i < a.length; i += 4) {
+        assert.equal(b[i + 3], a[i + 3], name);
+        for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[i + c] - b[i + c]) * a[i + 3] <= 6 * 255, name);
+        changed += a.compare(b, i, i + 4, i, i + 4) !== 0;
+    }
+    return changed;
+};
+
 // Sizes with every row in the guess, with some of them, and those where a second file takes long
 for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]]) {
-    test(`${w} x ${h}: drawings lose nothing, photos and gradients do`, async () => {
+    test(`${w} x ${h}: drawings stay sharp, photos and gradients get losses`, async () => {
         const cases = {
             "a drawing": ["lossless", (x, y) => shade(x, y)], "a transparent drawing": ["lossless", (x, y) => shade(x, y, true)],
             "a pattern": ["lossless", (x, y) => (x + y) % 4 < 2 ? [200, 30, 30, 255] : [30, 30, 200, 255]],
@@ -59,8 +70,12 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]])
             for (const quality of [75, ...qualities, 99]) {
                 const chosen = await encode(file, quality);
                 assert.equal(kind(chosen), wanted, `${name}, quality ${quality}`);
-                assert.ok(chosen.length <= exact.length, `${name}, quality ${quality}: ${chosen.length} bytes, and ${exact.length} without losses`);
-                if (wanted === "lossless") assert.deepEqual(visible(await pixels(chosen)), visible(await pixels(file)), name);
+                // Fewer colors are chosen by a guess, without making the exact file.
+                assert.ok(chosen.length <= 1.04 * exact.length, `${name}, quality ${quality}: ${chosen.length} bytes, and ${exact.length} without losses`);
+                if (wanted !== "lossless") continue;
+                const a = Buffer.from(visible(await pixels(file))), changed = changes(a, Buffer.from(visible(await pixels(chosen))), `${name}, quality ${quality}`);
+                // Only edges in colors of their own become like others.
+                assert.ok(changed <= (name.includes("drawing") ? a.length / 4 / 5 : 0), `${name}, quality ${quality}: ${changed} pixels`);
             }
             assert.equal(kind(exact), "lossless");
         }
@@ -83,14 +98,7 @@ test("a lossless file with fewer colors replaces a larger one, with losses or wi
         assert.ok(chosen.length < lossy.length && chosen.length <= exact.length, `${name}: ${chosen.length} bytes, ${lossy.length} with losses and ${exact.length} without`);
         if (chosen.length === exact.length) continue;
         shorter += exact.length < lossy.length;
-        // No pixel moves by more than 6 levels, as one sees it, and alpha stays the same.
-        const a = await pixels(exact), b = await pixels(chosen);
-        let changed = 0;
-        for (let i = 0; i < a.length; i += 4) {
-            assert.equal(b[i + 3], a[i + 3]);
-            for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[i + c] - b[i + c]) * a[i + 3] <= 6 * 255, name);
-            changed += a.compare(b, i, i + 4, i, i + 4) !== 0;
-        }
+        const a = await pixels(exact), changed = changes(a, await pixels(chosen), name);
         assert.ok(changed > 0 && changed < a.length / 4 / 5, `${name}: ${changed} pixels`);
         // Quality 100 is a promise.
         assert.deepEqual(await pixels(await encode(file, 100)), a);

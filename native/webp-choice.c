@@ -134,6 +134,69 @@ fewer_colors_pay(const Guess *g, size_t lossy, size_t exact)
 	return !g->huge && !g->smooth && (all + START) * lossy < WORTH * (lossy - SIMPLER * all);
 }
 
+/* A Worker's 10 ms are about 4.4 on an EPYC 9V74. How long does a conversion take there until now, and with fewer colors and one more
+ * file? From 225 screenshots and drawings: half of the estimates are off by less than 0.4 ms, but some by 2 ms. So this counts more for
+ * the new work than its mean. More work must not end too late, and what takes longer anyway is late without it. If the new file is
+ * made `instead` of an exact one, that would have taken about ONE_FILE. */
+#define ENOUGH_TIME 3.6f
+#define LATE 5
+#define ONE_FILE 0.8f
+static int
+has_time(const Guess *g, Took took, size_t lossy, size_t exact, int instead)
+{
+	const float area = g->area / 1e6f;
+	const float until = 0.5f + 0.73f * took.ms + (lossy ? 0.9f * area + 4e-5f * lossy : 0) + (exact ? 1.5f * area + 6.3e-5f * exact : 0);
+	const float more = 0.3f + 5 * area + 8e-5f * g->lossless - (instead ? ONE_FILE : 0);
+	/* A picture this small never takes long. So its file doesn't depend on that of the source. */
+	return g->area <= LOOK || (took.ms > 0 && (until + more < ENOUGH_TIME || until > LATE));
+}
+
+/* The guess with fewer colors has to be so much smaller than the one before to do without the exact file, */
+#define LESS 0.97f
+/* and the file isn't made if its guess is so many times as large as the best one: such guesses are too large. */
+#define TOO_MUCH 1.4f
+/* Without a guess for fewer colors, they rarely save more than half. */
+#define SAVED 2
+/* Where a lossless file takes a byte for fewer pixels than this, there are too many colors. Of 71 such pictures, none got smaller. */
+#define COLORFUL 2
+
+int
+may_simplify(const Guess *g, Took took, size_t lossy, size_t exact)
+{
+	const int colorful = g->area > TINY && COLORFUL * g->lossless > g->area;
+	if (g->huge || g->simpler)
+		return 0;
+	if (!lossy)
+		return !colorful && g->area <= VERY_LARGE && has_time(g, took, 0, 0, 0);
+	if (g->smooth)
+		return 0;
+	const float all = exact ? (float) exact : g->lossless, best = exact && exact < lossy ? exact : lossy;
+	const int instead = !exact && lossless_pays(g, lossy), wins = exact && exact + exact / 50 <= lossy;
+	if (!colorful && (instead || all < SAVED * best) && has_time(g, took, lossy, exact, instead))
+		return 1;
+	return !instead && !wins && fewer_colors_pay(g, lossy, exact);
+}
+
+int
+simpler_is_smaller(const Guess *g, const Guess *simpler, size_t lossy, size_t exact)
+{
+	if (!lossy)
+		return simpler->lossless < LESS * g->lossless;
+	const float guess = exact ? simpler->lossless * exact / g->lossless : simpler->lossless;
+	const float best = exact && exact < lossy ? exact : lossy;
+	return g->area <= TINY || (!exact && lossless_pays(g, lossy)) || guess < TOO_MUCH * best;
+}
+
+/* So much of the guess for a lossy file counts next to a file with fewer colors. */
+#define NOT_EXACT 0.8f
+
+void
+take_simpler(Guess *g, const Guess *simpler)
+{
+	g->simpler = 1;
+	g->lossy = NOT_EXACT * (simpler->lossy < g->lossy ? simpler->lossy : g->lossy);
+}
+
 /* These numbers are from 614 results of AVIF and WebP files that look the same, at Q60, Q80 and Q90. */
 #define SURE 0.9f
 #define SIMPLER_THAN_AVIF 0.55f

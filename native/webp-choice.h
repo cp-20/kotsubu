@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "lines.h"
 #include "rect.h"
+#include "took.h"
 #include "unseen.h"
 
 typedef struct {
@@ -20,6 +21,7 @@ typedef struct {
 	int huge;                    /* so a lossless file after a lossy one would take too long, except for copies, which are rare */
 	int area;                    /* pixels */
 	int few;                     /* few colors: whole parts often repeat, which the guess doesn't see */
+	int simpler;                 /* The lossless file that there is has fewer colors already. */
 } Guess;
 
 /* Guess the size of both files from some of the rows. `step` is that of Vp8Tuning. */
@@ -51,6 +53,18 @@ PROMISE(needs(object(g, sizeof(Guess))) writes());
  * colors, or 0 if there is none. */
 int fewer_colors_pay(const Guess *g, size_t lossy, size_t exact)
 PROMISE(needs(object(g, sizeof(Guess))) writes());
+/* Whether a still picture gets fewer colors and then another guess, which takes less time than a file. `lossy` and `exact` are the
+ * sizes of the files that there are, or 0. Before any file, the one with fewer colors can be the only one. After a lossy file, it is made
+ * instead of an exact one if that would pay. If there is too little time, the exact one comes first. */
+int may_simplify(const Guess *g, Took took, size_t lossy, size_t exact)
+PROMISE(needs(object(g, sizeof(Guess))) writes());
+/* With this guess for fewer colors: whether that file is worth its time next to these, or in place of the exact one */
+int simpler_is_smaller(const Guess *g, const Guess *simpler, size_t lossy, size_t exact)
+PROMISE(needs(object(g, sizeof(Guess)) && object(simpler, sizeof(Guess))) writes());
+/* The first file has these fewer colors. It has to be smaller than others to be enough: it isn't exact, and with quality "auto", a lossy
+ * file can have a lower quality than the first guess was for. */
+void take_simpler(Guess *g, const Guess *simpler)
+PROMISE(needs(object(g, sizeof(Guess)) && object(simpler, sizeof(Guess))) writes(g->simpler, g->lossy));
 
 /* The same against an AVIF file, whose size the guess for a lossy file only tells roughly: whether to begin with the lossless
  * file is lossless_first(), and whether it's enough is this. */

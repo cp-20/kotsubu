@@ -43,10 +43,41 @@ large_page(void)
 		fail("also a lossy file for a large page without a photo");
 }
 
+/* When a picture gets fewer colors: not if it is smooth, not twice, and not if that would end too late. */
+static void
+fewer_colors(void)
+{
+	const Took soon = { .ms = 1 }, late = { .ms = 4 }, unknown = { 0 };
+	Guess g = { .lossless = 12000, .lossy = 9000, .area = 360 * 360 };
+	const Guess half = { .lossless = 6000, .lossy = 9000, .area = 360 * 360 }, same = g;
+	if (!may_simplify(&g, soon, 9000, 0) || !may_simplify(&g, soon, 9000, 12000) || !may_simplify(&g, soon, 0, 0))
+		fail("no fewer colors, although there is time");
+	if (may_simplify(&g, late, 0, 0) || may_simplify(&g, unknown, 0, 0) || may_simplify(&g, late, 9000, 8000) || may_simplify(&g, unknown, 9000, 8000))
+		fail("fewer colors next to a small file, without time for them");
+	if (!simpler_is_smaller(&g, &half, 0, 0) || simpler_is_smaller(&g, &same, 0, 0) || !simpler_is_smaller(&g, &half, 9000, 0) || simpler_is_smaller(&g, &same, 6000, 0))
+		fail("a wrong comparison of guesses");
+	const Guess instead = { .lossless = 9500, .lossy = 9000, .area = 360 * 360 };
+	if (!may_simplify(&instead, soon, 9000, 0) || may_simplify(&instead, late, 9000, 0))
+		fail("fewer colors instead of an exact file, without time for them");
+	g.simpler = 1;
+	if (may_simplify(&g, soon, 9000, 8000))
+		fail("fewer colors for the second time");
+	g.simpler = 0, g.lossless = 70000;
+	if (may_simplify(&g, soon, 65000, 0) || may_simplify(&g, soon, 40000, 0) || may_simplify(&g, soon, 0, 0))
+		fail("fewer colors in a colorful picture");
+	g.lossless = 12000, g.smooth = 1;
+	if (may_simplify(&g, soon, 9000, 0))
+		fail("fewer colors in a smooth picture");
+	g.smooth = 0, g.huge = 1;
+	if (may_simplify(&g, soon, 9000, 0) || may_simplify(&g, soon, 0, 0))
+		fail("fewer colors in a huge picture");
+}
+
 int
 main(void)
 {
 	large_page();
+	fewer_colors();
 	static const int sizes[][2] = { { 500, 500 }, { 1000, 400 }, { 1000, 1000 } }, steps[] = { 4, 12 };
 	int pictures = 0, tries = 0;
 	for (size_t c = 0; c < sizeof(all) / sizeof(*all); c++)

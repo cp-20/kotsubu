@@ -12,6 +12,7 @@
 #include "geometry.h"
 #include "look.h"
 #include "marks.h"
+#include "planned.h"
 #include "png-writer.h"
 #include "shrink.h"
 #include "simd.h"
@@ -781,6 +782,58 @@ PROMISE(
 	return output_take(out, b.data, b.size) ? 0 : 413;
 }
 
+/* What a conversion takes, for the choice of files. A small file is worth any time, and a fast one none. */
+static Took
+time_so_far(const Image *img)
+PROMISE(needs(object(img, sizeof(Image))) writes())
+{
+	return img->effort == EFFORT_SMALL ? (Took) { .ms = 1000 } : img->effort == EFFORT_FAST ? (Took) { 0 } : img->took;
+}
+
+/* Whether a file with these fewer colors is worth its time next to those with so many bytes, or before there is any */
+static int
+is_simpler(const Image *img, const Guess *guess, int quality, size_t lossy, size_t exact, Guess *simpler)
+PROMISE(needs(object(img, sizeof(Image)) && FRAME(img) && object(guess, sizeof(Guess)) && quality >= 1 && quality <= 100 && object(simpler, sizeof(Guess))) writes(*simpler))
+{
+	Vp8Tuning tuning;
+	vp8_tuning(&tuning, quality);
+	exchanged(img->width, img->height);
+	guess_sizes(simpler, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
+	return simpler_is_smaller(guess, simpler, lossy, exact);
+}
+
+/* Before there is any file, make the lossless one with fewer colors if it is probably smaller. The pixels are as before after that,
+ * for a lossy file. Returns whether it had more time than usual. */
+static int
+make_simpler(Image *img, Guess *guess, int quality, Buffer *file)
+PROMISE(
+	needs(object(img, sizeof(Image)) && FRAME(img) && object(guess, sizeof(Guess)) && quality >= 1 && quality <= 100)
+	needs(object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
+	writes(*file, *guess, whole(img->frame), heap)
+	gives(BUFFER(file))
+)
+{
+	if (!may_simplify(guess, time_so_far(img), 0, 0))
+		return 0;
+	exchanged(img->width, img->height);
+	const size_t size = 4 * (size_t) product(img->height, img->width);
+	uint8_t *const old = try_malloc(planned_first(size));
+	if (!old)
+		return 0;
+	int longer = 0;
+	memcpy(old, img->frame, size);
+	if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality)) {
+		Guess simpler;
+		if (is_simpler(img, guess, quality, 0, 0, &simpler))
+			longer = make_lossless(img, file);
+		if (file->size)
+			take_simpler(guess, &simpler);
+		memcpy(img->frame, old, size);
+	}
+	free(old);
+	return longer;
+}
+
 /* There is a lossy file with so many bytes. Make a lossless one as well if that may pay.
  * The pixels are free after that. */
 static void
@@ -796,12 +849,14 @@ PROMISE(
 {
 	/* The rules for these guesses were found when lossy files had about 2 % more bytes at the same look. */
 	const size_t usual = lossy + lossy / 50;
-	if (!file->data && lossless_pays(guess, usual))
+	const Took took = time_so_far(img);
+	if (!file->data && lossless_pays(guess, usual) && !may_simplify(guess, took, usual, 0))
 		(void) make_lossless(img, file);
-	/* One with fewer colors can be smaller than both, and has sharper edges than the lossy one. */
-	if (fewer_colors_pay(guess, usual, file->size)) {
+	/* One with fewer colors is almost always smaller than one with all of them, and has sharper edges than a lossy one. */
+	if (may_simplify(guess, took, usual, file->size)) {
 		exchanged(img->width, img->height);
-		if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality)) {
+		Guess simpler;
+		if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality) && is_simpler(img, guess, quality, usual, file->size, &simpler)) {
 			Buffer fewer = { 0 };
 			(void) make_lossless(img, &fewer);
 			if (fewer.size && (!file->size || fewer.size < file->size)) {
@@ -811,6 +866,8 @@ PROMISE(
 				free(fewer.data);
 		}
 	}
+	if (!file->data && lossless_pays(guess, usual))
+		(void) make_lossless(img, file);
 	free_frame(img);
 }
 
@@ -850,7 +907,8 @@ PROMISE(
 	const int alpha = !status && !img->planes && !l.opaque;
 	/* What follows almost never needs more memory than the pixels. */
 	/* The pixels stay if a file with fewer colors may follow. */
-	const int only = img->planes || ((guess->huge || file->data || lossless_first(guess)) && !fewer_colors_pay(guess, guess->lossy, file->size));
+	const int only = img->planes || ((guess->huge || file->data || lossless_first(guess)) && !may_simplify(guess, time_so_far(img), guess->lossy, file->size) &&
+		(guess->simpler || !fewer_colors_pay(guess, guess->lossy, file->size)));
 	if (!status && only)
 		free_frame(img);
 	if (alpha)
@@ -903,7 +961,10 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 				guess.few = !!small_palette(img);
 		}
 		int longer = 0;
-		if (exact || (!img->planes && !never && lossless_first(&guess)))
+		const int first = !img->planes && !never && lossless_first(&guess);
+		if (!exact && first)
+			longer = make_simpler(img, &guess, config->quality, &file);
+		if ((exact || first) && !file.size)
 			longer = make_lossless(img, &file);
 		if (!exact && !(file.size && lossless_enough(&guess, usual_size(file.size, longer))))
 			status = encode_lossy(config, img, &guess, &file, out);

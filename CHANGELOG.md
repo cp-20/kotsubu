@@ -37,8 +37,10 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
   that its prediction expects, which takes no space. Transparent pixels of another color keep it, as before.
 - With `effort: "small"`, lossless files with up to 360,000 pixels are written in all ways, and the smallest one stays. With all of this, 132 of the 777 files
   take 5.9 % less with 360 pixels, and 1.5 ms more.
-- **Screenshots and drawings can be smaller at the default quality.** A lossless WebP file with slightly fewer colors is now also tried where
-  one with all colors is smaller than a lossy one. Of 764 public pictures that aren't JPEG files, with 360 pixels, 45 get smaller at Q90, by 21 %.
+- **More screenshots and drawings become lossless WebP files with slightly fewer colors.** Until now, Kotsubu rarely tried this next to a lossless
+  file with all colors, or if a lossy one seemed to be smaller. Of 764 public pictures that aren't JPEG files, with 360 pixels, 76 change without
+  `quality`, and take 15 % less. All pictures together have 1.6 % fewer bytes on average, and take 0.1 ms more. Four get larger, by 3.5 % at most. With `quality: 90`,
+  144 change, by 22 %. Those that had losses before look better. In others, colors at edges move by up to 6 of 255 levels: `lossless: true` keeps all of them.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of

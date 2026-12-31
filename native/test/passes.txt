@@ -2097,6 +2097,8 @@ webp.c
     keep_unchanged copy: 0.00390625 result + 65536
     leave_frame copy: 65536
     load_word copy: 1 result + 65536
+    make_simpler copy 1: 1 result + 65536
+    make_simpler copy 2: 1 result + 65536
     movie_new copy: 65536
     movie_remember copy: 65536 ?
     note_painted: 0.5 result + 65536

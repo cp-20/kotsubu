@@ -356,7 +356,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/read/svg` | 114 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
 | `kotsubu/read/heic` | 291 KB | |
-| `kotsubu/write/webp` | 120 KB | |
+| `kotsubu/write/webp` | 125 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 35 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
 | `kotsubu/write/avif` | 101 KB | |
@@ -449,16 +449,15 @@ write the pixels:
 - **`true`:** a file has exactly the pixels of the resized picture, in each frame and at any quality.
 - **`"auto"`** does the same at Q100. Below, Kotsubu looks for the smallest of three kinds of
   files for a still picture:
-  1. A lossless one. It's also taken if it needs about as few bytes as a lossy one, which is
-     usual for drawings.
-  2. A lossless one with fewer colors, for screenshots, drawings and stamps: rare colors at
+  1. A lossless one. It's also taken if it needs about as few bytes as a lossy one.
+  2. A lossless one with fewer colors, which is usual for drawings, and for many screenshots and stamps: rare colors at
      edges become similar ones of the same picture. No red, green or blue moves by more than 6 of
      255 levels, as seen against the same background. So the stored color of a nearly
      transparent pixel can move further. Transparency stays the same, and edges are sharper than in a lossy file.
   3. A lossy one, which is usual for photos.
 
   Kotsubu often estimates the sizes instead of making all files. So another kind would
-  sometimes be smaller.
+  sometimes be smaller. It also estimates the time: near the 10 ms of Workers Free, it tries fewer files.
 - **`false`:** a still picture gets a lossy file, also at Q100. Only if there is too little memory
   for that, it becomes lossless.
 
