@@ -2,6 +2,17 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the first occurrence of a symbol starts at one", "jpeg-writer.c", "use_code", "of[used[i].meaning.symbol] = 0;", "of[used[i].meaning.symbol] = 1;", keeps],
+    ["initialization clears the following byte instead", "jpeg-writer.c", "use_code", "of[used[i].meaning.symbol] = 0;", "of[used[i].meaning.symbol ^ 1] = 0;", keeps],
+    ["a symbol borrows the frequency of the next kind", "jpeg-writer.c", "use_code", "+= counts[used[i].kind % KINDS];", "+= counts[(used[i].kind ^ 1) % KINDS];", keeps],
+    ["the frequency counts only the last kind of a symbol", "jpeg-writer.c", "use_code", "of[used[i].meaning.symbol] += counts[", "of[used[i].meaning.symbol] = counts[", keeps],
+    ["the first kind of a symbol is counted twice", "jpeg-writer.c", "use_code", "of[used[i].meaning.symbol] += counts[", "of[used[i].meaning.symbol] += 2 * counts[", keeps],
+    ["a positive singleton is omitted from the Huffman list", "jpeg-writer.c", "use_code", "of[symbol] && symbols < 256", "of[symbol] > 1 && symbols < 256", keeps],
+    ["the list stops at the 255th symbol", "jpeg-writer.c", "use_code", "of[symbol] && symbols < 256", "of[symbol] && symbols < 255", keeps],
+    ["the symbol list shifts its frequency by seven", "jpeg-writer.c", "use_code", "(uint64_t) of[symbol] << 8 | symbol;", "(uint64_t) of[symbol] << 7 | symbol;", keeps],
+    ["a listed symbol repeats the same weight at another code", "jpeg-writer.c", "use_code", "(uint64_t) of[symbol] << 8 | symbol;", "(uint64_t) of[symbol] << 8 | (symbol ^ 1);", keeps],
+    ["a listed symbol can be named twice", "jpeg-writer.c", "use_code", "of[symbol] = 0;", "of[symbol] = 1;", keeps],
+    ["a list of one symbol gets no numbering", "jpeg-writer.c", "use_code", "if (!symbols)\n\t\treturn;", "if (symbols < 2)\n\t\treturn;", gives],
     ["a shifted symbol repeats its own old value", "jpeg-writer.c", "insert_symbol", "list[at] = list[at - 1];", "list[at] = list[at];", keeps],
     ["the incoming symbol is lost during insertion", "jpeg-writer.c", "insert_symbol", "const uint64_t now = list[i];", "const uint64_t now = list[i - 1];", gives],
     ["the incoming symbol loses a frequency bit", "jpeg-writer.c", "insert_symbol", "list[at] = now;", "list[at] = now & ~256ull;", gives],

@@ -2611,6 +2611,7 @@ PROMISE(
 	gives(CODE(*c))
 	ISSUED_GIVES((got->numbered == 1 && c->symbols > 0) || (!got->numbered && c->symbols == before(c->symbols)))
 	ISSUED_GIVES(ISSUED_END(used, n, number, bits, before(bits[KIND_WATCH]), *got))
+	ISSUED_GIVES(FREQUENCY(used, n, number, counts, *got))
 )
 {
 	only_proof(
@@ -2622,20 +2623,41 @@ PROMISE(
 	uint64_t list[257];
 	int symbols = 0;
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, ALL(of))
+	LOOP(
+		writes(i, ALL(of))
+		keeps(i >= 0 && i <= n && (!HAS_SLOT(used, i, number) || !of[SLOT_SYMBOL(used)]))
+		lessens(n - i)
+	)
 		if (used[i].meaning.code == number)
 			of[used[i].meaning.symbol] = 0;
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, ALL(of))
-		if (used[i].meaning.code == number)
+	LOOP(
+		writes(i, ALL(of), got->frequency)
+		keeps(i >= 0 && i <= n && ADDED_FREQUENCY(used, i, n, number, counts, of, got->frequency))
+		lessens(n - i)
+	)
+		if (used[i].meaning.code == number) {
 			of[used[i].meaning.symbol] += counts[used[i].kind % KINDS];
+			only_proof(
+				if (HAS_SLOT(used, n, number) && used[i].meaning.symbol == SLOT_SYMBOL(used))
+					got->frequency += counts[used[i].kind % 512];
+			)
+		}
+	only_proof(int row = 0;)
 	for (int i = 0; i < n; i++)
-	LOOP(writes(i, symbols, ALL(of), ALL(list)) keeps(i >= 0 && i <= n && symbols >= 0 && symbols <= 256) lessens(n - i))
+	LOOP(
+		writes(i, row, symbols, ALL(of), ALL(list))
+		keeps(i >= 0 && i <= n && symbols >= 0 && symbols <= 256)
+		keeps(LIST_DISTINCT(list, of, symbols))
+		keeps(HAS_FREQUENCY(used, n, number, i, list, of, symbols, row, got->frequency))
+		lessens(n - i)
+	)
 	{
 		const int symbol = used[i].meaning.symbol;
 		if (used[i].meaning.code == number && of[symbol] && symbols < 256) {
 			list[++symbols] = (uint64_t) of[symbol] << 8 | symbol;
 			of[symbol] = 0;
+			only_proof(if (HAS_SLOT(used, n, number) && symbol == SLOT_SYMBOL(used)) row = symbols;)
 		}
 	}
 	if (!symbols)
@@ -2646,7 +2668,7 @@ PROMISE(
 	only_proof(got->numbered = 1;)
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, bytes(bits, 8 * KINDS), *got)
+		writes(i, bytes(bits, 8 * KINDS), got->slot, got->prefix)
 		keeps(i >= 0 && i <= n && got->numbered == 1)
 		keeps(ISSUED_END(used, i, number, bits, start, *got))
 		keeps(ISSUED_FROM(used, of, *got))
