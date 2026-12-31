@@ -657,6 +657,15 @@ export default [
 ];
 
 export const programs = [
+    ["a later DC call starts from the predictor of the preceding row", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "last p (MeanChunk.row r per w 0 y x)) r per w", "last p (MeanChunk.row r per w 0 (y - 1) x)) r per w"],
+    ["the first mean of a gray call repeats the last column of its predecessor", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "r x y (count 1024 w k)", "r (x - 1) y (count 1024 w k)"],
+    ["a color call drops the last group of a short row", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "x y (count 512 w k)", "x y (count 512 w k - 1)"],
+    ["a gray call skips its last block", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "x y (count 1024 w k)", "x y (count 1024 w k - 1)"],
+    ["a shift of the color start loses the local index", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "MeanChunk.before p r per w 0 y (x + j) c", "MeanChunk.before p r per w 0 y x c"],
+    ["the global DC predictor is taken at the next position", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "r per w (x + j) y i := by", "r per w (x + j + 1) y i := by"],
+    ["the full DC row begins one MCU late", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "MeanChunk.all p r per w 0 y w", "MeanChunk.all p r per w 1 y w"],
+    ["the gray shift uses the first predictor of the call for every block", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "MeanGray.prior saved r x y j", "MeanGray.prior saved r x y 0"],
+    ["a whole gray row counts the next column too", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "MeanGray.all p r 0 y w", "MeanGray.all p r 0 y (w + 1)"],
     ["a mean scan begins with one in each predictor", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "def initial : SequentialPredict.State := fun _ => 0", "def initial : SequentialPredict.State := fun _ => 1"],
     ["a stored progressive DC value uses four bytes", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "(packed bs).length = bs.length * 2", "(packed bs).length = bs.length * 4"],
     ["the recovered scan repeats each token", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "tail = inputs.map some", "tail = (inputs ++ inputs).map some"],
