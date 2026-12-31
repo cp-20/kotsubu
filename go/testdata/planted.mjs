@@ -27,6 +27,7 @@ const mistakes = [
     ["geometry.mjs", "Math.max(1, Math.floor(h * x / w))", "Math.floor(h * x / w)", "no height"],
     ["geometry.mjs", "side <= bound ? side : bound", "bound", "bounds that make pictures larger"],
     ["geometry.mjs", "offer + 1 <= current", "offer <= current", "the winner of two files with the same size"],
+    ["pick.mjs", "frames / large.frames", "0", "how many frames are too many for AVIF"],
     ["options.mjs", `"fast", "small"`, `"small", "fast"`, "the order of efforts"],
     ["options.mjs", `"simple", "fine"`, `"fine", "simple"`, "the order of colors"],
     ["options.mjs", `png: ["auto", true]`, `png: ["auto"]`, "lossless PNG files"],

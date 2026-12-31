@@ -55,6 +55,8 @@ function plain(w, h, count) {
 // 12 MiB. The last one just fits.
 const large = [["a GIF animation with large frames", await sharp({ create: { width: 1800, height: 1400 * 2, channels: 3, background: "#a83" } }).raw().toBuffer().then(data => sharp(data, { raw: { width: 1800, height: 2800, channels: 3, pageHeight: 1400 } }).gif({ keepDuplicateFrames: true }).toBuffer())],
     ["a GIF animation with much noise", plain(1600, 1450, 2)],
+    // With more than 1000 frames, it only becomes AVIF if there is more time.
+    ["a GIF animation with many frames", plain(40, 40, 1100)],
     ["a PNG animation of the largest size", source("fullDeepMovie", 1448, 1448)]];
 
 const auto = { format: "auto", quality: "auto", accept: "image/avif,image/webp" };
@@ -64,5 +66,5 @@ const options = [
 ];
 export const moving = [
     ...films.flatMap(([name, file]) => [...options.map(o => [name, file, "convert", o]), [name, file, "optimize", { format: "avif", quality: 60 }], [name, file, "optimize", auto]]),
-    ...large.flatMap(([name, file]) => [{ format: "avif", quality: name.includes("noise") ? 100 : 60 }, auto, { ...auto, width: 200 }].map(o => [name, file, "convert", o])),
+    ...large.flatMap(([name, file]) => [{ format: "avif", quality: name.includes("noise") ? 100 : 60 }, auto, { ...auto, width: 200 }, { ...auto, cpuMs: 20 }].map(o => [name, file, "convert", o])),
 ];

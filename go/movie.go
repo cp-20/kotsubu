@@ -20,16 +20,26 @@ const (
 	enoughTime = 5
 	// With so few pixels in all frames, a WebP file is smaller.
 	fewPixels = 30000
+	// Up to the usual limit, no animation above one of these becomes AVIF: its frames, and what they count together before and after they are resized
+	manyFrames, manyBefore, manyAfter = 1000, 1 << 26, 1 << 24
 )
 
-// staysWebP tells whether an animation should be a WebP file and not an AVIF file, if it can be both. pixels are those of all frames of the result, and there
-// is so many times the usual time.
-func staysWebP(kind Format, size, pixels int, room float64) bool {
+// What all frames of an animation count together, see "Limits for results" in ../docs/api.md
+type sums struct{ frames, before, after int }
+
+// times tells how many times one of the numbers above there is.
+func (n sums) times() float64 {
+	return max(float64(n.frames)/manyFrames, float64(n.before)/manyBefore, float64(n.after)/manyAfter)
+}
+
+// staysWebP tells whether an animation should be a WebP file and not an AVIF file, if it can be both. pixels are those of all frames of the result as
+// whole pictures, and there is so many times the usual time.
+func staysWebP(kind Format, size, pixels int, all sums, room float64) bool {
 	webp, avif := price{0, 0.9, 6.7}, price{0, 4.5, 15}
 	if kind == GIF {
 		webp, avif = price{1.1, 2, 0.06}, price{0.5, 6.3, 0.9}
 	}
-	return pixels <= fewPixels || avif.of(size, pixels) > enoughTime*room && webp.of(size, pixels) <= enoughTime*room
+	return pixels <= fewPixels || avif.of(size, pixels) > enoughTime*room && (webp.of(size, pixels) <= enoughTime*room || all.times() > max(1, room))
 }
 
 // movie writes an AVIF file of an animation. The status is also statusLimit if s.instead is the better format: for transparent pixels, or for so many
@@ -67,7 +77,7 @@ type source struct {
 }
 
 // How many bytes the words need that open and next write
-const wordBytes = 32
+const wordBytes = 48
 
 func (f *source) word(i uint32) uint32 { return f.view.word(f.block + 4*i) }
 
@@ -140,6 +150,21 @@ func moving(ctx context.Context, from, to *instance, file []byte, kind Format, s
 	return out, f.close(ctx)
 }
 
+// count returns the sides of an animation and how many frames it has. Their pixels aren't read.
+func (m *instance) count(ctx context.Context, file []byte, kind Format, s settings) (result, error) {
+	f := &source{instance: m, view: reader{memory: m.memory}}
+	status, err := f.open(ctx, file, kind, s)
+	out := result{status: status}
+	if err == nil && status == statusSuccess {
+		out.originalWidth, out.originalHeight, out.frames = int(f.word(0)), int(f.word(1)), int(f.word(2))
+		err = f.view.err
+	}
+	if err != nil {
+		return result{}, err
+	}
+	return out, f.close(ctx)
+}
+
 // film is encodeMovie() of ../src/engine/sequence.mjs. The caller frees what this leaves in the module.
 func (m *instance) film(ctx context.Context, f *source, size int, kind Format, s settings) (result, error) {
 	out := result{format: AVIF, originalWidth: int(f.word(0)), originalHeight: int(f.word(1)), frames: int(f.word(2)), width: int(f.word(4)), height: int(f.word(5))}
@@ -147,7 +172,7 @@ func (m *instance) film(ctx context.Context, f *source, size int, kind Format, s
 	var meaning []byte
 	// Nobody uses the color profiles of GIF files.
 	if kind != GIF {
-		meaning = f.view.piece(f.word(6), f.word(7))
+		meaning = f.view.piece(f.word(8), f.word(9))
 	}
 	if f.view.err != nil {
 		return out, f.view.err
@@ -155,7 +180,7 @@ func (m *instance) film(ctx context.Context, f *source, size int, kind Format, s
 	refused, opaque := result{status: statusLimit}, uint64(0)
 	if s.instead != nil {
 		opaque = 1
-		if s.instead.format == WebP && staysWebP(kind, size, out.width*out.height*out.frames, s.room()) {
+		if s.instead.format == WebP && staysWebP(kind, size, out.width*out.height*out.frames, sums{out.frames, int(f.word(6)), int(f.word(7))}, s.room()) {
 			return refused, nil
 		}
 	}

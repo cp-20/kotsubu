@@ -66,15 +66,23 @@ func (e *Engine) write(ctx context.Context, raw result, s settings) (result, boo
 	return out, refused, nil
 }
 
-// measure returns the size that a picture would get. For everything but SVG, that needs a tiny conversion, which also checks
-// the file and counts its frames.
+// measure returns the size that a picture would get. For everything but SVG, a still picture needs a tiny conversion, which also checks
+// the file. For an animation, the headers of its frames are enough.
 func (e *Engine) measure(ctx context.Context, file []byte, kind Format, s settings) (result, error) {
 	if kind == SVG {
 		return e.attempt(ctx, file, kind, s, 0)
 	}
 	width, height := s.width, s.height
-	s.format, s.quality, s.width, s.height = WebP, 1, 32, 32
+	// A JPEG file can't hold an animation, so the module returns before it reads any frame.
+	s.format, s.quality, s.width, s.height = JPEG, 1, 32, 32
 	out, err := e.attempt(ctx, file, kind, s, draw)
+	if err == nil && out.status == statusConversion {
+		var refused bool
+		out, refused, err = e.do(ctx, &e.raster, func(ctx context.Context, m *instance) (result, error) { return m.count(ctx, file, kind, s) })
+		if refused {
+			out.status = statusLimit
+		}
+	}
 	out.width, out.height = fit(out.originalWidth, out.originalHeight, width, height)
 	return out, err
 }

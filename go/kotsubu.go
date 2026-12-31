@@ -199,7 +199,7 @@ func Optimize(ctx context.Context, src []byte, options *Options) (*Image, error)
 	return e.Optimize(ctx, src, options)
 }
 
-// Metadata describes a file. This reads all of it. Of the options, only Width and Height are allowed.
+// Metadata describes a file. This reads all of a still picture, but only the headers of the frames of an animation. Of the options, only Width and Height are allowed.
 func Metadata(ctx context.Context, src []byte, options *Options) (*Info, error) {
 	e, err := common(ctx)
 	if err != nil {

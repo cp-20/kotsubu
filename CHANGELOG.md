@@ -76,11 +76,11 @@ at 360 pixels, and three at 1000:
   the Worker, and your code can't catch that. [How to refuse such files first](docs/limits.md#long-animations)
 - `format: "auto"` makes WebP files of all animations that were refused until now, because AVIF takes even longer. With `cpuMs: Infinity`, they become AVIF.
 - **`metadata()` of an animation takes 0.16 ms instead of 12,** as a mean for 111 public ones, because it only reads the headers of the frames. So it
-  doesn't notice damaged pixels in them any more. In the Go package, it's as before.
+  doesn't notice damaged pixels in them any more.
 - Animations where half transparent pixels are drawn in front of others convert faster. Three APNG files that have nothing else took 26 to 41 % less
   time as WebP, with the same bytes.
 - For an AVIF animation as the source, the limits for its pixels are as before, because reading it takes longer. It can have 2000 frames, too.
-- The Go package has the same limits.
+- All of this is the same in the Go package.
 
 ## 0.12.0
 
