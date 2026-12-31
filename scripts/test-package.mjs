@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { convert, MAX_INPUT_BYTES } from "kotsubu";
+import { convert, MAX_INPUT_BYTES, metadata } from "kotsubu";
 import { files } from "./assets.mjs";
 import { bundle, worker } from "./workerd.mjs";
 import { movie, png, svg } from "../test/inputs.mjs";
@@ -105,8 +105,19 @@ try {
         }
     }
 
-    // The Durable Object in the documentation, with its configuration
-    const guide = readFileSync("docs/limits.md", "utf8"), block = language => guide.split("```" + language + "\n")[1].split("```")[0];
+    // The examples in docs/limits.md, by their headings: another part can get an example, too.
+    const guide = readFileSync("docs/limits.md", "utf8"), example = (heading, language) => {
+        const code = guide.split(`\n## ${heading}\n`)[1]?.split("\n## ")[0].split("```" + language + "\n")[1]?.split("```")[0];
+        assert(code, `docs/limits.md has no example in ${language} below "${heading}"`);
+        return code;
+    };
+    // It's the inside of a function.
+    const refuse = new (async () => {}).constructor("convert", "metadata", "input", example("Long animations", "js").replace(/^import .*\n/, ""));
+    assert.equal(await refuse(convert, metadata, movie()), undefined);
+    assert.equal((await refuse(convert, metadata, Buffer.concat([movie(), Buffer.alloc(200_000)]))).status, 413);
+
+    // The Durable Object, with its configuration
+    const block = language => example("More time in a Durable Object", language);
     const { durable_objects: { bindings: [binding] }, migrations: [{ new_sqlite_classes: classes }] } = JSON.parse(block("json"));
     assert.deepEqual(classes, [binding.class_name]);
     writeFileSync(join(cwd, "object.mjs"), block("js"));
