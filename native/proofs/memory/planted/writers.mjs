@@ -635,6 +635,17 @@ export default [
 ];
 
 export const programs = [
+    ["a byte offset is one word late", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", ".drop (i * size m)", ".drop ((i + 1) * size m)"],
+    ["a token index counts only the low bytes", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", ".drop (i * size m)", ".drop i"],
+    ["every physical JPEG token always uses two bytes", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", ".drop (i * size m)", ".drop (i * 2)"],
+    ["a token reads the following byte sequence first", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", "buffer m xs ++ tail", "tail ++ buffer m xs"],
+    ["the physical lookup reads all scans as refinement", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", "load m ((buffer", "load 2 ((buffer"],
+    ["a kind retains one bit of its payload", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", "x / 2 ^ Passes.shift m", "x / 2 ^ (Passes.shift m - 1)"],
+    ["a raw field loses its most significant bit", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", "x % 2 ^ Passes.shift m", "x % 2 ^ (Passes.shift m - 1)"],
+    ["the two fields of a packed word are exchanged", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", "= t.kind ∧ low s.mode (value s.mode t) = t.payload", "= t.payload ∧ low s.mode (value s.mode t) = t.kind"],
+    ["the physical JPEG buffer has one extra byte", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", "xs.length * size m := by", "xs.length * size m + 1 := by"],
+    ["advancing a JPEG word skips its successor", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", "wordAt m ts tail i := by", "wordAt m ts tail (i + 1) := by"],
+    ["the selected physical token is the previous list item", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", "(here : xs[i]? = some t) :\n    let w", "(here : xs[i - 1]? = some t) :\n    let w"],
     ["the JPEG reader skips the first MCU line", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "p.y / per else p.y", "p.y / per + 1 else p.y"],
     ["the chroma row index follows the brightness height", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "p.y / per else p.y", "p.y / per else p.y / per"],
     ["a strip takes each block from the next column", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "let address := offset per w x i", "let address := offset per w (x + 1) i"],
