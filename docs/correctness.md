@@ -22,7 +22,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 870 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 880 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -81,10 +81,10 @@ For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decid
 new and has only tests: `first_look`, `must_hurry`, `drawing_must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
 `avif_pays_until` and the functions around them.
 In [vp8/encoder.c](../native/vp8/encoder.c), macroblocks can have finer or coarser steps: `needs_flat`, `worth_of`, `kind_of`,
-`use_steps`, `set_steps`, `set_prices`, `finer_step`, `coarser_step`, `smoothing_for`, `share_of_zeros`, `leave_out_steps`, `prepare_varied`, `strip_at`,
+`use_steps`, `set_steps`, `set_prices`, `finer_step`, `coarser_step`, `smoothing_for`, `share_of_zeros`, `leave_out_steps`, `sample_picture`, `set_varied`, `strip_at`,
 `strip_of_planes` and `code_row` are new, and `set_quantizers`, `write_settings`, `begin_batch`, `is_plain`, `put_nothing`, `code_macroblock`,
 `take_macroblock`, `code_column`, `code_strip`, `set_scores`, `find_least`, `need_stronger_waves` and `add_picture` have changed for that, and `lossy_open` and
-`try_lossless` in [webp.c](../native/webp.c), too. codec.c reads animated WebP and PNG files for AVIF in another way:
+`try_lossless` in [webp.c](../native/webp.c), too. In opaque macroblocks, `sharpen` and what it calls also move colors now. codec.c reads animated WebP and PNG files for AVIF in another way:
 `movie_open`, `movie_next`, `movie_close` and `draw_changes` have no proof, nor what `sequence_open`, `sequence_add`, `add_frames` and
 `add_animation` share with them. Without marks, only a first frame is drawn now, so `animation_next`, `apng_next`, `webp_next` and what they
 call to draw have changed. If a function
@@ -208,7 +208,7 @@ step](proofs.md#gif). For all other formats, it is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 519 of these 870
+and another order of steps than the specification. For 519 of these 880
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.

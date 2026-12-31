@@ -94,6 +94,13 @@ function randomPicture(sizes = [1, 5, 16, 17, 31, 40, 48, 64]) {
     return { w, h, rgb: Buffer.from(values.map(value => Math.min(255, Math.max(0, Math.round(value))))) };
 }
 
+// Patches of strong colors with sharp edges, and noise, so that it doesn't become a lossless file. From Q86 on, a picture whose steps are all two
+// places coarser could also be one where all macroblocks have the coarser steps.
+function colorfulPicture(side = 160) {
+    const patches = many(1024, () => many(3, () => one([20, 235])));
+    return { w: side, h: side, rgb: Buffer.from(many(3 * side ** 2, i => patches[32 * Math.floor(i / 3 / side / 5) + Math.floor(Math.floor(i / 3) % side / 5)][i % 3] + between(-12, 12))) };
+}
+
 // The VP8 chunk of a file that has nothing else
 function chunkOf(name, file) {
     const size = file.readUInt32LE(16);
@@ -125,11 +132,11 @@ async function testEncoders() {
 // The steps of a flat macroblock where those for colors are coarse (flatSteps in Lossy.lean)
 const flatSteps = [meanSteps[7], waveSteps[22], 2 * meanSteps[14], Math.max(8, Math.floor(waveSteps[14] * 155 / 100)), meanSteps[7], waveSteps[22]];
 
-// All steps and filters that our writer can have at this quality: the usual ones, finer and coarser ones, and those for flat areas (stepsOf, finerSteps, coarserSteps and flatSteps in Lossy.lean)
-function ownSettings(quality, photo) {
+// All steps and filters that our writer can have at this quality: the usual ones, finer and coarser ones, and those for flat areas (stepsOf, finerSteps, coarserSteps and flatSteps in Lossy.lean). more: how many places coarser all of them are
+function ownSettings(quality, photo, more) {
     const [top, bottom] = quality < 75 ? [quality, 150] : [quality - 50, 50], place = many(128, n => n).findLast(n => top * 127 ** 3 <= bottom * (127 - n) ** 3);
-    const usual = Math.min(127, place + Math.min(2, Math.max(0, place - 5) >> 2)), wave = photo ? Math.min(127, usual + Math.min(2, Math.floor(usual / 10))) : usual;
-    const finer = photo ? Math.max(8, Math.min(15, wave - 3)) : 15, second = finer + 1 >> 1;
+    const usual = Math.min(127, place + Math.min(2, Math.max(0, place - 5) >> 2)), base = photo ? Math.min(127, usual + Math.min(2, Math.floor(usual / 10))) : usual, wave = Math.min(127, base + more);
+    const finer = photo ? Math.max(8, Math.min(15, base - 3)) : 15, second = finer + 1 >> 1;
     const at = place => {
         const before = n => Math.max(0, place - n), waves = waveSteps[place], level = Math.floor((waves >> 2) * 200 / 256);
         return { steps: [meanSteps[before(finer)], waves, 2 * meanSteps[before(second)], Math.max(8, Math.floor(waveSteps[before(second)] * 155 / 100)), meanSteps[Math.min(117, before(finer))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
@@ -146,13 +153,13 @@ const photoOf = (w, h, pixels, jpeg) => {
 
 // The lossy results of our package are valid files with the right steps. Photos from JPEG and lossy WebP files have steps of their own, at each effort.
 async function testOwn() {
-    const qualities = [1, 10, 25, 40, 50, 60, 70, 75, 82, 90, 95, 99].flatMap(quality => [quality, quality, quality, quality]);
+    const qualities = [1, 10, 25, 40, 50, 60, 70, 75, 82, 90, 95, 99].flatMap(quality => [quality, quality, quality, quality]).concat(80, 84), colorful = qualities.length - 2;
     const files = [];
-    let varied = 0;
+    let varied = 0, coarser = 0;
     for (const [i, quality] of qualities.entries())
         for (;;) {
             // Only pictures with 48 macroblocks have finer and coarser steps.
-            const { w, h, rgb } = i % 5 ? randomPicture() : randomPicture([160, 176]), pixels = Buffer.from(many(4 * w * h, i => i % 4 < 3 ? rgb[3 * (i >> 2) + i % 4] : 255));
+            const { w, h, rgb } = i >= colorful ? colorfulPicture() : i % 5 ? randomPicture() : randomPicture([160, 176]), pixels = Buffer.from(many(4 * w * h, i => i % 4 < 3 ? rgb[3 * (i >> 2) + i % 4] : 255));
             const source = i % 4 < 2 ? pngFile({ w, h, frames: [{ w, h, x: 0, y: 0, pixels }] }) : await photoOf(w, h, pixels, i % 4 === 2);
             const file = Buffer.from((await convert(source, { format: "webp", quality, effort: one(["fast", "balanced", "small"]) })).data);
             // A picture with few colors can become a lossless one at a high quality.
@@ -162,11 +169,17 @@ async function testOwn() {
         }
     (await checkValid("of our package", files)).forEach((video, i) => {
         check(video.simple === false && video.sharpness === 0, "our package uses the usual filter", files[i].data);
-        const known = ownSettings(qualities[i], i % 4 > 1);
-        check(video.macroblocks.every(({ steps, smoothing }) => known.some(k => k.smoothing === smoothing && isDeepStrictEqual(k.steps, steps))), `the steps or the smoothing are wrong at ${files[i].name}`, files[i].data);
+        // With many colored edges, all steps of a picture are up to two places coarser from Q80 to Q90, or one for a photo from Q85 on.
+        const more = (qualities[i] > 90 || qualities[i] < (i % 4 > 1 ? 85 : 80) ? [0] : i % 4 > 1 ? [0, 1] : [0, 1, 2]).filter(more => {
+            const known = ownSettings(qualities[i], i % 4 > 1, more);
+            return video.macroblocks.every(({ steps, smoothing }) => known.some(k => k.smoothing === smoothing && isDeepStrictEqual(k.steps, steps)));
+        });
+        coarser += i >= colorful && more[0] > 0;
+        check(more.length, `the steps or the smoothing are wrong at ${files[i].name}`, files[i].data);
         varied += new Set(video.macroblocks.map(m => m.steps[1])).size > 1;
     });
     check(varied > 4, "too few pictures have several kinds of steps");
+    check(coarser === 2, "a picture with many colored edges lacks coarser steps");
 }
 
 /* ---- Frames of the writer ---- */

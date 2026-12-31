@@ -26,6 +26,9 @@ typedef struct {
 	float mode_weight, chroma_weight;
 	/* The same in units of step^2 for each bit of a 4x4 mode, and for having them */
 	float submode_weight, split_penalty;
+	/* How much the mean of 8 x 8 samples may be wrong, in levels, see native/proofs/Spec/Loss.lean. 0 if no colors should move for the light. */
+	float allowed;
+	int most_coarser;          /* If they move, the steps of the whole picture can grow by this: 1 or 2. */
 	int parts;                 /* token partitions, 0 to choose */
 	int symbols;               /* a large picture is coded in runs of these */
 	/* EFFORT_FAST always takes the modes with the smallest errors, EFFORT_SMALL always those that cost the least. Otherwise it

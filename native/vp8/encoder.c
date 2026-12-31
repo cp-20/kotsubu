@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
 	vec luma[16], chroma[8];
 	vec wide_luma[32], wide_chroma[16];
+	int moved;                   /* Its colors make up for light that a decoder would lose, see sharpen(). */
 } Blocks;
 
 /* The edges of the macroblock to the left */
@@ -184,6 +185,7 @@ struct Vp8 {
 	int share[3];                /* the probabilities of USUAL_STEPS or FINER_STEPS, then of USUAL_STEPS and of COARSER_STEPS in their halves */
 	int one_kind;                /* This batch has only the usual kind, so it doesn't say which macroblock has which. */
 	int vary;                    /* The picture that is being added has finer and coarser steps, too. */
+	int coarser;                 /* what its colors add to the index of all steps */
 	float middle;                /* see Macroblock */
 	Vp8Tuning tuning;
 	int filter;
@@ -350,6 +352,10 @@ vp8_tuning(Vp8Tuning *t, int quality)
 		.mode_weight = 75, .chroma_weight = 85,
 		.submode_weight = 0.025f, .split_penalty = 800 / 256.f,
 		.symbols = 1 << 20,
+		/* Below Q80, rounding changes colors by more than what sharpen() makes up for. With the qualities that "auto" chooses, files only got 0.2 %
+		 * smaller for the same look. Above Q90, too little is allowed: a screenshot was outside of our definition of correctness at Q92. */
+		.allowed = quality < 80 || quality > 90 ? 0 : 1 + (100 - quality) / 10.f,
+		.most_coarser = 2,
 	};
 }
 
@@ -362,6 +368,10 @@ vp8_tune_photo(Vp8Tuning *t)
 	t->mean = finer;
 	t->second = (finer - 1) / 2;
 	t->chroma_mean = finer;
+	/* The colors of a photo are smoother. Below Q85, moving them only made files 0.3 % smaller for the same look, and that isn't worth the time. */
+	if (t->allowed > 2.5f)
+		t->allowed = 0;
+	t->most_coarser = 1;
 }
 
 /* The scores of the 4x4 modes for two neighbours, from their costs in bits */
@@ -517,10 +527,10 @@ PROMISE(needs(step >= 0 && step <= 127) writes() gives(returned >= 0 && returned
 }
 
 static void
-set_quantizers(Vp8 *v)
+set_quantizers(Vp8 *v, int coarser)
 PROMISE(
-	needs(ENCODER(v))
-	writes(v->settings, v->prices, v->has_flat, v->has_varied, bytes(v->steps, sizeof(v->steps)), v->tuning, v->filter)
+	needs(ENCODER(v) && coarser >= 0 && coarser <= 2)
+	writes(v->settings, v->prices, v->has_flat, v->has_varied, bytes(v->steps, sizeof(v->steps)), v->tuning, v->filter, v->coarser)
 )
 {
 	Vp8Tuning *const t = &v->tuning;
@@ -528,15 +538,18 @@ PROMISE(
 	t->mean = clamp(t->mean, -15, 15);
 	t->second = clamp(t->second, -15, 15);
 	t->chroma_mean = clamp(t->chroma_mean, -15, 15);
-	set_steps(&v->settings, t);
-	set_prices(&v->prices, t, vp8_ac_steps[t->step]);
-	v->has_flat = vp8_dc_steps[clamp(t->step + t->chroma_mean, 0, 117)] >= COARSE_COLOR;
-	v->steps[USUAL_STEPS] = t->step;
-	v->steps[FINER_STEPS] = finer_step(t->step);
-	v->steps[COARSER_STEPS] = coarser_step(t->step);
+	Vp8Tuning now = *t;
+	now.step = clamp(t->step + coarser, 0, 127);
+	v->coarser = coarser;
+	set_steps(&v->settings, &now);
+	set_prices(&v->prices, &now, vp8_ac_steps[now.step]);
+	v->has_flat = vp8_dc_steps[clamp(now.step + t->chroma_mean, 0, 117)] >= COARSE_COLOR;
+	v->steps[USUAL_STEPS] = now.step;
+	v->steps[FINER_STEPS] = finer_step(now.step);
+	v->steps[COARSER_STEPS] = coarser_step(now.step);
 	v->steps[FLAT_STEPS] = FLAT_STEP;
 	v->has_varied = t->varied && v->steps[FINER_STEPS] < v->steps[COARSER_STEPS];
-	v->filter = t->filter >= 0 ? t->filter : smoothing_for(t->step);
+	v->filter = t->filter >= 0 ? t->filter : smoothing_for(now.step);
 }
 
 /* ---- Memory ---- */
@@ -584,7 +597,7 @@ vp8_new(const Vp8Tuning *t)
 	/* add_picture() begins with the row above. */
 	memset(v, 0, offsetof(Vp8, above));
 	v->tuning = *t;
-	set_quantizers(v);
+	set_quantizers(v, 0);
 	return v;
 }
 
@@ -869,30 +882,218 @@ PROMISE(
 	return wasm_v128_any_true(tied);
 }
 
-/* The samples of a macroblock from opaque pixels again, with these colors, and with the brightness with which a decoder shows
- * the luminance of each pixel */
+/* How far the colors of the groups of a macroblock should move, in levels */
+typedef struct {
+	vec u[8], v[8];
+	vec by_u[8][2], by_v[8][2];     /* how far the brightness has to move for each level of these, so that the light stays the same */
+} Moves;
+
+/* The sums of the squares of blue, green and red in each group: from two rows of eight pixels, each channel in a vector */
+INLINE void
+add_squares_of(vec sum[3], const vec c[3])
+{
+	for (int i = 0; i < 3; i++)
+		sum[i] = wasm_i32x4_add(sum[i], wasm_i32x4_dot_i16x8(c[i], c[i]));
+}
+
+/* Eight pixels: blue, green and red */
+INLINE void
+load_channels(vec c[3], const uint8_t *p)
+{
+	const vec x = wasm_v128_load(p), y = wasm_v128_load(p + 16);
+	const vec a = wasm_i8x16_shuffle(x, x, 0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15), b = wasm_i8x16_shuffle(y, y, 0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+	const vec blue_green = zip_low32(a, b);
+	c[0] = wasm_u16x8_extend_low_u8x16(blue_green);
+	c[1] = wasm_u16x8_extend_high_u8x16(blue_green);
+	c[2] = wasm_u16x8_extend_low_u8x16(zip_high32(a, b));
+}
+
+/* How far four colors should move, from how much light is missing in blue, green and red. This is less than all of it, because the
+ * brightness moves, too. */
+INLINE vec
+move_for(const vec missing[3], float blue, float green, float red)
+{
+	const vec sum = wasm_f32x4_add(wasm_f32x4_add(wasm_f32x4_mul(missing[0], wasm_f32x4_splat(blue)), wasm_f32x4_mul(missing[1], wasm_f32x4_splat(green))), wasm_f32x4_mul(missing[2], wasm_f32x4_splat(red)));
+	/* These are less than 256. rounded() is for numbers that aren't negative. */
+	return wasm_i32x4_sub(rounded(wasm_f32x4_add(sum, SPLATF(256.f))), SPLAT32(256));
+}
+
+/* Not zero where one of eight groups has another color than the one to its left or right */
+INLINE vec
+differs_beside(const Neighbours *own)
+{
+	return wasm_v128_or(wasm_v128_xor(own->own, own->left), wasm_v128_xor(own->own, own->right));
+}
+
+/* The brightness of a macroblock with these colors around each pixel. With `moves`, also how far its colors should move, so that a decoder shows as
+ * much light of each channel in each group as the source has. */
+INLINE void
+find_light(vec row[16], const uint8_t *p, int stride, const Groups *u, const Groups *v, Moves *moves)
+{
+	for (int y = 0; y < 8; y++) {
+		const Neighbours own_u = neighbours_of(u->of[y + 1]), own_v = neighbours_of(v->of[y + 1]);
+		const vec zero = wasm_i32x4_splat(0);
+		vec edge = wasm_v128_or(differs_beside(&own_u), differs_beside(&own_v));
+		vec is[2][3] = { { zero, zero, zero }, { zero, zero, zero } }, was[2][3] = { { zero, zero, zero }, { zero, zero, zero } };
+		for (int k = 0; k < 2; k++) {
+			const uint8_t *const from = p + (2 * y + k) * stride;
+			const Neighbours other_u = neighbours_of(u->of[y + 2 * k]), other_v = neighbours_of(v->of[y + 2 * k]);
+			vec mixed_u[2], mixed_v[2];
+			mix_tints(mixed_u, &own_u, &other_u);
+			mix_tints(mixed_v, &own_v, &other_v);
+			const vec light = row[2 * y + k] = right_row(from, mixed_u, mixed_v, &SHADES);
+			edge = wasm_v128_or(edge, wasm_v128_or(wasm_v128_xor(own_u.own, other_u.own), wasm_v128_xor(own_v.own, other_v.own)));
+			for (int i = 0; i < 2 && moves; i++) {
+				vec source[3], shown[3];
+				load_channels(source, from + 32 * i);
+				shown_with_colors(shown, i ? wasm_u16x8_extend_high_u8x16(light) : wasm_u16x8_extend_low_u8x16(light), mixed_u[i], mixed_v[i]);
+				add_squares_of(was[i], source);
+				add_squares_of(is[i], shown);
+			}
+		}
+		if (!moves)
+			continue;
+		vec move[2][2];
+		for (int i = 0; i < 2; i++) {
+			vec missing[3], root[3];
+			for (int c = 0; c < 3; c++) {
+				root[c] = wasm_f32x4_sqrt(wasm_f32x4_convert_i32x4(is[i][c]));
+				missing[c] = wasm_f32x4_sub(wasm_f32x4_sqrt(wasm_f32x4_convert_i32x4(was[i][c])), root[c]);
+			}
+			/* Seven tenths of the usual factors, and the root of a sum of four squares is twice that of their mean. */
+			move[0][i] = move_for(missing, .35f / 255 * 112.f, .35f / 255 * -74.203f, .35f / 255 * -37.797f);
+			move[1][i] = move_for(missing, .35f / 255 * -18.214f, .35f / 255 * -93.786f, .35f / 255 * 112.f);
+			/* The light is a sum of squares, so each channel counts by its weight and by how strong it is. In 1/16 of a level */
+			const vec green = wasm_f32x4_mul(root[1], SPLATF(92.f)), blue = wasm_f32x4_mul(root[0], SPLATF(9.f)), red = wasm_f32x4_mul(root[2], SPLATF(27.f));
+			const vec part = wasm_f32x4_div(SPLATF(-16 * 219.f / 255), wasm_f32x4_add(wasm_f32x4_add(green, blue), wasm_f32x4_add(red, SPLATF(1.f))));
+			moves->by_u[y][i] = wasm_f32x4_mul(part, wasm_f32x4_sub(wasm_f32x4_mul(blue, SPLATF(2.017f)), wasm_f32x4_mul(green, SPLATF(.3917f))));
+			moves->by_v[y][i] = wasm_f32x4_mul(part, wasm_f32x4_sub(wasm_f32x4_mul(red, SPLATF(1.596f)), wasm_f32x4_mul(green, SPLATF(.8129f))));
+		}
+		/* A group with the same color as those beside it stays. A bright color could otherwise move in a flat area, because a file only has whole
+		 * numbers for it. */
+		const vec flat = wasm_i16x8_eq(edge, zero);
+		moves->u[y] = wasm_v128_andnot(wasm_i16x8_narrow_i32x4(move[0][0], move[0][1]), flat);
+		moves->v[y] = wasm_v128_andnot(wasm_i16x8_narrow_i32x4(move[1][0], move[1][1]), flat);
+	}
+}
+
+/* Colors move by at most this many levels. */
+#define FARTHEST 3
+/* If the squares of all moves in a macroblock have a smaller sum, they aren't worth the time. */
+#define FEW_MOVES 64
+
+INLINE vec
+at_most(vec move, int farthest)
+{
+	return wasm_i16x8_max(wasm_i16x8_splat(-farthest), wasm_i16x8_min(wasm_i16x8_splat(farthest), move));
+}
+
+/* The sum of the squares of the 64 moves of a color, if none is farther than this */
+INLINE int
+squares_of_moves(const vec move[8], int farthest)
+{
+	vec sum = wasm_i32x4_splat(0);
+	for (int y = 0; y < 8; y++) {
+		const vec near = at_most(move[y], farthest);
+		sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(near, near));
+	}
+	sum = wasm_i32x4_add(sum, wasm_i64x2_shuffle(sum, sum, 1, 0));
+	return wasm_i32x4_extract_lane(sum, 0) + wasm_i32x4_extract_lane(sum, 1);
+}
+
+/* Move a color of a macroblock by at most `farthest`, and by less if the sum of the squares would be above `most`. `in` says where the picture
+ * ends, or is NULL inside of it. */
+INLINE void
+move_colors(Groups *to, const Groups *from, const vec move[8], int farthest, int most, const Inside *in)
+{
+	for (int i = 0; i < FARTHEST && squares_of_moves(move, farthest) > most; i++)
+		farthest--;
+	*to = *from;
+	for (int y = 0; y < 8; y++) {
+		const vec color = wasm_i16x8_add(wasm_v128_load(from->of[y + 1] + 1), at_most(move[y], farthest));
+		wasm_v128_store(to->of[y + 1] + 1, wasm_i16x8_max(SPLAT16(-112), wasm_i16x8_min(SPLAT16(112), color)));
+	}
+	if (in)
+		repeat_groups(to, in);
+}
+
+/* Move the brightness of a macroblock with its colors, so that each pixel keeps its luminance. This is a bit less exact than right_row(), and much
+ * faster. If the sum of the squares would be above `most` in one of the quarters, this returns 0, and nothing moves. */
+INLINE int
+move_light(vec row[16], const Groups *u, const Groups *v, const Groups *new_u, const Groups *new_v, const Moves *m, int most, const Inside *in)
+{
+	Groups light = { 0 };
+	int too_much = 0;
+	for (int half = 0; half < 8; half += 4) {
+		vec squares = SPLAT32(0);
+		for (int i = 0; i < 4; i++) {
+			const int y = half + i;
+			const vec a = wasm_i16x8_sub(wasm_v128_load(new_u->of[y + 1] + 1), wasm_v128_load(u->of[y + 1] + 1));
+			const vec b = wasm_i16x8_sub(wasm_v128_load(new_v->of[y + 1] + 1), wasm_v128_load(v->of[y + 1] + 1));
+			const vec low = wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_extend_low_i16x8(a)), m->by_u[y][0]), wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_extend_low_i16x8(b)), m->by_v[y][0]));
+			const vec high = wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_extend_high_i16x8(a)), m->by_u[y][1]), wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_extend_high_i16x8(b)), m->by_v[y][1]));
+			const vec both = wasm_i16x8_narrow_i32x4(wasm_i32x4_trunc_sat_f32x4(low), wasm_i32x4_trunc_sat_f32x4(high));
+			wasm_v128_store(light.of[y + 1] + 1, both);
+			squares = wasm_i32x4_add(squares, wasm_i32x4_dot_i16x8(both, both));
+		}
+		/* Four pixels for each group, and squares of sixteenths */
+		squares = wasm_i32x4_add(squares, wasm_i32x4_shuffle(squares, squares, 1, 0, 3, 2));
+		too_much |= wasm_v128_any_true(wasm_i32x4_gt(squares, wasm_i32x4_splat(64 * most)));
+	}
+	if (too_much)
+		return 0;
+	if (in)
+		repeat_groups(&light, in);
+	for (int y = 0; y < 8; y++) {
+		const Neighbours own = neighbours_of(light.of[y + 1]);
+		for (int k = 0; k < 2; k++) {
+			const Neighbours other = neighbours_of(light.of[y + 2 * k]);
+			vec mixed[2];
+			mix_tints(mixed, &own, &other);
+			vec *const to = &row[2 * y + k];
+			const vec low = wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(*to), wasm_i16x8_shr(wasm_i16x8_add(mixed[0], SPLAT16(128)), 8));
+			const vec high = wasm_i16x8_add(wasm_u16x8_extend_high_u8x16(*to), wasm_i16x8_shr(wasm_i16x8_add(mixed[1], SPLAT16(128)), 8));
+			*to = wasm_u8x16_narrow_i16x8(low, high);
+		}
+	}
+	return 1;
+}
+
+/* The samples of a macroblock from opaque pixels again. Its groups have about these colors, and its brightness is the one with which a decoder
+ * shows the luminance of each pixel. A decoder mixes the colors of neighbouring groups, and cuts off what is brighter than white or darker than
+ * black. So a group can show more or less blue, green and red light than the source has. Its color moves a bit to make up for that.
+ *
+ * `allowed` is how much the mean of 8 x 8 samples may be wrong at this quality, see native/proofs/Spec/Loss.lean. A square may have about 14 times
+ * that as the root of the sum of its squares, and rounding takes half of it. The moves of a color get 6 times it, and those of the brightness 4.9
+ * times. No file of our public pictures was outside of the definition then. If nothing is allowed, nothing moves. */
 /* Proof: any-loads */
 STEP void
-sharpen(Blocks *b, const uint8_t *p, int stride, const Groups *u, const Groups *v)
+sharpen(Blocks *b, const uint8_t *p, int stride, const Groups *u, const Groups *v, const Inside *in, float allowed)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
-	needs(object(u, sizeof(Groups)) && object(v, sizeof(Groups)))
+	needs(object(u, sizeof(Groups)) && object(v, sizeof(Groups)) && (!in || INSIDE(in)))
 	writes(*b)
 )
 {
 	const vec middle = SPLAT16(128);
 	vec row[16], color[8];
-	for (int y = 0; y < 8; y++) {
-		const Neighbours own_u = neighbours_of(u->of[y + 1]), own_v = neighbours_of(v->of[y + 1]);
-		color[y] = wasm_u8x16_narrow_i16x8(wasm_i16x8_add(own_u.own, middle), wasm_i16x8_add(own_v.own, middle));
-		for (int k = 0; k < 2; k++) {
-			const Neighbours other_u = neighbours_of(u->of[y + 2 * k]), other_v = neighbours_of(v->of[y + 2 * k]);
-			vec mixed_u[2], mixed_v[2];
-			mix_tints(mixed_u, &own_u, &other_u);
-			mix_tints(mixed_v, &own_v, &other_v);
-			row[2 * y + k] = right_row(p + (2 * y + k) * stride, mixed_u, mixed_v, &SHADES);
+	Moves moves;
+	Groups new_u, new_v;
+	const int most = (int) (36 * allowed * allowed), most_light = (int) (24 * allowed * allowed);
+	find_light(row, p, stride, u, v, allowed > 0 ? &moves : NULL);
+	if (allowed > 0 && squares_of_moves(moves.u, FARTHEST) + squares_of_moves(moves.v, FARTHEST) >= FEW_MOVES)
+		for (int farthest = FARTHEST; farthest > 0; farthest >>= 1) {
+			move_colors(&new_u, u, moves.u, farthest, most, in);
+			move_colors(&new_v, v, moves.v, farthest, most, in);
+			if (move_light(row, u, v, &new_u, &new_v, &moves, most_light, in)) {
+				u = &new_u;
+				v = &new_v;
+				b->moved = 1;
+				break;
+			}
 		}
-	}
+	for (int y = 0; y < 8; y++)
+		color[y] = wasm_u8x16_narrow_i16x8(wasm_i16x8_add(wasm_v128_load(u->of[y + 1] + 1), middle), wasm_i16x8_add(wasm_v128_load(v->of[y + 1] + 1), middle));
 	store_light(b, row);
 	store_colors(b, color);
 }
@@ -1164,6 +1365,7 @@ typedef struct {
 	const uint8_t *y, *u, *v;    /* instead of the pixels */
 	int complete;                /* the planes consist of whole macroblocks */
 	int moving;                  /* a frame of an animation */
+	float allowed;               /* how much the mean of 8 x 8 samples may be wrong at this quality, in levels */
 	enum Effort effort;
 	const Unseen *unseen;        /* for each macroblock, or NULL */
 	size_t macroblocks;          /* how many of these there are */
@@ -1189,6 +1391,7 @@ typedef struct {
 	const Unseen *unseen;        /* for each macroblock, or NULL */
 	int complete;                /* the planes have all values of the last macroblock */
 	int moving;
+	float allowed;
 	int effort;
 	int large;                   /* more macroblocks than LARGE_PICTURE */
 	int stride, width, height;
@@ -1724,7 +1927,7 @@ PROMISE(
 		return;
 	repeat_groups(&u, &in);
 	repeat_groups(&v, &in);
-	sharpen(b, (const uint8_t *) (copy + 42), 80, &u, &v);
+	sharpen(b, (const uint8_t *) (copy + 42), 80, &u, &v, &in, s->allowed);
 }
 
 /* Are all pixels of a macroblock and the two around it on each side opaque? At the edges of the picture, this can say no. */
@@ -1769,7 +1972,7 @@ import_sharp(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left)
 	const uint8_t *const from = s->bgra + 4 * (left - 2);
 	if (find_groups(&u, &v, from, s->stride))
 		return 0;
-	sharpen(b, from + 2 * s->stride + 8, s->stride, &u, &v);
+	sharpen(b, from + 2 * s->stride + 8, s->stride, &u, &v, NULL, s->allowed);
 	return 0;
 }
 
@@ -3108,7 +3311,7 @@ PROMISE(
 	put_bits(h, 0, 1);                    /* no filter deltas */
 	h->parts = h->n;
 	put_bits(h, 0, 2);
-	put_bits(h, t->step, 7);
+	put_bits(h, v->steps[USUAL_STEPS], 7);
 	put_signed(h, t->mean, 4);
 	put_signed(h, t->second, 4);
 	put_signed(h, t->second, 4);
@@ -3974,7 +4177,7 @@ begin_strip(const Picture *s, int row, Strip *out)
 	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
 	const int large = macroblocks > LARGE_PICTURE, wanted = s->effort;
 	const int effort = wanted == EFFORT_SMALL ? ALL_COSTS : wanted == EFFORT_FAST || s->moving || large ? BY_ERRORS : macroblocks <= SMALL_PICTURE ? THOROUGH : BY_COSTS;
-	*out = (Strip) { .large = large, .complete = s->complete, .moving = s->moving, .effort = effort, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
+	*out = (Strip) { .large = large, .complete = s->complete, .moving = s->moving, .allowed = s->allowed, .effort = effort, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
 	if (s->unseen && (at > s->macroblocks || s->macroblocks - at < columns))
 		return 0;
 	if (s->unseen)
@@ -4116,28 +4319,24 @@ PROMISE(needs(object(to, sizeof(Settings)) && object(t, sizeof(Vp8Tuning)) && PI
 	to->large.least[1] = to->small.least[1];
 }
 
-/* The finer and coarser steps of a picture, and what a usual macroblock is worth: the mean of some that are spread over it. */
-static void
-prepare_varied(Vp8 *v, const Picture *s)
+/* What a usual macroblock of a picture is worth: the mean of some that are spread over it. If sharpen() moves the colors of many of them, the picture
+ * gets more points for its look than others of the same quality. This returns by how much all steps can be coarser, so that it gets about the same:
+ * 1 for more than 7 % of them, and 2 for more than 20 %. That would be too much for photos. */
+static int
+sample_picture(Vp8 *v, const Picture *s)
 PROMISE(
 	needs(ENCODER(v) && PICTURE(s))
-	writes(v->middle, whole(varied), whole(&current), whole(&around))
+	writes(v->middle, whole(&current), whole(&around))
+	gives(returned >= 0 && returned <= 2)
 )
 {
-	for (int i = 0; i < 2; i++) {
-		Vp8Tuning t = v->tuning;
-		t.step = clamp(v->steps[i ? COARSER_STEPS : FINER_STEPS], 0, 127);
-		set_steps(&varied[i], &t);
-		if (t.effort == EFFORT_SMALL)
-			need_stronger_waves(&varied[i], &t, s);
-	}
 	Macroblock *const m = &current;
 	const int columns = (s->width + 15) >> 4, rows = (s->height + 15) >> 4, all = columns * rows, apart = all < 2 * SAMPLED ? 1 : all / SAMPLED;
 	const int moved = apart < 3 ? 1 : (382 * (int64_t) apart + 500) / 1000;
 	float sum = 0;
-	int count = 0;
+	int count = 0, seen = 0, corrected = 0;
 	for (int row = 0; row < rows; row++)
-	LOOP(writes(row, sum, count, m->unseen, m->source, whole(&around)) keeps(row >= 0 && row <= rows && count >= 0) lessens(rows - row))
+	LOOP(writes(row, sum, count, seen, corrected, m->unseen, m->source, whole(&around)) keeps(row >= 0 && row <= rows && count >= 0) lessens(rows - row))
 	{
 		Strip strip;
 		Unseen unseen[COLUMNS];
@@ -4147,12 +4346,15 @@ PROMISE(
 		if (!strip_at(s, row, &strip, unseen))
 			break;
 		for (; column < columns; column += apart)
-		LOOP(writes(column, sum, count, m->unseen, m->source, whole(&around)) keeps(column >= 0 && count >= 0) lessens(columns > column ? columns - column : 0))
+		LOOP(writes(column, sum, count, seen, corrected, m->unseen, m->source, whole(&around)) keeps(column >= 0 && count >= 0) lessens(columns > column ? columns - column : 0))
 		{
 			m->unseen = strip.unseen ? strip.unseen[column] : 0;
 			if (m->unseen)
 				continue;
+			m->source.moved = 0;
 			load_source(m, &strip, column);
+			seen++;
+			corrected += m->source.moved;
 			const float worth = worth_of(m->source.wide_luma);
 			if (worth != NO_WORTH) {
 				sum += worth;
@@ -4161,6 +4363,22 @@ PROMISE(
 		}
 	}
 	v->middle = count ? sum / count : 0;
+	const int coarser = (100 * corrected > 7 * seen) + (5 * corrected > seen);
+	return clamp(coarser, 0, v->tuning.most_coarser > 1 ? 2 : 1);
+}
+
+/* The finer and coarser steps of a picture */
+static void
+set_varied(const Vp8 *v, const Picture *s)
+PROMISE(needs(ENCODER(v) && PICTURE(s)) writes(whole(varied)))
+{
+	for (int i = 0; i < 2; i++) {
+		Vp8Tuning t = v->tuning;
+		t.step = clamp(v->steps[i ? COARSER_STEPS : FINER_STEPS], 0, 127);
+		set_steps(&varied[i], &t);
+		if (t.effort == EFFORT_SMALL)
+			need_stronger_waves(&varied[i], &t, s);
+	}
 }
 
 static int
@@ -4182,11 +4400,18 @@ PROMISE(
 		return 0;
 	f->modes.start = output_end(&v->modes);
 	clear_edges(&v->above, columns);
-	if (v->tuning.effort == EFFORT_SMALL)
-		need_stronger_waves(&v->settings, &v->tuning, s);
 	v->vary = v->has_varied && !s->moving && columns * rows >= FEW_VARIED;
+	const int coarser = v->vary ? sample_picture(v, s) : 0;
+	/* All pictures that are coded together have the same steps. */
+	if (!number && coarser != v->coarser)
+		set_quantizers(v, coarser);
+	if (v->tuning.effort == EFFORT_SMALL) {
+		Vp8Tuning now = v->tuning;
+		now.step = v->steps[USUAL_STEPS];
+		need_stronger_waves(&v->settings, &now, s);
+	}
 	if (v->vary)
-		prepare_varied(v, s);
+		set_varied(v, s);
 	for (int row = 0; row < rows; row++)
 	COUNTS(row, rows, whole(runs), whole(v), whole(&current), whole(&around), whole(counts), whole(branches), whole(probs),
 		whole(&header), whole(&lanes), heap)
@@ -4216,7 +4441,7 @@ PROMISE(
 int
 vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *alpha, int moving)
 {
-	const Picture s = { .effort = v->tuning.effort, .bgra = bgra, .alpha = alpha, .moving = moving, .stride = stride, .width = width, .height = height,
+	const Picture s = { .effort = v->tuning.effort, .allowed = v->tuning.allowed, .bgra = bgra, .alpha = alpha, .moving = moving, .stride = stride, .width = width, .height = height,
 		.bytes = (size_t) stride * (height - 1) + 4 * width, .alpha_bytes = (size_t) width * height };
 	return add_picture(v, &s);
 }

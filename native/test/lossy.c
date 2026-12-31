@@ -146,7 +146,7 @@ shows_more(int w, int h, int px, int py, int x, int y, int alpha, int most)
 }
 
 /* What libwebp adds to its brightness for each color, and the parts of blue, green and red in the luminance */
-static const double SHOWN[3][2] = { { 2.0172, 0 }, { -0.3917, -0.8129 }, { 0, 1.5960 } }, PARTS[3] = { 9 / 128., 92 / 128., 27 / 128. };
+static const double SHOWN[3][2] = { { 33050 / 16384., 0 }, { -6418 / 16384., -13319 / 16384. }, { 0, 26149 / 16384. } }, PARTS[3] = { 9 / 128., 92 / 128., 27 / 128. };
 
 static double
 light_at(double value)
@@ -317,15 +317,41 @@ has_ties(const Source *p, int left, int top, int *close)
 	return tied;
 }
 
+/* Behind the edges of the picture, the last color goes on, and not that of the last pixel. */
+static void
+repeat_last(const Source *p, int left, int top, uint8_t color[2][8][8])
+{
+	for (int i = 0; i < 128; i++) {
+		const int x = smaller(i % 8, (p->w + 1 - left) / 2 - 1), y = smaller(i / 8 % 8, (p->h + 1 - top) / 2 - 1);
+		color[i / 64][i / 8 % 8][i % 8] = color[i / 64][y][x];
+	}
+}
+
+/* The colors that a decoder mixes for each pixel of the last macroblock of right_samples(), less 128 */
+static double mixtures[16][16][2];
+/* The colors of its groups and of those around it, less 128 */
+static int tints[2][10][10];
+
+/* The brightness of a pixel with its own color, as the encoder rounds it */
+static int
+usual_brightness(const Source *p, int x, int y)
+{
+	int sum = 0;
+	for (int c = 0; c < 4; c++)
+		sum += SHADES.bright[c & 1][c / 2] * (c == 3 ? 255 : channel_at(p, x, y, c));
+	return sum >> 15;
+}
+
 /* The colors of a picture, and the brightness of each pixel before it's rounded, for a macroblock. A color that nobody
  * sees is zero, and their brightness has no meaning. Returns whether these aren't the usual samples, or -1 if that's too close
  * to say, because the encoder calculates with fewer digits. `shown` can have the colors of the macroblock that a decoder gets, in the
- * order of its blocks. The brightness depends on these. `doubt` has what that can change in the brightness. */
+ * order of its blocks. The brightness depends on these. `doubt` has what that can change in the brightness. It is 0 only for pixels
+ * that keep the usual brightness. */
 static int
 right_samples(const Source *p, int left, int top, double light[16][16], double doubt[16][16], uint8_t color[2][8][8], const uint8_t *shown)
 {
 	const int columns = (p->w + 1) / 2, rows = (p->h + 1) / 2;
-	int tints[2][10][10], seen[10][10], weights[10][10], close = 0;
+	int seen[10][10], weights[10][10], close = 0;
 	for (int y = 0; y < 8; y++)
 		for (int x = 0; x < 8; x++) {
 			double four[3], ignored[3];
@@ -377,7 +403,7 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			const int w[4] = { 9 * weights[j][i], 3 * weights[j][beside], 3 * weights[other][i], weights[other][beside] }, parts = w[0] + w[1] + w[2] + w[3];
 			int other_tint = 0;
 			for (int c = 0; c < 2; c++) {
-				mixed[c] = trunc((w[0] * tints[c][j][i] + w[1] * tints[c][j][beside] + w[2] * tints[c][other][i] + w[3] * tints[c][other][beside]) * 16.0 / (parts ? parts : 1)) / 16;
+				mixed[c] = mixtures[y][x][c] = trunc((w[0] * tints[c][j][i] + w[1] * tints[c][j][beside] + w[2] * tints[c][other][i] + w[3] * tints[c][other][beside]) * 16.0 / (parts ? parts : 1)) / 16;
 				const double own = (value[0] * TINTS[c][0] + value[1] * TINTS[c][1] + value[2] * TINTS[c][2]) / (1 << 15);
 				other_tint |= own - mixed[c] < -1 || own - mixed[c] >= 1;
 			}
@@ -393,7 +419,7 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			const double rest = luminance - squares + m * m, gray = sqrt(fmax(0, rest)) - m;
 			/* The factors of the encoder have 15 digits, and its floats 24. Near zero, the root makes that larger. */
 			const double off = 0.01 + (fabs(mixed[0]) + fabs(mixed[1])) * sqrt(squares) / (1 << 15);
-			doubt[y][x] = 219 / 255. * (sqrt(fmax(0, rest + off)) - sqrt(fmax(0, rest - off)));
+			doubt[y][x] = 1e-9 + 219 / 255. * (sqrt(fmax(0, rest + off)) - sqrt(fmax(0, rest - off)));
 			/* The encoder cuts off fractions, so for numbers below 0, it adds up to 1 more. */
 			if (16 + 219 / 255. * gray < 0)
 				doubt[y][x] += 1;
@@ -408,20 +434,15 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			for (int c = 0; c < 2; c++)
 				color[c][y][x] = tint_of(uneven && far[1] > far[0] ? by_light : plain, c);
 		}
-	/* Behind the edges of the picture, the last color goes on, and not that of the last pixel. */
-	for (int i = 0; i < 64; i++) {
-		const int x = smaller(i % 8, columns - left / 2 - 1), y = smaller(i / 8, rows - top / 2 - 1);
-		for (int c = 0; c < 2; c++)
-			color[c][i / 8][i % 8] = color[c][y][x];
-	}
+	repeat_last(p, left, top, color);
 	return close ? -1 : uneven;
 }
 
 /* A macroblock of a still picture, as the encoder loads it */
 static void
-load_still(Blocks *b, const Source *p, int column, int row)
+load_still(Blocks *b, const Source *p, int column, int row, float allowed)
 {
-	const Picture picture = { .bgra = p->pixels, .alpha = p->opaque ? NULL : p->alpha, .alpha_bytes = p->w * p->h, .stride = 4 * p->w, .width = p->w, .height = p->h, .bytes = 4 * p->w * p->h };
+	const Picture picture = { .allowed = allowed, .bgra = p->pixels, .alpha = p->opaque ? NULL : p->alpha, .alpha_bytes = p->w * p->h, .stride = 4 * p->w, .width = p->w, .height = p->h, .bytes = 4 * p->w * p->h };
 	Strip strip;
 	strip_of(&picture, row, &strip);
 	int least = 255, most = 0;
@@ -431,6 +452,154 @@ load_still(Blocks *b, const Source *p, int column, int row)
 		most = most > alpha ? most : alpha;
 	}
 	load_pixels(b, &strip, column, (least < 255 ? UNSEEN_CLEAR : 0) | (most ? 0 : UNSEEN_LIGHT));
+}
+
+/* What the encoder did for the light of the groups in all macroblocks: how many have moved colors, how many have smaller moves than usual
+ * because of their colors or their brightness, and how many keep their colors because of the brightness */
+typedef struct {
+	long moved, less_color, less_light, kept;
+} Corrected;
+
+/* Does the encoder correct the light of the groups in a macroblock with uneven colors? Only if it and the two pixels around it are
+ * opaque. In a picture with transparent parts, there have to be such pixels on its left and right. */
+static int
+is_corrected(const Source *p, int left, int top)
+{
+	if (!p->opaque && (!left || left > p->w - 18 || top + 16 > p->h))
+		return 0;
+	for (int i = 0; i < 400; i++)
+		if (alpha_at(p, left - 2 + i % 20, top - 2 + i / 20) < 255)
+			return 0;
+	return 1;
+}
+
+/* A number with a fraction that floats could round to another whole number */
+static int
+is_unsure(double value, double most)
+{
+	return fabs(value - floor(value + 0.5)) < most;
+}
+
+static int
+limited(int move, int farthest)
+{
+	return move > farthest ? farthest : move < -farthest ? -farthest : move;
+}
+
+static int
+sum_of_squares(const int move[64], int farthest)
+{
+	int sum = 0;
+	for (int i = 0; i < 64; i++)
+		sum += limited(move[i], farthest) * limited(move[i], farthest);
+	return sum;
+}
+
+/* Correct the samples that right_samples() has found, with its mixtures. A decoder should show as much light of each channel in each group as there is
+ * in the source, so the colors move by up to 3, and the brightness with them. Returns 0 if they stay, and -1 if that's too close to say. */
+static int
+correct(const Source *p, int left, int top, double allowed, double light[16][16], double doubt[16][16], uint8_t color[2][8][8], Corrected *found)
+{
+	if (allowed <= 0)
+		return 0;
+	static const double WEIGHTS[2][3] = { { 112, -74.203, -37.797 }, { -18.214, -93.786, 112 } };
+	int move[2][64], unsure = 0;
+	double by[2][64];
+	for (int i = 0; i < 64; i++) {
+		double missing[3], root[3];
+		for (int c = 0; c < 3; c++) {
+			double source = 0, shown = 0;
+			for (int k = 0; k < 4; k++) {
+				const int x = i % 8 * 2 + k % 2, y = i / 8 * 2 + k / 2, value = channel_at(p, left + x, top + y, c);
+				/* In eighths of a level: 9539 is 8 / 32 * 255 / 219 with 15 digits. */
+				const int bright = doubt[y][x] > 0 ? floor(light[y][x] + 0.5) : usual_brightness(p, left + x, top + y);
+				const double gray = floor(32. * (bright - 16) * 9539 / 32768 + 0.5);
+				const double u = 16 * mixtures[y][x][0], v = 16 * mixtures[y][x][1];
+				const double added = c == 0 ? u + floor(u * 282 / 32768 + 0.5) : c == 1 ? floor(u * -6418 / 32768 + 0.5) + floor(v * -13319 / 32768 + 0.5) : floor(v * 26149 / 32768 + 0.5);
+				const double got = fmin(255, fmax(0, floor((gray + added + 4) / 8)));
+				unsure |= doubt[y][x] > 0 && is_unsure(light[y][x] + 0.5, 1e-3 + doubt[y][x]);
+				source += value * value;
+				shown += got * got;
+			}
+			root[c] = sqrt(shown);
+			missing[c] = sqrt(source) - root[c];
+		}
+		for (int c = 0; c < 2; c++) {
+			double sum = 0;
+			for (int k = 0; k < 3; k++)
+				sum += 0.35 / 255 * WEIGHTS[c][k] * missing[k];
+			unsure |= fabs(sum) < 3 && is_unsure(sum + 0.5, 1e-4);
+			int same = 1;
+			for (int k = 0; k < 8; k++)
+				same &= tints[k / 4][i / 8 + 1][i % 8 + 1] == tints[k / 4][i / 8 + 1 + (k % 4 - 1) % 2][i % 8 + 1 + (k % 4 - 2) % 2];
+			move[c][i] = same ? 0 : limited(floor(sum + 0.5), 3);
+		}
+		/* The light is a sum of squares: how much more of each channel one level of a color adds, against one level of brightness. In 1/16 */
+		const double all = 9 * root[0] + 92 * root[1] + 27 * root[2] + 1;
+		for (int c = 0; c < 2; c++)
+			by[c][i] = -16 * 219 / 255. * (9 * root[0] * SHOWN[0][c] + 92 * root[1] * SHOWN[1][c] + 27 * root[2] * SHOWN[2][c]) / all;
+	}
+	if (sum_of_squares(move[0], 3) + sum_of_squares(move[1], 3) < 64)
+		return unsure ? -1 : 0;
+	for (int farthest = 3; farthest; farthest /= 2) {
+		uint8_t to[2][8][8];
+		int less = 0, lit[64], sums[4] = { 0 }, fuzz = 0, too_much = 0;
+		for (int c = 0; c < 2; c++) {
+			int own = farthest;
+			while (own && sum_of_squares(move[c], own) > floor(36 * allowed * allowed + 1e-3))
+				own--;
+			less |= own < farthest;
+			for (int i = 0; i < 64; i++)
+				to[c][i / 8][i % 8] = 128 + limited(color[c][i / 8][i % 8] - 128 + limited(move[c][i], own), 112);
+		}
+		repeat_last(p, left, top, to);
+		for (int i = 0; i < 64; i++) {
+			double sum = 0;
+			for (int c = 0; c < 2; c++)
+				sum += (to[c][i / 8][i % 8] - color[c][i / 8][i % 8]) * by[c][i];
+			lit[i] = trunc(sum);
+			fuzz += sum != 0 && is_unsure(sum, 1e-3) ? 2 * abs(lit[i]) + 1 : 0;
+			sums[i / 32 * 2 + i / 4 % 2] += lit[i] * lit[i];
+		}
+		for (int k = 0; k < 4; k++) {
+			const double over = sums[k] - 64 * floor(24 * allowed * allowed + 1e-3);
+			too_much |= over > 0;
+			unsure |= fabs(over) <= fuzz;
+		}
+		if (too_much)
+			continue;
+		if (unsure)
+			return -1;
+		for (int i = 0; i < 256; i++) {
+			const int x = i % 16, y = i / 16;
+			double sum = 0;
+			for (int k = 0; k < 4; k++) {
+				/* The own group, and those that are nearest. What is behind an edge is like the last group, and others stay. */
+				const int gx = left / 2 + x / 2 + (k & 1 ? x % 2 * 2 - 1 : 0), gy = top / 2 + y / 2 + (k & 2 ? y % 2 * 2 - 1 : 0);
+				const int i = (gx < 0 ? 0 : smaller(gx, (p->w + 1) / 2 - 1)) - left / 2, j = (gy < 0 ? 0 : smaller(gy, (p->h + 1) / 2 - 1)) - top / 2;
+				sum += i >= 0 && i < 8 && j >= 0 && j < 8 ? (double[4]) { 9, 3, 3, 1 }[k] / 256 * lit[8 * j + i] : 0;
+			}
+			light[y][x] = fmin(255, fmax(0, light[y][x] + sum));
+			doubt[y][x] += sum ? 0.51 : 0;
+		}
+		memcpy(color, to, sizeof(to));
+		found->moved++;
+		found->less_color += less;
+		found->less_light += farthest < 3;
+		return 1;
+	}
+	found->kept += !unsure;
+	return unsure ? -1 : 0;
+}
+
+/* The samples of a macroblock as the encoder loads it, and those of the plain code, see right_samples() */
+static int
+find_samples(const Source *p, int column, int row, float allowed, Blocks *b, double light[16][16], double doubt[16][16], uint8_t color[2][8][8], Corrected *found)
+{
+	const int left = 16 * column, top = 16 * row, corrected = is_corrected(p, left, top);
+	load_still(b, p, column, row, allowed);
+	const int uneven = right_samples(p, left, top, light, doubt, color, p->opaque || corrected ? NULL : (const uint8_t *) b->chroma);
+	return uneven > 0 && corrected && correct(p, left, top, allowed, light, doubt, color, found) < 0 ? -1 : uneven;
 }
 
 /* How far a wave with this step can be from the source, as webpPrecision in Lossy.lean says: `part` of a step, and a bit for the numbers
@@ -516,12 +685,11 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	const int large = stride / 16 * (rows / 16) > LARGE_PICTURE;
 	const Worst bright = worst_errors(tuning, 0, large), colored = worst_errors(tuning, 1, large);
 	uint8_t *const close = calloc(stride / 16, rows / 16);
+	Corrected corrected = { 0 };
 	for (int i = 0; exact && i < stride / 16 * (rows / 16); i++) {
 		const int column = i % (stride / 16), row = i / (stride / 16);
 		Blocks b;
-		if (!p->opaque)
-			load_still(&b, p, column, row);
-		close[i] = right_samples(p, 16 * column, 16 * row, light[i], doubt[i], tints[i], p->opaque ? NULL : (const uint8_t *) b.chroma) < 0;
+		close[i] = find_samples(p, column, row, tuning->allowed, &b, light[i], doubt[i], tints[i], &corrected) < 0;
 	}
 	for (int y = 0; y < p->h; y++)
 		for (int x = 0; x < p->w; x++) {
@@ -683,8 +851,7 @@ check(int round)
 				list[i].planar ? ", planes" : list[i].opaque ? "" : ", alpha", t.step);
 			/* The largest errors are those of the coarser steps. */
 			Vp8Tuning coarsest = v->tuning;
-			if (v->frames[i].kinds[COARSER_STEPS])
-				coarsest.step = v->steps[COARSER_STEPS];
+			coarsest.step = v->steps[v->frames[i].kinds[COARSER_STEPS] ? COARSER_STEPS : USUAL_STEPS];
 			for (int k = 0; k < STEP_KINDS; k++)
 				kinds_seen[k] += v->frames[i].kinds[k];
 			compare(name, &list[i], payload, size, fine, &coarsest);
@@ -884,18 +1051,19 @@ check_hidden(const uint8_t *samples, const uint8_t *is_hidden, int size)
 /* What check_macroblock() has found: macroblocks with uneven colors, with transparent parts or opaque, and brightness beyond the usual range */
 typedef struct {
 	Error error[2];
-	long sharp[2], steps;
+	long sharp[2], steps, close;
+	Corrected corrected;
 } Found;
 
 /* A macroblock of a still picture against the plain code. Returns whether its colors are uneven, or -1 if that's too close to say. */
 static int
-check_macroblock(const Source *p, int column, int row, double light[16][16], Found *found)
+check_macroblock(const Source *p, int column, int row, float allowed, double light[16][16], Found *found)
 {
 	Blocks b;
 	double doubt[16][16];
 	uint8_t color[2][8][8];
-	load_still(&b, p, column, row);
-	const int uneven = right_samples(p, 16 * column, 16 * row, light, doubt, color, p->opaque ? NULL : (const uint8_t *) b.chroma);
+	const int uneven = find_samples(p, column, row, allowed, &b, light, doubt, color, &found->corrected);
+	found->close += uneven < 0;
 	if (uneven < 0)
 		return uneven;
 	found->sharp[p->opaque] += uneven;
@@ -929,6 +1097,10 @@ check_sharp(int count)
 		/* Some have about as many macroblocks as the first large ones. */
 		if (round % 100 == 0)
 			p = (Source) { .w = 16 * 799 + some(32), .h = 1 + some(16), .opaque = p.opaque };
+		Vp8Tuning tuning;
+		vp8_tuning(&tuning, some(4) ? 80 + some(13) : some(101));
+		if (!some(8))
+			vp8_tune_photo(&tuning);
 		const int size = 1 + some(6), colors = 2 + some(4), kind = some(6);
 		uint32_t list[6];
 		for (int i = 0; i < 6; i++)
@@ -949,10 +1121,11 @@ check_sharp(int count)
 		for (int row = 0; 16 * row < p.h; row++)
 			for (int column = 0; 16 * column < p.w; column++) {
 				double light[16][16];
-				if (check_macroblock(&p, column, row, light, &found) < 0)
+				if (check_macroblock(&p, column, row, tuning.allowed, light, &found) < 0)
 					continue;
-				/* A pixel with only its own color in all groups around its own. Faint ones of these also depend on the pixels beside them. */
-				const int beside = p.opaque ? 2 : 3, across = 2 * beside + 2;
+				/* A pixel with only its own color in all groups around its own. Faint ones of these also depend on the pixels beside them, and
+				 * colors can move if there are other ones beside them. */
+				const int beside = is_corrected(&p, 16 * column, 16 * row) ? 4 : p.opaque ? 2 : 3, across = 2 * beside + 2;
 				for (int i = 0; i < 256; i++) {
 					const int x = 16 * column + i % 16, y = 16 * row + i / 16;
 					if (x >= p.w || y >= p.h || !alpha_at(&p, x, y))
@@ -978,6 +1151,40 @@ check_sharp(int count)
 	printf("lossy: errors of sharp colors up to %.4f, and %.4f for translucent pixels, in %ld opaque macroblocks and %ld with transparent parts, with %ld flat pixels and %ld beyond the usual range\n", found.error[0].most, found.error[1].most, found.sharp[1], found.sharp[0], flat, found.steps);
 	if (found.sharp[0] < count / 8 || found.sharp[1] < count / 8 || flat < count || found.steps < count / 4)
 		fail("too few colors are uneven");
+	const Corrected *const c = &found.corrected;
+	printf("lossy: %ld macroblocks have moved colors. Because of limits, %ld of them moved less for their colors and %ld for their brightness, and %ld others stay. %ld are too close to say.\n", c->moved, c->less_color, c->less_light, c->kept, found.close);
+	if (c->moved < count / 2 || c->less_color < count / 20 || c->less_light < count / 200 || !c->kept || 5 * found.close > found.sharp[0] + found.sharp[1])
+		fail("too few colors move, or too few of them reach a limit");
+}
+
+/* A picture gets coarser steps if the colors of many macroblocks move: here, those of the first columns. The next one of the same queue keeps them, and
+ * a new queue starts again. */
+static void
+check_coarser(int quality, int photo, int most)
+{
+	static uint8_t pixels[4 * 160 * 160];
+	Vp8Tuning t;
+	vp8_tuning(&t, quality);
+	if (photo)
+		vp8_tune_photo(&t);
+	t.varied = 1;
+	Vp8 *const v = vp8_new(&t);
+	const int steps[3] = { v->steps[USUAL_STEPS], v->steps[USUAL_STEPS] + 1, v->steps[USUAL_STEPS] + 2 };
+	for (int columns = 0; columns <= 10; columns++) {
+		for (int i = 0; i < 160 * 160; i++) {
+			/* Thin red and green lines, and some noise between those and beside the next macroblock */
+			const int x = i % 160, line = x < 16 * columns && x % 16 < 14 ? x / 2 % 3 : 2, gray = 100 + some(50);
+			for (int c = 0; c < 4; c++)
+				pixels[4 * i + c] = c == 3 ? 255 : line == 0 ? (c == 2) * 255 : line == 1 ? (c == 1) * 255 : gray;
+		}
+		const int want = smaller(most, columns > 2 ? 2 : columns > 0 ? 1 : 0);
+		if (!vp8_add(v, pixels, 640, 160, 160, NULL, 0) || v->coarser != want || v->steps[USUAL_STEPS] != steps[want])
+			fail("Q%d, %d tenths of a picture with moved colors: %d more for its steps instead of %d", quality, columns, v->coarser, want);
+		memset(pixels, 128, sizeof(pixels));
+		if (!vp8_add(v, pixels, 640, 160, 160, NULL, 0) || v->coarser != want || !vp8_flush(v))
+			fail("the steps change in a queue");
+	}
+	vp8_free(v);
 }
 
 /* Each single pixel around a gray macroblock is enough to make its colors uneven, also next to one that nobody sees */
@@ -997,10 +1204,10 @@ check_borders(void)
 		pixels[4 * at + 2] = 255;
 		for (int k = 0; k < 48 * 48; k++)
 			pixels[4 * k + 3] = 255;
-		if (check_macroblock(&solid, 1, 1, light, &found) != 1)
+		if (check_macroblock(&solid, 1, 1, 3, light, &found) != 1)
 			fail("pixel %d beside an opaque macroblock changes nothing", i);
 		alpha[48 * 15 + 15] = pixels[4 * (48 * 15 + 15) + 3] = 0;
-		if (check_macroblock(&p, 1, 1, light, &found) != 1)
+		if (check_macroblock(&p, 1, 1, 3, light, &found) != 1)
 			fail("pixel %d beside a macroblock changes nothing", i);
 	}
 }
@@ -1455,6 +1662,12 @@ main(int argc, char **argv)
 	if (!divided_queues)
 		fail("a queue of noise has a single table of probabilities");
 	check_sharp(10 * n);
+	check_coarser(80, 0, 2);
+	check_coarser(90, 0, 2);
+	check_coarser(90, 1, 1);
+	check_coarser(80, 1, 0);
+	check_coarser(79, 0, 0);
+	check_coarser(91, 0, 0);
 	check_borders();
 	check_roots();
 	check_parts();

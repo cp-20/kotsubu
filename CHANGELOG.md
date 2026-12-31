@@ -44,6 +44,11 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 - **AVIF files of drawings and logos are 0.4 to 1.6 % smaller with the same look, and 1 to 5 % with `quality: 90`.** Those of screenshots get 0.3 to 0.5 %
   smaller, and 1 % with `quality: 90`. The encoder looks at the colors, too, when it chooses the size of a block, and can use one palette for
   16 × 16 pixels. That takes up to 0.03 ms more at 360 pixels. Photos stay as they are.
+- **Colored letters and thin lines look better in lossy WebP files with `quality` from 80 to 90.** Such a file has one color for 2 × 2 pixels, so edges
+  between strong colors showed more or less light than the source has. Now these colors move a little to make up for that, and the steps can be coarser for
+  the same look. For 925 public pictures with 360 pixels, files with `quality: 90` have 1 to 2 % fewer bytes at about the same points. At exactly the
+  same points, that's 6 % less for screenshots, 8 % for drawings, 1.9 % for photos and 1 % for scans and prints. At 80, it's 3.4, 3.1, 0.7 and 0.5 %. For
+  photos in JPEG files it starts at 85, with 1 % at 90. It takes up to 0.1 ms with 360 pixels. Without `quality`, hardly anything changes.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of

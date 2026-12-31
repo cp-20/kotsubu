@@ -1516,8 +1516,8 @@ vp8/encoder.c
     number_parts: 65536
     opaque_around: 0.25 result + 65536
     parts_fit: 65536
-    prepare_varied 1: 65536
-    prepare_varied 2: 65536
+    sample_picture 1: 65536
+    sample_picture 2: 65536
     put_bits: 0.125 result + 4096 frames + 65536
     repeat_colors 1: 0.5 result + 256 frames + 65536
     repeat_colors 2: 4 result + 1024 frames + 65536

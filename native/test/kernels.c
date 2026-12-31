@@ -672,7 +672,7 @@ lossy_steps(Vp8 *v, int step, int photo, vec (*out)[8])
 	v->tuning.step = step;
 	if (photo)
 		vp8_tune_photo(&v->tuning);
-	set_quantizers(v);
+	set_quantizers(v, 0);
 	const Settings *const s = &v->settings;
 	/* Only what makes levels. The numbers behind that are for estimates, which choose modes. */
 	_Static_assert(offsetof(Matrix, limit) == sizeof(*out), "those for levels come first");
