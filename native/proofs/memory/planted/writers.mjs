@@ -574,6 +574,17 @@ export default [
 ];
 
 export const programs = [
+    ["two empty square lists create an initial slot", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "count (front ++ back) = count front + count back", "count (front ++ back) = count front + 1 + count back"],
+    ["the held cursor stops on a right boundary", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "if c.stop ≤ i then", "if c.stop < i then"],
+    ["the previous square is advanced twice", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "⟨c.block + 1, c.stop + n⟩", "⟨c.block + 2, c.stop + n⟩"],
+    ["a cursor fails to add the next population", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "⟨c.block + 1, c.stop + n⟩", "⟨c.block + 1, n⟩"],
+    ["an initial search ignores one preceding empty square", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "c.block + bs.length, c.stop + count bs", "c.block + (bs.length - 1), c.stop + count bs"],
+    ["the upper endpoint is included in a held square", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "(here : i < c.stop)", "(here : i ≤ c.stop)"],
+    ["the cursor counts only signs in the target block", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "base + issued b⟩", "base + b.signs⟩"],
+    ["the held endpoint excludes the previous signs", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "⟨left.length, count left + issued b⟩", "⟨left.length, issued b⟩"],
+    ["the starting square is searched a second time", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "(afterBlock left x) (between.map issued ++ issued b :: rest) =", "(afterBlock left x) (issued x :: between.map issued ++ issued b :: rest) ="],
+    ["an initial cursor starts with an empty first mask", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "seek i ⟨0, issued x⟩", "seek i ⟨0, 0⟩"],
+    ["the initial cursor is limited to 31 squares", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "result.block < 32", "result.block < 31"],
     ["a correction consumes a sign position as well", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "size (x.signs.flatMap ops) + (Refine.bits x.tail).length ≤ 63", "size (x.signs.flatMap ops) + (Refine.bits x.tail).length ≤ 62"],
     ["a refinement list omits its first sign", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "(describe x).signs ≤ 63", "(describe x).signs ≤ 62"],
     ["the end record has a slot even for a block without signs", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "if x.signs.length = 0 then []", "if x.signs.length = 0 then [.plain 0]"],
