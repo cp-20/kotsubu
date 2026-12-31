@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["the gap starts at the previous sign", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "follows xs (k + path.length) rest", "follows xs (k + path.length - 1) rest"],
+    ["gap concatenation reverses the two halves", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "follows xs k (path ++ rest)", "follows xs k (rest ++ path)"],
+    ["an empty frequency hides a negative sign", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "xs k = .blank ∧ follows xs", "xs k = .first false ∧ follows xs"],
+    ["an old coefficient takes the opposite correction", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "(∃ v, xs k = .old v b)", "(∃ v, xs k = .old v (!b))"],
+    ["the next blank position is processed twice", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "| k, none :: path => xs k = .blank ∧ follows xs (k + 1)", "| k, none :: path => xs k = .blank ∧ follows xs k"],
+    ["the old coefficient skips its successor", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "(∃ v, xs k = .old v b) ∧ follows xs (k + 1)", "(∃ v, xs k = .old v b) ∧ follows xs (k + 2)"],
+    ["a blank entry contributes two zeros", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "zeros (path ++ [none]) = zeros path + 1 := by", "zeros (path ++ [none]) = zeros path + 2 := by"],
+    ["an old entry counts as a zero", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "zeros (path ++ [some b]) = zeros path := by", "zeros (path ++ [some b]) = zeros path + 1 := by"],
+    ["a zero appends a false correction", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "bits (path ++ [none]) = bits path", "bits (path ++ [none]) = bits path ++ [false]"],
+    ["the correction for the last old value comes first", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "bits (path ++ [some b]) = bits path ++ [b]", "bits (path ++ [some b]) = [b] ++ bits path"],
+    ["the last correction spills past the band", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "c.k + path.length ≤ scan.last + 1", "c.k + path.length ≤ scan.last + 2"],
+    ["the old frequency can already be zero", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "∀ i, good (xs i)", "∀ i, i < 0 → good (xs i)"],
     ["the current frequency is already corrected", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "if i < c.k then after low", "if i ≤ c.k then after low"],
     ["the unread part is from the next scan", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "else before (xs i)", "else after low (xs i)"],
     ["an old value is read at the next frequency", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "c.levels[c.k]! = before (xs c.k)", "c.levels[c.k]! = before (xs (c.k + 1))"],
