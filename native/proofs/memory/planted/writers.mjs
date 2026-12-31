@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["the AC table reads the next table's field rule", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "{ a with more := Fields.more mode k }", "{ a with more := Fields.more mode (k + 1) }"],
+    ["field lengths are assigned for the next scan mode", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "tables.mapIdx (withLengths mode)", "tables.mapIdx (withLengths (mode + 1))"],
+    ["the first part keeps the correction bits as well", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(field t).part .jpeg 0 (width mode t)", "(field t).part .jpeg 0 t.meaning.plain"],
+    ["the symbol suffix begins at bit one", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(field t).part .jpeg 0 (width mode t)", "(field t).part .jpeg 1 (width mode t)"],
+    ["the first part reads low bits before high bits", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(field t).part .jpeg 0 (width mode t)", "(field t).part .deflate 0 (width mode t)"],
+    ["the correction bits start before the symbol suffix ends", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(field t).part .jpeg (width mode t)", "(field t).part .jpeg (width mode t - 1)"],
+    ["the tail repeats a bit of the first field", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(t.meaning.plain - width mode t)", "(t.meaning.plain + 1 - width mode t)"],
+    ["the tail reads from the low end of the token", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(field t).part .jpeg (width mode t)", "(field t).part .deflate (width mode t)"],
+    ["combining the two fields places the sign last", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(first mode t).extra.join .jpeg (rest mode t) = field t", "(rest mode t).join .jpeg (first mode t).extra = field t"],
+    ["the format of table three need never be checked", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "t.meaning.code < 4 → ∃ a", "t.meaning.code < 3 → ∃ a"],
+    ["the token takes its format from the following slot", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "t.meaning.code < 4 → ∃ a, tables[t.meaning.code]?", "t.meaning.code < 4 → ∃ a, tables[t.meaning.code + 1]?"],
+    ["a reader accepts a suffix one bit longer than the payload", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(short : width mode t ≤ t.meaning.plain) :\n    (first", "(short : width mode t ≤ t.meaning.plain + 1) :\n    (first"],
+    ["the bits of a correction are prepended to the code", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "start ++ (rest mode t).bits .jpeg =", "(rest mode t).bits .jpeg ++ start ="],
+    ["one trailing bit escapes the emission check", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "= (word output t).bits .jpeg := by", "= ((word output t).bits .jpeg).tail := by"],
     ["a sequential mean retains eight bits with its prefix", "proofs/Spec/JpegFields.lean", "Spec.JpegFields", "then min symbol 7 else", "then min symbol 8 else"],
     ["the mean-only reader takes one less magnitude bit", "proofs/Spec/JpegFields.lean", "Spec.JpegFields", "7 else symbol\n  else if", "7 else symbol - 1\n  else if"],
     ["the AC table is treated as a mean table", "proofs/Spec/JpegFields.lean", "Spec.JpegFields", "if table < 2 then", "if table < 3 then"],
