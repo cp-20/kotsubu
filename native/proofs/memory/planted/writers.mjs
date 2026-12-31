@@ -432,6 +432,19 @@ export default [
 ];
 
 export const programs = [
+    ["a run sets the second bit before taking the logarithm", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "(blocks ||| 1).log2", "(blocks ||| 2).log2"],
+    ["the run exponent includes its implicit leading one", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "(blocks ||| 1).log2", "(blocks ||| 1).log2 + 1"],
+    ["the last block is omitted from the run category", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "(blocks ||| 1).log2", "((blocks - 1) ||| 1).log2"],
+    ["the run category is shifted into the low nibble", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "size blocks <<< 4", "size blocks <<< 3"],
+    ["a run of ends carries an AC magnitude bit", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "size blocks <<< 4", "(size blocks <<< 4) + 1"],
+    ["the run suffix is one bit too long", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "⟨size blocks, blocks - (1 <<< size blocks)⟩", "⟨size blocks + 1, blocks - (1 <<< size blocks)⟩"],
+    ["the suffix is taken from the previous block count", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "blocks - (1 <<< size blocks)", "blocks - 1 - (1 <<< size blocks)"],
+    ["the implicit run bit is subtracted at a fixed offset", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "blocks - (1 <<< size blocks)", "blocks - (1 <<< 8)"],
+    ["a run with nine suffix bits is considered short", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "↔ blocks ≤ 511", "↔ blocks ≤ 512"],
+    ["a run can use the symbol for sixteen zeros", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "(few : blocks ≤ 32767)", "(few : blocks ≤ 32768)"],
+    ["the decoder advances past a leading run bit", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "bit := c.bit + (payload blocks).size", "bit := c.bit + (payload blocks).size + 1"],
+    ["the current block is absent from the restored count", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "ends := blocks }", "ends := blocks - 1 }"],
+    ["the size of the run comes from the low nibble", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "s.endOfBand file (symbol blocks / 16) c", "s.endOfBand file (symbol blocks % 16) c"],
     ["a zero DC change is assigned one amplitude bit", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "if v = 0 then 0 else v.natAbs.log2 + 1", "if v = 0 then 1 else v.natAbs.log2 + 1"],
     ["an amplitude omits the highest significant bit", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "else v.natAbs.log2 + 1", "else v.natAbs.log2"],
     ["the magnitude of a negative coefficient is taken after clipping", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "else v.natAbs.log2 + 1", "else v.toNat.log2 + 1"],
