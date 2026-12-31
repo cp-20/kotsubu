@@ -14,6 +14,9 @@ export const optionIn = (all, name) => all >> 4 + 2 * Object.keys(choices).index
 const exact = { webp: choices.lossless, png: ["auto", true] };
 export const fits = (format, lossless = "auto") => (exact[format] ?? ["auto"]).includes(lossless);
 
+/** The same options, but with effort "balanced" instead of "small" */
+export const notSmall = all => (all >> 4 & 3) === choices.effort.indexOf("small") ? all & ~(3 << 4) : all;
+
 /** For quality "auto": nearly all pictures of any kind look good with these qualities, which is 71 points of SSIMULACRA2 or more. A
     picture gets what it needs instead, which can also be a bit more. This bit tells the C functions so. native/look.h has the goal. */
 export const enough = { webp: 80, jpeg: 75, "baseline-jpeg": 75, avif: 69 }, look = 1 << 10;

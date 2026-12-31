@@ -1,5 +1,5 @@
 // What `format: "auto"` means for a conversion
-import { enough, look } from "./options.mjs";
+import { enough, look, notSmall } from "./options.mjs";
 
 // A file with these qualities usually looks as good as a lossy WebP file with the ones in front: [WebP, AVIF, JPEG]. They are
 // medians of SSIMULACRA2 for photos and screenshots, which agree. Between them, the lines are straight.
@@ -54,3 +54,7 @@ export function staysWebp(kind, bytes, room, pixels, frames, before, after) {
     return pixels <= fewPixels || (time(avif) > enoughTime * room &&
         (time(webp) <= enoughTime * room || Math.max(frames / large.frames, before / large.before, after / large.after) > Math.max(1, room)));
 }
+
+/** The options for an AVIF animation whose frames count so many pixels together. From 2^28 before or 2^26 after resizing on, effort "small" is the
+    usual one: with twice as many, it could take 17 s on an EPYC 9V74, and Cloudflare allows 30, which is about 15 there. */
+export const movieWays = (ways, before, after) => before > 2 ** 28 || after > 2 ** 26 ? notSmall(ways) : ways;

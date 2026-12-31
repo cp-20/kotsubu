@@ -1,6 +1,6 @@
 // Animations that become AVIF files or not, for rules.mjs. Each has a name and the file.
 import sharp from "sharp";
-import { apng } from "../../test/inputs.mjs";
+import { apng, flatMovie } from "../../test/inputs.mjs";
 import { source } from "../../test/memory-cases.mjs";
 
 // Something moves over hills and through a band that never changes. `clear` tells which frames have a hole.
@@ -64,7 +64,12 @@ const options = [
     { format: "avif" }, { format: "avif", quality: "auto", width: 77 }, { format: "avif", quality: 30, effort: "small", colors: "fine" }, { format: "avif", quality: 100, effort: "fast" }, { format: "avif", quality: 80, colors: "simple", height: 41 },
     auto, { ...auto, effort: "small" }, ...[1, 5, 20, 50, Infinity].map(cpuMs => ({ ...auto, cpuMs })), { ...auto, effort: "small", cpuMs: 10 }, { ...auto, quality: 80, width: 100 }, { ...auto, quality: 100 }, { ...auto, lossless: true }, { ...auto, accept: "image/avif" }, { ...auto, accept: "image/avif,image/png;q=0" }, { ...auto, accept: "image/avif,image/png;q=0,image/jpeg;q=0" },
 ];
+// Something that moves, with a frame more than effort "small" takes for AVIF: each one after the first counts with 300 × 200 pixels and a sixteenth of all.
+// Its results are small, because planted.mjs repeats this for each mistake.
+const long = flatMovie.gif(1600, 1400, Array.from({ length: 1332 }, (_, i) => i ? { x: 10 * (i * 3 % 100), y: 10 * (i * 7 % 90), w: 300, h: 200, other: i % 2 } : { x: 0, y: 0, w: 1600, h: 1400 }));
+
 export const moving = [
+    ["a long GIF animation", long, "convert", { format: "avif", effort: "small", width: 80 }],
     ...films.flatMap(([name, file]) => [...options.map(o => [name, file, "convert", o]), [name, file, "optimize", { format: "avif", quality: 60 }], [name, file, "optimize", auto]]),
     ...large.flatMap(([name, file]) => [{ format: "avif", quality: name.includes("noise") ? 100 : 60 }, auto, { ...auto, width: 200 }, { ...auto, cpuMs: 20 }].map(o => [name, file, "convert", o])),
 ];

@@ -500,7 +500,8 @@ With `effort: "small"`, each part of an animation can move on its own: people, l
 then tells how far it went since the last frame, in quarters of a pixel. Otherwise, only the whole picture moves. Animations with a
 camera or drawn scenes are 12 % smaller at the same look, and some almost by half. For recordings of screens, it's 2 to 7 %, mostly from those
 with something that moves. A few get up to 4 % larger. It takes about
-1.4 times as long as the default, and at most twice.
+1.4 times as long as the default, and at most twice. To stay below the 30 s of the paid plan, this doesn't happen if [all frames count
+together](#limits-for-results) with more than 268,435,456 pixels before or 67,108,864 after resizing. Then the file is that of `effort: "balanced"`.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,

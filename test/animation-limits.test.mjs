@@ -144,3 +144,18 @@ test("metadata() only reads the headers of an animation", async () => {
         assert.deepEqual([frames, originalWidth, originalHeight, width, height], [2, 300, 200, 30, 20], kind);
     }
 });
+
+test("effort small is the usual one for AVIF animations with more than half of the pixels that they may have", async () => {
+    // Something that moves, so that both efforts make other files
+    const frames = n => [whole(512), ...Array.from({ length: n - 1 }, (_, i) => ({ x: 2 * (i * 3 % 100), y: 2 * (i * 7 % 90), w: 200, h: 150, other: i % 2 }))];
+    const [most] = [2 ** 26], count = n => countFrames(512, 512, 512, 512, frames(n))[1];
+    let n = 2;
+    while (count(n + 1) <= most) n++;
+    const sizes = [];
+    for (const length of [n, n + 1]) {
+        const file = flatMovie.gif(512, 512, frames(length)), results = [];
+        for (const effort of ["small", "balanced"]) results.push(Buffer.from((await convert(file, { format: "avif", effort })).data));
+        sizes.push(results[0].equals(results[1]));
+    }
+    assert.deepEqual(sizes, [false, true], `${n} frames`);
+});

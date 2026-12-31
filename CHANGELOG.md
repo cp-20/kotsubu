@@ -74,6 +74,7 @@ at 360 pixels, and three at 1000:
 - **These conversions take time:** of 26 public animations that were refused at 360 pixels, half take more than 64 ms as WebP and 153 as AVIF, and the
   slowest 137 and 421, on an AMD EPYC 9V74. The slowest file that we could make takes 5 and 10 s. Above the CPU limit of your plan, Cloudflare stops
   the Worker, and your code can't catch that. [How to refuse such files first](docs/limits.md#long-animations)
+- With `effort: "small"`, AVIF animations with more than half of these pixels get the usual effort. Otherwise, the slowest file would take 17 s.
 - `format: "auto"` makes WebP files of all animations that were refused until now, because AVIF takes even longer. With `cpuMs: Infinity`, they become AVIF.
 - **`metadata()` of an animation takes 0.16 ms instead of 12,** as a mean for 111 public ones, because it only reads the headers of the frames. So it
   doesn't notice damaged pixels in them any more.

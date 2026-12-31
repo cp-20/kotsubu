@@ -64,7 +64,7 @@ the server. So look at the CPU times of your own Worker.
 
 An animation can have 2000 frames, and [so many pixels](api.md#limits-for-results) that a conversion takes seconds. The slowest file that we could
 make took 5 s as WebP and 10 s as AVIF on an AMD EPYC 9V74, so expect about 10 and 20 s on Cloudflare. That is below the 30 s of the paid plan, but far
-above the free one. With `effort: "small"`, it took 17 s, and could be stopped even there.
+above the free one. `effort: "small"` takes no longer, because AVIF animations with more than half of the pixels that they may have get the usual effort.
 
 **When the time is over, Cloudflare stops the Worker, and `try` can't catch that.** The visitor gets an error page, and no line of your code
 runs any more. If you can't use a Durable Object or the paid plan, refuse such a file before you convert it. `metadata()` says whether it's an

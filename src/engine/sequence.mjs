@@ -2,6 +2,7 @@
 // go through another lossy codec.
 import { join } from "./core.mjs";
 import { mostFrameResults } from "./geometry.mjs";
+import { movieWays } from "./pick.mjs";
 
 // The number of the format for pixels, in core.mjs
 const rgba = 4;
@@ -36,7 +37,8 @@ function encodeMovie(v, av, p, { frames, loops, most, sums }, next) {
             if (status) return { status };
             if (!i) {
                 const [width, height, originalWidth, originalHeight] = sides, pixels = width * height;
-                if (p.refuses?.(pixels * frames, frames, ...sums ?? [originalWidth * originalHeight * frames, pixels * frames]) || pixels > most || (!sums && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, p.ways, frames, loops, colors.length, p.instead ? 1 : 0)) return { status: 413 };
+                const counted = sums ?? [originalWidth * originalHeight * frames, pixels * frames], ways = movieWays(p.ways, ...counted);
+                if (p.refuses?.(pixels * frames, frames, ...counted) || pixels > most || (!sums && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, ways, frames, loops, colors.length, p.instead ? 1 : 0)) return { status: 413 };
                 av.HEAPU8.set(colors, av._moving_colors());
                 image = { width, height, originalWidth, originalHeight, frames };
                 size = pixels * 4;

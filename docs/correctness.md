@@ -373,7 +373,7 @@ Writing usual pictures at quality 80 takes 5 to 19 ns for each pixel as WebP, 7 
 up to 220 ns for each pixel as WebP and 360 ns as PNG, but at most 2 ms for a whole picture. The
 slowest animations took 0.4 to 0.5 s until 0.12.0. They have 32 frames of 720 × 720 pixels, or 64 of 512 × 512,
 with noise. Now that an animation can have eight times as many pixels, the slowest file that we made takes 5 s as
-WebP, 10 s as AVIF, and 17 s with `effort: "small"`: an animated PNG file with 512 frames of 1024 × 1024 half
+WebP and 10 s as AVIF: an animated PNG file with 512 frames of 1024 × 1024 half
 transparent pixels, 16 bits for each number and Paeth filters, which becomes half as wide.
 
 An SVG file can ask for a lot of work with few bytes. So everything that draws has [a

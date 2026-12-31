@@ -32,6 +32,14 @@ func (n sums) times() float64 {
 	return max(float64(n.frames)/manyFrames, float64(n.before)/manyBefore, float64(n.after)/manyAfter)
 }
 
+// movieWays returns the options for an AVIF animation. With so many pixels, the effort Small is the usual one, see ../src/engine/pick.mjs.
+func movieWays(ways uint32, all sums) uint32 {
+	if (all.before > 1<<28 || all.after > 1<<26) && efforts[ways>>4&3] == Small {
+		return ways &^ (3 << 4)
+	}
+	return ways
+}
+
 // staysWebP tells whether an animation should be a WebP file and not an AVIF file, if it can be both. pixels are those of all frames of the result as
 // whole pictures, and there is so many times the usual time.
 func staysWebP(kind Format, size, pixels int, all sums, room float64) bool {
@@ -178,13 +186,14 @@ func (m *instance) film(ctx context.Context, f *source, size int, kind Format, s
 		return out, f.view.err
 	}
 	refused, opaque := result{status: statusLimit}, uint64(0)
+	all := sums{out.frames, int(f.word(6)), int(f.word(7))}
 	if s.instead != nil {
 		opaque = 1
-		if s.instead.format == WebP && staysWebP(kind, size, out.width*out.height*out.frames, sums{out.frames, int(f.word(6)), int(f.word(7))}, s.room()) {
+		if s.instead.format == WebP && staysWebP(kind, size, out.width*out.height*out.frames, all, s.room()) {
 			return refused, nil
 		}
 	}
-	at, err := call(ctx, m.movingStart, uint64(out.width), uint64(out.height), uint64(s.quality), uint64(s.ways), uint64(out.frames), uint64(plays),
+	at, err := call(ctx, m.movingStart, uint64(out.width), uint64(out.height), uint64(s.quality), uint64(movieWays(s.ways, all)), uint64(out.frames), uint64(plays),
 		uint64(len(meaning)), opaque)
 	if err != nil || at == 0 {
 		return refused, err

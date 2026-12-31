@@ -28,6 +28,7 @@ const mistakes = [
     ["geometry.mjs", "side <= bound ? side : bound", "bound", "bounds that make pictures larger"],
     ["geometry.mjs", "offer + 1 <= current", "offer <= current", "the winner of two files with the same size"],
     ["pick.mjs", "frames / large.frames", "0", "how many frames are too many for AVIF"],
+    ["pick.mjs", "before > 2 ** 28 ||", "", "how many pixels are too many for effort small"],
     ["options.mjs", `"fast", "small"`, `"small", "fast"`, "the order of efforts"],
     ["options.mjs", `"simple", "fine"`, `"fine", "simple"`, "the order of colors"],
     ["options.mjs", `png: ["auto", true]`, `png: ["auto"]`, "lossless PNG files"],
