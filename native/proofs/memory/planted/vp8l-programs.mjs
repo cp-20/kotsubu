@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the alpha mask stops before the highest bit of a WebP pixel", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "v &&& 0xff000000 = channel", "v &&& 0x7f000000 = channel"],
+    ["a WebP whole word loses the top bit of red", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "v &&& 0xffff) <<< 8", "v &&& 0x7fff) <<< 8"],
+    ["the blue byte of a whole color is taken from red", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "v >>> 16) &&& 255) |||", "v >>> 8) &&& 255) |||"],
+    ["an uncached WebP pixel does not shift its green byte", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "then 0 else lane + 1", "then 0 else lane"],
+    ["the blue channel of an uncached WebP copy goes to alpha", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "lane = 2 then 0 else", "lane = 2 then 3 else"],
+    ["a four-byte WebP pixel interchanges the bytes for red and blue", "proofs/Spec/Vp8lWholeWord.lean", "Spec.Vp8lWholeWord", "256 + c.b.toNat) * 256 + c.r.toNat", "256 + c.r.toNat) * 256 + c.b.toNat"],
     ["a speculative green code must use at least one bit", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "(r : Lookup g f i ks j) : i ≤ j", "(r : Lookup g f i ks j) : i < j"],
     ["a retained green code must use at least one bit", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "(r : Symbols c f pos i ks j) : i ≤ j", "(r : Symbols c f pos i ks j) : i < j"],
     ["an overrun leaves the bit cursor at the end of the lookup", "proofs/Spec/Vp8lGreenBoundary.lean", "Spec.Vp8lGreenBoundary", "let start := fromBit (i + bits) tag", "let start := i + bits"],
