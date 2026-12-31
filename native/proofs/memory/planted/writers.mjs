@@ -495,6 +495,18 @@ export default [
 ];
 
 export const programs = [
+    ["a raw JPEG word is recovered least significant bit first", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "word (w.bits .jpeg) = w := by", "word (w.bits .jpeg).reverse = w := by"],
+    ["the raw input takes fifteen bits as a whole word", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "whole : front.length = 16", "whole : front.length = 15"],
+    ["the first raw word is selected from the tail", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "Fragments.raw (word front) :: put k back", "Fragments.raw (word back) :: put k back"],
+    ["the raw suffix starts at its second bit", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "(word front) :: put k back", "(word front) :: put k (back.drop 1)"],
+    ["an aligned split loses a whole raw word", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "put (k + j) (left ++ right)", "put (k + j - 1) (left ++ right)"],
+    ["the second raw group is sent before the first", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "put k left ++ put j right", "put j right ++ put k left"],
+    ["the raw word can exceed sixteen bits", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "fits : w.size ≤ 16", "fits : w.size ≤ 17"],
+    ["the empty suffix produces an extra raw token", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "pos : 0 < w.size", "pos : 0 ≤ w.size"],
+    ["a raw string begins with its last physical word", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "put k (Last.bits (payload t) n k) = words t n k", "put k (Last.bits (payload t) n k) = (words t n k).reverse"],
+    ["the logical correction string begins one entry late", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "tokens (source string start stop) = words", "tokens (source string (start + 1) stop) = words"],
+    ["the physical sequence omits a partially filled last word", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "(List.range ((stop - start + 15) / 16)).map t", "(List.range ((stop - start) / 16)).map t"],
+    ["the correction string is encoded in the initial format", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "(tokens (source string start stop)).map (TokenBuffer.value 2)", "(tokens (source string start stop)).map (TokenBuffer.value 1)"],
     ["the final refinement count permits 32768 blocks", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "RunToken.says 2 a n ∧ n ≤ 32767 else", "RunToken.says 2 a n ∧ n ≤ 32768 else"],
     ["the stored refinement is interpreted as an initial word", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "then RunToken.says 2 a n", "then RunToken.says 1 a n"],
     ["the final initial pair is read backwards", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "else ACFinal.says a b n", "else ACFinal.says b a n"],
