@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["the last run disappears at the end of the scan", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "⟨[], RefinementClose.raw n⟩", "⟨[], []⟩"],
+    ["the next batch has a fresh zero count despite a carry", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "actual scan x.2 bs", "actual scan 0 bs"],
+    ["the first output token is interpreted as a pending count", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "actual scan x.2 bs", "actual scan x.1.length bs"],
+    ["the forced count uses the value after the reserve test", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "push (RefinementReserve.raw n) x.1", "push (RefinementReserve.raw (input n)) x.1"],
+    ["the two boundary outputs exchange places", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "push (encode s first) (encode s final)", "push (encode s final) (encode s first)"],
+    ["the expected trace repeats the earlier pending squares", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "expected s scan (next s scan old b) bs", "expected s scan old bs"],
+    ["the final pending list is extended by the first batch again", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "bs.foldl (next s scan) old", "(bs ++ bs.take 1).foldl (next s scan) old"],
+    ["the first refinement batch starts with one block pending", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "actual scan 0 bs =", "actual scan 1 bs ="],
+    ["the closing call forgets its final carried square", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "RefinementClose.words s.mode (pending s scan old bs)", "RefinementClose.words s.mode (pending s scan old bs).dropLast"],
+    ["the scan records two boundary pairs per call", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "calls.length = bs.length", "calls.length = 2 * bs.length"],
     ["the call consumes the old run even after a forced close", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "remaining s scan (keep old) b.src", "remaining s scan old b.src"],
     ["the input count keeps the old span after a forced close", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "if close n then 0 else n", "if close n then n else n"],
     ["the observed compacted array omits one source square", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "stored scan b.src b.stored.cells", "stored scan b.src.tail b.stored.cells"],
