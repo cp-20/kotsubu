@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["the compacted tail advances past the first unchecked level", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "collect xs (k + early.length) n", "collect xs (k + early.length + 1) n"],
+    ["the tail starts with the old bits in reverse", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "n) (bits early) =", "n) (bits early).reverse ="],
+    ["a refinement body starts one position late", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "scan.first (RefinementSource.length scan)", "(scan.first + 1) (RefinementSource.length scan)"],
+    ["an end marker precedes a quiet square", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "then body scan q else .blank :: body scan q", "then .blank :: body scan q else .blank :: body scan q"],
+    ["no end marker is reserved at a signed square", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "then body scan q else .blank :: body scan q", "then body scan q else body scan q"],
+    ["old bits are carried despite a new sign", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "upcoming xs i n = false", "upcoming xs i n = true"],
+    ["a quiet square drops previously held corrections", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "bs ++ bits (ACTarget.layout scan q 1).tail", "bits (ACTarget.layout scan q 1).tail"],
+    ["a signed block discards the corrections after its final sign", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "then bs else []) ++", "then bs else []) ++ [false] ++"],
+    ["a square can use no more than sixty-three listed levels including its end", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "(entries scan q).length ≤ 64", "(entries scan q).length ≤ 63"],
+    ["the count includes the following end as its own slot", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "= ACNotes.issued (RefinementSigns.note scan q)", "= ACNotes.issued (RefinementSigns.note scan q) + 1"],
     ["a blank enters the compacted level list", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "| .blank => []", "| .blank => [.blank]"],
     ["a retained level is stored twice", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "| c => [c]", "| c => [c, c]"],
     ["compacting uses the level after each selected position", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "retain (xs i) ++ collect", "retain (xs (i + 1)) ++ collect"],
