@@ -407,6 +407,10 @@ have such a system, use WebP or [`format: "auto"`](#the-smallest-format) for tra
 **iOS 18.5 repeats an AVIF animation that should play once.** We saw this in the simulator, also with a file that FFmpeg made. In iOS 26.2,
 and in Safari 27.2 on macOS 15, it stops at the last frame.
 
+**Safari plays long animations too slowly,** also files of other encoders. It needs more time for each frame, the more frames there are before it. In a test with
+Safari 27.2 on a virtual Mac, an AVIF animation with 1,912 frames took 470 seconds instead of 112. The first 160 frames or so were in time. The same
+frames were even slower in a file of libaom, and about as slow in a WebP file of libwebp.
+
 **JPEG.** `"baseline-jpeg"` always gives a baseline file with one scan, which the simplest
 decoders can read. With `"jpeg"`, files with more than 10,000 pixels are progressive, and
 up to Q80 only those with more than 16,384 (128 × 128). That is usually smaller. Below, one
