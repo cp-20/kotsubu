@@ -2,6 +2,18 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a raw token also carries a one-bit code", "jpeg-writer.c", "find_codes", "bits_of(0, used[i].meaning.plain);", "bits_of(1, used[i].meaning.plain);", keeps],
+    ["the raw field always takes sixteen bits", "jpeg-writer.c", "find_codes", "bits_of(0, used[i].meaning.plain);", "bits_of(0, 16);", keeps],
+    ["the raw pass writes into a chroma neighbor", "jpeg-writer.c", "find_codes", "t->bits[used[i].kind % KINDS] = bits_of(0,", "t->bits[(used[i].kind ^ 1) % KINDS] = bits_of(0,", keeps],
+    ["the raw pass overlooks the uncoded kind", "jpeg-writer.c", "find_codes", "used[i].meaning.code == NO_CODE) {", "used[i].meaning.code == 3) {", keeps],
+    ["a trial merge checks the first table instead of the second", "jpeg-writer.c", "find_codes", "if (used[i].meaning.code == c + 1)\n\t\t\t\tused[i].meaning.code = c;", "if (used[i].meaning.code == c)\n\t\t\t\tused[i].meaning.code = c;", keeps],
+    ["a trial merge resets the symbol number", "jpeg-writer.c", "find_codes", "used[i].meaning.code = c;", "used[i].meaning.code = c, used[i].meaning.symbol = 0;", keeps],
+    ["a trial merge also shortens the plain field", "jpeg-writer.c", "find_codes", "used[i].meaning.code = c;", "used[i].meaning.code = c, used[i].meaning.plain = 0;", keeps],
+    ["a trial merge leaves the second header in place", "jpeg-writer.c", "find_codes", "memset(&together.codes[c], 0, 2 * sizeof(Code));", "memset(&together.codes[c], 0, sizeof(Code));", "the trial removes the second header"],
+    ["a tie of the two JPEG sizes changes the headers", "jpeg-writer.c", "find_codes", "size_of(&together, counts) < size_of(t, counts)", "size_of(&together, counts) <= size_of(t, counts)", "a tie keeps the two headers"],
+    ["a trial takes the larger table", "jpeg-writer.c", "find_codes", "size_of(&together, counts) < size_of(t, counts)", "size_of(&together, counts) > size_of(t, counts)", "a tie keeps the two headers"],
+    ["a shorter table leaves the old words in place", "jpeg-writer.c", "find_codes", "size_of(t, counts)) {\n\t\t\t*t = together;", "size_of(t, counts)) {\n\t\t\tmemcpy(t->codes, together.codes, sizeof(t->codes));", "the chosen header and the entry for each kind come from the same table"],
+    ["a shorter table changes the words without their headers", "jpeg-writer.c", "find_codes", "size_of(t, counts)) {\n\t\t\t*t = together;", "size_of(t, counts)) {\n\t\t\tmemcpy(t->bits, together.bits, sizeof(t->bits));", "the chosen header and the entry for each kind come from the same table"],
     ["the first occurrence of a symbol starts at one", "jpeg-writer.c", "use_code", "of[used[i].meaning.symbol] = 0;", "of[used[i].meaning.symbol] = 1;", keeps],
     ["initialization clears the following byte instead", "jpeg-writer.c", "use_code", "of[used[i].meaning.symbol] = 0;", "of[used[i].meaning.symbol ^ 1] = 0;", keeps],
     ["a symbol borrows the frequency of the next kind", "jpeg-writer.c", "use_code", "+= counts[used[i].kind % KINDS];", "+= counts[(used[i].kind ^ 1) % KINDS];", keeps],

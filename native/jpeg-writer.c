@@ -2712,9 +2712,20 @@ PROMISE(
 	return size;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-sharing.h"
+/* Keep the value of each comparison operand. They may be evaluated
+ * in either order. The two tables are distinct objects. */
+#define size_of(input_, counts_) ({ \
+	uint64_t measured_ = size_of(input_, counts_); \
+	if ((input_) == t) separate_cost = measured_; else shared_cost = measured_; \
+	measured_; \
+})
+#endif
+
 /* If brightness and colors are in the same scan, they can have one code together. Its
  * tokens get a bit longer then, but another code takes 17 bytes and one for each symbol. */
-/* Proof: unwind find_codes.0:5 find_codes.3:3 */
+/* Proof: values; z3; separate; unwind find_codes.0:5 find_codes.3:3 */
 static void
 find_codes(Table *t, const uint32_t *counts, int type)
 PROMISE(
@@ -2729,24 +2740,54 @@ PROMISE(
 	memset(t->codes, 0, sizeof(t->codes));
 	for (int c = 0; c < CODES; c++)
 		use_code(&t->codes[c], c, used, n, counts, t->bits only_proof(, &issued));
+	only_proof(const uint64_t start = t->bits[KIND_WATCH]; int last = -1;)
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, bytes(t->bits, 8 * KINDS))
-		if (used[i].meaning.code == NO_CODE)
+	LOOP(
+		writes(i, last, bytes(t->bits, 8 * KINDS))
+		keeps(i >= 0 && i <= n && RAW_DONE(used, i, t->bits, start, last))
+		lessens(n - i)
+	)
+		if (used[i].meaning.code == NO_CODE) {
 			t->bits[used[i].kind % KINDS] = bits_of(0, used[i].meaning.plain);
+			only_proof(if (used[i].kind % 512 == KIND_WATCH) last = i;)
+		}
 	for (int c = 0; c < CODES; c += 2) {
 		if (!t->codes[c].symbols || !t->codes[c + 1].symbols)
 			continue;
+		only_proof(const Used was = KIND_SLOT < n ? used[KIND_SLOT] : (Used) { 0 };)
 		for (int i = 0; i < n; i++)
-		COUNTS(i, n, ALL(used))
+		LOOP(
+			writes(i, ALL(used))
+			keeps(i >= 0 && i <= n && MERGED_THROUGH(used, n, was, c, i))
+			lessens(n - i)
+		)
 			if (used[i].meaning.code == c + 1)
 				used[i].meaning.code = c;
 		Table together = *t;
 		memset(&together.codes[c], 0, 2 * sizeof(Code));
 		use_code(&together.codes[c], c, used, n, counts, together.bits only_proof(, &issued));
-		if (size_of(&together, counts) < size_of(t, counts))
+		only_proof(
+			const uint64_t old_bits = t->bits[KIND_WATCH];
+			const int old_count = t->codes[c + 1].symbols;
+			uint64_t separate_cost = 0, shared_cost = 0;
+			int shared = 0;
+			__CPROVER_assert(!together.codes[c + 1].symbols, "the trial removes the second header");
+		)
+		if (size_of(&together, counts) < size_of(t, counts)) {
 			*t = together;
+			only_proof(shared = 1;)
+		}
+		only_proof(
+			__CPROVER_assert(shared == (shared_cost < separate_cost), "a tie keeps the two headers");
+			__CPROVER_assert(t->bits[KIND_WATCH] == (shared ? together.bits[KIND_WATCH] : old_bits) &&
+				t->codes[c + 1].symbols == (shared ? 0 : old_count),
+				"the chosen header and the entry for each kind come from the same table");
+		)
 	}
 }
+#ifdef CBMC
+#undef size_of
+#endif
 
 /* ---- The file ---- */
 
