@@ -438,7 +438,8 @@ static void
 check_quarters(void)
 {
 	enum { MOST = 400 };
-	const int width = 64 + some(MOST - 64), height = 64 + some(MOST - 64), across = some(2), size = 4 + some(4 * 23), distance = some(2) ? size : -size;
+	/* The search compares 16 lines at a time, and those that come from outside don't count. */
+	const int width = 160 + some(MOST - 160), height = 160 + some(MOST - 160), across = some(2), size = 4 + some(4 * 23), distance = some(2) ? size : -size;
 	/* A line in quarters, which only has slow waves */
 	uint8_t line[4 * MOST + 8 * 24 + 16];
 	uint32_t noise = some(256);
