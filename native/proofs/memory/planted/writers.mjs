@@ -657,6 +657,15 @@ export default [
 ];
 
 export const programs = [
+    ["a DC check does not cover the final brightness block", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "i < per * per + 2 → range", "i + 1 < per * per + 2 → range"],
+    ["the first MCU is allowed an arbitrary previous predictor", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "range old → range current →", "old = 0 → range current →"],
+    ["the color observer tests a later predictor", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "base p r per w x y j i\n    let side", "base p r per w x y (j + 1) i\n    let side"],
+    ["one of the two color inputs is absent", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "i < light per + 2 →", "i < light per + 1 →"],
+    ["a blue DC token refers to the first table", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "if componentAt per i = 0", "if componentAt per i ≤ 1"],
+    ["the observed token belongs to the next slot", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "tokens[j * (light per + 2) + i]?", "tokens[j * (light per + 2) + i + 1]?"],
+    ["a brightness difference uses the opposite sign", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "(current - old)", "(old - current)"],
+    ["a color slot points at another source level", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "r.raw y a = [t]", "r.raw y (a + 1) = [t]"],
+    ["the observer skips the first MCU in its conclusion", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "MeanChunk.all p r per w x y n :=", "MeanChunk.all p r per w (x + 1) y n :="],
     ["a full-resolution DC group has four brightness blocks", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "if per = 2 then 4 else 1", "if per = 2 then 4 else 4"],
     ["the two color rows share a predictor", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "else i - light per + 1", "else 1"],
     ["the brightness field reuses the top address on the lower row", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "2 * (x + i / 2 * w) + i % 2", "2 * x + i % 2"],
