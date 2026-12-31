@@ -635,6 +635,16 @@ export default [
 ];
 
 export const programs = [
+    ["a batch may begin beyond the range of an end note", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "d.run ≤ 32735", "d.run ≤ 32767"],
+    ["the next signed square may be absent", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "0 < d.next.signs", "0 ≤ d.next.signs"],
+    ["the intervening blocks precede the prior sign", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "d.left ++ d.prior :: d.between", "d.left ++ d.between ++ [d.prior]"],
+    ["the next square is missing from the note list", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "notes (beginAt d.run) (blocks d)", "notes (beginAt d.run) (preceding d ++ d.right)"],
+    ["the note is taken from the next slot", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "d.left).index + 1 +", "d.left).index + 2 +"],
+    ["the check starts a correction word late", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "b.raw b.string b.first b.stop bs\n\ndef output", "b.raw b.string (b.first + 16) b.stop bs\n\ndef output"],
+    ["the replacement uses the following slot", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "ACRebuild.rebuilt v (index d)", "ACRebuild.rebuilt v (index d + 1)"],
+    ["the end words come from the input bit string", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "ACRebuild.physical b.raw", "ACRebuild.physical b.string"],
+    ["the next signed block owns the intervening corrections", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "ending d.prior.full v.odd d.between.length) bs", "ending d.next.full v.odd d.between.length) bs"],
+    ["one more reserved block is subtracted from the batch limit", "proofs/Spec/JpegRefinementNotice.lean", "Spec.JpegRefinementNotice", "d.between.length + 2 ≤ 32", "d.between.length + 3 ≤ 32"],
     ["a full block is counted in the next refinement run", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "if full then between else between + 1", "if full then between + 1 else between + 1"],
     ["an unfinished block loses its own run entry", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "if full then between else between + 1", "if full then between else between"],
     ["a missing end emits a one-block run", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "then .covered else .run between", "then .run 1 else .run between"],
