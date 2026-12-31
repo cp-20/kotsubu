@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["the leading interval drops a pending block", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "bs.length = span d", "bs.length + 1 = span d"],
+    ["the leading corrections lose the initial square", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "checked d v b (corrections bs)", "checked d v b (corrections bs.tail)"],
+    ["an empty leading interval emits one zero", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "output d v b = []", "output d v b = [0]"],
+    ["the leading end is decoded with the sign flag complemented", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "let e := selectedEnd (span d) v.odd", "let e := selectedEnd (span d) (!v.odd)"],
+    ["the leading end omits the first correction square", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "RefineEnd.ends c e = (x :: xs).length", "RefineEnd.ends c e = xs.length"],
+    ["the first block already has an active run", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "file (x :: xs) i 0 =", "file (x :: xs) i 1 ="],
+    ["the final square loses its pending correction", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "(x :: xs).map (updated scan), i +", "xs.map (updated scan), i +"],
+    ["the first token in a batch lives at offset zero of the entire file", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "(left.length + j) z", "j z"],
+    ["the leading run begins before the held bits", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "(w.bits .jpeg).length + (s.stream left).length", "(s.stream left).length"],
+    ["the leading corrections are followed by a second run", "proofs/Spec/JpegRefinementLeadRead.lean", "Spec.JpegRefinementLeadRead", "bit + (s.stream ws).length, 0)", "bit + (s.stream ws).length, 1)"],
     ["the leading end slot counts only squares of the current batch", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "d.run + d.left.length\n", "d.left.length\n"],
     ["a leading slot can follow another signed square", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "quiet d.left ∧", "quiet d.left.dropLast ∧"],
     ["the first signed square contributes to the incoming run", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "d.run + d.left.length\n", "d.run + d.left.length + 1\n"],
