@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["fifteen zeros are treated as a complete skip", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "List.replicate (z / 16) .skip ++ [.level", "List.replicate (z / 15) .skip ++ [.level"],
+    ["a remainder is taken modulo eight positions", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "++ [.level (z % 16) v]", "++ [.level (z % 8) v]"],
+    ["a gap reverses the sign of its following level", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "++ [.level (z % 16) v]", "++ [.level (z % 16) (-v)]"],
+    ["the 16-zero token drops its table bit", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "side * 256 + 240", "side * 128 + 240"],
+    ["the full zero token selects the other component", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "⟨2 + side, 240, 0⟩", "⟨3 - side, 240, 0⟩"],
+    ["the token count omits its level", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "z / 16 + 1 + (if", "z / 16 + (if"],
+    ["a full high field is charged for a raw token", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "then 8 else 7) < Signed.width", "then 8 else 7) ≤ Signed.width"],
+    ["the short progressive field is charged at seven bits", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "(if mode = 1 then 8 else 7) <", "(if mode = 1 then 7 else 7) <"],
+    ["full skips update the cursor by the number of tokens", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "after.k = c.k + 16 * n", "after.k = c.k + n"],
+    ["a full skip overwrites the array it must preserve", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "after.levels = c.levels ∧ after.ends", "after.levels = #[] ∧ after.ends"],
+    ["the level is written to the first skipped zero", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "c.levels.setIfInBounds (c.k + z) (v", "c.levels.setIfInBounds c.k (v"],
+    ["the first unconsumed place is the one just written", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "after.k = c.k + z + 1", "after.k = c.k + z"],
+    ["the restored level omits its approximation shift", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "(c.k + z) (v * 2 ^ scan.low)", "(c.k + z) v"],
+    ["a valid prefix permits the next level past the last position", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "(space : c.k + z ≤ scan.last)", "(space : c.k + z ≤ scan.last + 1)"],
     ["a first AC program emits the operations in reverse", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "xs.flatMap (stream mode side)", "xs.reverse.flatMap (stream mode side)"],
     ["one instruction is skipped during token collection", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "xs.flatMap (stream mode side)", "(xs.drop 1).flatMap (stream mode side)"],
     ["the action program always uses the brightness book", "proofs/Spec/JpegBandProgram.lean", "Spec.JpegBandProgram", "xs.flatMap (stream mode side)", "xs.flatMap (stream mode 0)"],
