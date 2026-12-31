@@ -2,6 +2,11 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the next payload begins inside a JPEG code", "jpeg-writer.c", "bits_of", "(entry >> 8) << plain % 32", "(entry >> 8) << (plain + 1) % 32", gives],
+    ["the code table records only the length of the prefix", "jpeg-writer.c", "bits_of", "<< 8 | ((entry & 255) + plain);", "<< 8 | (entry & 255);", gives],
+    ["the lowest prefix bit is missing before the suffix", "jpeg-writer.c", "bits_of", "(entry >> 8) << plain % 32", "((entry >> 8) & ~1u) << plain % 32", gives],
+    ["the last byte of a group of JPEG tokens is cleared", "jpeg-writer.c", "tokens_at", "return load64(p);\n}\n\n/* Proof: values */\nINLINE uint64_t\nbits_at", "return load64(p) & (UINT64_MAX >> 8);\n}\n\n/* Proof: values */\nINLINE uint64_t\nbits_at", gives],
+    ["the symbol ignores its table selection", "jpeg-writer.c", "bits_at", "return bits[kind];", "return bits[kind % 256];", gives],
     ["the mean uses the table of the other component", "jpeg-writer.c", "meaning_of", "{ high & 1, low, low }", "{ (high & 1) ^ 1, low, low }", gives],
     ["the mean omits the leading amplitude bit", "jpeg-writer.c", "meaning_of", "{ high & 1, low, low }", "{ high & 1, low, low ? low - 1 : 0 }", gives],
     ["a joined end uses the second AC table", "jpeg-writer.c", "meaning_of", "{ 2, 0, low }", "{ 3, 0, low }", gives],

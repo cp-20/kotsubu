@@ -2527,10 +2527,19 @@ PROMISE(
 	return n;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-sent.h"
+#endif
+
 /* The bits for a kind: a code with room for the plain bits, and the number of
  * all bits in the lowest byte. `entry` is that of number_codes(). */
+/* Proof: values */
 INLINE uint64_t
 bits_of(uint32_t entry, int plain)
+PROMISE(
+	needs(plain >= 0 && plain <= 255) writes()
+	SENT_GIVES(plain > 16 || !SENT_VALID(entry) || SENT_PREFIX(entry, plain, returned))
+)
 {
 	return ((uint64_t) (entry >> 8) << plain % 32) << 8 | ((entry & 255) + plain);
 }
@@ -2848,17 +2857,19 @@ PROMISE(
 	gives((w)->count < 8 && returned >= 0 && returned <= ROOM) \
 )
 
-/* What pack() reads. Its proof is much faster without the values. */
+/* The token bytes and the table entry read by pack(). */
+/* Proof: values */
 INLINE uint64_t
 tokens_at(const uint8_t *p)
-PROMISE(needs(object(p, 8)) writes())
+PROMISE(needs(object(p, 8)) writes() SENT_GIVES(returned == SENT_EIGHT(p)))
 {
 	return load64(p);
 }
 
+/* Proof: values */
 INLINE uint64_t
 bits_at(const uint64_t *bits, uint32_t kind)
-PROMISE(needs(object(bits, 8 * KINDS) && kind < KINDS) writes())
+PROMISE(needs(object(bits, 8 * KINDS) && kind < KINDS) writes() SENT_GIVES(returned == bits[kind]))
 {
 	return bits[kind];
 }
