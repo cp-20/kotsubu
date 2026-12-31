@@ -689,6 +689,14 @@ export default [
 ];
 
 export const programs = [
+    ["the byte buffer uses a fixed short width", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "ws.flatMap (TokenBuffer.put s.mode)", "ws.flatMap (TokenBuffer.put 0)"],
+    ["the token bytes are concatenated backwards", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "ws.flatMap (TokenBuffer.put s.mode)", "ws.reverse.flatMap (TokenBuffer.put s.mode)"],
+    ["the byte offset starts one word later", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "i * TokenBuffer.size s.mode", "(i + 1) * TokenBuffer.size s.mode"],
+    ["one unrelated byte is inserted before the words", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "(packed s ws ++ tail).drop", "(0 :: (packed s ws ++ tail)).drop"],
+    ["the byte count includes an extra sentinel", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "ws.length * TokenBuffer.size s.mode", "ws.length * TokenBuffer.size s.mode + 1"],
+    ["the selected integer is rounded down to a byte", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "read s ws tail i = x", "read s ws tail i = x % 256"],
+    ["the integer inverse sees the neighboring kind", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "i = PhysicalLookup.resolve s x", "i = PhysicalLookup.resolve s (x + 1)"],
+    ["the recovered byte list misses the final input", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "tail = xs.map some", "tail = xs.dropLast.map some"],
     ["the selected code takes its meaning from the following slot", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "let t := unpack s x j", "let t := unpack s x (j + 1)"],
     ["the prefix table sees a truncated integer", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "Passes.load s.bits s.mode x =", "Passes.load s.bits s.mode (x / 2) ="],
     ["the first part uses a different format", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "Separated.first s.mode (s.item t)", "Separated.first 1 (s.item t)"],
