@@ -555,7 +555,7 @@ them are left from earlier frames. So the goal is 79 points for the frames that 
 
 | Public animations | WebP | Frames below 71 points |
 | --- | ---: | ---: |
-| 238, 360 pixels | -12 % | 6.0 % (5.1 %) |
+| 238, 360 pixels | -12 % | 5.5 % (5.1 %) |
 | 160, 1000 pixels | -8 % | 6.7 % (8.3 %) |
 
 The same for AVIF, compared with Q69. We fitted the formula ten times, each time without a tenth of the pictures, and counted only these:

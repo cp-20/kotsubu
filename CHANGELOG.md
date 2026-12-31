@@ -18,12 +18,13 @@ frame needs, and more from there on if a later one needs that. For public record
 
 | | Animations | Bytes, on average | Frames below 71 points | With one quality for all and the same bytes |
 | --- | ---: | ---: | ---: | ---: |
-| 360 pixels | 238 | -11.8 % | 133 → 157 of 2,624 | 221 |
+| 360 pixels | 238 | -11.9 % | 133 → 145 of 2,624 | 221 |
 | 1000 pixels | 160 | -8.4 % | 148 → 120 of 1,782 | 195 |
 
 - These frames have 80 points on average instead of 82, and 79 instead of 81.
 - 31 and 37 of the files are more than 1 % larger, because Q80 was too little: up to 1.6 times at 360 pixels, and 2.2 times at 1000. All bytes together are 11.6 % and 3.3 % less.
 - It takes 0.3 ms longer at 360 pixels and 0.1 at 1000 (medians, of 17 and 22 ms). Animations that get larger take 11 % longer on average.
+- Drawings whose first frame takes fewer bytes without losses stay without them, also if their quality is low.
 - With a `quality`, animations stay the same, byte for byte. `quality: 80` gives the files of before.
 
 **AVIF files of screenshots, charts and drawings are 5 to 6 % smaller with the same look.** For small blocks, the encoder compares more predictions

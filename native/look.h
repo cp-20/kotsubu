@@ -12,7 +12,7 @@
 #endif
 /* No quality is lower, because text on flat ground looks worse there than the points say. Some pictures would need more than the highest one,
  * but their files would grow fast. */
-enum { LEAST_WEBP = 50, MOST_WEBP = 88 };
+enum { LEAST_WEBP = 50, USUAL_WEBP = 80, MOST_WEBP = 88 };
 /* So many points more than LOOK_TARGET have to be the goal for a frame of a WebP animation. Later frames look worse than it, because parts of them
  * are left from earlier ones. With this number, 238 public animations had about as many bad frames as with Q80. */
 enum { MORE_FOR_FRAMES = 4 };

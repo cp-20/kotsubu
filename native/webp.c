@@ -1257,6 +1257,8 @@ struct Movie {
 	 * that pictures without losses may need if nobody looks at the other way. */
 	size_t squares;
 	int share;
+	/* The same for the usual quality, if choose_quality() found a lower one for the first picture, or 0 */
+	size_t usual;
 	size_t refused;              /* This picture needs more bytes than this without losses. */
 	/* Recent rectangles, with their hidden squares behind them. Later
 	 * frames often repeat one of them. */
@@ -3859,9 +3861,11 @@ PROMISE(
 		/* Most symbols need a little more than 3 / 8 of a byte. How many bytes a frame needs without losses for
 		 * its work depends on the pictures, so the last ones tell. Patterns with few colors can need far less. */
 		const size_t guess = alpha_size(l, l->count - 1) + 40 + l->symbols / 8 * 3;
+		/* As for add_only_exact(): with the usual quality, the first picture would have more symbols. */
+		const size_t longer = m->usual > m->squares && m->squares ? (uint64_t) guess * m->usual / m->squares : guess;
 		Queued q = m->queue[m->waiting - 1];
 		/* It may be there already. */
-		const size_t size = q.chunk_size || guess <= m->refused ? q.chunk_size : code_exact(m, (const uint32_t *) img->frame, changed, marks, clear, guess, &q);
+		const size_t size = q.chunk_size || longer <= m->refused ? q.chunk_size : code_exact(m, (const uint32_t *) img->frame, changed, marks, clear, longer, &q);
 		learn_sizes(m, size, guess);
 		if (size) {
 			forget_recent(m);
@@ -3873,14 +3877,14 @@ PROMISE(
 		}
 	} else if (m->lost >= MOST_LOST)
 		m->lost++;
-	m->squares = m->refused = 0;
+	m->squares = m->refused = m->usual = 0;
 	check_movie(IN_CALL, m);
 	return way;
 }
 
 /* Guess from a few squares of the picture how many bytes it needs with losses. The first one is large, and has no earlier ones to learn from. */
 static size_t
-guess_squares(const Movie *m, const Image *img, const Picked *p)
+guess_squares(const Movie *m, const Image *img, const Picked *p, int quality)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)) && STARTED(m, img) && PICKED(m, p))
 	needs(growing(m->hidden, m->hides, MASK_SIZE(m)))
@@ -3891,13 +3895,30 @@ PROMISE(
 	fewer_macroblocks(p->q.rect.w, p->q.rect.h, m->width, m->height);
 	(void) product(m->height, m->width);
 	(void) picture_size(m->width, m->height);
-	vp8_tuning(&tuning, m->config.quality);
+	vp8_tuning(&tuning, quality);
 	return guess_seen((const uint32_t *) img->frame, m->width, m->height, p->q.rect, p->hides ? m->hidden : NULL, tuning.step, m->frames ? 64 : 256);
+}
+
+/* How many bytes a picture may need without losses until add_only_exact() gives up. More than `most`, because it's only a guess.
+ * With a low quality, it would seem too early that the first picture needs too many. If choose_quality() found that quality, look for as long as with
+ * the usual one, and take the way with fewer bytes. Otherwise, a file without losses could get losses and more bytes. */
+static size_t
+until(Movie *m, const Image *img, const Picked *p, size_t most, size_t few)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)) && STARTED(m, img) && PICKED(m, p))
+	needs(growing(m->hidden, m->hides, MASK_SIZE(m)))
+	writes(m->usual)
+)
+{
+	const size_t more = most + most / 8;
+	m->usual = m->frames || !m->looks || m->config.quality >= USUAL_WEBP ? 0 : guess_squares(m, img, p, USUAL_WEBP);
+	const size_t longer = m->usual < few ? m->usual : few;
+	return longer > more ? longer : more;
 }
 
 /* If a picture surely needs fewer bytes without losses, the lossy encoder has nothing to do. If the way is
  * UNKNOWN_WAY, the picture isn't in the queue, but p->q may already have its chunk. Returns an HTTP status, or 0.
- * Proof: inline start_lossy; separate; parts 2 */
+ * Proof: inline start_lossy; separate; parts 4 */
 static int
 add_only_exact(Movie *m, const Image *img, Rect changed, const uint16_t *marks, Picked *p, int *way)
 PROMISE(
@@ -3921,9 +3942,9 @@ PROMISE(
 	const Rect r = p->q.rect;
 	const size_t area = p->hides ? visible_area(m->hidden, r.w, r.h) : product(r.h, r.w);
 	if (area <= SYMBOLS && exact_fits(m, changed)) {
-		m->squares = guess_squares(m, img, p);
+		m->squares = guess_squares(m, img, p, m->config.quality);
 		/* The squares say too much about noise. It takes many bytes in both ways, so it is always compared. */
-		const size_t few = area / 4 + 64, guess = m->squares < few ? m->squares : few, some = m->squares * m->share / 256, most = some < few ? some : few, tried = most + most / 8;
+		const size_t few = area / 4 + 64, guess = m->squares < few ? m->squares : few, some = m->squares * m->share / 256, most = some < few ? some : few, tried = until(m, img, p, most, few);
 		status = queue_room(m, area, 0);
 		const size_t size = status ? 0 : code_exact(m, (const uint32_t *) img->frame, changed, marks, p->clear, tried, &p->q);
 		m->refused = size ? 0 : tried;

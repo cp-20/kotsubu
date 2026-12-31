@@ -125,6 +125,28 @@ test("a WebP animation gets the quality that its first frame needs, and a higher
     assert(rest(auto) > (rest(below) + 3 * rest(above)) / 4, `${rest(below)}, ${rest(auto)}, ${rest(above)}`);
 });
 
+// With a low quality, the first frame of these seemed to need too many bytes without losses, so the file got losses and more bytes.
+test("a WebP animation of a drawing has no losses if that takes fewer bytes, also with a low quality", async () => {
+    const side = 150;
+    for (const seed0 of [2457, 2484, 2550, 2603]) {
+        let seed = seed0;
+        const next = n => ((seed = Math.imul(seed, 1103515245) + 12345 >>> 0) >>> 16) % n, color = () => [next(256), next(256), next(256)];
+        const back = color(), cell = 3 + next(8), inks = Array.from({ length: 2 + next(3) }, color), share = 10 + next(50);
+        const tile = Array.from({ length: 16 }, () => next(100) < share ? 1 + next(inks.length) : 0), light = next(3) === 2, data = Buffer.alloc(3 * side * side);
+        for (let i = 0; i < data.length; i++) {
+            const at = Math.floor(i / 3), x = at % side, y = Math.floor(at / side), ink = tile[Math.floor(y / cell) % 4 * 4 + Math.floor(x / cell) % 4];
+            data[i] = (ink ? inks[ink - 1] : back)[i % 3] * (light ? 200 + x / 3 : 256) / 256;
+        }
+        const one = sharp(data, { raw: { width: side, height: side, channels: 3 } }), other = one.clone().composite([{ input: { create: { width: 8, height: 8, channels: 3, background: "white" } }, left: 20, top: 20 }]);
+        const file = await sharp(await Promise.all([one, other].map(p => p.png().toBuffer())), { join: { animated: true } }).webp({ lossless: true, delay: [200, 200] }).toBuffer();
+        for (const width of [120, 150]) {
+            const [auto, usual] = await Promise.all(["auto", enough.webp].map(async quality => Buffer.from((await convert(file, { width, quality })).data)));
+            if (usual.includes("VP8 ")) continue;
+            assert(auto.length <= usual.length, `${seed0} at ${width}: ${auto.length} bytes, and ${usual.length} without losses`);
+        }
+    }
+});
+
 test("quality auto goes with the other options", async () => {
     const source = pixels(300, 200, 9), file = await source.clone().png().toBuffer(), exact = await convert(file, { quality: "auto", lossless: true });
     assert(Buffer.compare(await sharp(Buffer.from(exact.data)).removeAlpha().raw().toBuffer(), await source.clone().raw().toBuffer()) === 0);
