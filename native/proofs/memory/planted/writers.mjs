@@ -623,6 +623,18 @@ export default [
 ];
 
 export const programs = [
+    ["a shifted AC list begins one coefficient late", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "endAt k (levels low xs)", "endAt (k + 1) (levels low xs)"],
+    ["a coefficient at the end requires an initial marker", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "if endAt scan.first xs ≤ scan.last then", "if endAt scan.first xs ≤ scan.last + 1 then"],
+    ["a stored end records the following run", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "ACFinal.says a b blocks", "ACFinal.says a b (blocks + 1)"],
+    ["the end words are stored in reverse fields", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "suffix = ACFinal.stored a b", "suffix = ACFinal.stored b a"],
+    ["an empty end is a zero-length run", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "else blocks = 1 ∧", "else blocks = 0 ∧"],
+    ["a complete initial band leaves a stray word", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "∧ suffix = []", "∧ suffix = [0]"],
+    ["the occupied AC intervals are written after the run", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "= ws.flatten ++ suffix := by\n  rw [words", "= suffix ++ ws.flatten := by\n  rw [words"],
+    ["an initial physical interval starts after its first word", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "(left.length + i) x", "(left.length + i + 1) x"],
+    ["the initial scan starts on the preceding coefficient", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "⟨start, 0, scan.first, image⟩", "⟨start, 0, scan.first - 1, image⟩"],
+    ["the initial scan advances by its token count in bits", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "start + (s.stream part).length", "start + part.length"],
+    ["the initial end does not consume the present block", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "remaining scan xs blocks, endAt", "remaining scan xs (blocks + 1), endAt"],
+    ["the initial scan forgets the requested low bits", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "InitialRead.restore scan.low image xs", "InitialRead.restore 0 image xs"],
     ["the DC interval starts from the current rather than previous mean", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "(q 0 - previous)", "(q 0 - q 0)"],
     ["the sequential block uses the first AC level for its mean", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "(q 0 - previous)", "(q 1 - previous)"],
     ["the DC and AC intervals use opposite tables", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "∧ observed q t e side ∧", "∧ observed q t e (1 - side) ∧"],
