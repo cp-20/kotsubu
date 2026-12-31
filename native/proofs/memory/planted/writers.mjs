@@ -439,6 +439,19 @@ export default [
 ];
 
 export const programs = [
+    ["the bit offset of a correction path is one too early", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "{ c with bit := i }", "{ c with bit := i - 1 }"],
+    ["moving the bit origin erases the coefficient array", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "{ c with bit := i }", "{ c with bit := i, levels := blank }"],
+    ["moving to the signs changes the position in the band", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "{ c with bit := i }", "{ c with bit := i, k := c.k + 1 }"],
+    ["every place in a refinement path needs a bit", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "walk scan c xs) (i + (bits xs).length) := by\n  induction", "walk scan c xs) (i + xs.length) := by\n  induction"],
+    ["even a zero-length path has a following level", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "c.k + xs.length ≤ scan.last + 1 := by", "c.k + xs.length ≤ scan.last := by"],
+    ["moving the bit origin grants a free correction step", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "(zeros xs + z) (atBit c i)", "(zeros xs + z + 1) (atBit c i)"],
+    ["the code reader passes a starting bit one too late", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "(zeros xs + z) (atBit c i)", "(zeros xs + z) (atBit c (i + 1))"],
+    ["the free position after a signed path can already be occupied", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "(empty : (walk scan c xs).levels[(walk scan c xs).k]! = 0)", "(empty : (walk scan c xs).levels[(walk scan c xs).k]! ≠ 0)"],
+    ["the next free position is skipped by the correction reader", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "file 64 (zeros xs) (atBit c i)", "file 64 (zeros xs + 1) (atBit c i)"],
+    ["the refinement reader may use fewer correction steps for a new level", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "file 64 (zeros xs) (atBit", "file 62 (zeros xs) (atBit"],
+    ["the whole tail stops one place before its end", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "(last : (walk scan c xs).k = scan.last + 1)", "(last : (walk scan c xs).k = scan.last)"],
+    ["the final correction pass is restricted to fifteen zeros", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "file 64 64 (atBit c i)", "file 64 15 (atBit c i)"],
+    ["the last band step reads only 63 old coefficients", "proofs/Spec/JpegWalkBits.lean", "Spec.JpegWalkBits", "file 64 64 (atBit c i)", "file 63 64 (atBit c i)"],
     ["raw corrections retain one bit of their kind", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "t i % 2 ^ 23", "t i % 2 ^ 24"],
     ["one correction word has fifteen positions", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "min 16 (n - 16 * i)", "min 15 (n - 16 * i)"],
     ["adjacent groups share one correction bit", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "min 16 (n - 16 * i)", "min 16 (n - 15 * i)"],
