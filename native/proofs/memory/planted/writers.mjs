@@ -2,6 +2,12 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a group list loses the last selected index", "jpeg-writer.c", "add_ones", "return __builtin_popcount(byte);\n}\n\n/* Which blocks", "return __builtin_popcount(byte & 127);\n}\n\n/* Which blocks", gives],
+    ["the selected groups are written from the other end of the mask", "jpeg-writer.c", "add_ones", "store64(to, load64(ORDERS[byte]) + more);", "store64(to, load64(ORDERS[255 - byte]) + more);", gives],
+    ["the first group loses its block offset", "jpeg-writer.c", "add_ones", "load64(ORDERS[byte]) + more", "load64(ORDERS[byte]) + (more & ~UINT64_C(255))", gives],
+    ["the last group does not receive its block offset", "jpeg-writer.c", "add_ones", "load64(ORDERS[byte]) + more", "load64(ORDERS[byte]) + (more & UINT64_C(0x00ffffffffffffff))", gives],
+    ["a selected group starts after its assigned place", "jpeg-writer.c", "add_ones", "store64(to, load64(ORDERS[byte]) + more);", "store64(to, (load64(ORDERS[byte]) + more) << 8);", gives],
+    ["a group reports one extra index for a hole", "jpeg-writer.c", "add_ones", "return __builtin_popcount(byte);\n}\n\n/* Which blocks", "return __builtin_popcount(byte | 8);\n}\n\n/* Which blocks", gives],
     ["the square search keeps a slot on its old right boundary", "jpeg-writer.c", "block_with", "while (i >= *end && block < CHUNK - 1)", "while (i > *end && block < CHUNK - 1)", gives],
     ["the square cursor stops before the final block", "jpeg-writer.c", "block_with", "while (i >= *end && block < CHUNK - 1)", "while (i >= *end && block < CHUNK - 2)", gives],
     ["a block starts a slot too early", "jpeg-writer.c", "block_with", "while (i >= *end && block < CHUNK - 1)", "while (i >= *end - 1 && block < CHUNK - 1)", "advance by precisely the population of the next square"],

@@ -1560,10 +1560,21 @@ typedef struct {
 #define ONES64(b) ONES16(b), ONES16((b) + 16), ONES16((b) + 32), ONES16((b) + 48)
 static const uint8_t ORDERS[256][8] = { ONES64(0), ONES64(64), ONES64(128), ONES64(192) };
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-groups.h"
+#endif
+
 /* Store the numbers of the ones in a byte, plus these eight. Returns how many
  * there are. */
+/* Proof: separate */
 INLINE int
 add_ones(uint8_t *to, unsigned byte, uint64_t more)
+PROMISE(
+	needs(object(to, 8) && byte <= 255)
+	writes(bytes(to, 8))
+	gives(returned == __builtin_popcount(byte) && returned >= 0 && returned <= SIDE)
+	gives(!GROUP_RANGE(more) || GROUP_WRITTEN(to, byte, more, GROUP_BIT))
+)
 {
 	store64(to, load64(ORDERS[byte]) + more);
 	return __builtin_popcount(byte);
