@@ -3,6 +3,18 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a line reset marks every table as used", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "marked := fun _ => false", "marked := fun _ => true"],
+    ["a line reset loses slot to group references", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "group := s.dir.group", "group := fun _ => 0"],
+    ["a new WebP line shifts every group directory entry", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "slot := s.dir.slot", "slot := fun g => s.dir.slot g + 1"],
+    ["changing the tile line clears the saved bytes", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "bank := s.bank", "bank := fun _ _ => 0"],
+    ["a new tile line continues charging older misses", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "misses := []", "misses := s.misses"],
+    ["a group hit is billed as an additional read", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "then s.misses else k :: s.misses", "then k :: s.misses else k :: s.misses"],
+    ["a cold group omits its read charge", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "then s.misses else k :: s.misses", "then s.misses else s.misses"],
+    ["the slot chosen by the circular hand is left unmarked", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "⟨c.load needed, install", "⟨s.dir, install"],
+    ["the data reread from a group goes to the next slot", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "s.bank k pos data, hand", "s.bank k (pos + 1) data, hand"],
+    ["a miss forgets the selected hand", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "pos data, hand, charge", "pos data, s.hand, charge"],
+    ["a repeated key returns the next directory entry", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "∧\n    s.bank (s.dir.slot k)", "∧\n    s.bank (s.dir.slot (k + 1))"],
+    ["a WebP lookup yields bytes from the preceding group", "proofs/Spec/Vp8lSlotLine.lean", "Spec.Vp8lSlotLine", "t.bank pos = source k", "t.bank pos = source (k - 1)"],
     ["the retained table belongs to the following group", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "bank (t.slot k) = source k", "bank (t.slot k) = source (k + 1)"],
     ["an evicted group treats its old slot as a hit", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "if t.slot key < slots ∧ t.group (t.slot key) = key then bank", "if t.slot key < slots then bank"],
     ["a WebP table hit erases the bank", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "= key then bank", "= key then fun _ _ => 0"],
