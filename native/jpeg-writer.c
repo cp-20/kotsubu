@@ -2900,11 +2900,24 @@ PROMISE(needs(object(bits, 8 * KINDS) && kind < KINDS) writes() SENT_GIVES(retur
 	return bits[kind];
 }
 
+#if defined(CBMC) && defined(VALUES)
+#define append_four(out_, end_, a, ea, b, eb, c, ec, d, ed) ({ \
+	SENT_ONE(0, a, ea); SENT_ONE(1, b, eb); SENT_ONE(2, c, ec); SENT_ONE(3, d, ed); \
+	append_four(out_, end_, a, ea, b, eb, c, ec, d, ed); \
+})
+#define append_bits(out_, end_, value_, length_) ({ \
+	__CPROVER_assert(SENT_TAIL(SENT_INPUT(0), value_, length_), \
+		"each final token gives the length and bits of its own entry"); \
+	append_bits(out_, end_, value_, length_); \
+})
+#endif
+
 /* All bits of a token above the plain ones are its kind. */
 INLINE int
-pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint8_t *buffer, int plain)
+pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint8_t *buffer, int plain only_proof(, int expected))
 {
 	const int size = plain == MORE_KIND ? 4 : 2;
+	only_proof(__CPROVER_assert(plain == expected && size == (expected == 23 ? 4 : 2), "the scan selects the token layout");)
 	const uint32_t rest = (1 << plain) - 1;
 	const int all = n;
 	(void) all;                    /* only for the proof */
@@ -2958,33 +2971,41 @@ pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint
 	writer->count = w.count;
 	return (int) (p - buffer);
 }
+#if defined(CBMC) && defined(VALUES)
+#undef append_four
+#undef append_bits
+#endif
 
+/* Proof: values; tables; separate */
 STEP int
 pack_means(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *buffer)
 PACKED(w, tokens, n, bits, buffer, 2)
 {
-	return pack(w, tokens, n, bits, buffer, MEAN_PLAIN);
+	return pack(w, tokens, n, bits, buffer, MEAN_PLAIN only_proof(, 11));
 }
 
+/* Proof: values; tables; separate */
 STEP int
 pack_everything(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *buffer)
 PACKED(w, tokens, n, bits, buffer, 2)
 {
-	return pack(w, tokens, n, bits, buffer, LESS_PLAIN);
+	return pack(w, tokens, n, bits, buffer, LESS_PLAIN only_proof(, 7));
 }
 
+/* Proof: values; tables; separate */
 STEP int
 pack_tokens(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *buffer)
 PACKED(w, tokens, n, bits, buffer, 2)
 {
-	return pack(w, tokens, n, bits, buffer, PLAIN);
+	return pack(w, tokens, n, bits, buffer, PLAIN only_proof(, 8));
 }
 
+/* Proof: values; tables; separate */
 STEP int
 pack_last(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *buffer)
 PACKED(w, tokens, n, bits, buffer, 4)
 {
-	return pack(w, tokens, n, bits, buffer, MORE_KIND);
+	return pack(w, tokens, n, bits, buffer, MORE_KIND only_proof(, 23));
 }
 
 static int

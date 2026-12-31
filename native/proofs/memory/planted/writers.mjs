@@ -2,6 +2,22 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the scan means reads a token with the wrong kind shift", "jpeg-writer.c", "pack_means", "return pack(w, tokens, n, bits, buffer, MEAN_PLAIN only_proof", "return pack(w, tokens, n, bits, buffer, PLAIN only_proof", "the scan selects the token layout"],
+    ["the scan everything reads a token with the wrong kind shift", "jpeg-writer.c", "pack_everything", "return pack(w, tokens, n, bits, buffer, LESS_PLAIN only_proof", "return pack(w, tokens, n, bits, buffer, PLAIN only_proof", "the scan selects the token layout"],
+    ["the scan tokens reads a token with the wrong kind shift", "jpeg-writer.c", "pack_tokens", "return pack(w, tokens, n, bits, buffer, PLAIN only_proof", "return pack(w, tokens, n, bits, buffer, MEAN_PLAIN only_proof", "the scan selects the token layout"],
+    ["the scan last reads a token with the wrong kind shift", "jpeg-writer.c", "pack_last", "return pack(w, tokens, n, bits, buffer, MORE_KIND only_proof", "return pack(w, tokens, n, bits, buffer, MEAN_PLAIN only_proof", "the scan selects the token layout"],
+    ["four wide tokens come from only two words", "jpeg-writer.c", "pack_last", "two = tokens_at(tokens + 8);", "two = tokens_at(tokens);", "each token selects its own code and carries its own uncoded bits"],
+    ["the second mean repeats the low halfword", "jpeg-writer.c", "pack_means", "t1 >>= 16;\n\t\t\tt3 = two >> 32;", "t1 &= 0xffff;\n\t\t\tt3 = two >> 32;", "each token selects its own code and carries its own uncoded bits"],
+    ["the third code uses the second token", "jpeg-writer.c", "pack_tokens", "e2 = bits_at(bits, t2 >> plain)", "e2 = bits_at(bits, t1 >> plain)", "each token selects its own code and carries its own uncoded bits"],
+    ["the first suffix comes from the last kind", "jpeg-writer.c", "pack_everything", "v0 = e0 >> 8 | (t0 & rest)", "v0 = e0 >> 8 | (t3 & rest)", "each token selects its own code and carries its own uncoded bits"],
+    ["the third raw field loses its sixteenth bit", "jpeg-writer.c", "pack_last", "v2 = e2 >> 8 | (t2 & rest)", "v2 = e2 >> 8 | (t2 & rest & 32767)", "each token selects its own code and carries its own uncoded bits"],
+    ["the second code length is copied to the third token", "jpeg-writer.c", "pack_last", "p = append_four(&w, p, v0, e0, v1, e1, v2, e2, v3, e3);", "p = append_four(&w, p, v0, e0, v1, e1, v2, e1, v3, e3);", "each token selects its own code and carries its own uncoded bits"],
+    ["the two middle tokens change positions", "jpeg-writer.c", "pack_tokens", "p = append_four(&w, p, v0, e0, v1, e1, v2, e2, v3, e3);", "p = append_four(&w, p, v0, e0, v2, e2, v1, e1, v3, e3);", "each token selects its own code and carries its own uncoded bits"],
+    ["the last low field vanishes from a full group", "jpeg-writer.c", "pack_everything", "v3 = e3 >> 8 | (t3 & rest);", "v3 = e3 >> 8;", "each token selects its own code and carries its own uncoded bits"],
+    ["the final wide token is read as a short one", "jpeg-writer.c", "pack_last", "memcpy(&t, tokens, size);", "memcpy(&t, tokens, 2);", "each final token gives the length and bits of its own entry"],
+    ["the last plain value drops one bit", "jpeg-writer.c", "pack_means", "e >> 8 | (t & rest), e & 63);", "e >> 8 | (t & rest & ~1u), e & 63);", "each final token gives the length and bits of its own entry"],
+    ["the last symbol is missing a bit of its length", "jpeg-writer.c", "pack_everything", "e >> 8 | (t & rest), e & 63);", "e >> 8 | (t & rest), e & 62);", "each final token gives the length and bits of its own entry"],
+    ["the suffix of the last symbol covers a prefix bit", "jpeg-writer.c", "pack_tokens", "e >> 8 | (t & rest), e & 63);", "e >> 8 | (t & (rest | (rest + 1))), e & 63);", "each final token gives the length and bits of its own entry"],
     ["the last assignment of a shared code is missing", "jpeg-writer.c", "use_code", "if (used[i].meaning.code == number) {\n\t\t\tbits[", "if (used[i].meaning.code == number && i + 1 < n) {\n\t\t\tbits[", keeps],
     ["a code belongs to its neighboring kind", "jpeg-writer.c", "use_code", "bits[used[i].kind % KINDS] = bits_of(of[", "bits[(used[i].kind ^ 1) % KINDS] = bits_of(of[", keeps],
     ["a code is looked up in the next symbol slot", "jpeg-writer.c", "use_code", "bits_of(of[used[i].meaning.symbol],", "bits_of(of[used[i].meaning.symbol ^ 1],", keeps],

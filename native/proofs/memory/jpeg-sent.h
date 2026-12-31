@@ -1,4 +1,6 @@
-/* The stored prefix, length field and byte order of JPEG tokens. */
+/* From the lookup of a JPEG symbol to the arguments of append_four
+ * and append_bits. The latter two have their own proofs of the bit
+ * sequence under the width and cleanliness bounds in jpeg_four. */
 #pragma once
 
 #ifdef VALUES
@@ -19,3 +21,11 @@
 #define SENT_TWO(p) ((unsigned) (p)[0] | (unsigned) (p)[1] << 8)
 #define SENT_FOUR(p) (SENT_TWO(p) | SENT_TWO((p) + 2) << 16)
 #define SENT_EIGHT(p) (SENT_FOUR(p) | (uint64_t) SENT_FOUR((p) + 4) << 32)
+#define SENT_INPUT(i) (size == 4 ? SENT_FOUR(tokens + (i) * 4) : SENT_TWO(tokens + (i) * 2))
+#define SENT_KIND(t) ((t) >> expected)
+#define SENT_SUFFIX(t) ((t) & ((1u << expected) - 1))
+#define SENT_PAIR(t, v, e) ((e) == bits[SENT_KIND(t)] && (v) == (SENT_CODE(e) | SENT_SUFFIX(t)))
+#define SENT_ONE(i, v, e) __CPROVER_assert(SENT_PAIR(SENT_INPUT(i), v, e), \
+	"each token selects its own code and carries its own uncoded bits")
+#define SENT_TAIL(t, v, k) ((k) == (bits[SENT_KIND(t)] & 63) && \
+	(v) == (SENT_CODE(bits[SENT_KIND(t)]) | SENT_SUFFIX(t)))
