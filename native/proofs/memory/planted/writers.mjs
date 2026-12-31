@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["a mean scan begins with one in each predictor", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "def initial : SequentialPredict.State := fun _ => 0", "def initial : SequentialPredict.State := fun _ => 1"],
+    ["a stored progressive DC value uses four bytes", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "(packed bs).length = bs.length * 2", "(packed bs).length = bs.length * 4"],
+    ["the recovered scan repeats each token", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "tail = inputs.map some", "tail = (inputs ++ inputs).map some"],
+    ["the last physical slot has no logical input", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "inputs.length = n", "inputs.length + 1 = n"],
+    ["the physical position of each mean advances by two", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "PhysicalWords.atWord s inputs i x", "PhysicalWords.atWord s inputs (2 * i) x"],
+    ["a DC color file counts an extra brightness block", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "w * h * (per * per + 2)", "w * h * (per * per + 3)"],
+    ["a DC color reader uses the wrong number of rows", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "(parts s per) w h", "(parts s per) w (h + 1)"],
+    ["a gray file counts columns twice", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "indexed s data (w * h) tail", "indexed s data (w * w) tail"],
+    ["the gray DC file transposes block rows and columns", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "(Jpeg.alone w h).flatten", "(Jpeg.alone h w).flatten"],
+    ["the observation ends one row too early", "proofs/Spec/JpegMeanFile.lean", "Spec.JpegMeanFile", "MeanRows.plain initial r w h", "MeanRows.plain initial r w (h - 1)"],
     ["a fresh color row resets all the predictors", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "(last p (color r per w y))", "p"],
     ["a gray row starts with the previous row's first mean", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "(last p (SequentialFile.plain r w y))", "(last p ((SequentialFile.plain r w y).take 1))"],
     ["the row list changes columns to rows", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "(fun x => (x, y))", "(fun x => (y, x))"],
