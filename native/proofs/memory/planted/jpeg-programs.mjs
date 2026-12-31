@@ -1,5 +1,17 @@
 // Mistakes in the program which says what the bytes of a JPEG scan are, with the module of Lean that has to refuse each one: see ../planted.mjs
 export default [
+    ["a complete run has only fifteen empty slots", "proofs/memory/jpeg-tokens.h", "Spec.JpegTokens", "(16 * (runs) + (tail))", "(15 * (runs) + (tail))"],
+    ["a zero count leaves out the tail of the run", "proofs/memory/jpeg-tokens.h", "Spec.JpegTokens", "(16 * (runs) + (tail))", "(16 * (runs) + 0 * (tail))"],
+    ["a split field shifts the low bits instead of the high bits", "proofs/memory/jpeg-tokens.h", "Spec.JpegTokens", "((first) * (power) + (last))", "((last) * (power) + (first))"],
+    ["a split field shifts the high bits once too far", "proofs/memory/jpeg-tokens.h", "Spec.JpegTokens", "((first) * (power) + (last))", "((first) * (2 * (power)) + (last))"],
+    ["a zero leading bit denotes a positive coefficient", "proofs/memory/jpeg-tokens.h", "Spec.JpegTokens", "2 * (field) < (ceiling)", "2 * (field) >= (ceiling)"],
+    ["the boundary value becomes negative", "proofs/memory/jpeg-tokens.h", "Spec.JpegTokens", "2 * (field) < (ceiling)", "2 * (field) <= (ceiling)"],
+    ["a negative value loses its complement bias", "proofs/memory/jpeg-tokens.h", "Spec.JpegTokens", "(field) + 1 - (ceiling)", "(field) + 0 - (ceiling)"],
+    ["the low bits replace the prefix rather than follow it", "proofs/Spec/JpegTokens.lean", "Spec.JpegTokens", "initial * 2 ^ n + value", "initial + value"],
+    ["a JPEG field puts the low word first", "proofs/Spec/JpegTokens.lean", "Spec.JpegTokens", "((((x.join .jpeg y).bits .jpeg)", "((((y.join .jpeg x).bits .jpeg)"],
+    ["the first word may overflow by one", "proofs/Spec/JpegTokens.lean", "Spec.JpegTokens", "(fits : jpegTokenField {} {} x.value (2 ^ y.size : Nat) y.value < ((2 ^ (x.size + y.size) : Nat) : Int)) :\n    x.Clean", "(fits : jpegTokenField {} {} x.value (2 ^ y.size : Nat) y.value ≤ ((2 ^ (x.size + y.size) : Nat) : Int)) :\n    x.Clean"],
+    ["the coefficient reader takes an extra bit from the next symbol", "proofs/Spec/JpegTokens.lean", "Spec.JpegTokens", "extend (((x.join .jpeg y).bits .jpeg).foldl Writer.extend 0) (x.size + y.size) = level", "extend (((x.join .jpeg y).bits .jpeg).foldl Writer.extend 0) (x.size + y.size + 1) = level"],
+    ["the coefficient reader discards a raw token", "proofs/Spec/JpegTokens.lean", "Spec.JpegTokens", "extend (((x.join .jpeg y).bits .jpeg).foldl Writer.extend 0) (x.size + y.size) = level", "extend ((x.bits .jpeg).foldl Writer.extend 0) (x.size + y.size) = level"],
     ["a twelve-bit source may supply a signed seventeen-bit coefficient", "proofs/Spec/JpegRough.lean", "Spec.JpegRough", "(width : size + low ≤ 14)", "(width : size + low ≤ 17)"],
     ["a halfword is truncated to eight bits", "proofs/Spec/JpegRough.lean", "Spec.JpegRough", "Int.bmod (extend digit size * 2 ^ low) 65536", "Int.bmod (extend digit size * 2 ^ low) 256"],
     ["the first AC lookup begins one bit behind the cursor", "proofs/Spec/JpegRough.lean", "Spec.JpegRough", "let key := bitsAt data c.bit 16", "let key := bitsAt data (c.bit + 1) 16"],
