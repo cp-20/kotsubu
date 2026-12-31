@@ -432,6 +432,21 @@ export default [
 ];
 
 export const programs = [
+    ["a DC token uses thirty-two kinds per component", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(16 * side + Signed.width v)", "(32 * side + Signed.width v)"],
+    ["DC changes lose one bit from their short token", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "then put 11 (16 * side", "then put 10 (16 * side"],
+    ["an interleaved mean has the wrong tag", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(Kinds.token side (Signed.width v) 11)", "(Kinds.token side (Signed.width v) 10)"],
+    ["an interleaved DC change uses an AC book", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(Signed.width v) 11) side (Signed.width v)", "(Signed.width v) 11) (2 + side) (Signed.width v)"],
+    ["the mean symbol is its size after truncation", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "11) side (Signed.width v) (amplitude v)", "11) side (min 7 (Signed.width v)) (amplitude v)"],
+    ["an AC kind interchanges skipped zeros and magnitude width", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(Kinds.token side z (Signed.width v))", "(Kinds.token side (Signed.width v) z)"],
+    ["the interleaved AC token omits its chroma selector", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(2 + side) (16 * z + Signed.width v)", "2 (16 * z + Signed.width v)"],
+    ["the AC symbol counts its own nonzero coefficient", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(16 * z + Signed.width v)", "(16 * (z + 1) + Signed.width v)"],
+    ["a first-scan AC field is cut at seven bits", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "put (if mode = 1 then 8 else 7)", "put (if mode = 1 then 7 else 7)"],
+    ["an all-zero AC value is assigned an ordinary amplitude", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(zeros : z < 16) (nonzero : v ≠ 0)", "(zeros : z < 16) (nonzero : v ≠ 1)"],
+    ["an end run in refinement is split at eight bits", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "put (if mode = 1 then 8 else 16)", "put (if mode = 1 then 8 else 8)"],
+    ["an end run selects a DC table", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(Ends.symbol blocks) 2 (Ends.symbol blocks)", "(Ends.symbol blocks) 0 (Ends.symbol blocks)"],
+    ["the run is stored with a kind for the preceding length", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "(Ends.symbol blocks) 2 (Ends.symbol blocks)", "(Ends.symbol (blocks - 1)) 2 (Ends.symbol blocks)"],
+    ["a JPEG amplitude retains an extra sign bit", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "⟨Signed.width v, Signed.masked v⟩", "⟨Signed.width v + 1, Signed.masked v⟩"],
+    ["negative signs are stored in the next bit position", "proofs/Spec/JpegEvents.lean", "Spec.JpegEvents", "⟨Signed.width v, Signed.masked v⟩", "⟨Signed.width v, 2 * Signed.masked v⟩"],
     ["the DC table is chosen with the AC merge flag", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "if s.dc && table == 1 then 0", "if s.ac && table == 1 then 0"],
     ["the second AC book survives an accepted merge", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "else if s.ac && table == 3 then 2 else table", "else if s.ac && table == 3 then 3 else table"],
     ["the chroma DC symbol is routed to an AC book", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "if s.dc && table == 1 then 0", "if s.dc && table == 1 then 2"],
