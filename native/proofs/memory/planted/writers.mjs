@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["the selected end run is one square short", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "p.endKind = kind p.tail blocks", "p.endKind = kind p.tail (blocks - 1)"],
+    ["the end kind ignores all final corrections", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "p.endKind = kind p.tail blocks", "p.endKind = kind [] blocks"],
+    ["a preceding sign uses the end count too", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "specified blocks (prepend op p)", "specified (blocks + 1) (prepend op p)"],
+    ["the marker is selected for the previous number of blocks", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "specified blocks (write xs blocks n k path short)", "specified blocks (write xs (blocks - 1) n k path short)"],
+    ["a full band still leaves a pending end", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "if p.tail.isEmpty then 0 else", "if p.tail.isEmpty then 1 else"],
+    ["the encoded block is not subtracted from the run", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "then 0 else blocks - 1", "then 0 else blocks"],
+    ["the current block is counted twice on the reading side", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "RefineEnd.ends c p.endKind - 1", "RefineEnd.ends c p.endKind - 2"],
+    ["the reader stops at the final coefficient instead of passing it", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "out.k = scan.last + 1", "out.k = scan.last"],
+    ["the run length is added to the consumed bit count", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "out.bit = c.bit + (s.stream (words s.mode p)).length", "out.bit = c.bit + (s.stream (words s.mode p)).length + blocks"],
+    ["an earlier end survives a new program", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "(active : c.ends = 0) :\n    RefineEnd.ends", "(active : c.ends = 1) :\n    RefineEnd.ends"],
+    ["the square leaves a run from an unrelated plan", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "out.ends = pending blocks p", "out.ends = pending blocks { p with tail := [] }"],
+    ["the pending count is taken before reading the program", "proofs/Spec/JpegACRun.lean", "Spec.JpegACRun", "(result s scan c (program scan xs blocks)).ends = pending", "c.ends = pending"],
     ["the lower edge of the scan is left at its old scale", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "if scan.first ≤ i ∧ i ≤ scan.last then approx", "if scan.first < i ∧ i ≤ scan.last then approx"],
     ["the last frequency is treated as already final", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "if scan.first ≤ i ∧ i ≤ scan.last then entry", "if scan.first ≤ i ∧ i < scan.last then entry"],
     ["the target array uses the preceding frequency", "proofs/Spec/JpegACSource.lean", "Spec.JpegACSource", "then approx low (q i) else q i", "then approx low (q (i - 1)) else q i"],
