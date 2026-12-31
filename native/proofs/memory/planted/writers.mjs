@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["a sixteen-zero run uses fourteen as its high nibble", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "Kinds.token side 15 0", "Kinds.token side 14 0"],
+    ["sixteen zeros share a symbol with a single skipped zero", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "(2 + side) 240 ⟨0, 0⟩", "(2 + side) 16 ⟨0, 0⟩"],
+    ["a sequential end is sent with an extra amplitude bit", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "(2 + side) 0 ⟨0, 0⟩", "(2 + side) 0 ⟨1, 0⟩"],
+    ["the stop token drops its chroma table number", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "(Kinds.token side 0 0) (2 + side) 0", "(Kinds.token side 0 0) 2 0"],
+    ["the first AC reader skips fifteen positions", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "k := c.k + 16 }", "k := c.k + 15 }"],
+    ["sixteen zeros also advance the end run", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "k := c.k + 16 }", "k := c.k + 16, ends := c.ends + 1 }"],
+    ["a sequential end counts a following block", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "ends := 1 }", "ends := 2 }"],
+    ["a sequential end advances the coefficient position", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "ends := 1 }", "ends := 1, k := c.k + 1 }"],
+    ["the refinement run reader has the wrong table", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "scan.laterAc (book s 2) file c", "scan.laterAc (book s 3) file c"],
+    ["the initial run reader has the wrong table", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "scan.firstAc (book s 2) file c", "scan.firstAc (book s 3) file c"],
+    ["both scans subtract the current block too early", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "ends := blocks }", "ends := blocks - 1 }"],
+    ["the end-run cursor points one bit before the next code", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "s.mode blocks)).length, ends := blocks", "s.mode blocks)).length - 1, ends := blocks"],
+    ["the 32-bit end exponent is placed one bit too low", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "Ends.size blocks <<< 27", "Ends.size blocks <<< 26"],
+    ["the 32-bit end token includes its implicit bit", "proofs/Spec/JpegEndCodes.lean", "Spec.JpegEndCodes", "||| (blocks - (1 <<< Ends.size blocks))", "||| blocks"],
     ["the coefficient reader skips the selected DHT", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "s.tables[PrefixField.selected s table]?", "s.tables[PrefixField.selected s table + 1]?"],
     ["the coefficient reader uses the following table entry", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "| some a => dht a.table", "| some a => dht (a.table.drop 1)"],
     ["the amplitude starts just after its first bit", "proofs/Spec/JpegCoefficient.lean", "Spec.JpegCoefficient", "highBits file j w.size = .ok w.value", "highBits file (j + 1) w.size = .ok w.value"],
