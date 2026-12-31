@@ -2544,17 +2544,29 @@ PROMISE(
 	return ((uint64_t) (entry >> 8) << plain % 32) << 8 | ((entry & 255) + plain);
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-registered.h"
+#endif
+
 /* Find the best code for all kinds that have this one, and then their bits.
  * Several kinds can have the same symbol. */
+/* Proof: values; separate; tables */
 static void
-use_code(Code *c, int number, const Used *used, int n, const uint32_t *counts, uint64_t *bits)
+use_code(Code *c, int number, const Used *used, int n, const uint32_t *counts, uint64_t *bits only_proof(, IssuedCode *got))
 PROMISE(
 	needs(object(c, sizeof(Code)) && CODE(*c) && object(used, sizeof(Used) * KINDS) && n >= 0 && n <= KINDS)
 	needs(object(counts, 4 * KINDS) && object(bits, 8 * KINDS))
-	writes(*c, bytes(bits, 8 * KINDS))
+	needs(object(got, sizeof(*got)))
+	writes(*c, bytes(bits, 8 * KINDS), *got)
 	gives(CODE(*c))
+	ISSUED_GIVES((got->numbered == 1 && c->symbols > 0) || (!got->numbered && c->symbols == before(c->symbols)))
+	ISSUED_GIVES(ISSUED_END(used, n, number, bits, before(bits[KIND_WATCH]), *got))
 )
 {
+	only_proof(
+		const uint64_t start = bits[KIND_WATCH];
+		*got = (IssuedCode) { .slot = -1 };
+	)
 	/* For each symbol: how often it occurs, and then its code */
 	uint32_t of[256];
 	uint64_t list[257];
@@ -2580,10 +2592,24 @@ PROMISE(
 		return;
 	make_code(c, list, symbols);
 	number_codes(c, of NUMBER_NOTE);
+	only_proof(got->numbered = 1;)
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, bytes(bits, 8 * KINDS))
-		if (used[i].meaning.code == number)
+	LOOP(
+		writes(i, bytes(bits, 8 * KINDS), *got)
+		keeps(i >= 0 && i <= n && got->numbered == 1)
+		keeps(ISSUED_END(used, i, number, bits, start, *got))
+		keeps(ISSUED_FROM(used, of, *got))
+		lessens(n - i)
+	)
+		if (used[i].meaning.code == number) {
 			bits[used[i].kind % KINDS] = bits_of(of[used[i].meaning.symbol], used[i].meaning.plain);
+			only_proof(
+				if (used[i].kind % 512 == KIND_WATCH) {
+					got->slot = i;
+					got->prefix = of[used[i].meaning.symbol];
+				}
+			)
+		}
 }
 
 /* The best codes for so many tokens of each kind, and then the bits for each kind
@@ -2625,11 +2651,11 @@ PROMISE(
 )
 {
 	Used used[KINDS];
-	only_proof(int where;)
+	only_proof(int where; IssuedCode issued;)
 	const int n = find_kinds(used, counts, type only_proof(, &where));
 	memset(t->codes, 0, sizeof(t->codes));
 	for (int c = 0; c < CODES; c++)
-		use_code(&t->codes[c], c, used, n, counts, t->bits);
+		use_code(&t->codes[c], c, used, n, counts, t->bits only_proof(, &issued));
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, bytes(t->bits, 8 * KINDS))
 		if (used[i].meaning.code == NO_CODE)
@@ -2643,7 +2669,7 @@ PROMISE(
 				used[i].meaning.code = c;
 		Table together = *t;
 		memset(&together.codes[c], 0, 2 * sizeof(Code));
-		use_code(&together.codes[c], c, used, n, counts, together.bits);
+		use_code(&together.codes[c], c, used, n, counts, together.bits only_proof(, &issued));
 		if (size_of(&together, counts) < size_of(t, counts))
 			*t = together;
 	}
