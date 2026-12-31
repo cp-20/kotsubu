@@ -3,6 +3,14 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the green cache loop takes blue instead of green", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "restore fixed (channel word 1)", "restore fixed (channel word 0)"],
+    ["a green literal is written into the red byte", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "fixed ||| (green <<< 8)", "fixed ||| (green <<< 16)"],
+    ["a cached pixel keeps green in its constant channels", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "{color with g := 0}", "{color with b := 0}"],
+    ["the initial transparent cache slot allows a nonzero constant", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "cache 1 = 0 → fixed = 0", "cache 1 = 0 → fixed = 1"],
+    ["a green insertion changes the high constant channel", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "Fits fixed bits (put bits cache (argb color))", "Fits fixed bits (put bits cache (argb color + 2 ^ 24))"],
+    ["the green cache hit spends one additional bit", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "(s.steps.«at» + width) %", "(s.steps.«at» + width + 1) %"],
+    ["a cached green hit reads the following slot", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "(read fixed (cache (1 + k))) there", "(read fixed (cache (2 + k))) there"],
+    ["a green hit writes just its byte to the full color cache", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "put c.cacheBits cache (read fixed (cache (1 + k)))", "put c.cacheBits cache (channel (cache (1 + k)) 1)"],
     ["a WebP line can be one tile short", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "ks.length = width", "ks.length + 1 = width"],
     ["the checked lines omit the most recent row", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "Accepted width slots budget (ks :: rows)", "Accepted width slots budget rows"],
     ["the initial picture is billed for an extra read", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "[] [] first 0", "[] [] first 1"],
