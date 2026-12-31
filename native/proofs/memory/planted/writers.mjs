@@ -531,6 +531,16 @@ export default [
 ];
 
 export const programs = [
+    ["the first block receives no room", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "blocks.length * size", "(blocks.length - 1) * size"],
+    ["a first block is costed as a refinement block", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "xs.length ≤ 126", "xs.length ≤ 64"],
+    ["a refinement has room only for the signed entries", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "xs.length ≤ 64", "xs.length ≤ 63"],
+    ["a refinement band can start one place too early", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "ACLayout.Fits scan a k n p ∧ 0 < k", "ACLayout.Fits scan a k n p ∧ 0 ≤ k"],
+    ["the free space calculation counts earlier slots twice", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "n + total - done", "n + total + done"],
+    ["the free space calculation starts with later replacements", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "(expand ws 0 left).flatten.length", "(expand ws 0 right).flatten.length"],
+    ["the last block is dropped from the guard", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "32 * size + ws.length", "31 * size + ws.length"],
+    ["the guard ignores all overwritten ends", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "≤ 32 * size + ws.length", "≤ 32 * size"],
+    ["the initial guard needs space for a second chunk", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "≤ 2 * 2392 - 140", "≤ 2392 - 140"],
+    ["an extra reserve is charged to every refinement", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "≤ 2392 - 2 * 140", "≤ 2392 - 3 * 140"],
     ["a plain slot contributes no word", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "| .plain t => [t]", "| .plain t => []"],
     ["the head of a replacement level is omitted", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "t :: extra", "extra"],
     ["an empty initial slot consults the next rank", "proofs/Spec/JpegACJoined.lean", "Spec.JpegACJoined", "ACEndSlot.write 1 odd k ws", "ACEndSlot.write 1 odd (k + 1) ws"],
