@@ -1937,13 +1937,45 @@ proof("MAKE_JPEG", pairs(range(1, 33), [0, 1]), relies("jpeg-writer.c", "LARGE =
     }
 });
 
+// An end also occurs before the first sign. There need not be a one in front of its corrections.
+// When the byte difference wraps to zero, mark_gaps takes over. Check even this unused result.
+function* jpegEnds(execute) {
+    const prepare = m => {
+        m.own = samples(m, "own", IN, 9, 16);
+        m.bits = many(8, i => m.unknown(`bits${i}`, 16).or(0x4000));
+        m.write(ABOVE, m.bits, 16);
+        // Exercise every result byte in rehearsals. The proof still allows all 256 differences.
+        m.choose = () => {
+            let number = random.some(256);
+            return Object.fromEntries(many(9, i => [`own${i}`, ((number += random.some(15)) & 255) << 8 | random.some(256)]));
+        };
+        return [IN, ABOVE, 8, OUT, MORE];
+    };
+    for (const m of execute(prepare)) {
+        const tokens = m.read(OUT, 8, 32), [marks] = m.read(MORE, 1), odds = [];
+        for (let i = 0; i < 8; i++) {
+            const step = whole(Extract(15, 8, m.own[i + 1]).sub(Extract(15, 8, m.own[i])));
+            const long = step.gt(14), width = If(step.eq(0), word(0), step.sub(1));
+            const bits = whole(m.bits[i]).and(word(1).shl(width).sub(1));
+            const token = step.add(255).shl(23).or(bits);
+            odds.push(long);
+            yield [Extract(i, i, marks), If(long, BitVecVal(1, 1), 0)];
+            yield [LShR(tokens[i], 23), step.add(255)];
+            yield Or(long, tokens[i].eq(token));
+            yield Or(long, fits(tokens[i], 23));
+        }
+        yield [m.returned, oneIf(Or(odds))];
+    }
+}
+
 // The same for scans of last bits, whose tokens have 32 bits. An entry has its place in a block, and its number among all levels.
 // Those with last bits are only the numbers between two of these. last_bits: the last bits of the 14 entries before this one, the
 // nearest one lowest, and in the two highest bits whether it's an end, and whether it's negative.
 //
 // A new level needs 16 times the zeros in front of it plus its number of last bits plus 1, then its sign and these last bits. An
 // end has 256 plus the number of last bits.
-proof("MAKE_JPEG", [[0], [1], [8], [11]], relies("jpeg-writer.c", "END = 256, MOST_LAST = 13,"), relies("jpeg-writer.c", "MORE_KIND = 23,"), MEANING, function* jpeg_last(execute, n) {
+proof("MAKE_JPEG", [[0], [1], [8], [11], [8, "ends"]], relies("jpeg-writer.c", "END = 256, MOST_LAST = 13,"), relies("jpeg-writer.c", "MORE_KIND = 23,"), MEANING, function* jpeg_last(execute, n, mode) {
+    if (mode === "ends") return yield* jpegEnds(execute);
     const all = n + upTo(n, 8);
     const prepare = m => {
         m.own = samples(m, "own", IN, all + 1, 16);

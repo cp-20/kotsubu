@@ -4,6 +4,16 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["a first JPEG end is treated as a positive sign", "jpeg-writer.c", "jpeg_last", "wasm_i16x8_shl(bits, 1), 15", "wasm_i16x8_shl(bits, 2), 15", wrong, "jpeg_last(8, 'ends')"],
+    ["the end takes one correction too many", "jpeg-writer.c", "jpeg_last", "wasm_u16x8_shr(all, 1), all, wasm_v128_or(negative, end)", "all, all, wasm_v128_or(negative, end)", wrong, "jpeg_last(8, 'ends')"],
+    ["a long correction sequence is marked one slot late", "jpeg-writer.c", "jpeg_last", "used, SPLAT16(MOST_LAST + 1)", "used, SPLAT16(MOST_LAST + 2)", wrong, "jpeg_last(8, 'ends')"],
+    ["a short final correction gets marked", "jpeg-writer.c", "jpeg_last", "used, SPLAT16(MOST_LAST + 1)", "used, SPLAT16(MOST_LAST)", wrong, "jpeg_last(8, 'ends')"],
+    ["a JPEG end carries the sign of its level", "jpeg-writer.c", "jpeg_last", "wasm_v128_or(negative, end)", "negative", wrong, "jpeg_last(8, 'ends')"],
+    ["the end kind starts one above its length", "jpeg-writer.c", "jpeg_last", "used, SPLAT16(END - 1)", "used, SPLAT16(END)", wrong, "jpeg_last(8, 'ends')"],
+    ["an end uses position in place of entry number", "jpeg-writer.c", "jpeg_last", "used = wasm_u16x8_shr(steps, 8)", "used = wasm_v128_and(steps, SPLAT16(255))", wrong, "jpeg_last(8, 'ends')"],
+    ["an end keeps only the low byte of its corrections", "jpeg-writer.c", "jpeg_last", "0, 1, 3, 7, 15, 31, 63, 127), used), 8", "0, 1, 3, 7, 15, 31, 63, 127), used), 7", wrong, "jpeg_last(8, 'ends')"],
+    ["one correction string is taken from the next half", "jpeg-writer.c", "jpeg_last", "zip_low16(plain, kinds)", "zip_high16(plain, kinds)", wrong, "jpeg_last(8, 'ends')"],
+    ["an end is marked by its distance in places", "jpeg-writer.c", "jpeg_last", "wasm_v128_andnot(wasm_i16x8_gt(kind, SPLAT16(255)), end)", "wasm_i16x8_gt(kind, SPLAT16(255))", wrong, "jpeg_last(8, 'ends')"],
     ["a new JPEG sign loses its original position", "jpeg-writer.c", "jpeg_compact", "pick(place, a), wasm_i8x16_add(a, numbers)", "pick(place, b), wasm_i8x16_add(a, numbers)", wrong, "jpeg_compact(8, 0)"],
     ["a new JPEG sign gets the position of the preceding lane", "jpeg-writer.c", "jpeg_compact", "wasm_i8x16_add(a, numbers)", "wasm_i8x16_sub(a, SPLAT8(1))", wrong, "jpeg_compact(8, 1)"],
     ["the second JPEG half starts at the seventh lane", "jpeg-writer.c", "jpeg_compact", "ORDERS[mine >> 8]), SPLAT8(8)", "ORDERS[mine >> 8]), SPLAT8(7)", wrong, "jpeg_compact(16, 1)"],
