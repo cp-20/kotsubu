@@ -122,6 +122,9 @@ for all files of these sets that fit. They are about 1.4 times those of the defa
 - Results for scans from Canon devices don't have a color profile of 3 KB any more. `sRGB v1.31 (Canon)` says the same as sRGB, like the profiles that Kotsubu already left out. Two
   scans have 24 and 29 % fewer bytes as WebP with 360 pixels, with the same pixels.
 
+**A Worker gets 2 to 4 % larger for all of this.** With `kotsubu/webp`, it has 354 KB after gzip instead of 344, with `kotsubu/avif` 312 instead of 303, and with everything 1,139
+instead of 1,116. The free plan of Cloudflare allows 3 MB.
+
 ### Faster
 
 - **JPEG files take less time where a result is about 4 or 8 times smaller,** up to 10 %, for example 11.4 → 10.5 ms. Photos of some cameras are faster, too:
