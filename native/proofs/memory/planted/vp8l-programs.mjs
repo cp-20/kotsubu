@@ -3,6 +3,13 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["green packed hits give the second slot only ten bits", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "(v >>> 11) &&& 2047", "(v >>> 11) &&& 1023"],
+    ["the third green cache address begins in bit twenty-one", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "v >>> 22", "v >>> 21"],
+    ["the final one-based green slot accepts an eleventh bit", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "1 + c < 1024 →", "1 + c < 2048 →"],
+    ["a green hit stores the zero-based second cache address", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "pack (1 + a) (1 + b) 0", "pack (1 + a) b 0"],
+    ["a single green hit leaves the second cache position live", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "Packed [a] (pack (1 + a) 0 0)", "Packed [a] (pack (1 + a) 1 0)"],
+    ["a lookup writes its output count at the special bit", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "used ||| (count <<< 5)", "used ||| (count <<< 4)"],
+    ["a green lookup counts only its lowest three size bits", "proofs/Spec/Vp8lGreenLookup.lean", "Spec.Vp8lGreenLookup", "tag &&& 15", "tag &&& 7"],
     ["the green cache loop takes blue instead of green", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "restore fixed (channel word 1)", "restore fixed (channel word 0)"],
     ["a green literal is written into the red byte", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "fixed ||| (green <<< 8)", "fixed ||| (green <<< 16)"],
     ["a cached pixel keeps green in its constant channels", "proofs/Spec/Vp8lGreenCache.lean", "Spec.Vp8lGreenCache", "{color with g := 0}", "{color with b := 0}"],
