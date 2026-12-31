@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["a square with a new sign need not have a valid end cell", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "0 < (note scan a.q).signs →", "1 < (note scan a.q).signs →"],
+    ["the sign slots are expanded in reverse", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "x.signs.map RefinementSlots.slot", "x.signs.reverse.map RefinementSlots.slot"],
+    ["the reserved slot index does not advance", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "s.index + (RefinementList.one bs x).length", "s.index"],
+    ["a quiet square is treated as a signed square", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "if (note scan a.q).signs = 0 then []", "if (note scan a.q).signs = 1 then []"],
+    ["the incoming run follows the new signs", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "field s a.cell bs ++ RefineProgram.inputs (ACTarget.layout scan a.q 1).ops", "RefineProgram.inputs (ACTarget.layout scan a.q 1).ops ++ field s a.cell bs"],
+    ["the incoming run uses the following slot", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "ACJoined.expand ws t.index", "ACJoined.expand ws (t.index + 1)"],
+    ["the word list is packed in the wrong mode", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "(words scan t bs a).map (TokenBuffer.value 2)", "(words scan t bs a).map (TokenBuffer.value 3)"],
+    ["the sign words leave off their first operation", "proofs/Spec/JpegRefinementPiece.lean", "Spec.JpegRefinementPiece", "RefineProgram.inputs (ACTarget.layout scan a.q 1).ops).map", "RefineProgram.inputs (ACTarget.layout scan a.q 1).ops.tail).map"],
     ["a run record starts with the previous count plus one", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "ACRecord.notes (beginAt run) xs", "ACRecord.notes (beginAt (run + 1)) xs"],
     ["the end labels use the opposite odd flag", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "(choice s v.odd) bs", "(choice s (!v.odd)) bs"],
     ["the correction words reverse the incoming digits", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "(.refinement v (raw bs))", "(.refinement v (raw bs.reverse))"],
