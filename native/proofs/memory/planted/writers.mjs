@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["the incoming run omits its last block", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "⟨old.length,", "⟨old.length - 1,"],
+    ["the leading notes count the wrong end of the current batch", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "left.map (note scan),", "right.map (note scan),"],
+    ["the correction bits of the incoming run follow the current prefix", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "((old ++ left).flatMap", "((left ++ old).flatMap"],
+    ["only the preceding run needs to have no new sign", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "quiet scan old ∧", "quiet scan old.tail ∧"],
+    ["the observed run uses a different source order", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "v b (blocks scan (old ++ left)) := by", "v b (blocks scan (left ++ old)) := by"],
+    ["the prefix uses a physical position one past the current word", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "(before.length + j) z", "(before.length + j + 1) z"],
+    ["the prefix reader drops the incoming squares", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "result scan (old ++ left)", "result scan left"],
+    ["a leading run counts a second marker in the bit length", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "bit + (s.stream ws).length", "bit + (s.stream ws).length + 1"],
+    ["the leading run leaves one block pending", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "(s.stream ws).length, 0)", "(s.stream ws).length, 1)"],
     ["a quiet batch begins with the last block", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "qs.map (block scan)", "qs.reverse.map (block scan)"],
     ["the expected array stays one refinement behind", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "=> ACSource.array scan q scan.low", "=> ACSource.array scan q (scan.low + 1)"],
     ["only the first quiet block needs a zero sign count", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "(qs.map (note scan))", "((qs.take 1).map (note scan))"],
