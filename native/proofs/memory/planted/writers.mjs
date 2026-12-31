@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["the current frequency is already corrected", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "if i < c.k then after low", "if i ≤ c.k then after low"],
+    ["the unread part is from the next scan", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "else before (xs i)", "else after low (xs i)"],
+    ["an old value is read at the next frequency", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "c.levels[c.k]! = before (xs c.k)", "c.levels[c.k]! = before (xs (c.k + 1))"],
+    ["frequencies are copied to the right neighbour", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "Through low xs (c.put v)", "Through low xs ({ c with k := c.k + 1 }.put v)"],
+    ["a new sign is read one bit too early", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "v = after low (xs c.k)", "v = after (low + 1) (xs c.k)"],
+    ["the empty frequency skips the following one", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "Through low xs { c with k := c.k + 1 }", "Through low xs { c with k := c.k + 2 }"],
+    ["a new positive frequency is left empty", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "zero : xs c.k = .blank", "zero : xs c.k = .first true"],
+    ["an old level is never updated", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "Through scan.low xs (Refine.step scan c (some b))", "Through scan.low xs (Refine.step scan c none)"],
+    ["the old coefficient receives the opposite bit", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "Through scan.low xs (Refine.step scan c (some b))", "Through scan.low xs (Refine.step scan c (some (!b)))"],
+    ["unchanged positions may lose the last frequency", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "held : d.levels = c.levels", "held : d.levels = c.levels.pop"],
+    ["a coefficient on the boundary belongs to the past", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "done : i < c.k", "done : i ≤ c.k"],
+    ["the previous entry is left unchanged", "proofs/Spec/JpegACState.lean", "Spec.JpegACState", "left : c.k ≤ i", "left : c.k ≤ i + 1"],
     ["a previously blank frequency has a positive amplitude", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .blank | .first _ => 0", "| .blank | .first _ => 1"],
     ["the next scan receives a value with the opposite sign", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .old v _ => v\n", "| .old v _ => -v\n"],
     ["a zero becomes a new coefficient", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .blank => 0", "| .blank => 1"],
