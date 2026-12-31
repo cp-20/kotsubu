@@ -91,18 +91,33 @@ theorem Said.goes {item value : Nat → Nat} {w n all : Nat} {there : Nat → Pr
 
 For a fixed symbol, `after k` counts its occurrences in the first k
 items. The C proof of count_items checks the increment and the transfer
-of the last count to the frequency table. -/
+of the last count to the frequency table. A packed word is compared
+through the same twelve-bit mask as the four-at-a-time loop. -/
+
+theorem counted_symbol {word k : Nat} (encoded : word = 8 * k) (kind : Kind k) :
+    ((word >>> 3) &&& 4095) = k := by
+  have low : k < 2 ^ 12 := by rcases kind with h | h | h <;> omega
+  rw [encoded, Nat.shiftRight_eq_div_pow, show (4095 : Nat) = 2 ^ 12 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod, Nat.mul_div_cancel_left _ (by decide : 0 < 8), Nat.mod_eq_of_lt low]
 
 /-- **So each number is counted as often as it is there.** -/
-theorem counted_all {item uses : Nat → Nat} {after : Nat → Nat → Nat} {n : Nat} (none : ∀ s, after 0 s = 0) (one : ∀ s, ∀ k < n, after (k + 1) s = after k s + if item k = s then 1 else 0)
+theorem counted_all {item uses : Nat → Nat} {after : Nat → Nat → Nat} {n : Nat} (fits : n < 2 ^ 32)
+    (none : ∀ s < 4096, after 0 s = 0)
+    (one : ∀ s < 4096, ∀ k < n, after (k + 1) s = (after k s + if item k = s then 1 else 0) % 2 ^ 32)
     (last : ∀ s < 4096, uses s = after n s) : ∀ s < 4096, uses s = timesOf item n s := by
   intro s small
   rw [last s small]
-  have go : ∀ k ≤ n, after k s = timesOf item k s := by
+  have go : ∀ k ≤ n, after k s = timesOf item k s ∧ after k s ≤ k := by
     intro k
     induction k with
-    | zero => intro _; exact none s
-    | succ k ih => intro h; rw [one s k (by omega), ih (by omega)]; rfl
-  exact go n (Nat.le_refl _)
+    | zero => intro _; rw [none s small]; exact ⟨rfl, Nat.le_refl _⟩
+    | succ k ih =>
+      intro h
+      obtain ⟨same, low⟩ := ih (by omega)
+      rw [one s small k (by omega), Nat.mod_eq_of_lt (by split <;> omega)]
+      constructor
+      · rw [same]; rfl
+      · split <;> omega
+  exact (go n (Nat.le_refl _)).1
 
 end Kotsubu.Spec.Writer.Followed

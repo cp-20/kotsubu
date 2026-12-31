@@ -11,7 +11,7 @@ namespace Kotsubu.Spec.Writer.Followed
 open Vp8l (widthBits)
 
 /-- The search and the counter each observe an arbitrary item. -/
-structure Notes (item value uses : Nat → Nat) (w h n : Nat) where
+structure Notes (item value uses : Nat → Nat) (w h n : Nat) (words : Nat → Nat) where
   there : Nat → Prop
   first : Nat → Nat
   behind : Nat → Nat
@@ -20,11 +20,12 @@ structure Notes (item value uses : Nat → Nat) (w h n : Nat) where
   code : Nat → Nat
   after : Nat → Nat → Nat
   said : Said item value w n (w * h) there first behind count distance code
-  none : ∀ s, after 0 s = 0
-  one : ∀ s, ∀ k < n, after (k + 1) s = after k s + if item k = s then 1 else 0
+  none : ∀ s < 4096, after 0 s = 0
+  one : ∀ s < 4096, ∀ k < n, after (k + 1) s =
+    (after k s + if ((words k >>> 3) &&& 4095) = s then 1 else 0) % 2 ^ 32
   last : ∀ s < 4096, uses s = after n s
 
-theorem Notes.positive {item value uses : Nat → Nat} {w h n : Nat} (r : Notes item value uses w h n) :
+theorem Notes.positive {item value uses words : Nat → Nat} {w h n : Nat} (r : Notes item value uses w h n words) :
     0 < n := by
   have start := r.said.start.1
   have bound := (r.said.inside 0 start).2
@@ -33,10 +34,13 @@ theorem Notes.positive {item value uses : Nat → Nat} {w h n : Nat} (r : Notes 
 
 /-- The end of the list accounts for both the rectangular image and all
     frequency counters, including those of symbols that were never used. -/
-theorem Notes.list {item value uses : Nat → Nat} {w h n : Nat} (r : Notes item value uses w h n)
-    (small : ∀ k < w * h, value k < 256) :
-    Goes item value w n (w * h) ∧ ∀ j < 4096, uses j = timesOf item n j :=
-  ⟨r.said.goes r.positive small, counted_all r.none r.one r.last⟩
+theorem Notes.list {item value uses words : Nat → Nat} {w h n : Nat} (r : Notes item value uses w h n words)
+    (small : ∀ k < w * h, value k < 256) (items : ∀ k < n, words k = 8 * item k) :
+    Goes item value w n (w * h) ∧ (n < 2 ^ 32 → ∀ j < 4096, uses j = timesOf item n j) := by
+  have path := r.said.goes r.positive small
+  refine ⟨path, fun fits => counted_all fits r.none ?_ r.last⟩
+  intro s hs k hk
+  rw [r.one s hs k hk, counted_symbol (items k hk) (path.kinds k hk)]
 
 /-- The file writer compares one arbitrary slot before and after the
     buffer can move. INDEX_ENTRY masks the observer to twelve bits. -/
@@ -116,15 +120,16 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
     (same' : ∀ i : Nat, (i : Int) < (WriteIndexStart.run fuel c).b.out.place - start'.place → e.memory start''.block (start''.place + (i : Int)) = (WriteIndexStart.run fuel c).memory start'.block (start'.place + (i : Int)))
     (table : Selected e.table (WriteIndexStart.run fuel c).table) (items : ∀ i < e.n, e.items i = 8 * item i) (steps : e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     -- What the items, the indices and the colors mean
-    (records : Notes item value c.uses (Vp8l.divRoundUp w (2 ^ widthBits n)) h e.n)
+    (records : Notes item value c.uses (Vp8l.divRoundUp w (2 ^ widthBits n)) h e.n e.items)
     (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255)
     (draw : Indexed n w h stride pixels a.colors a.ranks value)
     (success : (WriteLastItems.run fuel e).result ≠ 2 ^ 32 - 1) :
       Holding (pictureOf pixels stride w h) (fileOf (fun i => (WriteLastItems.run fuel e).memory start''.block (start''.place + (i : Int))) ((e.to.place - start''.place).toNat + (WriteLastItems.run fuel e).result)) := by
   have small := draw.bytes few.2
-  obtain ⟨goes, counts⟩ := records.list small
+  obtain ⟨goes, counts⟩ := records.list small items
+  have fits := goes.fits sizes.2.1 sizes.2.2.2
   exact (table_file enough width height count sizes few words bits (draw.small few.2) before used
-    block place next same symbols counts block' place' next' same' table.kind items records.positive
-    ⟨goes.fits sizes.2.1 sizes.2.2.2, steps⟩ room goes hint small (draw.pixel few.2)).resolve_left success
+    block place next same symbols (counts (by omega)) block' place' next' same' table.kind items records.positive
+    ⟨fits, steps⟩ room goes hint small (draw.pixel few.2)).resolve_left success
 
 end Kotsubu.Spec.Writer.Followed

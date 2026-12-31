@@ -3,6 +3,13 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a packed counter includes the third bit of a word", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "((word >>> 3) &&& 4095) = k", "((word >>> 2) &&& 4095) = k"],
+    ["an item count keeps only the low eleven bits", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "((word >>> 3) &&& 4095) = k", "((word >>> 3) &&& 2047) = k"],
+    ["a packed item counter can wrap on the last increment", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(fits : n < 2 ^ 32)", "(fits : n ≤ 2 ^ 32)"],
+    ["the zeroing of the final frequency slot is skipped", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(none : ∀ s < 4096, after 0 s = 0)", "(none : ∀ s < 4095, after 0 s = 0)"],
+    ["the frequency observer records the following word", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "if ((words k >>> 3)", "if ((words (k + 1) >>> 3)"],
+    ["the frequency observer misses the final increment", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "one : ∀ s < 4096, ∀ k < n,", "one : ∀ s < 4096, ∀ k < n - 1,"],
+    ["the last palette word need not match its item", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "(items : ∀ k < n, words k = 8 * item k)", "(items : ∀ k < n - 1, words k = 8 * item k)"],
     ["the packed byte can follow the last row", "proofs/Spec/WriterTableRead.lean", "Spec.WriterTableRead", "x / 2 ^ bits < Vp8l.divRoundUp w (2 ^ bits) * h", "x / 2 ^ bits + 1 < Vp8l.divRoundUp w (2 ^ bits) * h"],
     ["the color reader gets one byte less than a full packed raster", "proofs/Spec/WriterTableRead.lean", "Spec.WriterTableRead", "(2 ^ widthBits n) * h, value k < 256)\n    (says : ∀ y", "(2 ^ widthBits n) * h - 1, value k < 256)\n    (says : ∀ y"],
     ["the literal alphabet skips its last symbol", "proofs/Spec/WriterGoes.lean", "Spec.WriterGoes", "∀ i < 256, symbols i < 256) (few", "∀ i < 255, symbols i < 256) (few"],
