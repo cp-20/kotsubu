@@ -4,6 +4,18 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["the first old JPEG level gets a sign too", "jpeg-writer.c", "jpeg_own", "wasm_i8x16_add(amount, SPLAT8(126))", "wasm_i8x16_add(amount, SPLAT8(125))", wrong, "jpeg_own(16, 0)"],
+    ["the JPEG mask gives no sign to magnitude one", "jpeg-writer.c", "jpeg_own", "wasm_i8x16_add(amount, SPLAT8(126))", "wasm_i8x16_add(amount, SPLAT8(127))", wrong, "jpeg_own(8, 1)"],
+    ["the JPEG magnitude drops the low bit twice", "jpeg-writer.c", "jpeg_own", "wasm_u16x8_shr(amount, low)", "wasm_u16x8_shr(amount, low + 1)", wrong, "jpeg_own(16, 1)"],
+    ["the JPEG refinement signs use the neighbouring byte", "jpeg-writer.c", "jpeg_own", "wasm_i8x16_abs(level);\n\t\tif (low)", "wasm_i8x16_abs(wasm_i16x8_shr(level, 8));\n\t\tif (low)", wrong, "jpeg_own(8, 0)"],
+    ["padded JPEG entries still set mask bits", "jpeg-writer.c", "jpeg_own", "n - i < 16 ? (1u << (n - i)) - 1 : 0xffff", "n - i < 16 ? (1u << (n - i + 1)) - 1 : 0xffff", wrong, "jpeg_own(17, 1)"],
+    ["the JPEG bit string begins at the opposite end", "jpeg-writer.c", "jpeg_own", "pick(amount, BACKWARDS), 7", "amount, 7", wrong, "jpeg_own(16, 0)"],
+    ["one JPEG correction is taken from the bit above it", "jpeg-writer.c", "jpeg_own", "pick(amount, BACKWARDS), 7", "pick(amount, BACKWARDS), 6", wrong, "jpeg_own(16, 1)"],
+    ["the second JPEG group always has an empty mask", "jpeg-writer.c", "jpeg_own", "l->is_own[i / 16] = mine;", "l->is_own[i / 16] = i ? 0 : mine;", wrong, "jpeg_own(32, 0)"],
+    ["a gap in an earlier JPEG group is forgotten", "jpeg-writer.c", "jpeg_own", "gaps |= !mine;", "gaps = !mine;", wrong, "jpeg_own(32, 1)"],
+    ["the count of JPEG signs leaves out lane seven", "jpeg-writer.c", "jpeg_own", "count += __builtin_popcount(mine & 255);", "count += __builtin_popcount(mine & 127);", wrong, "jpeg_own(16, 0)"],
+    ["the count of JPEG signs leaves out lane eight", "jpeg-writer.c", "jpeg_own", "count += __builtin_popcount(mine >> 8);", "count += __builtin_popcount(mine >> 9);", wrong, "jpeg_own(16, 1)"],
+    ["the JPEG count ignores all complete groups", "jpeg-writer.c", "jpeg_own", "l->own_count = count;\n\treturn gaps;", "l->own_count = count % 16;\n\treturn gaps;", wrong, "jpeg_own(16, 0)"],
     ["the default SVG component uses its backdrop", "svg/paint.c", "svg_component", "default:\n\t\treturn top;\n\t}\n}\n\nstatic inline float\nbrightness", "default:\n\t\treturn under;\n\t}\n}\n\nstatic inline float\nbrightness", wrong, "svg_component(0)"],
     ["multiply keeps only the backdrop", "svg/paint.c", "svg_component", "return under * top;", "return under * under;", wrong, "svg_component(1)"],
     ["screen forgets the overlap of the two layers", "svg/paint.c", "svg_component", "return under + top - under * top;", "return under + top;", wrong, "svg_component(2)"],

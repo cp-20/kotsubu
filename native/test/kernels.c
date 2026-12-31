@@ -1986,6 +1986,25 @@ jpeg_first(const uint8_t *place, const uint8_t *level, int count, int low, int f
 	return found;
 }
 
+/* Masks and correction bits of AC refinement groups. Include the
+ * padding of the final vector, whose entries are not counted. */
+PROVE int
+jpeg_own(const int8_t *levels, const uint8_t *place, int n, int low, uint16_t *mine, uint16_t *bits)
+{
+	List l;
+	l.count = n;
+	for (int i = 0; i < n; i += 16) {
+		wasm_v128_store(l.level + i, wasm_v128_load(levels + i));
+		wasm_v128_store(l.place + FRONT + i, wasm_v128_load(place + i));
+	}
+	const int gaps = list_own(&l, low);
+	for (int i = 0; i < n; i += 16) {
+		mine[i / 16] = l.is_own[i / 16];
+		bits[i / 16] = l.string[i / 16];
+	}
+	return gaps << 16 | l.own_count;
+}
+
 /* The same for new levels and ends in a scan of last bits */
 PROVE int
 jpeg_last(const uint16_t *own, const uint16_t *last_bits, int count, uint32_t *tokens, uint8_t *odd)

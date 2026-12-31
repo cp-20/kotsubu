@@ -1842,6 +1842,41 @@ proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], 
     }
 });
 
+// The current magnitude is in units of the scan. Only zero (an end) and one (a new sign) have a token.
+// Correction bits are stored from the high end of each group. The last group may have fewer than sixteen entries.
+// At 124 and above, mark_large has already replaced a saturated byte with the sign, 124 and the lowest two bits.
+// Start from the full signed level and compare the masks against that value, including the most negative one.
+proof("MAKE_JPEG", pairs(range(0, 33), [0, 1]), relies("jpeg-writer.c", "LARGE = 124,"), function* jpeg_own(execute, n, low) {
+    const groups = Math.ceil(n / 16), all = groups * 16;
+    const prepare = m => {
+        // The high half of the second group starts after at most 24 kept entries.
+        m.stackChoices = 25;
+        m.levels = many(all, i => m.unknown(`level${i}`, i < n ? 16 : 8));
+        m.write(IN, m.levels.map((level, i) => {
+            if (i >= n) return level;
+            const x = signed(level), size = magnitude(x), marked = size.and(3).or(124);
+            return low8(If(size.lt(124), x, If(x.lt(0), marked.neg(), marked)));
+        }));
+        samples(m, "place", ABOVE, all);
+        return [IN, ABOVE, n, low, OUT, MORE];
+    };
+    for (const m of execute(prepare)) {
+        const mine = m.read(OUT, groups, 16), bits = m.read(MORE, groups, 16);
+        const own = [], gaps = [];
+        for (const [i, level] of m.levels.entries()) {
+            const amount = LShR(magnitude(signed(level)), low);
+            const token = i < n ? amount.lt(2) : BoolVal(false);
+            own.push(token);
+            const k = i % 16, j = Math.floor(i / 16);
+            yield [Extract(k, k, mine[j]), If(token, BitVecVal(1, 1), 0)];
+            yield [Extract(15 - k, 15 - k, bits[j]), Extract(0, 0, amount)];
+            if (k === 15) gaps.push(Not(Or(own.slice(i - 15))));
+        }
+        const gap = gaps.length ? oneIf(Or(gaps)).shl(16) : word(0);
+        yield [m.returned, Sum([gap, ...own.map(oneIf)])];
+    }
+});
+
 // The same for scans of last bits, whose tokens have 32 bits. An entry has its place in a block, and its number among all levels.
 // Those with last bits are only the numbers between two of these. last_bits: the last bits of the 14 entries before this one, the
 // nearest one lowest, and in the two highest bits whether it's an end, and whether it's negative.

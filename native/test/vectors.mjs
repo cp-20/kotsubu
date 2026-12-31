@@ -36,7 +36,7 @@ const tested = {
     'jpeg-steps.h': 'fill_table no_first',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads. For uneven colors, a plain model of `sharp-colors.h`', {
-    'jpeg-writer.c': 'find_tints sharpen halves_of farther_halves has_mixed_groups has_strong_colors beyond_bytes gray_means find_edges find_groups list_groups list_low_levels list_own find_kinds add_reversed',
+    'jpeg-writer.c': 'find_tints sharpen halves_of farther_halves has_mixed_groups has_strong_colors beyond_bytes gray_means find_edges find_groups list_groups list_low_levels find_kinds add_reversed',
   }],
   lossless: ['The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other', {
     'changes.h': 'changes',
