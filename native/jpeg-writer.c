@@ -2356,35 +2356,58 @@ PROMISE(
 	}
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-names.h"
+#endif
+
 /* Move entry i to its place among those before it, which are sorted. */
+/* Proof: values; separate; z3 */
 static void
-insert_symbol(uint64_t *list, int i)
+insert_symbol(uint64_t *list, int i only_proof(, int track, int *where))
 PROMISE(
 	needs(i >= 2 && i <= 256 && object(list, 8 * 257) && list[0] == 0)
-	writes(whole(list))
-	gives(list[0] == 0)
+	NAMES_TRACK(track, 256, where)
+	writes(whole(list), *where)
+	gives(list[0] == 0 && NAME_SAYS(list, track, i, *where))
 )
 {
+	only_proof(const uint64_t original = list[track];)
 	const uint64_t now = list[i];
 	int at = i;
 	for (; list[at - 1] > now; at--)
-	LOOP(writes(at, whole(list)) keeps(at >= 1 && at <= i && list[0] == 0) lessens(at))
+	LOOP(
+		writes(at, whole(list))
+		keeps(at >= 1 && at <= i && list[0] == 0)
+		keeps(track == i || NAME_RETAINED(list, track, i, at, original))
+		lessens(at)
+	)
 		list[at] = list[at - 1];
 	list[at] = now;
+	only_proof(*where = NAME_PLACE(track, i, at);)
 }
 
 /* Sort the entries from list[1] to list[n], and put a 0 in front of them. */
+/* Proof: values; separate; z3 */
 static void
-order_symbols(uint64_t *list, int n)
+order_symbols(uint64_t *list, int n only_proof(, int track, int *where))
 PROMISE(
 	needs(n >= 1 && n <= 256 && object(list, 8 * 257))
-	writes(whole(list))
+	NAMES_TRACK(track, n, where)
+	writes(whole(list), *where)
+	gives(*where >= 1 && *where <= n && list[*where] == before(list[track]))
 )
 {
+	only_proof(const uint64_t original = list[track]; int here = track;)
 	list[0] = 0;
 	for (int i = 2; i <= n; i++)
-	LOOP(writes(i, whole(list)) keeps(i >= 2 && i <= n + 1 && list[0] == 0) lessens(n + 1 - i))
-		insert_symbol(list, i);
+	LOOP(
+		writes(i, here, whole(list))
+		keeps(i >= 2 && i <= n + 1 && list[0] == 0)
+		keeps(here >= 1 && here <= n && list[here] == original)
+		lessens(n + 1 - i)
+	)
+		insert_symbol(list, i only_proof(, here, &here));
+	only_proof(*where = here;)
 }
 
 /* Change the numbers of codes for each length, so that none is longer than
@@ -2416,20 +2439,29 @@ PROMISE(
 /* The best code for n symbols from list[1] on, with 256 * count + number each.
  * Codes have at most 16 bits. None may only have ones (T.81, K.2), so the first
  * symbol never occurs. */
+/* Proof: tables; separate */
 static void
-make_code(Code *c, uint64_t *list, int n)
+make_code(Code *c, uint64_t *list, int n only_proof(, int track, int *where))
 PROMISE(
 	needs(object(c, sizeof(Code)) && n >= 1 && n <= 256 && object(list, 8 * 257))
-	writes(*c, whole(list))
+	NAMES_TRACK(track, n, where)
+	writes(*c, whole(list), *where)
 	gives(c->symbols == n)
+	gives(*where >= 0 && *where < n && c->symbol[*where] == (uint8_t) before(list[track]))
 )
 {
 	uint32_t depths[MOST_DEPTH + 1] = { 0 };
-	order_symbols(list, n);
+	only_proof(int location; const uint64_t initial = list[track];)
+	order_symbols(list, n only_proof(, track, &location));
 	c->symbols = n;
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, ALL(c->symbol))
+	LOOP(
+		writes(i, ALL(c->symbol))
+		keeps(i >= 0 && i <= n && (n - location >= i || NAME_BYTE(c, n, location, initial)))
+		lessens(n - i)
+	)
 		c->symbol[i] = (uint8_t) list[n - i];
+	only_proof(*where = n - location;)
 	find_depths(list, n + 1, depths);
 	shorten_codes(depths);
 	int longest = LONGEST;
@@ -2608,7 +2640,8 @@ PROMISE(
 	}
 	if (!symbols)
 		return;
-	make_code(c, list, symbols);
+	only_proof(int location;)
+	make_code(c, list, symbols only_proof(, NAMED_ROW(symbols), &location));
 	number_codes(c, of NUMBER_NOTE);
 	only_proof(got->numbered = 1;)
 	for (int i = 0; i < n; i++)

@@ -2,6 +2,16 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a shifted symbol repeats its own old value", "jpeg-writer.c", "insert_symbol", "list[at] = list[at - 1];", "list[at] = list[at];", keeps],
+    ["the incoming symbol is lost during insertion", "jpeg-writer.c", "insert_symbol", "const uint64_t now = list[i];", "const uint64_t now = list[i - 1];", gives],
+    ["the incoming symbol loses a frequency bit", "jpeg-writer.c", "insert_symbol", "list[at] = now;", "list[at] = now & ~256ull;", gives],
+    ["every move takes the front symbol", "jpeg-writer.c", "insert_symbol", "list[at] = list[at - 1];", "list[at] = list[1];", keeps],
+    ["the first real symbol becomes the zero sentinel", "jpeg-writer.c", "order_symbols", "list[0] = 0;\n\tfor (int i = 2; i <= n; i++)", "list[0] = list[1] = 0;\n\tfor (int i = 2; i <= n; i++)", keeps],
+    ["the sorted prefix drops its first weighted symbol", "jpeg-writer.c", "order_symbols", "insert_symbol(list, i only_proof(, here, &here));", "{ insert_symbol(list, i only_proof(, here, &here)); list[1] = 0; }", keeps],
+    ["the JPEG header begins with a sentinel instead of a symbol", "jpeg-writer.c", "make_code", "c->symbol[i] = (uint8_t) list[n - i];", "c->symbol[i] = (uint8_t) list[n - i - 1];", keeps],
+    ["a JPEG header writes the low frequency byte as the name", "jpeg-writer.c", "make_code", "c->symbol[i] = (uint8_t) list[n - i];", "c->symbol[i] = (uint8_t) (list[n - i] >> 8);", keeps],
+    ["the JPEG header is numbered in reverse", "jpeg-writer.c", "make_code", "c->symbol[i] = (uint8_t) list[n - i];", "c->symbol[i] = (uint8_t) list[i + 1];", keeps],
+    ["the last table name is cleared after the length adjustment", "jpeg-writer.c", "make_code", "shorten_codes(depths);\n\tint longest", "shorten_codes(depths);\n\tc->symbol[n - 1] = 0;\n\tint longest", gives],
     ["a mean contributes to its neighboring code kind", "jpeg-writer.c", "count_means", "counts[(a & 0xffff) >> plain]++;", "counts[((a & 0xffff) >> plain) ^ 1]++;", keeps],
     ["a mean is tallied a second time in the last three tokens", "jpeg-writer.c", "count_means", "counts[*t++ >> plain]++;", "counts[*t++ >> plain] += 2;", keeps],
     ["the second AC token is counted as the first one", "jpeg-writer.c", "count_tokens", "counts[a >> 16 >> plain]++;", "counts[(a & 0xffff) >> plain]++;", keeps],
