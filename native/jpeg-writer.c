@@ -2097,22 +2097,31 @@ PROMISE(
 	return odd;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-last.h"
+#endif
+
 /* The last bits of these entries. Returns the number of tokens. */
 #define LAST_BITS(from, to) ((from) < (to) ? ((to) - (from) + MORE_PLAIN - 1) / MORE_PLAIN : 0)
+/* Proof: values; separate */
 static int
 put_last_bits(uint32_t *t, const List *l, int from, int to)
 PROMISE(
 	needs(object(l, sizeof(List)) && from >= 0 && from <= ENTRIES && to >= 0 && to <= ENTRIES && object(t, 4 * LAST_BITS(from, to)))
-	writes(whole(t))
+	writes(from < to: bytes(t, 4 * ((to - from + 15) / 16)))
 	gives(returned == LAST_BITS(from, to))
+	LAST_GIVES(LAST_SEQUENCE(t, l, from, to, to, returned))
 )
 {
 	int n = 0;
+	only_proof(const int room = 4 * LAST_BITS(from, to);)
 	for (int now; from < to; from += now)
 	LOOP(
-		writes(from, now, n, whole(t))
+		writes(from, now, n, bytes(t, room))
 		keeps(from >= entered(from) && (from <= to || from == entered(from)) && from <= ENTRIES)
 		keeps(from >= 0 && n >= 0 && n <= ENTRIES && n + LAST_BITS(from, to) == LAST_BITS(entered(from), to))
+		keeps(from >= to || from == entered(from) + 16 * n)
+		keeps(LAST_SEQUENCE(t, l, entered(from), from, to, n))
 		lessens(to - from)
 	)
 	{

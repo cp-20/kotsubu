@@ -2,6 +2,12 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a raw token declares the wrong number of refinement bits", "jpeg-writer.c", "put_last_bits", "(RAW | (now - 1) << 4) << MORE_KIND | next", "(RAW | ((now - 1) ^ 1) << 4) << MORE_KIND | next", keeps],
+    ["a raw token uses the code for a new coefficient", "jpeg-writer.c", "put_last_bits", "(RAW | (now - 1) << 4) << MORE_KIND | next", "(1 | (now - 1) << 4) << MORE_KIND | next", keeps],
+    ["the refinement stream reads a word twice", "jpeg-writer.c", "put_last_bits", "l->string[from / 16] << 16 | l->string[from / 16 + 1];", "l->string[from / 16] << 16 | l->string[from / 16];", keeps],
+    ["a continuation starts at bit zero of the next entry", "jpeg-writer.c", "put_last_bits", "next << from % 16 >> (32 - now);", "next >> (32 - now);", keeps],
+    ["an incomplete raw field has an extra leading bit", "jpeg-writer.c", "put_last_bits", "next << from % 16 >> (32 - now);", "(1u << now) | (next << from % 16 >> (32 - now));", keeps],
+    ["the two halves of a refinement word are exchanged", "jpeg-writer.c", "put_last_bits", "l->string[from / 16] << 16 | l->string[from / 16 + 1];", "l->string[from / 16 + 1] << 16 | l->string[from / 16];", keeps],
     ["the long zero run omits its table number", "jpeg-writer.c", "put_rare_level", "t[n++] = (set | ZEROS) << LESS_PLAIN;", "t[n++] = ZEROS << LESS_PLAIN;", gives],
     ["sixteen preceding zeros are left in the coefficient token", "jpeg-writer.c", "put_rare_level", "for (; zeros > 15; zeros -= 16)\n\t\tt[n++] = (set | ZEROS)", "for (; zeros > 16; zeros -= 16)\n\t\tt[n++] = (set | ZEROS)", gives],
     ["a large coefficient is read in row order", "jpeg-writer.c", "put_rare_level", "b->large[at / SQUARE * SQUARE + PLACE[at % SQUARE]], LESS_PLAIN", "b->large[at], LESS_PLAIN", gives],
