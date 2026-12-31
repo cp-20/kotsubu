@@ -623,6 +623,16 @@ export default [
 ];
 
 export const programs = [
+    ["the prefix moves each observed word by one slot", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "(left ++ xs ++ right)[left.length + i]?", "(left ++ xs ++ right)[left.length + i + 1]?"],
+    ["one physical position picks its neighbor", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "∃ t, xs[i]? = some t", "∃ t, xs[i + 1]? = some t"],
+    ["a repeated physical word gets an empty payload", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "TokenBuffer.value s.mode t = x", "TokenBuffer.value s.mode t = 0"],
+    ["the table is read using the next physical word", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "Passes.load s.bits s.mode x", "Passes.load s.bits s.mode (x + 1)"],
+    ["the issued bits are concatenated in reverse", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "(Separated.first s.mode (s.item t)).extra.join .jpeg (Separated.rest s.mode (s.item t))", "(Separated.rest s.mode (s.item t)).join .jpeg (Separated.first s.mode (s.item t)).extra"],
+    ["the issued payload is one bit wider", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "⟨t.meaning.plain, t.payload⟩", "⟨t.meaning.plain + 1, t.payload⟩"],
+    ["a word with the same kind erases its distinct low bits", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "⟨t.meaning.plain, t.payload⟩", "⟨t.meaning.plain, 0⟩"],
+    ["the physical interval has an unassigned final slot", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "raw.length = xs.length ∧", "raw.length = xs.length + 1 ∧"],
+    ["the entry is located relative to the end of the square", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "atWord s xs i x ∧ atWord s (left ++ xs ++ right) (left.length + i) x", "atWord s xs i x ∧ atWord s (left ++ xs ++ right) (xs.length + i) x"],
+    ["the writer consumes the physical interval twice", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "ACFinish.file s left right raw w tail back", "ACFinish.file s left right (raw ++ raw) w tail back"],
     ["the mean symbol uses the AC category half", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "kind 7 a / 16 % 16", "kind 7 a % 16"],
     ["the DC layout splits after eight amplitude bits", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "category a - 7", "category a - 8"],
     ["the DC symbol carries the raw tag", "proofs/Spec/JpegSequentialDC.lean", "Spec.JpegSequentialDC", "kind 7 a % 16 = 11", "kind 7 a % 16 = 15"],
