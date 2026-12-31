@@ -615,6 +615,20 @@ export default [
 ];
 
 export const programs = [
+    ["the interval starts late by one word", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "(t.take hi).drop lo", "(t.take hi).drop (lo + 1)"],
+    ["the interval runs through the next boundary", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "(t.take hi).drop lo", "(t.take (hi + 1)).drop lo"],
+    ["one sequential interval is assigned to the other side", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "Interval 7 side", "Interval 7 (1 - side)"],
+    ["the interval excludes the last group of zeros", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "(i - k) a b v", "((i - k) % 16) a b v"],
+    ["the sequential observation loses the sign", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "a b v\n      (slice", "a b (-v)\n      (slice"],
+    ["the previous endpoint comes from the next position", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "(slice t (e (k - 1)) (e i))", "(slice t (e k) (e i))"],
+    ["the next coefficient uses the same starting position", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "regions t e side (i + 1) xs", "regions t e side k xs"],
+    ["the observed prefix omits the last nonzero interval", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "t.take (e (endAt k xs - 1))", "t.take (e (endAt k xs - 2))"],
+    ["a sequential AC end has the wrong side bit", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "side * 256 * 128", "side * 256 * 256"],
+    ["a sequential AC end has a nonzero payload", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "side * 256 * 128", "side * 256 * 128 + 1"],
+    ["there is a hole before the first AC interval", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "start : e 0 = 0", "start : e 0 = 1"],
+    ["the last sequential slot is followed by an extra word", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "if next ≤ 63 then 1 else 0", "if next ≤ 63 then 1 else 1"],
+    ["the last sequential token has the opposite class", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "some (lastWord side)", "some (lastWord (1 - side))"],
+    ["the sequential AC suffix ends one place too early", "proofs/Spec/JpegSequentialWords.lean", "Spec.JpegSequentialWords", "Trailing.tokens 3 side 1 63 1 xs", "Trailing.tokens 3 side 1 62 1 xs"],
     ["a level below the bit being sent can stay in the list", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "(has : 2 ^ low ≤ v.natAbs)", "(has : 2 ^ low ≤ v.natAbs + 1)"],
     ["a ten-bit AC approximation is required to fit nine bits", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "Signed.width (shifted low v) + low ≤ 10", "Signed.width (shifted low v) + low ≤ 9"],
     ["the marked AC source accepts the first eleven-bit magnitude", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "(bound : v.natAbs < 1024)", "(bound : v.natAbs ≤ 1024)"],
