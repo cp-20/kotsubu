@@ -86,6 +86,10 @@ test("optimize() without losses takes little time or none, unless the caller wan
     assert.equal((await optimize(little, worst)).action, "repacked");
     assert.equal((await optimize(little, { ...worst, effort: "fast" })).action, "original");
     assert.equal((await optimize(large, worst)).action, "original");
+    // More time is enough for that, and less leaves it out.
+    for (const [cpuMs, action] of [[10, "original"], [1000, "repacked"], [Infinity, "repacked"]]) assert.equal((await optimize(large, { ...worst, cpuMs })).action, action);
+    assert.equal((await optimize(large, { ...worst, effort: "small", cpuMs: 10 })).action, "original");
+    assert.equal((await optimize(little, { ...worst, cpuMs: 0.1 })).action, "original");
     const small = await optimize(large, { ...worst, effort: "small" });
     assert.equal(small.action, "repacked");
     await samePixels(small.data, large);

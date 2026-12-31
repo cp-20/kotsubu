@@ -84,7 +84,7 @@ milliseconds(const Price *p, float bytes, float source, float result)
 }
 
 int
-must_hurry(int type, size_t length, Sides s, int bound_w, int bound_h)
+must_hurry(int type, size_t length, Sides s, int bound_w, int bound_h, float more)
 {
 	if (!s.w)
 		return 0;
@@ -96,18 +96,18 @@ must_hurry(int type, size_t length, Sides s, int bound_w, int bound_h)
 		scale = bound_h / h;
 	for (size_t i = 0; i < sizeof(prices) / sizeof(*prices); i++)
 		if (prices[i].type == type)
-			return milliseconds(&prices[i].avif, length, w * h, w * h * scale * scale) > ENOUGH_TIME &&
-				milliseconds(&prices[i].webp, length, w * h, w * h * scale * scale) <= SURE_TIME;
+			return milliseconds(&prices[i].avif, length, w * h, w * h * scale * scale) > ENOUGH_TIME * TIMES_USUAL(more) &&
+				milliseconds(&prices[i].webp, length, w * h, w * h * scale * scale) <= SURE_TIME * TIMES_USUAL(more);
 	return 0;
 }
 
 int
-drawing_must_hurry(uint64_t work, uint64_t rows, Sides result)
+drawing_must_hurry(uint64_t work, uint64_t rows, Sides result, float more)
 {
 	/* The pixels alone don't tell how long drawing took. Fitted to 118 SVG files with 700 to 1600 pixels: for others, this is on
 	 * the wrong side of SURE_TIME for 38 of 412 results, and with only the pixels it was for 179. */
 	const float pixels = (float) result.w * result.h, webp = 0.8f + (0.14f * work + 300 * rows + 1.7f * pixels) / 1e6f;
-	return webp + 9 * pixels / 1e6f > ENOUGH_TIME && webp <= SURE_TIME;
+	return webp + 9 * pixels / 1e6f > ENOUGH_TIME * TIMES_USUAL(more) && webp <= SURE_TIME * TIMES_USUAL(more);
 }
 
 Took
@@ -120,7 +120,7 @@ time_for_file(int type, size_t length, Sides source, Sides result)
 			p.bytes = prices[i].webp.bytes, p.source = prices[i].webp.source;
 	if (type && !p.source)
 		return (Took) { 0 };
-	return (Took) { milliseconds(&p, length, (float) source.w * source.h, (float) result.w * result.h), 0.000019f };
+	return (Took) { .ms = milliseconds(&p, length, (float) source.w * source.h, (float) result.w * result.h), .each = 0.000019f };
 }
 
 Took
@@ -128,7 +128,7 @@ time_for_drawing(uint64_t work, uint64_t rows, Sides result)
 {
 	/* Fitted to 118 drawings with 700 to 1600 pixels. For 90 % of others that take less than 6 ms, this is
 	 * between 0.6 ms too little and 0.5 ms too much. New pixels are edges, which somebody has to draw. */
-	return (Took) { 0.09f + (0.135f * work + 177 * rows + 0.96f * result.w * result.h) / 1e6f, 0.00015f };
+	return (Took) { .ms = 0.09f + (0.135f * work + 177 * rows + 0.96f * result.w * result.h) / 1e6f, .each = 0.00015f };
 }
 
 int

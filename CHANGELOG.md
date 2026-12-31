@@ -38,6 +38,15 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 - With `effort: "small"`, lossless files with up to 360,000 pixels are written in all ways, and the smallest one stays. With all of this, 132 of the 777 files
   take 5.9 % less with 360 pixels, and 1.5 ms more.
 
+**`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
+would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of
+screens take 11 % fewer bytes with `accept`, screenshots and drawings with 1000 pixels 3 %, and photos with 360 pixels 3 %. `optimize` repacks JPEG files of any size,
+which saves 6 % without any loss.
+
+- Any other number is a limit of your own. [What it changes](docs/api.md#how-long-a-conversion-should-take)
+- 10 is the default and changes nothing. A conversion never fails because of this number, and the same options always give the same file.
+- `effort: "small"` had no limit for the time, and still has none, unless you set `cpuMs`, too.
+
 **The Go package can write AVIF files.** That works with `Format: kotsubu.AVIF`, and `kotsubu.AutoFormat` picks AVIF for a still picture if
 `Accept` names it. So photos get smaller for most browsers. The files have the same bytes as those of the npm package.
 

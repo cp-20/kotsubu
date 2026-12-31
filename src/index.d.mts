@@ -41,6 +41,12 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
     quality?: number | "auto";
     /** Time against bytes, for about the same look. "fast" also makes pictures smaller with a shorter filter, so pixels differ slightly, and promises nothing about the losses of lossy files. "small" is smaller in total, but takes longer: often about twice as long for animations without losses, and 6 times for some small ones. Default "balanced". */
     effort?: "fast" | "balanced" | "small";
+    /**
+     * How many milliseconds a conversion should take on Cloudflare, like the limit `cpu_ms` of a Worker: a number above 0, or Infinity. Default 10, as on the
+     * free plan, or Infinity with effort "small". With more time, more pictures become AVIF files with format "auto", more JPEG files are repacked, and some
+     * WebP files get smaller. This is a wish, and never an error: the time is only estimated, and the same options always give the same file.
+     */
+    cpuMs?: number;
     /** Thin colored lines and edges against time and bytes. Default "auto": this follows from the format, the quality and the source. */
     colors?: "auto" | "simple" | "fine";
     /**

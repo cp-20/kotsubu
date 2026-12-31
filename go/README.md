@@ -115,6 +115,8 @@ out, err := engine.Convert(ctx, src, nil)
 
 - wazero compiles for amd64 and arm64. On other processors with 64 bits it interprets the code, which is much slower. With 32 bits,
   this package doesn't work.
+- **Some work is left out so that a conversion fits into the 10 ms of a free Cloudflare Worker,** as in the npm package. A server usually has more time. Then set `CPUTime: kotsubu.Unlimited`, or a
+  duration such as `50 * time.Millisecond`: more pictures become AVIF files with `Accept`, and `Optimize` gets more JPEG files smaller.
 - `Optimize` is no sanitizer for SVG files. For drawings of strangers, prefer `Convert`.
 
 ## Options and errors

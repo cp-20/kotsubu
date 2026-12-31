@@ -54,7 +54,8 @@ async function add(name, file, operation, options) {
         if (!error.code) throw error;
         result = { code: refused && error.code === "LIMIT_EXCEEDED" ? "UNSUPPORTED_CONVERSION" : error.code };
     }
-    write(Buffer.from(JSON.stringify({ name, operation, options, kind: identify(bytes), result })));
+    // JSON has no Infinity.
+    write(Buffer.from(JSON.stringify({ name, operation, options: options.cpuMs === Infinity ? { ...options, cpuMs: -1e9 } : options, kind: identify(bytes), result })));
     write(bytes);
 }
 
@@ -104,6 +105,7 @@ if (count) {
         }
         else if (often(10) && !("lossless" in options)) options.format = "avif";
         if (often(15)) options.quality = "auto";
+        if (often(15)) options.cpuMs = one([0.1, 1, 5, 9.9, 10, 20, 50, 1000, Infinity]);
         if (often(3)) Object.assign(options, one(wrong));
         await add(`${source.kind} ${source.name}, number ${i} of seed ${seed}`, file, operation, operation === "metadata" ? often(98) ? boundsOf(options) : options : options);
     }

@@ -71,6 +71,10 @@ const stills = [["hills", await hills.clone().jpeg({ quality: 92 }).toBuffer()],
 
 export const rules = [
     ...packed.flatMap(([name, file]) => efforts.flatMap(effort => [worst, exactly, { ...exactly, width: 100 }, { ...exactly, format: "png" }, { ...worst, format: "baseline-jpeg" }, { quality: 30 }].map(options => [name, file, "optimize", { ...options, ...effort }]))),
+    // How long it may take
+    ...packed.flatMap(([name, file]) => [0.1, 5, 7.35, 9.96, 10, 12.4, 12.5, 50, Infinity].flatMap(cpuMs => [{ ...worst, cpuMs }, { ...exactly, cpuMs }, { ...worst, effort: "small", cpuMs }].map(options => [name, file, "optimize", options]))),
+    ...stills.flatMap(([name, file]) => [0.1, 1, 3, 5, 7.5, 15, 20, 50, Infinity].flatMap(cpuMs => [{}, { effort: "small" }, { lossless: true }].map(more => [name, file, "convert", { accept: "image/avif,image/webp", cpuMs, ...more }]))),
+    ...[-1, 1e-5, 1e12].map(cpuMs => ["unusual times", wasteful, "convert", { width: 40, cpuMs }]),
     // How much smaller a new file has to be
     ...Array.from({ length: 20 }, (_, i) => ["a JPEG file with a long comment", filled(wasteful, 20_000), "optimize", { format: "jpeg", quality: 5 * i + 5, effort: "small" }]),
     [packed[0][0], wasteful.subarray(0, 9000), "optimize", exactly], [packed[0][0], Buffer.concat([more, wasteful]), "optimize", exactly],

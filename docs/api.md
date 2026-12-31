@@ -60,6 +60,7 @@ All options are optional. The first four are usually enough. An unknown key or v
 | `accept` | For the format `"auto"`: the `Accept` header of a request, or a list of formats. | WebP, JPEG and PNG |
 | `quality` | Integer from 1 to 100, or `"auto"` for [what each picture needs](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `"auto"` |
 | `effort` | `"fast"`, `"balanced"`, `"small"`. Time against bytes, for about the same look. | `"balanced"` |
+| `cpuMs` | A number above 0, or `Infinity`. [How many milliseconds a conversion should take](#how-long-a-conversion-should-take) on Cloudflare. | 10, or `Infinity` with `effort: "small"` |
 | `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
 | `lossless` | `"auto"`, `true`, `false`. Whether a WebP file keeps the exact pixels. PNG only takes `"auto"` and `true`, all others only `"auto"`. | `"auto"` |
 
@@ -138,7 +139,7 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
 - **Time comes first.** AVIF takes longer. If that would probably be too long for the 10 ms of a free Worker, and WebP would
   be ready well before, the result is WebP. Kotsubu estimates this from the size of the file and both pictures, and is often
   30 % off, so it only does that for a few pictures. If you have more time, such as on the paid plan or in Node.js, set
-  `effort: "small"`: then only the bytes count.
+  `cpuMs`: with `Infinity`, only the bytes count. [More about it](#how-long-a-conversion-should-take)
 - **`optimize`** only returns the original if its own format is accepted. From a header, this is so for JPEG, PNG, GIF, BMP and
   SVG unless it refuses them, and for WebP, AVIF, HEIC and TIFF if it names them. An original that isn't accepted and is too
   large to convert is the error `LIMIT_EXCEEDED`.
@@ -213,6 +214,41 @@ limit for bytes is still an error. So are most unsupported files, and damaged on
 that cannot be read. But a returned original can be damaged or unsupported, too:
 Kotsubu can stop decoding when it knows that the image is too large.
 
+### How long a conversion should take
+
+Kotsubu leaves out some work if a conversion would probably end too late with it. Usually, that is after 10 ms of CPU time on Cloudflare, the limit of
+[the free plan](limits.md). If you have more time, say so with `cpuMs`. For the smallest files, write `Infinity`, such as on the paid plan, in a Durable Object or on a
+server of your own:
+
+```js
+await convert(input, { width: 800, accept: request.headers.get("Accept"), cpuMs: Infinity });
+```
+
+A number is a limit, like `cpu_ms` in the settings of a Worker. If only WebP would be ready within it, the result is WebP. If not even that would be, the smaller file wins.
+**So a file can also get larger with a higher number:** a recording that takes 40 ms as WebP and 80 as AVIF becomes AVIF with 10, WebP with 50, and AVIF with `Infinity`.
+
+| Bytes of public pictures, compared with 10 | 20 | 50 | `Infinity` | Mean CPU time, 10 → `Infinity` |
+| --- | ---: | ---: | ---: | ---: |
+| 140 photos with 360 pixels, `accept` | -2.7 % | -2.7 % | -2.7 % | 3.8 → 3.9 ms |
+| The same with 1000 pixels | +0.1 % | +1.8 % | 0 % | 15.6 → 15.6 ms |
+| 318 screenshots, icons, charts and drawings with 1000 pixels, `accept` | +2.8 % | -2.9 % | -3.1 % | 4.1 → 4.4 ms |
+| 81 recordings of screens with 360 pixels, `accept` | +12 % | +27 % | -11 % | 19 → 23 ms |
+| The 318 screenshots and drawings, `lossless: true` | -0.5 % | -0.7 % | -0.7 % | 2.7 → 2.9 ms |
+| The 140 photos, `optimize` with `lossless: true` | -0.2 % | -0.9 % | -6.4 % | 0.2 → 37 ms |
+
+The times are for a quarter of these pictures, in Node.js on an AMD EPYC 9V74. Cloudflare needs about twice as long.
+
+- **It never makes a conversion fail.** If a picture needs more time in any case, you still get a result, and Kotsubu doesn't stop when the time is over.
+  To save time, ask for a smaller picture.
+- **It's about estimates, not a clock.** Workers have none while they calculate. So the same options always give the same file, and a single conversion can take
+  longer than its number. These are milliseconds on Cloudflare: a fast server, such as one with an AMD EPYC 9V74, needs about half of them.
+- **What it decides:** whether a picture or an opaque animation can become AVIF with [`format: "auto"`](#the-smallest-format), up to which size `optimize` [repacks a
+  JPEG file](#repacked-jpeg-files), and how long the encoder looks for copies in lossless WebP files. All of these limits grow by the same factor. With a
+  fixed `format`, only lossless files can change.
+- **`effort` is something else:** it decides how hard the encoder tries at each step, whatever time there is. `effort: "small"` also means `cpuMs: Infinity`, unless you
+  set a number.
+- With less than 10, more becomes WebP, and fewer files are repacked.
+
 ### Repacked JPEG files
 
 A JPEG file is a list of numbers, and most programs don't store them in the shortest way. `optimize` can write the
@@ -223,12 +259,12 @@ are left out. For public JPEG files, this saves about 20 % up to 110 KB, and 9 %
 
 | You ask for | When Kotsubu repacks a JPEG source |
 | --- | --- |
-| `effort: "balanced"` | If the source has up to 70,000 bytes, and the new encoding isn't smaller. This takes about 2 ms. |
-| The same with `lossless: true`, but no `width` or `height` | If the source has up to 90,000 bytes. This takes up to 5 ms. |
-| `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. With `lossless: true` and no `width` or `height`, always. |
+| `effort: "balanced"` | If the source has up to 70,000 bytes, and the new encoding isn't smaller. This takes about 2 ms. With [`cpuMs`](#how-long-a-conversion-should-take), the limit is 7,000 bytes for each millisecond. |
+| The same with `lossless: true`, but no `width` or `height` | If the source has up to 90,000 bytes, or 9,000 for each millisecond of `cpuMs`. This takes up to 5 ms. |
+| `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. With `lossless: true` and no `width` or `height`, always. A value of `cpuMs` limits both as above. |
 | `effort: "fast"`, `format: "baseline-jpeg"`, or `format: "auto"` if JPEG [isn't accepted](#the-smallest-format) | Never. |
 
-With `effort: "small"`, there is no limit for the time: about 5 ms for each 100 KB, so more than 100 ms for most photos of a phone.
+Without a limit for the time, that is about 5 ms for each 100 KB, so more than 100 ms for most photos of a phone.
 
 With `lossless: true` and no `width` or `height`, a JPEG source never becomes a WebP file, because that was larger for 283 of 284 files. So the
 result is the repacked file or the original.

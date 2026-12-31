@@ -110,17 +110,20 @@ main(int argc, char **argv)
 
 		/* Nobody hurries for a small result, nor for one that has no chance, nor without a size. */
 		const int types[] = { 0xff, 'R', 0x89 }, bytes = some(1 << some(24)), bound = some(2) ? 0 : 1 + some(1200);
-		hurried += must_hurry(types[kind], bytes, s, bound, 0);
-		CHECK(!must_hurry(types[kind], bytes, (Sides) { 0 }, bound, 0));
-		CHECK(!must_hurry(types[kind], 1000, (Sides) { 100, 100 }, bound, 0));
-		CHECK(!must_hurry(types[kind], 7 << 20, (Sides) { 6000, 4000 }, bound, 0));
-		CHECK(!must_hurry('G', bytes, s, bound, 0));
+		hurried += must_hurry(types[kind], bytes, s, bound, 0, 0);
+		/* With more time, less has to be left out, and nothing without a limit. With less, it can be that WebP is too late, too. */
+		CHECK(!must_hurry(types[kind], bytes, s, bound, 0, INFINITY));
+		CHECK(!must_hurry(types[kind], bytes, (Sides) { 0 }, bound, 0, 0));
+		CHECK(!must_hurry(types[kind], 1000, (Sides) { 100, 100 }, bound, 0, 0));
+		CHECK(!must_hurry(types[kind], 7 << 20, (Sides) { 6000, 4000 }, bound, 0, 0));
+		CHECK(!must_hurry('G', bytes, s, bound, 0, 0));
 
 		/* More bytes and more pixels take longer, and nobody knows the time of a GIF file. */
 		const Took t = time_for_file(types[kind], bytes, s, s), more = time_for_file(types[kind], bytes + 100000, s, s), pixels = time_for_file(0, 0, s, s);
 		CHECK(t.ms > 0 && t.each > 0 && more.ms > t.ms && pixels.ms > 0 && pixels.ms < t.ms && !time_for_file('G', bytes, s, s).ms);
 		/* A drawing that takes long is late in any case, and a small one is in time. */
-		CHECK(!drawing_must_hurry(40000000, h, s) && !drawing_must_hurry(bytes, 10, (Sides) { 300, 300 }) && drawing_must_hurry(1000000, 300, (Sides) { 800, 800 }));
+		CHECK(!drawing_must_hurry(40000000, h, s, 0) && !drawing_must_hurry(bytes, 10, (Sides) { 300, 300 }, 0) && drawing_must_hurry(1000000, 300, (Sides) { 800, 800 }, 0));
+		CHECK(!drawing_must_hurry(bytes, h, s, INFINITY) && !drawing_must_hurry(1000000, 300, (Sides) { 800, 800 }, 1) && drawing_must_hurry(1000000, 300, (Sides) { 1200, 1100 }, 1));
 		const Took drawn = time_for_drawing(bytes, h, s);
 		CHECK(drawn.ms > 0 && time_for_drawing(bytes + 1000000, h, s).ms > drawn.ms && time_for_drawing(bytes, h + 1000, s).ms > drawn.ms);
 	}

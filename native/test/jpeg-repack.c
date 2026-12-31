@@ -320,13 +320,13 @@ check_result(const uint8_t *file, size_t size, const Picture *want, int round, i
 static int
 try_file(const uint8_t *file, size_t size, int round, int damaged)
 {
-	const enum Effort effort = some(2) ? EFFORT_SMALL : EFFORT_BALANCED;
+	const int ways = (some(2) ? EFFORT_SMALL : EFFORT_BALANCED) << 4 | (some(2) ? NO_LIMIT : 0) << 11;
 	Output out = { 0 };
 	RepackedSize found = { 0 };
 	/* A copy, so that the sanitizer sees reads behind its end */
 	uint8_t *const copy = malloc(size);
 	memcpy(copy, file, size);
-	const int status = jpeg_repack(copy, size, effort, &out, &found);
+	const int status = jpeg_repack(copy, size, ways, &out, &found);
 	free(copy);
 	if (!status) {
 		int progressive = 0;
@@ -343,7 +343,7 @@ try_file(const uint8_t *file, size_t size, int round, int damaged)
 		}
 		/* Once more: nothing gets larger */
 		Output again = { 0 };
-		const int more = jpeg_repack(result, out.size, effort, &again, &found);
+		const int more = jpeg_repack(result, out.size, ways, &again, &found);
 		if (more != 409 && (more || again.size >= out.size))
 			fail("round %d: status %d for a repacked file, %zu bytes after %zu", round, more, again.size, out.size);
 		if (!damaged) {

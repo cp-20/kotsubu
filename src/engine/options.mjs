@@ -18,6 +18,12 @@ export const fits = (format, lossless = "auto") => (exact[format] ?? ["auto"]).i
     WebP or AVIF file gets a lower one if it doesn't need as much. This bit tells the C functions so. native/look.h has the goal. */
 export const enough = { webp: 80, jpeg: 75, "baseline-jpeg": 75, avif: 69 }, look = 1 << 10;
 
+// The time that a conversion should take on Cloudflare, in tenths of a ms, stands above all others. 0 is the usual limit of a free Worker.
+// All limits for the time, here and in the C functions, are so many times those for 10 ms. See native/took.h.
+const place = 11, unlimited = (1 << 20) - 1;
+/** How many times the usual limit there is, from the number of all options */
+export const room = all => { const time = all >> place & unlimited; return time === unlimited ? Infinity : time ? time / 100 : 1; };
+
 // One number for all of them, which the C functions take together with the format. It's 0 without any options.
 export function chosen(values) {
     let all = 0, shift = 4;
@@ -30,5 +36,7 @@ export function chosen(values) {
         }
         shift += 2;
     }
-    return all;
+    // Who wants the smallest file has time, unless there is a number.
+    const { cpuMs = values.effort === "small" ? Infinity : 10 } = values;
+    return cpuMs === 10 ? all : all | Math.min(unlimited, Math.max(1, Math.round(10 * cpuMs))) << place;
 }

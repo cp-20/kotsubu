@@ -19,11 +19,11 @@ export function options(input = {}, operation, usual) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
-        const size = key === "width" || key === "height", known = size || key === "format" || key === "quality" || key === "accept" || Object.hasOwn(choices, key);
+        const size = key === "width" || key === "height", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || Object.hasOwn(choices, key);
         if (operation === "metadata" ? !size : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
+    const { width, height, cpuMs, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
@@ -31,6 +31,8 @@ export function options(input = {}, operation, usual) {
     const auto = quality === "auto";
     if (!auto && (!Number.isInteger(quality) || quality < 1 || quality > 100))
         invalid('Quality must be an integer from 1 to 100, or "auto".');
+    if (cpuMs !== undefined && !(typeof cpuMs === "number" && cpuMs > 0))
+        invalid("The option cpuMs must be a number above 0, or Infinity.");
     const automatic = format === "auto";
     if (accept !== undefined && !automatic)
         invalid('With the option accept, the format can only be "auto".');

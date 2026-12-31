@@ -23,7 +23,9 @@ test("both entries validate options before taking a stream", async () => {
         for (const key of ["effort", "colors", "lossless"])
             for (const value of ["", "Fast", "none", null, 0, 1, NaN, [], ["auto"], {}, Symbol("auto"), ...key === "lossless" ? ["true", "near"] : [true, false]])
                 for (const call of [api.convert, api.optimize]) await assert.rejects(call(body, { [key]: value }), invalid);
-        for (const options of [{ format: "webp" }, { quality: 90 }, { effort: "balanced" }, { colors: "auto" }, { lossless: "auto" }])
+        for (const cpuMs of [0, -1, -Infinity, NaN, "10", null, true, 10n, {}])
+            for (const call of [api.convert, api.optimize]) await assert.rejects(call(body, { cpuMs }), invalid);
+        for (const options of [{ format: "webp" }, { cpuMs: 10 }, { quality: 90 }, { effort: "balanced" }, { colors: "auto" }, { lossless: "auto" }])
             await assert.rejects(api.metadata(body, options), invalid);
         for (const format of ["svg", "jpg", "PNG", "", null, 1])
             await assert.rejects(api.convert(body, { format }), invalid);
@@ -77,7 +79,7 @@ test("quality is \"auto\" without a number, changes lossy encodings and leaves P
 });
 
 test("without the options that choose between ways, each has its default", async () => {
-    const files = [png(73, 47, true), movie(), svg], defaults = { effort: "balanced", colors: "auto", lossless: "auto" };
+    const files = [png(73, 47, true), movie(), svg], defaults = { effort: "balanced", colors: "auto", lossless: "auto", cpuMs: 10 };
     for (const file of files) for (const format of ["webp", "jpeg", "png"]) for (const quality of [80, 90, 100]) {
         if (format === "jpeg" && file === files[1]) continue;
         const run = async options => (await full.convert(file, { format, quality, ...options })).data, usual = await run();

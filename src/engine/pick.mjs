@@ -38,13 +38,14 @@ export function pick(p, { writes, usual }) {
 // for a still picture in native/format-choice.c, 10 ms on Cloudflare are 5 here. Of 81 public animations with this choice, 23 stay WebP for this
 // reason. 20 of them need it, and 6 others would.
 const prices = { gif: { webp: [1.1, 2, 0.06], avif: [0.5, 6.3, 0.9] }, other: { webp: [0, 0.9, 6.7], avif: [0, 4.5, 15] } };
-// Milliseconds
+// Milliseconds, for the usual limit
 const enoughTime = 5;
 // With so few pixels in all frames, a WebP file is smaller.
 const fewPixels = 30000;
 
-/** Whether an animation should be a WebP file and not an AVIF file, if it can be both. `pixels` are those of all frames of the result. */
-export function staysWebp(kind, bytes, pixels, hurry) {
+/** Whether an animation should be a WebP file and not an AVIF file, if it can be both. `pixels` are those of all frames of the result, and
+    there is so many times the usual time. */
+export function staysWebp(kind, bytes, pixels, room) {
     const { webp, avif } = prices[kind] ?? prices.other, time = ([all, size, area]) => all + size * bytes / 1e5 + area * pixels / 1e6;
-    return pixels <= fewPixels || (hurry && time(avif) > enoughTime && time(webp) <= enoughTime);
+    return pixels <= fewPixels || (time(avif) > enoughTime * room && time(webp) <= enoughTime * room);
 }

@@ -5,6 +5,7 @@
  * First, a part of the rows shows which scans are best. Then each scan is counted, so that its codes and the size of the
  * file are known, and written. */
 #include "jpeg-repack.h"
+#include "took.h"
 #include <stdlib.h>
 #include <string.h>
 #include "simd.h"
@@ -1002,23 +1003,23 @@ has_more_pictures(const uint8_t *file, size_t size)
 	return 0;
 }
 
-/* Without EFFORT_SMALL, this is for files of up to about 70 KB, which take 1.5 ms on an EPYC 9V74 and at most 2.6. The time
+/* With the usual time, this is for files of up to about 70 KB, which take 1.5 ms on an EPYC 9V74 and at most 2.6. The time
  * depends on their bytes and hardly on their pixels. Only a nearly empty picture can have more blocks than this. */
 enum { QUICK_BLOCKS = 1 << 17 };
 
 int
-jpeg_repack(const uint8_t *file, size_t size, enum Effort effort, Output *out, RepackedSize *found)
+jpeg_repack(const uint8_t *file, size_t size, int ways, Output *out, RepackedSize *found)
 {
-	const int quick = effort != EFFORT_SMALL;
+	const float most = QUICK_BLOCKS * TIMES_USUAL(more_time(ways));
 	if (size < 4 || has_more_pictures(file, size))
 		return 409;
 	Repacker *const r = calloc(1, sizeof(*r));
 	int status = 413;
 	if (r && (r->reader = jpeg_reader_new()) && (r->scan = malloc(MOST_SCANS_OUT * sizeof(ScanOut)))) {
-		status = jpeg_layers_read(r->reader, file, size, r->layer, quick ? QUICK_BLOCKS : MOST_LAYERS_BLOCKS);
+		status = jpeg_layers_read(r->reader, file, size, r->layer, most < MOST_LAYERS_BLOCKS ? (int) most : MOST_LAYERS_BLOCKS);
 		r->layers = r->reader->components;
 		if (!status)
-			status = write_file(r, file, size, effort, out);
+			status = write_file(r, file, size, EFFORT_IN(ways), out);
 		*found = (RepackedSize) { r->reader->w, r->reader->h, r->reader->data.orientation >= 5 };
 	}
 	if (r) {

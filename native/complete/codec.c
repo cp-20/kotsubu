@@ -944,7 +944,7 @@ PROMISE(
 	return read_animation(img, config, out);
 }
 
-/* Whether to write a WebP file without a look at the pixels. With "small", nobody hurries. */
+/* Whether to write a WebP file without a look at the pixels */
 static int
 prefers_webp(const uint8_t *file, size_t len, int x, int y, int ways)
 {
@@ -952,7 +952,7 @@ prefers_webp(const uint8_t *file, size_t len, int x, int y, int ways)
 	if (!s.w)
 		return 0;
 	const int w = bounded(s.w, x), h = bounded(s.h, y);
-	return is_tiny(file[0], fit_width(s.w, s.h, w, h), fit_height(s.w, s.h, w, h)) || (EFFORT_IN(ways) != EFFORT_SMALL && must_hurry(file[0], len, s, x, y));
+	return is_tiny(file[0], fit_width(s.w, s.h, w, h), fit_height(s.w, s.h, w, h)) || must_hurry(file[0], len, s, x, y, more_time(ways));
 }
 /* The quality for AUTO_OUT is that of a WebP file. This much less, an AVIF file looks the same, see like() in pick.mjs. */
 #define LIKE_AVIF 10
@@ -988,6 +988,7 @@ PROMISE(
 	if (!status)
 		status = rw ? read_pixels(&img, rw, rh, orientation, kernel) : read_file(&img, &config, &out);
 	img.took = time_for_file(img.type, len, (Sides) { img.source_w, img.source_h }, (Sides) { img.width, img.height });
+	img.took.more = more_time(ways);
 	if (!status && !img.animated)
 		status = encode_still(&img, &config, &out);
 	finish(&img, &out, status, quality == 100);
@@ -1017,11 +1018,11 @@ webp_below(uint8_t *data, size_t len, int w, int h, int quality, int ways, size_
 /* Write a JPEG file with fewer bytes and the same pixels, see jpeg-repack.h. The data comes from malloc() and is freed. */
 EMSCRIPTEN_KEEPALIVE
 const Result *
-proxy_repack(uint8_t *data, size_t len, int effort)
+proxy_repack(uint8_t *data, size_t len, int ways)
 {
 	Output out = { 0 };
 	RepackedSize s = { 0 };
-	const int status = len > MOST_FILE ? 413 : jpeg_repack(data, len, effort, &out, &s);
+	const int status = len > MOST_FILE ? 413 : jpeg_repack(data, len, ways, &out, &s);
 	free(data);
 	if (status)
 		output_clear(&out);
@@ -1155,7 +1156,8 @@ PROMISE(
 		img.frame = (uint8_t *) g.pixels;
 		g.pixels = NULL;
 		img.took = time_for_drawing(g.work, g.rows, (Sides) { g.width, g.height });
-		if (automatic && EFFORT_IN(ways) != EFFORT_SMALL && drawing_must_hurry(g.work, g.rows, (Sides) { g.width, g.height }))
+		img.took.more = more_time(ways);
+		if (automatic && drawing_must_hurry(g.work, g.rows, (Sides) { g.width, g.height }, img.took.more))
 			img.target = WEBP_OUT;
 		status = configuration(&config, quality, ways, img.lossless);
 		if (!status)

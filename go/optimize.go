@@ -107,7 +107,7 @@ func (e *Engine) converted(ctx context.Context, file []byte, kind Format, s sett
 	return out, err
 }
 
-// With balanced effort, a JPEG source with more bytes isn't repacked. ../src/engine/optimizer.mjs says how long that takes.
+// With the usual time, a JPEG source with more bytes isn't repacked. ../src/engine/optimizer.mjs says how long that takes.
 const (
 	repackAfter = 70_000
 	// If nothing else happens
@@ -116,16 +116,11 @@ const (
 
 // repacked returns the smaller one of best, which is the source or a new encoding, and the source with shorter codes.
 func (e *Engine) repacked(ctx context.Context, file []byte, best *Image, s settings, most int) (*Image, error) {
-	effort := efforts[s.ways>>4&3]
-	if effort == Fast || effort != Small && len(file) > most {
+	if efforts[s.ways>>4&3] == Fast || float64(len(file)) > float64(most)*s.room() {
 		return best.finish()
 	}
-	way := uint32(0)
-	if effort == Small {
-		way = uint32(slices.Index(efforts, Small))
-	}
 	// This makes a new file from the same source, so nothing is lost if it fails.
-	out, _, err := e.do(ctx, &e.raster, func(ctx context.Context, m *instance) (result, error) { return m.pack(ctx, file, way) })
+	out, _, err := e.do(ctx, &e.raster, func(ctx context.Context, m *instance) (result, error) { return m.pack(ctx, file, s.ways) })
 	if err != nil && !errors.Is(err, ErrCodec) {
 		return nil, err
 	}

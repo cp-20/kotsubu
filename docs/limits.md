@@ -57,7 +57,8 @@ the server. So look at the CPU times of your own Worker.
   for files that won't fit. The number of bytes is a good measure for photos.
 - **Convert the others in a Durable Object.** It has more time, also on the free
   plan. The next section shows how.
-- **Or use the paid plan.** It allows 30 s by default.
+- **Or use the paid plan.** It allows 30 s by default. Then tell Kotsubu with [`cpuMs`](api.md#how-long-a-conversion-should-take) that it has more time, for
+  smaller files.
 
 ## More time in a Durable Object
 

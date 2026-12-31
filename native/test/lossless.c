@@ -989,7 +989,8 @@ main(int argc, char **argv)
 		const int large = !some(20), huge = !some(300), w = 1 + some(huge ? 1000 : large ? 700 : 40), h = 1 + some(huge ? 900 : large ? 90 : 40);
 		const int alpha = some(2), search = some(2);
 		encoder->effort = i % 3;
-		encoder->took = (Took) { some(3) * some(4), 0.00002f * some(8) };
+		/* Also with less time than usual, with more and without a limit */
+		encoder->took = (Took) { some(3) * some(4), 0.00002f * some(8), (const float[]) { 0, -0.9f, 4, INFINITY }[i / 3 % 4] };
 		char name[100];
 		snprintf(name, sizeof(name), "picture %d, %dx%d, %s%s", i, w, h, alpha ? "alpha" : "colors", search ? ", search" : "");
 		uint32_t *const pixels = malloc((size_t) w * h * 4);

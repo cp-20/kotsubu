@@ -67,11 +67,11 @@ export function belowAvif(v, raw, p, avif) {
 }
 
 // The same JPEG picture with fewer bytes, and exactly the same pixels. See jpeg-repack.h.
-export function repack(v, bytes, effort) {
+export function repack(v, bytes, ways) {
     const ptr = v._malloc(bytes.length);
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
-    return { ...result(v, v._proxy_repack(ptr, bytes.length, effort)), path: "repacked" };
+    return { ...result(v, v._proxy_repack(ptr, bytes.length, ways)), path: "repacked" };
 }
 
 // What to do with an SVG file. Its size is always known afterwards.

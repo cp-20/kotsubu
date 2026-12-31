@@ -2830,29 +2830,30 @@ PROMISE(
 }
 
 /* The pixels don't tell how long drawing or reading took. Where somebody knows that, the search can get more time than above:
- * what is left of so many ms for the whole conversion. That is a bit less than the 4.4 ms that are 10 on Workers, since the
+ * what is left of so many ms for the whole conversion. That is a bit less than the limit, since the
  * search has to look at each pixel, too, and since estimates can be too low. In larger pictures, they are too low more often.
  * A conversion that takes much longer in any case may as well make a smaller file. */
-#define TIME_FOR_INDICES 4.1f
+#define TIME_FOR_INDICES (TIME_LIMIT - 0.3f)
 #define SURE_PIXELS 1100000
-#define TOO_LATE 6
+#define TOO_LATE (TIME_LIMIT + 1.6f)
 #define WORK_TIME 0.0000003f
 
 /* The most work for a picture of indices */
 INLINE unsigned
-work_for(size_t n, size_t fresh, enum Effort effort, Took took)
+work_for(size_t n, size_t fresh, Took took)
 {
 	const size_t most = n < WORK / WORK_EACH ? n * WORK_EACH : WORK, flat = n * INDEX_HALVES / 2;
 	if (most <= flat || fresh >= TOO_MANY_FRESH)
 		return 0;
 	unsigned work = most - flat;
 	const size_t others = n * PIXEL_WORK + fresh * FRESH_WORK;
-	if (effort != EFFORT_SMALL && n > LARGE_PICTURE && others < TOO_MUCH_WORK) {
-		const unsigned rest = others < WORK_FOR_ALL ? WORK_FOR_ALL - others : 0;
+	const float room = TIMES_USUAL(took.more);
+	if (room < INFINITY && n > LARGE_PICTURE && others < TOO_MUCH_WORK * room) {
+		const float rest = others < WORK_FOR_ALL * room ? WORK_FOR_ALL * room - others : 0;
 		const float all = took.ms + fresh * took.each;
-		const float more = took.ms > 0 && n <= SURE_PIXELS ? (TIME_FOR_INDICES - all) / WORK_TIME - flat / 2 : 0;
-		if (all < TOO_LATE && work > rest)
-			work = more > work ? work : more > rest ? (unsigned) more : rest;
+		const float more = took.ms > 0 && n <= SURE_PIXELS * room ? (TIME_FOR_INDICES * room - all) / WORK_TIME - flat / 2 : 0;
+		if (all < TOO_LATE * room && work > rest)
+			work = more > work ? work : (unsigned) (more > rest ? more : rest);
 	}
 	return fresh <= MANY_FRESH ? work : work / (TOO_MANY_FRESH - MANY_FRESH) * (TOO_MANY_FRESH - fresh);
 }
@@ -2878,7 +2879,7 @@ PROMISE(
 	memset(ways->longs, 0, sizeof(ways->longs));
 	*work = (Work) {
 		/* With a cache, the picture isn't large. */
-		.left_over = d->t.each == 1 ? work_for(n, fresh, effort, took) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
+		.left_over = d->t.each == 1 ? work_for(n, fresh, took) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
 		.most = n <= FEW_INDICES && fresh <= FEW_FRESH ? ALL_PLACES : LONG_PLACES, .fresh = fresh,
 		.outside = effort == EFFORT_FAST && d->t.each == 1,
 		/* This is about what drawings take. The first blocks soon outweigh it. */
@@ -3718,9 +3719,8 @@ one_group(Drawing *d, size_t n)
 	d->place.lost = 1;
 }
 
-/* Workers have 10 ms, which are about 4.4 on an EPYC 9V74. With an estimate of so many ms before the careful search, hardly any
- * conversion takes longer than that because of it. */
-#define TIME_FOR_MANY 2.5f
+/* With an estimate of so many ms before the careful search, hardly any conversion takes longer than the limit because of it. */
+#define TIME_FOR_MANY (TIME_LIMIT - 1.9f)
 
 /* Is there time for the careful search for copies? The result is about the whole
  * picture, so that a part of it tells which way is better for all. */
@@ -3731,10 +3731,11 @@ has_time(const Photo *s, Took took, const uint8_t *above, const uint8_t *left, s
 	 * take a third of the time for a few percent of the bytes. */
 	if (s->moves)
 		return 0;
-	if (s->careful || predicted || !(took.ms > 0))
+	const float room = TIMES_USUAL(took.more);
+	if (s->careful || predicted || !(took.ms > 0 || room == INFINITY))
 		return s->careful;
 	const float fresh = (float) fresh_from(above, left, 0, n) * s->whole / n;
-	return fresh <= CAREFUL_FRESH && took.ms + fresh * took.each <= TIME_FOR_MANY;
+	return fresh <= CAREFUL_FRESH && took.ms + fresh * took.each <= TIME_FOR_MANY * room;
 }
 
 static int
@@ -5295,14 +5296,14 @@ cache_for(size_t colors)
 	return top < 9 ? 7 : top > 11 ? CACHE_BITS : top - 2;
 }
 
-/* 10 ms on Workers Free are about 4.4 on an EPYC 9V74. With `careful`, does a conversion with exact pixels take between
- * 3.2 and 6 there, so that more work would end too late? What takes longer is late anyway. Fitted to 440 pictures with up
+/* With `careful`, does a conversion with exact pixels take between 3.2 and 6 ms on an EPYC 9V74, so that more work would end too
+ * late? What takes longer is late anyway. Fitted to 440 pictures with up
  * to 360 x 360 pixels: half of the estimates are off by less than 0.4 ms, and nine of ten by less than 1.5. */
 INLINE int
 is_late(Took took, float n, float fresh)
 {
 	const float all = 0.5f + 0.64f * took.ms + 8.5e-6f * n + 9.5e-6f * fresh;
-	return took.ms > 0 && all > 3.2f && all < TOO_LATE;
+	return took.ms > 0 && all > (TIME_LIMIT - 1.2f) * TIMES_USUAL(took.more) && all < TOO_LATE * TIMES_USUAL(took.more);
 }
 
 /* What to do with a photo after the first part of its survey. It also says whether there is no time left. */

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tetratelabs/wazero"
 )
@@ -34,11 +36,15 @@ type reference struct {
 		Effort   Effort
 		Colors   Colors
 		Lossless any
+		CPUMs    float64
 	}
 	// What the file is, by its first bytes
 	Kind   Format
 	Result outcome
 }
+
+// JSON has no Infinity.
+const noTimeLimit = -1e9
 
 // The result of a call, for a comparison
 type outcome struct {
@@ -58,6 +64,9 @@ type outcome struct {
 func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
 	o := Options{Width: r.Options.Width, Height: r.Options.Height, Format: r.Options.Format, Accept: r.Options.Accept,
 		Effort: r.Options.Effort, Colors: r.Options.Colors}
+	if o.CPUTime = time.Duration(math.Round(r.Options.CPUMs * float64(time.Millisecond))); r.Options.CPUMs == noTimeLimit {
+		o.CPUTime = Unlimited
+	}
 	switch v := r.Options.Quality.(type) {
 	case string:
 		o.Quality = AutoQuality

@@ -260,7 +260,7 @@ for await (const { name, from, to, options, make, sizes: [small, large, most] } 
         const { data, raw, parts, kind, w, h, width = 0 } = await make(size), values = { width, height: 0, format: to, ...options };
         known ??= formatOf(data);
         count(`stretched: ${name}, ${size}`, known, to, raw ? 0 : data.length, to === "repacked" ? undefined : false,
-            () => to === "repacked" ? repack(v, data, 2) : kind ? run(v, kind, data, w, h, values) : convert(v, data, known, values, raw), parts);
+            () => to === "repacked" ? repack(v, data, chosen({ effort: "small" })) : kind ? run(v, kind, data, w, h, values) : convert(v, data, known, values, raw), parts);
         for (const loop of counts.found.keys()) stretched.add(loop);
         two.push(counts);
     }
@@ -452,7 +452,7 @@ for (const name of inputs) {
         return r;
     });
     if (w && w % 2 === 0) count(`${name}, half`, from, to, data.length, undefined, () => convert(v, data, from, { ...options, width: w / 2 }));
-    if (from === "jpeg") for (const effort of [0, 2]) count(`${name}, effort ${effort}`, from, "repacked", data.length, undefined, () => repack(v, data, effort));
+    if (from === "jpeg") for (const effort of ["balanced", "small"]) count(`${name}, effort ${effort}`, from, "repacked", data.length, undefined, () => repack(v, data, chosen({ effort })));
     const ways = waysFor(to, ownChance(seed, name + " options").one);
     if (ways) count(`${name}, options ${ways}`, from, to, data.length, undefined, () => convert(v, data, from, { ...options, ways }));
 }
@@ -465,7 +465,7 @@ for (const [name, { data, frames, to, options = {}, w = 0, h = 0 }] of Object.en
         // Another module gets the pixels.
         const { originalWidth, originalHeight } = convert(v, data, "", { ...values, format: "png" });
         count(`rare ${name}`, formatOf(data), "rgba", data.length, undefined, () => ({ ...run(v, "other", data, 0, 0, { format: to }), originalWidth, originalHeight, width: originalWidth, height: originalHeight, frames: 6 }));
-    } else if (to === "repacked") count(`rare ${name}`, "jpeg", to, data.length, false, () => repack(v, data, options.effort === "small" ? 2 : 0));
+    } else if (to === "repacked") count(`rare ${name}`, "jpeg", to, data.length, false, () => repack(v, data, chosen({ effort: options.effort })));
     else if (frames) {
         let i = 0;
         count(`rare ${name}`, "rgba", to, 0, false, () => animation(v, { width: w, height: h, frames: frames.length, loops: 0, orientation: 6, next: () => ({ data: frames[i++], ms: 50 }) }, values));

@@ -20,7 +20,7 @@ async function thumbnail(request: Request) {
     if (vector.action === "svg") {
         const mime: "image/svg+xml" = vector.contentType;
     }
-    const preferred = await optimize(request.body, { quality: 95, effort: "small", colors: "fine", lossless: true });
+    const preferred = await optimize(request.body, { quality: 95, effort: "small", colors: "fine", lossless: true, cpuMs: Infinity });
     if (preferred.action === "encoded") {
         const frames: number = preferred.frames;
     } else {
@@ -40,6 +40,9 @@ await lite.warmUp({ format: "auto" });
 await lite.warmUp({ format: "avif" });
 // @ts-expect-error The pictures have their own sizes.
 await warmUp({ width: 9 });
+await lite.convert(new Uint8Array(), { accept: "image/webp", cpuMs: 50 });
+// @ts-expect-error The time is a number.
+await convert(new Uint8Array(), { cpuMs: "50ms" });
 
 const bytes = new Uint8Array();
 const dimensions = await metadata(bytes, { height: 32 });

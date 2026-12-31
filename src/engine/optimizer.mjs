@@ -1,14 +1,14 @@
 import { CLEAN, DRAW, belowAvif, convert, convertSvg, repack } from "./core.mjs";
 import { readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
-import { choices, optionIn } from "./options.mjs";
+import { choices, optionIn, room } from "./options.mjs";
 import { qualityFor, staysWebp } from "./pick.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { nativeMovie } from "./sequence.mjs";
 
-// With balanced effort, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
+// With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
 // `quickly` takes 1.5 ms and at most 2.6, and up to `alone`, where nothing else happens, at most 5.
 const quickly = 70_000, alone = 90_000;
 const [, fast, small] = choices.effort.keys(), always = choices.lossless.indexOf(true);
@@ -80,9 +80,9 @@ export function createOptimizer(m, writes) {
     // A JPEG source with other scans and codes, but the same pixels: the smaller one of it and `best`, which is the
     // source or a new encoding
     async function repacked(bytes, best, p, effort, most) {
-        if (effort === fast || (effort !== small && bytes.length > most)) return best;
+        if (effort === fast || bytes.length > most * room(p.ways)) return best;
         // This is new code for the same file, so nothing is lost if it fails.
-        const packed = await attempt((use, p) => p.careful ? { status: 413 } : use(["core"], ({ core }) => repack(core, bytes.subarray(jpegStart(bytes)), effort === small ? small : 0)), p);
+        const packed = await attempt((use, p) => p.careful ? { status: 413 } : use(["core"], ({ core }) => repack(core, bytes.subarray(jpegStart(bytes)), p.ways)), p);
         return packed.status ? best : choose(best, packed);
     }
 
@@ -100,7 +100,7 @@ export function createOptimizer(m, writes) {
         const work = (use, p) => candidate(use, bytes, kind, p, needed);
         let result = await attempt(work, p);
         if (p.moving && result.status === 409) {
-            const { instead } = p.moving, refuses = instead?.format === "webp" ? pixels => staysWebp(kind, bytes.length, pixels, effort !== small) : undefined;
+            const { instead } = p.moving, refuses = instead?.format === "webp" ? pixels => staysWebp(kind, bytes.length, pixels, room(p.ways)) : undefined;
             result = await attempt(work, { ...p.moving, refuses });
             // Too large for an AVIF file, or it should be another one: see pick.mjs.
             if (instead && result.status === 413) result = await attempt(work, instead);

@@ -1,6 +1,10 @@
 package kotsubu
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+	"time"
+)
 
 // Format is the name of a picture format.
 type Format string
@@ -87,7 +91,15 @@ type Options struct {
 	Effort   Effort
 	Colors   Colors
 	Lossless Lossless
+	// CPUTime is how long a conversion should take. The default is 10 ms, or Unlimited with the effort Small. These are milliseconds of the npm package on
+	// Cloudflare, which are about the same for this package on a server with an EPYC 9V74. With more time, more pictures become AVIF files with
+	// AutoFormat, Optimize repacks larger JPEG files, and some WebP files get smaller. This is a wish, which never makes a conversion fail: how long
+	// one takes is only estimated, and the same options always give the same file.
+	CPUTime time.Duration
 }
+
+// Unlimited is a value for Options.CPUTime.
+const Unlimited time.Duration = math.MaxInt64
 
 const maxSide = 8192
 
@@ -95,7 +107,7 @@ const maxSide = 8192
 type settings struct {
 	width, height, quality int
 	format                 Format
-	// The values of Effort, Colors and Lossless in one number
+	// The values of Effort, Colors, Lossless and CPUTime in one number
 	ways uint32
 	// Take ways that need less memory, but more time.
 	careful bool
@@ -106,6 +118,35 @@ type settings struct {
 
 // look is the bit in ways for a quality that follows from the picture.
 const look = 1 << 10
+
+// The time stands above all other bits in ways, in tenths of a ms. 0 is the usual limit of 10 ms. See native/took.h.
+const (
+	timePlace = 11
+	noLimit   = 1<<20 - 1
+)
+
+func timeWays(limit time.Duration, effort Effort) uint32 {
+	if limit == 0 && effort == Small {
+		limit = Unlimited
+	}
+	if limit == 0 || limit == 10*time.Millisecond {
+		return 0
+	}
+	const tenth = time.Millisecond / 10
+	return uint32(min(noLimit, max(1, limit/tenth+(limit%tenth+tenth/2)/tenth))) << timePlace
+}
+
+// room tells how many times the usual time there is.
+func (s *settings) room() float64 {
+	switch n := s.ways >> timePlace; n {
+	case 0:
+		return 1
+	case noLimit:
+		return math.Inf(1)
+	default:
+		return float64(n) / 100
+	}
+}
 
 // The values of an option in the order of native/options.h, where the first one is the default
 var (
@@ -177,7 +218,10 @@ func (o *Options) settings(op operation) (settings, error) {
 	if err != nil {
 		return s, err
 	}
-	s.ways = effort<<4 | color<<6 | exact<<8
+	if o.CPUTime < 0 {
+		return s, invalid("CPUTime must be above 0, or 0 for the default.")
+	}
+	s.ways = effort<<4 | color<<6 | exact<<8 | timeWays(o.CPUTime, o.Effort)
 	if auto {
 		s.ways |= look
 		if n := enough[s.format]; n != 0 {

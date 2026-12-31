@@ -213,3 +213,29 @@ test("a picture that would take too long as AVIF becomes WebP, unless effort is 
     assert.equal((await call("balanced")).format, "webp");
     assert.equal((await call("small")).format, "avif");
 });
+
+test("cpuMs says how long a conversion should take, and never makes one fail", async () => {
+    const source = await sharp(await picture("photo", 640, 480)).jpeg({ quality: 60 }).toBuffer(), drawn = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"><radialGradient id="a"><stop stop-color="#fe8"/><stop offset="1" stop-color="#137"/></radialGradient><circle cx="450" cy="450" r="400" fill="url(#a)"/></svg>';
+    const { data: recording } = await convert(await film(200, 200, 10), { quality: 60 });
+    const all = { photo: [source, { width: 460, quality: 80 }], drawing: [Buffer.from(drawn), {}], recording: [recording, {}] };
+    const times = [0.001, 1, 5, 9.9, 10, 10.1, 15, 20, 50, 1e9, Infinity];
+    for (const [name, [file, options]] of Object.entries(all)) {
+        const call = more => convert(file, { ...options, accept: chrome, ...more }), usual = await call(), free = await call({ cpuMs: Infinity });
+        // The usual time is 10 ms.
+        assert.deepEqual((await call({ cpuMs: 10 })).data, usual.data);
+        // With "small", there is no limit, but a number counts.
+        assert.equal((await call({ effort: "small" })).format, free.format);
+        assert.equal((await call({ effort: "small", cpuMs: 10 })).format, usual.format);
+        const formats = [];
+        for (const cpuMs of times) {
+            const result = await call({ cpuMs });
+            formats.push(result.format);
+            assert.deepEqual((await call({ cpuMs })).data, result.data);
+        }
+        const first = formats.indexOf("webp"), last = formats.lastIndexOf("webp");
+        // AVIF needs more time than WebP. If there is too little for both, the smaller file is better.
+        assert(!formats.slice(first, last).includes("avif"), name + ": " + formats);
+        assert.equal(formats.at(-1), "avif", name);
+        if (name === "photo") assert.deepEqual([usual.format, formats[7]], ["webp", "avif"]);
+    }
+});

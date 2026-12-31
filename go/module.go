@@ -157,7 +157,7 @@ func (m *instance) run(ctx context.Context, file []byte, kind Format, s settings
 }
 
 // pack writes the same numbers of a JPEG file again with shorter codes. See ../native/jpeg-repack.h.
-func (m *instance) pack(ctx context.Context, file []byte, effort uint32) (result, error) {
+func (m *instance) pack(ctx context.Context, file []byte, ways uint32) (result, error) {
 	file = file[jpegStart(file):]
 	at, err := m.copyIn(ctx, file)
 	if err != nil {
@@ -167,7 +167,7 @@ func (m *instance) pack(ctx context.Context, file []byte, effort uint32) (result
 		return result{status: statusLimit}, nil
 	}
 	// This frees the copy.
-	if at, err = call(ctx, m.repack, uint64(at), uint64(len(file)), uint64(effort)); err != nil {
+	if at, err = call(ctx, m.repack, uint64(at), uint64(len(file)), uint64(ways)); err != nil {
 		return result{}, err
 	}
 	return m.collect(ctx, at, false)
