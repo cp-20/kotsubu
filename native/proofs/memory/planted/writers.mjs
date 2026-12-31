@@ -635,6 +635,18 @@ export default [
 ];
 
 export const programs = [
+    ["the writer sends the two chroma predictors as one", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "then 0 else 1 + i - per * per", "then 0 else 1"],
+    ["the row doubles the number of color squares", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "List.range (per * per + 2)).map (location per x y) := by\n  have", "List.range (per * per + 4)).map (location per x y) := by\n  have"],
+    ["the horizontal coordinate is the vertical position in the MCU", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "x * per + i % per", "x * per + i / per"],
+    ["the second brightness line uses the first one", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "y * per + i / per", "y * per + 0"],
+    ["the color position follows the brightness sampling", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "x * 1 + 0, y * 1 + 0", "x * per + 0, y * per + 0"],
+    ["the row stride counts just one brightness line", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "(i / per * w + x) * per", "i / per * w + x * per"],
+    ["the plane address follows scan order in memory", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "else i * w + x", "else x * (per * per + 2) + i"],
+    ["a chroma plane begins one row too soon", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "per * per + q.part - 1", "per * per + q.part - 2"],
+    ["the last two brightness squares point to the first two", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "q.y % per * w", "q.y % 1 * w"],
+    ["the last square has no place in the strip", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "i < (per * per + 2) * w := by\n  rcases", "i < (per * per + 1) * w := by\n  rcases"],
+    ["the gray grid ignores its row", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "(Jpeg.alone w h)[y * w + x]?", "(Jpeg.alone w h)[x]?"],
+    ["the next square in the MCU is read in place of the current one", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "mcu[i]? = some q", "mcu[i + 1]? = some q"],
     ["a luma square uses the color tables", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "then 0 else 1", "then 1 else 1"],
     ["the second color uses the luma tables", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "if b.channel = 0 then 0", "if b.channel = 0 ∨ b.channel = 2 then 0"],
     ["a mean updates the next predictor", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "i = b.channel then", "i = b.channel + 1 then"],
