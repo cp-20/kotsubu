@@ -3,6 +3,16 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a WebP line can be one tile short", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "ks.length = width", "ks.length + 1 = width"],
+    ["the checked lines omit the most recent row", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "Accepted width slots budget (ks :: rows)", "Accepted width slots budget rows"],
+    ["the initial picture is billed for an extra read", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "[] [] first 0", "[] [] first 1"],
+    ["the table bank restarts at the first line", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "(SlotLine.clear s ks) xs", "(SlotLine.clear first ks) xs"],
+    ["the decoded row uses a different requested order", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "SlotLine.clear s ks) xs t", "SlotLine.clear s ks) xs.reverse t"],
+    ["a table check compares a row with the wrong key", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "(t.dir.slot k) = source k", "(t.dir.slot k) = source (k + 1)"],
+    ["the new table line is charged twice", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "(reads + t.misses.length)", "(reads + 2 * t.misses.length)"],
+    ["the final mark set belongs to the first row", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "old = rows.headD []", "old = rows.reverse.headD []"],
+    ["the total miss count uses only one request per row", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "reads ≤ calls.flatten.length", "reads ≤ calls.length"],
+    ["the final directory is compared with the original hand", "proofs/Spec/Vp8lSlotRows.lean", "Spec.Vp8lSlotRows", "∧ t.hand < slots", "∧ t.hand < first.hand"],
     ["the same slot visits may start with an extra miss", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "(b : Visits fetch s xs u) : t = u", "(b : Visits fetch { s with misses := 0 :: s.misses } xs u) : t = u"],
     ["the second request list runs first", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "(xs ++ ys) u := by", "(ys ++ xs) u := by"],
     ["a pause repeats the first table request", "proofs/Spec/Vp8lSlotExact.lean", "Spec.Vp8lSlotExact", "Visits fetch u ys t := by", "Visits fetch u (xs ++ ys) t := by"],
