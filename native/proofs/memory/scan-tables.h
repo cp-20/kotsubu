@@ -185,7 +185,9 @@ PROMISE(
 	whichever(any_other_part, (s)->part[0].blocks, PART_AT(s, any_other_part).slot == 0 && SAME_CODES(s, 0, any_other_part))))
 #define LATER_MATCHES(s, k, from, n) ((k) < (from) || (k) >= (n) || PART_AT(s, k).slot == PART_AT(s, from).slot)
 #define SECOND_RUN(s, from, n) ((s)->parts - (from) <= 5 && LATER_MATCHES(s, any_scan_part, from, n) && LATER_MATCHES(s, any_other_part, from, n))
-#define ROW_GROUPS(s) (FIRST_RUN(s) && ((s)->mixed || ((s)->parts - (s)->part[0].blocks <= 5 && \
+/* The caller checks these promises on a fresh scan. Bound the block count
+ * here as well, before subtracting even one block from it. */
+#define ROW_GROUPS(s) ((s)->parts > 0 && (s)->parts <= MOST_PARTS && FIRST_RUN(s) && ((s)->mixed || ((s)->parts - (s)->part[0].blocks <= 5 && \
 	(any_scan_part != (s)->parts - 1 || whichever(any_other_part, (s)->parts, any_other_part < (s)->part[0].blocks || \
 	(PART_AT(s, any_scan_part).slot == PART_AT(s, any_other_part).slot && SAME_CODES(s, any_scan_part, any_other_part)))))))
 /* These are the parts of a component, behind those that were there. */

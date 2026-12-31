@@ -34,6 +34,7 @@ export default [
     ["the first run returned by the long lookup changes sign", reader, "single_code", "return rare;", "return rare ^ (1u << 31);", gives],
     ["the short AC entry keeps one consumed bit", reader, "single_code", "\t\treturn rare;\n\t}\n\tdrop(in, e);", "\t\treturn rare;\n\t}\n\tdrop(in, e - 1);", gives],
     ["the first initial group uses the second shared slot", "jpeg-reader.c", "add_components", "p[2 + 2 * i], slot, count == 1);", "p[2 + 2 * i], i ? slot : 1, count == 1);", keeps],
+    ["a successful row has no blocks left", "jpeg-reader.c", "start_scan", "s->mixed = mixed;", "s->mixed = mixed;\n\ts->parts = 0;", "two sets of codes suffice for the first row"],
     ["the fast row accepts six blocks after the first group", "jpeg-reader.c", "start_scan", "s->parts - others > 5;\n\tonly_proof(int different", "s->parts - others > 6;\n\tonly_proof(int different", keeps],
     ["the last slot erases a difference in an earlier block", "jpeg-reader.c", "start_scan", "mixed |= s->part[i].slot", "mixed = s->part[i].slot", keeps],
     ["the row tests the first group instead of the other slots", "jpeg-reader.c", "start_scan", "mixed |= s->part[i].slot != s->part[others].slot;", "mixed |= s->part[i].slot != s->part[0].slot;", keeps],
