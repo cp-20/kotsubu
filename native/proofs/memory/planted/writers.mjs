@@ -615,6 +615,16 @@ export default [
 ];
 
 export const programs = [
+    ["the smallest amplitude of a category is omitted", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "2 ^ (n - 1) ≤ v.natAbs", "2 ^ (n - 1) < v.natAbs"],
+    ["the read amplitude must fit one fewer bit", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "v.natAbs < 2 ^ n := by", "v.natAbs < 2 ^ (n - 1) := by"],
+    ["the category uses the following power of two", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "Signed.width v = n := by", "Signed.width v = n + 1 := by"],
+    ["the recovered amplitude is shifted one bit left", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "Signed.payload v = x := by", "Signed.payload v = x + x := by"],
+    ["the low field may carry into the first word", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "(small : b < 2 ^ extra)", "(small : b ≤ 2 ^ extra)"],
+    ["the high amplitude is extracted from the low bits", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "(a * 2 ^ extra + b) / 2 ^ extra = a", "(a * 2 ^ extra + b) % 2 ^ extra = a"],
+    ["a raw amplitude is read in front of the symbol", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "(jpegTokenField {} {} a (2 ^ extra : Nat) b)", "(jpegTokenField {} {} b (2 ^ extra : Nat) a)"],
+    ["a signed amplitude uses the next higher ceiling", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "extra : Nat) b) (2 ^ n : Nat)", "extra : Nat) b) (2 ^ (n + 1) : Nat)"],
+    ["the split from the signed reading drops one low bit", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "Signed.payload v % 2 ^ extra = b", "Signed.payload v % 2 ^ (extra - 1) = b"],
+    ["the second word also contains the high part", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "Signed.payload v / 2 ^ extra = a", "Signed.payload v / 2 ^ extra = b"],
     ["the compact list ends every run at the first level", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(advance s b).pending = (step s b).pending", "(advance s b).pending = 0"],
     ["the compact list exits with the incoming count", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(finish s bs).pending = (walk t bs).pending", "(finish s bs).pending = t.pending"],
     ["a compact block ignores an incoming run of one", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(start : s.pending = t.pending) :\n    words", "(start : s.pending = t.pending + 1) :\n    words"],
