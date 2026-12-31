@@ -5,7 +5,7 @@
   "name": "wasm-image-optimization",
   "version": "2.0.15",
   "bytes": 7084247,
-  "gzip": 2331802,
+  "gzip": 2329980,
   "modules": 1
  },
  "rows": [
@@ -13,35 +13,35 @@
    "name": "kotsubu/custom",
    "about": "JPEG, PNG → WebP",
    "bytes": 735150,
-   "gzip": 283044,
+   "gzip": 282962,
    "modules": 4
   },
   {
    "name": "kotsubu/webp",
    "about": "+ GIF and WebP",
    "bytes": 913029,
-   "gzip": 344760,
+   "gzip": 343888,
    "modules": 6
   },
   {
    "name": "kotsubu/avif",
    "about": "JPEG, PNG, WebP → AVIF",
-   "bytes": 777359,
-   "gzip": 301937,
+   "bytes": 777380,
+   "gzip": 303048,
    "modules": 5
   },
   {
    "name": "kotsubu/lite",
    "about": "All but AVIF, HEIC",
    "bytes": 1420411,
-   "gzip": 564152,
+   "gzip": 562303,
    "modules": 10
   },
   {
    "name": "kotsubu",
    "about": "All formats",
-   "bytes": 2854697,
-   "gzip": 1116539,
+   "bytes": 2854717,
+   "gzip": 1116495,
    "modules": 13
   }
  ]

@@ -30,15 +30,19 @@ export function bundle(dir, main = "index.mjs") {
     const names = readdirSync(root).filter(name => /\.(?:m?js|wasm)$/.test(name));
     const js = names.filter(name => name.endsWith("js"));
     if (js.length !== 1) throw new Error("Unexpected Wrangler output: " + names.join(", "));
-    const modules = [js[0], ...names.filter(name => name.endsWith(".wasm")).sort()].map(name => ({
+    // Without the hash in front, so the order only depends on the names
+    const plain = name => name.replace(/^[0-9a-f]{40}-/, "");
+    const wasm = names.filter(name => name.endsWith(".wasm")).sort((a, b) => plain(a) < plain(b) ? -1 : 1);
+    const modules = [js[0], ...wasm].map(name => ({
         type: name.endsWith(".wasm") ? "CompiledWasm" : "ESModule", path: join(root, name),
     }));
-    const parts = modules.map(({ path }) => {
-        const bytes = readFileSync(path);
-        return { name: basename(path), bytes: bytes.length, gzip: gzipSync(bytes).length };
-    });
+    const contents = modules.map(({ path }) => readFileSync(path));
+    const parts = contents.map((bytes, i) => ({ name: basename(modules[i].path), bytes: bytes.length, gzip: gzipSync(bytes).length }));
+    // Wrangler compresses all modules as one, but their order changes from run to run, and the size with it by up to 0.2 %.
+    const packed = gzipSync(Buffer.concat(contents)).length;
+    if (Math.abs(packed / 1024 / gzip - 1) > .01) throw new Error(`Wrangler counts ${gzip} KiB after gzip, and we ${packed / 1024}`);
     return {
-        root, modules, parts, upload: { bytes: Math.round(bytes * 1024), gzip: Math.round(gzip * 1024) },
+        root, modules, parts, upload: { bytes: Math.round(bytes * 1024), gzip: packed },
         bytes: parts.reduce((sum, mod) => sum + mod.bytes, 0),
         gzip: parts.reduce((sum, mod) => sum + mod.gzip, 0),
     };
