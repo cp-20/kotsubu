@@ -2,6 +2,19 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a mean contributes to its neighboring code kind", "jpeg-writer.c", "count_means", "counts[(a & 0xffff) >> plain]++;", "counts[((a & 0xffff) >> plain) ^ 1]++;", keeps],
+    ["a mean is tallied a second time in the last three tokens", "jpeg-writer.c", "count_means", "counts[*t++ >> plain]++;", "counts[*t++ >> plain] += 2;", keeps],
+    ["the second AC token is counted as the first one", "jpeg-writer.c", "count_tokens", "counts[a >> 16 >> plain]++;", "counts[(a & 0xffff) >> plain]++;", keeps],
+    ["the fourth AC token is charged for both high halfwords", "jpeg-writer.c", "count_tokens", "counts[(b & 0xffff) >> plain]++;", "counts[b >> 16 >> plain]++;", keeps],
+    ["the last sequential token in a group is left out", "jpeg-writer.c", "count_everything", "counts[b >> 16 >> plain]++;", "counts[b >> 16 >> plain] += 0;", keeps],
+    ["the sequential tail has the wrong table bit", "jpeg-writer.c", "count_everything", "counts[*t++ >> plain]++;", "counts[(*t++ >> plain) ^ 256]++;", keeps],
+    ["the first wide token uses a short kind", "jpeg-writer.c", "count_last", "counts[(uint32_t) two >> MORE_KIND]++;", "counts[(uint32_t) two >> (MORE_KIND + 1)]++;", keeps],
+    ["the second wide token uses the first symbol again", "jpeg-writer.c", "count_last", "counts[two >> (32 + MORE_KIND)]++;", "counts[(uint32_t) two >> MORE_KIND]++;", keeps],
+    ["an odd wide token is skipped", "jpeg-writer.c", "count_last", "counts[*t >> MORE_KIND]++;", "counts[*t >> MORE_KIND] += 0;", gives],
+    ["a final correction changes the frequency of the next kind", "jpeg-writer.c", "count_last", "counts[*t >> MORE_KIND]++;", "counts[(*t >> MORE_KIND) ^ 1]++;", gives],
+    ["a mean is counted at the shift of a shorter field", "jpeg-writer.c", "count_means", "t, n, MEAN_PLAIN only_proof(, 11", "t, n, PLAIN only_proof(, 11", keeps],
+    ["an AC scan counts symbols as means", "jpeg-writer.c", "count_tokens", "t, n, PLAIN only_proof(, 8", "t, n, MEAN_PLAIN only_proof(, 8", keeps],
+    ["a sequential scan misses the low kind bit", "jpeg-writer.c", "count_everything", "t, n, LESS_PLAIN only_proof(, 7", "t, n, PLAIN only_proof(, 7", keeps],
     ["the scan means reads a token with the wrong kind shift", "jpeg-writer.c", "pack_means", "return pack(w, tokens, n, bits, buffer, MEAN_PLAIN only_proof", "return pack(w, tokens, n, bits, buffer, PLAIN only_proof", "the scan selects the token layout"],
     ["the scan everything reads a token with the wrong kind shift", "jpeg-writer.c", "pack_everything", "return pack(w, tokens, n, bits, buffer, LESS_PLAIN only_proof", "return pack(w, tokens, n, bits, buffer, PLAIN only_proof", "the scan selects the token layout"],
     ["the scan tokens reads a token with the wrong kind shift", "jpeg-writer.c", "pack_tokens", "return pack(w, tokens, n, bits, buffer, PLAIN only_proof", "return pack(w, tokens, n, bits, buffer, MEAN_PLAIN only_proof", "the scan selects the token layout"],

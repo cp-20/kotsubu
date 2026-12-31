@@ -1275,80 +1275,98 @@ PROMISE(
 
 #define TOKEN_SIZE(type) ((type) == LAST ? 4 : 2)
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-tally.h"
+#endif
+
 /* The promise of a function which counts n tokens of this size */
-#define COUNTED(counts, t, n, size) PROMISE( \
+#define COUNTED(counts, t, n, size, shift) PROMISE( \
 	needs(object(counts, 4 * KINDS) && (n) >= 0 && (n) <= 2 * MOST_AT_ONCE && object(t, (size) * (n))) \
-	writes(bytes(counts, 4 * KINDS)) \
+	needs(object(where, sizeof(*where))) \
+	writes(bytes(counts, 4 * KINDS), *where) \
+	TALLY_GIVES(t, n, shift, *where, counts) \
 )
 
 /* How many of these n tokens there are of each kind */
 INLINE void
-count(uint32_t *counts, const uint16_t *t, int n, int plain)
+count(uint32_t *counts, const uint16_t *t, int n, int plain only_proof(, int expected, int *where))
 {
+	only_proof(TALLY_START();)
 	const int all = n;
 	(void) all;                    /* only for the proof */
 	WALKS(t);
 	for (; n >= 4; n -= 4, t += 4)
-	LOOP(writes(n, t, bytes(counts, 4 * KINDS)) keeps(n >= 0 && n <= all && WALKED(t, 2 * (all - n))) lessens(n))
+	LOOP(TALLY_LOOP(2))
 	{
 		AGAIN(t);
 		uint64_t four = load64(t);
 		IN_ORDER(four);
 		const uint32_t a = (uint32_t) four, b = four >> 32;
+		only_proof(TALLY_NEXT(0) TALLY_NEXT(1) TALLY_NEXT(2) TALLY_NEXT(3))
 		counts[(a & 0xffff) >> plain]++;
 		counts[a >> 16 >> plain]++;
 		counts[(b & 0xffff) >> plain]++;
 		counts[b >> 16 >> plain]++;
 	}
 	for (; n; n--)
-	LOOP(writes(n, t, bytes(counts, 4 * KINDS)) keeps(n >= 0 && n <= all && WALKED(t, 2 * (all - n))) lessens(n))
+	LOOP(TALLY_LOOP(2))
 	{
 		AGAIN(t);
+		only_proof(TALLY_NEXT(0))
 		counts[*t++ >> plain]++;
 	}
+	only_proof(*where = latest;)
 }
 
+/* Proof: values; tables; separate */
 STEP void
-count_means(uint32_t *counts, const uint16_t *t, int n)
-COUNTED(counts, t, n, 2)
+count_means(uint32_t *counts, const uint16_t *t, int n only_proof(, int *where))
+COUNTED(counts, t, n, 2, 11)
 {
-	count(counts, t, n, MEAN_PLAIN);
+	count(counts, t, n, MEAN_PLAIN only_proof(, 11, where));
 }
 
+/* Proof: values; tables; separate */
 STEP void
-count_tokens(uint32_t *counts, const uint16_t *t, int n)
-COUNTED(counts, t, n, 2)
+count_tokens(uint32_t *counts, const uint16_t *t, int n only_proof(, int *where))
+COUNTED(counts, t, n, 2, 8)
 {
-	count(counts, t, n, PLAIN);
+	count(counts, t, n, PLAIN only_proof(, 8, where));
 }
 
+/* Proof: values; tables; separate */
 STEP void
-count_everything(uint32_t *counts, const uint16_t *t, int n)
-COUNTED(counts, t, n, 2)
+count_everything(uint32_t *counts, const uint16_t *t, int n only_proof(, int *where))
+COUNTED(counts, t, n, 2, 7)
 {
-	count(counts, t, n, LESS_PLAIN);
+	count(counts, t, n, LESS_PLAIN only_proof(, 7, where));
 }
 
+/* Proof: values; tables; separate */
 STEP void
-count_last(uint32_t *counts, const uint32_t *t, int n)
-COUNTED(counts, t, n, 4)
+count_last(uint32_t *counts, const uint32_t *t, int n only_proof(, int *where))
+COUNTED(counts, t, n, 4, 23)
 {
+	only_proof(const int expected = 23; TALLY_START();)
 	const int all = n;
 	(void) all;                    /* only for the proof */
 	WALKS(t);
 	for (; n >= 2; n -= 2, t += 2)
-	LOOP(writes(n, t, bytes(counts, 4 * KINDS)) keeps(n >= 0 && n <= all && WALKED(t, 4 * (all - n))) lessens(n))
+	LOOP(TALLY_LOOP(4))
 	{
 		AGAIN(t);
 		uint64_t two = load64(t);
 		IN_ORDER(two);
+		only_proof(TALLY_NEXT(0) TALLY_NEXT(1))
 		counts[(uint32_t) two >> MORE_KIND]++;
 		counts[two >> (32 + MORE_KIND)]++;
 	}
 	if (n) {
 		AGAIN(t);
+		only_proof(TALLY_NEXT(0))
 		counts[*t >> MORE_KIND]++;
 	}
+	only_proof(*where = latest;)
 }
 
 /* Append a token with n plain bits, and another one for those which don't fit. */
@@ -4047,14 +4065,15 @@ PROMISE(
 {
 	if (g->use == WRITE)
 		return write_packed(g->bits, tokens, n, g->codes, type);
+	only_proof(int where;)
 	if (type == MEANS)
-		count_means(s->counts, tokens, n);
+		count_means(s->counts, tokens, n only_proof(, &where));
 	else if (type == LAST)
-		count_last(s->counts, tokens, n);
+		count_last(s->counts, tokens, n only_proof(, &where));
 	else if (type == EVERYTHING)
-		count_everything(s->counts, tokens, n);
+		count_everything(s->counts, tokens, n only_proof(, &where));
 	else
-		count_tokens(s->counts, tokens, n);
+		count_tokens(s->counts, tokens, n only_proof(, &where));
 	return g->use != KEEP || output_write(&s->tokens, tokens, (size_t) n * TOKEN_SIZE(type));
 }
 
