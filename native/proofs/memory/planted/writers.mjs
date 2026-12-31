@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["marking a refinement end advances one coefficient", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "{ c with ends := RefineEnd.ends c e }", "{ c with ends := RefineEnd.ends c e, k := c.k + 1 }"],
+    ["the final path can leave one uncorrected AC position", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "xs).k = scan.last + 1\n\ndef read", "xs).k = scan.last\n\ndef read"],
+    ["the final refinement step has no room for its last correction", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "\n  let done ← scan.correct file 64 64 next", "\n  let done ← scan.correct file 63 64 next"],
+    ["a refinement closes after leaving the end count unchanged", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "return { done with ends := done.ends - 1 }", "return { done with ends := done.ends }"],
+    ["the refinement close reads an initial AC symbol", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "scan.codes (scan.laterAc p.ac file)", "scan.codes (scan.firstAc p.ac file)"],
+    ["the final correction bits do not advance the cursor", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "(c.bit + (s.stream (RefineEnd.words s.mode e (bits xs))).length)", "(c.bit + (s.stream (RefineEnd.words s.mode e (bits xs))).length - (bits xs).length)"],
+    ["the final level is reported as the next free position", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "RefineEnd.ends c e - 1, scan.last + 1", "RefineEnd.ends c e - 1, scan.last"],
+    ["a covered block claims a new end before reading corrections", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "(live : 0 < Cursor.ends c)", "(live : 0 ≤ Cursor.ends c)"],
+    ["a carried end takes no account of the current block", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "c.ends - 1, scan.last + 1, (walk scan c xs)", "c.ends, scan.last + 1, (walk scan c xs)"],
+    ["the carried refinement run discards all previously known AC values", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "c.ends - 1, scan.last + 1, (walk scan c xs).levels", "c.ends - 1, scan.last + 1, blank"],
+    ["the first bit of a carried end is read again", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "c.bit + (bits xs).length, c.ends - 1", "c.bit + (bits xs).length - 1, c.ends - 1"],
+    ["a future correction may lie beyond the square", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "(small : scan.last < 64) (live", "(small : scan.last ≤ 64) (live"],
     ["covered squares drop their raw corrections", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "| .covered => CorrectionString.tokens bs", "| .covered => []"],
     ["the correction bits carried by an end are reversed", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "| .packed => [last (CorrectionString.word bs)]", "| .packed => [last (CorrectionString.word bs.reverse)]"],
     ["a progressive end excludes the current square in the file", "proofs/Spec/JpegRefineEnd.lean", "Spec.JpegRefineEnd", "Events.run mode n ++ CorrectionString.tokens bs", "Events.run mode (n - 1) ++ CorrectionString.tokens bs"],
