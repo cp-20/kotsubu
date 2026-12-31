@@ -5,13 +5,15 @@ static long looks;
 #include "../webp-near.c"
 #include "check.h"
 
-/* A color with more pixels than STAYS never changes. Others may move by FARTHEST levels, or by CALM if a pixel isn't at an edge. */
-enum { STAYS = 256, MOST_CHANGES = 500, FARTHEST = 6, CALM = 2, STEEP = 16, MOST = 8192, MOST_LOOKS = 4, SIDE = 160 };
+/* A color with more pixels than STAYS never changes. Others may move by FARTHEST levels, or by CALM if a pixel isn't at an edge.
+ * With quality "auto", it's WIDEST levels if at most COLORS are left. */
+enum { STAYS = 256, MOST_CHANGES = 500, WIDE_CHANGES = 3500, FARTHEST = 6, WIDEST = 16, COLORS = 256, CALM = 2, STEEP = 16, MOST = 8192, MOST_LOOKS = 4, SIDE = 160 };
 
 static long stopped;               /* pictures that would take too long */
 static long squares[3];            /* that stay as they are, because of their mean, only of their changes, or only as the picture ends there */
 static double most_looks;          /* at colors, for each pixel */
 static long whole;                 /* the same because of all changes together, which have a limit for the picture */
+static long widely[3];             /* pictures whose colors move far, those with too many colors for that, and squares where only those that move a bit still do */
 
 typedef struct { uint32_t from, to; int i; } Pixel;
 typedef struct { uint32_t color; int count, calm; } Kept;
@@ -216,16 +218,26 @@ changes(const Pixel *all, int w, int h, int left, int top)
 	return sum;
 }
 
-/* The new color of each one, from the same steps as in simplify_colors() */
+/* The new color of each one, from the same steps as in simplify_colors(). If they are too many for a palette, *wide becomes 0. */
 static int
-new_colors(Pixel *would, const uint32_t *old, int w, int h)
+new_colors(Pixel *would, const uint32_t *old, int w, int h, int *wide)
 {
 	Shades *const s = calloc(1, sizeof(Shades));
 	int few = 1;
+	s->wide = *wide;
 	s->steps = STEPS * w * h;
 	for (int y = 0; few && y < h; y++)
 		few = count_row(s, old, w * h, y * w, y ? w : 0, y + 1 < h ? w : 0, w);
 	const int all = few && (merge_shades(s) || s->steps > 0);
+	int stay = 0;
+	for (int i = 1; i <= s->count; i++)
+		stay += s->shades[i].to == s->shades[i].color;
+	if (few && *wide && (!all || stay > COLORS)) {
+		free(s);
+		*wide = 0;
+		widely[1]++;
+		return new_colors(would, old, w, h, wide);
+	}
 	stopped += s->steps <= 0;
 	few = few || s->steps < 0 ? 1 : 0;
 	for (int i = 0; i < w * h; i++)
@@ -236,56 +248,70 @@ new_colors(Pixel *would, const uint32_t *old, int w, int h)
 
 /* The most changes in a square with n pixels, or in the whole picture for each one that is opaque. The room for other errors in a square is .52 for each pixel. */
 static double
-most_changes(int n, int quality)
+most_changes(int n, int quality, int wide)
 {
 	const double allowance = fmax(1.5, 1 + (100 - quality) / 10.);
-	return n ? fmin(MOST_CHANGES, pow(8 + (1.75 * allowance - 1.52) * sqrt(n), 2)) : allowance * allowance;
+	return n ? fmin(wide ? WIDE_CHANGES : MOST_CHANGES, pow(8 + (1.75 * allowance - 1.52) * sqrt(n), 2)) : allowance * allowance;
 }
 
 static void
-check(int w, int h, int way, int quality)
+check(int w, int h, int way, int quality, int wide)
 {
 	const int n = w * h;
 	uint32_t *const old = malloc(4 * n), *const new = malloc(4 * n), *const colors = malloc(4 * n);
-	Pixel *const would = malloc(n * sizeof(Pixel)), *const all = malloc(n * sizeof(Pixel));
+	Pixel *const would = malloc(n * sizeof(Pixel)), *const all = malloc(n * sizeof(Pixel)), *const less = malloc(n * sizeof(Pixel));
 	Kept *const kept = malloc(n * sizeof(Kept));
 	int stay = 0, kinds = 0;
 	draw(old, w, h, way);
 	memcpy(new, old, 4 * n);
 	memcpy(colors, old, 4 * n);
 	looks = 0;
-	const int changed = simplify_colors(new, w, h, quality);
+	const int changed = simplify_colors(new, w, h, quality, wide);
 	/* Twice the looks at places, and those at near colors */
 	most_looks = fmax(most_looks, looks / (double) n);
-	if (looks > MOST_LOOKS * (long) n + 2 * MOST)
+	if (looks > (1 + wide) * (MOST_LOOKS * (long) n + 2 * MOST))
 		fail("%d x %d, way %d: %.1f looks for each pixel", w, h, way, looks / (double) n);
-	const int few = new_colors(would, old, w, h);
+	const int few = new_colors(would, old, w, h, &wide), farthest = wide ? WIDEST : FARTHEST;
+	for (int i = 0; i < n; i++)
+		less[i] = (Pixel) { would[i].from, distance(would[i].from, would[i].to) > 255 * FARTHEST ? would[i].from : would[i].to, i };
 	check_definition(old, new, w, h, quality, way);
 	double seen = 0;
 	for (int i = 0; i < n; i++)
 		seen += channel(old[i], 3) * channel(old[i], 3);
-	double left = most_changes(0, quality) * seen / 255;
+	double left = most_changes(0, quality, wide) * seen / 255;
 	if (fabs(left - round(left)) < 1e-7)
 		goto done; /* it depends on how numbers are rounded */
 	/* The new pixels: those colors, except for squares that would change too much */
 	for (int y = 0; y < h; y += 8)
 		for (int x = 0; x < w; x += 8) {
-			const int light = drift(would, w, h, x, y) > 64 * 255, power = changes(would, w, h, x, y), pixels = smaller(w - x, 8) * smaller(h - y, 8);
-			const int large = power > floor(255 * most_changes(pixels, quality)), stays = light || large || power > left;
+			const int pixels = smaller(w - x, 8) * smaller(h - y, 8), limit = floor(255 * most_changes(pixels, quality, wide));
+			const Pixel *from = would;
+			int light, power, large, stays;
+			for (;;) {
+				light = drift(from, w, h, x, y) > (1 + wide) * 64 * 255;
+				power = changes(from, w, h, x, y);
+				large = power > limit;
+				stays = light || large || power > left;
+				if (!stays || !wide || from == less)
+					break;
+				from = less;
+			}
 			left -= stays ? 0 : power;
+			widely[2] += !stays && from == less && power;
 			squares[0] += light;
 			squares[1] += large && !light;
-			squares[2] += large && !light && power <= 255 * most_changes(64, quality);
+			squares[2] += large && !light && power <= 255 * most_changes(64, quality, wide);
 			whole += stays && !light && !large;
 			for (int j = y; j < smaller(h, y + 8); j++)
 				for (int i = x; i < smaller(w, x + 8); i++) {
-					const Pixel p = would[j * w + i];
+					const Pixel p = from[j * w + i];
 					if (new[j * w + i] != (stays ? p.from : p.to))
 						fail("%d x %d, way %d: the pixel at %d, %d", w, h, way, i, j);
 				}
 		}
 	if (memcmp(old, new, 4 * n) && !changed)
 		fail("%d x %d, way %d: a change without a word", w, h, way);
+	widely[0] += wide && changed;
 	/* The new colors */
 	memcpy(all, would, n * sizeof(Pixel));
 	qsort(all, n, sizeof(Pixel), by_color);
@@ -305,7 +331,7 @@ check(int w, int h, int way, int quality)
 		}
 		if (end - i > STAYS)
 			fail("%d x %d, way %d: %08x with %d pixels of %d colors becomes %08x", w, h, way, from, end - i, kinds, to);
-		if (from >> 24 != to >> 24 || distance(from, to) > 255 * (calm ? CALM : FARTHEST))
+		if (from >> 24 != to >> 24 || distance(from, to) > 255 * (calm ? CALM : farthest))
 			fail("%d x %d, way %d: %08x becomes %08x, %s", w, h, way, from, to, calm ? "calm" : "at edges");
 		if (!bsearch(&to, colors, n, 4, by_number))
 			fail("%d x %d, way %d: the new color %08x", w, h, way, to);
@@ -314,11 +340,12 @@ check(int w, int h, int way, int quality)
 	for (int k = 0; k < 40 && stay && few > 0; k++) {
 		const Kept a = kept[some(stay)];
 		for (int j = 0; j < stay && a.count <= STAYS; j++)
-			if (kept[j].count > a.count && kept[j].color >> 24 == a.color >> 24 && a.color >> 24 && distance(kept[j].color, a.color) <= 255 * (a.calm ? CALM : FARTHEST))
+			if (kept[j].count > a.count && kept[j].color >> 24 == a.color >> 24 && a.color >> 24 && distance(kept[j].color, a.color) <= 255 * (a.calm ? CALM : farthest))
 				fail("%d x %d, way %d: %08x stays next to %08x", w, h, way, a.color, kept[j].color);
 	}
 done:
 	free(would);
+	free(less);
 	free(kept);
 	free(all);
 	free(old);
@@ -330,24 +357,27 @@ int
 main(int argc, char **argv)
 {
 	for (int round = rounds(argc, argv, 3000); round > 0; round--)
-		check(1 + some(some(4) ? 24 : SIDE), 1 + some(some(4) ? 24 : SIDE), some(4) ? some(8) : 9, some(3) ? 80 + some(20) : some(100));
+		check(1 + some(some(4) ? 24 : SIDE), 1 + some(some(4) ? 24 : SIDE), some(4) ? some(8) : 9, some(3) ? 80 + some(20) : some(100), 0);
 	for (int i = 0; i < 20; i++)
-		check(40 + i, 20, 10 + i % 2, 90);
+		check(40 + i, 20, 10 + i % 2, 90, 0);
 	/* The picture may end anywhere within a square: all widths and heights of the last ones */
 	for (int i = 0; i < 64 * 16; i++)
-		check(25 + i % 8 + 8 * some(16), 17 + i / 8 % 8 + 8 * some(12), 12, some(3) ? 90 + some(10) : 70 + some(20));
+		check(25 + i % 8 + 8 * some(16), 17 + i / 8 % 8 + 8 * some(12), 12, some(3) ? 90 + some(10) : 70 + some(20), 0);
 	for (int i = 0; i < 60; i++)
-		check(100 + some(100), 60 + some(60), 13 + i % 3, 90);
+		check(100 + some(100), 60 + some(60), 13 + i % 3, 90, 0);
 	for (int i = 0; i < 200; i++)
-		check(8 + some(60), 1 + some(40), 16, 80 + some(20));
+		check(8 + some(60), 1 + some(40), 16, 80 + some(20), 0);
 	/* About as many colors as fit, and more */
 	for (int h = 50; h <= 54; h++)
-		check(SIDE, h, 8, 90);
+		check(SIDE, h, 8, 90, 0);
+	/* The qualities of "auto", also where the picture ends within a square */
+	for (int i = 0; i < 1500; i++)
+		check(1 + some(some(4) ? 40 : SIDE), 1 + some(some(4) ? 40 : SIDE), some(4) ? some(8) : some(3) ? 9 : 12 + some(5), 50 + some(39), 1);
 	/* 288 may not change here, only 227: all pixels of the last column are 6 levels above the next color. */
 	uint32_t last[17 * 8];
 	for (int i = 0; i < 17 * 8; i++)
 		last[i] = 0xff000000 | (i % 17 == 16 ? 126 : i % 17 == 15 ? 0 : 120) * 0x10101;
-	simplify_colors(last, 17, 8, 90);
+	simplify_colors(last, 17, 8, 90, 0);
 	for (int i = 16; i < 17 * 8; i += 17)
 		if (last[i] != 0xff7e7e7e)
 			fail("the last column of 17 x 8 pixels becomes %08x", last[i]);
@@ -359,7 +389,7 @@ main(int argc, char **argv)
 		const int x = i % ACROSS, y = i / ACROSS;
 		lines[i] = lines[i + HALF * ACROSS] = x % 8 && y % 8 ? 0 : (uint32_t) 36 << 24 | (some(3) ? 0x646464 : (100 + some(7)) << 16 | (100 + some(7)) << 8 | (100 + some(7)));
 	}
-	simplify_colors(lines, ACROSS, 2 * HALF, 80);
+	simplify_colors(lines, ACROSS, 2 * HALF, 80, 0);
 	int stay = 0;
 	for (int i = 0; i < 2 * HALF * ACROSS; i++)
 		stay += lines[i] && lines[i] != 0x24646464;
@@ -369,5 +399,7 @@ main(int argc, char **argv)
 		fail("No picture takes too long");
 	if (!squares[0] || !squares[1] || !squares[2] || !whole)
 		fail("%ld, %ld and %ld squares stay as they are, and %ld because of the whole picture", squares[0], squares[1], squares[2], whole);
+	if (!widely[0] || !widely[1] || !widely[2])
+		fail("%ld pictures with colors that move far, %ld with too many, and %ld squares where only near ones still move", widely[0], widely[1], widely[2]);
 	return finish();
 }

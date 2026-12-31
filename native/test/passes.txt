@@ -2039,6 +2039,7 @@ webp-file.c
     webp_frame 1: 65536
     webp_frame 2: 65536
 webp-near.c
+    change_less: 0.125 result + 65536
     change_row: 4 result + 65536
     change_rows 1: 65536
     change_rows 2: 65536
@@ -2051,14 +2052,14 @@ webp-near.c
     merge_shades 2: 65536
     merge_shades 3: 65536
     most_in_all: 65536
+    move_colors 1: 65536
+    move_colors 2: 65536
+    move_colors copy: 0.25 result + 262144 frames + 65536
     nearest 1: 4 result + 65536
     nearest 2: 0.0078125 result + 65536
     place_of: 4 result + 65536
-    restore_square: 65536
-    restore_square copy: 65536
-    simplify_colors 1: 65536
-    simplify_colors 2: 65536
-    simplify_colors copy: 0.25 result + 262144 frames + 65536
+    restore_square: 0.25 result + 65536
+    restore_square copy: 0.5 result + 65536
 webp-reader.c
     read_planes: 65536
 webp.c

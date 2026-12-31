@@ -806,7 +806,7 @@ PROMISE(needs(object(img, sizeof(Image)) && FRAME(img) && object(guess, sizeof(G
 /* Before there is any file, make the lossless one with fewer colors if it is probably smaller. The pixels are as before after that,
  * for a lossy file. Returns whether it had more time than usual. */
 static int
-make_simpler(Image *img, Guess *guess, int quality, Buffer *file)
+make_simpler(Image *img, Guess *guess, int quality, int wide, Buffer *file)
 PROMISE(
 	needs(object(img, sizeof(Image)) && FRAME(img) && object(guess, sizeof(Guess)) && quality >= 1 && quality <= 100)
 	needs(object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
@@ -823,7 +823,7 @@ PROMISE(
 		return 0;
 	int longer = 0;
 	memcpy(old, img->frame, size);
-	if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality)) {
+	if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality, wide)) {
 		Guess simpler;
 		if (is_simpler(img, guess, quality, 0, 0, &simpler))
 			longer = make_lossless(img, file);
@@ -838,7 +838,7 @@ PROMISE(
 /* There is a lossy file with so many bytes. Make a lossless one as well if that may pay.
  * The pixels are free after that. */
 static void
-try_lossless(Image *img, const Guess *guess, int quality, size_t lossy, Buffer *file)
+try_lossless(Image *img, const Guess *guess, int quality, int wide, size_t lossy, Buffer *file)
 PROMISE(
 	needs(object(img, sizeof(Image)) && FRAME(img) && img->planes == NULL && object(guess, sizeof(Guess)) && quality >= 1 && quality <= 100)
 	needs(object(file, sizeof(Buffer)) && BUFFER(file))
@@ -857,7 +857,7 @@ PROMISE(
 	if (may_simplify(guess, took, usual, file->size)) {
 		exchanged(img->width, img->height);
 		Guess simpler;
-		if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality) && is_simpler(img, guess, quality, usual, file->size, &simpler)) {
+		if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality, wide) && is_simpler(img, guess, quality, usual, file->size, &simpler)) {
 			Buffer fewer = { 0 };
 			(void) make_lossless(img, &fewer);
 			if (fewer.size && (!file->size || fewer.size < file->size)) {
@@ -919,7 +919,7 @@ PROMISE(
 		const size_t both = alpha && img->profile.size ? STILL_HEAD(1) - STILL_HEAD(0) : 0;
 		size_t size = STILL_HEAD(alpha) + lossy_size(&l, 0) - both;
 		if (!only)
-			try_lossless(img, guess, config->quality, size, file);
+			try_lossless(img, guess, config->quality, config->look, size, file);
 		if (alpha)
 			size = shorten_still(&l, w, h, size + both, file->size ? file->size + both : 0) - both;
 		status = file->size && lossless_wins(file->size, size) ? take_file(file, out) : write_still(&l, alpha, w, h, out);
@@ -964,7 +964,7 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 		int longer = 0;
 		const int first = !img->planes && !never && lossless_first(&guess);
 		if (!exact && first)
-			longer = make_simpler(img, &guess, config->quality, &file);
+			longer = make_simpler(img, &guess, config->quality, config->look, &file);
 		if ((exact || first) && !file.size)
 			longer = make_lossless(img, &file);
 		if (!exact && !(file.size && lossless_enough(&guess, usual_size(file.size, longer))))
@@ -1028,7 +1028,7 @@ encode_if_smaller(const Settings *config, Image *img, Output *out)
 	const int late = avif_is_late(type, took, area, guess.lossless);
 	guess.few = !late && small_palette(img);
 	if (lossless_before_avif(&guess, late)) {
-		make_simpler(img, &guess, config->quality, &file);
+		make_simpler(img, &guess, config->quality, config->look, &file);
 		if (!file.size)
 			make_lossless(img, &file);
 		const size_t size = file.size + profile_bytes(img);
@@ -1047,7 +1047,7 @@ encode_if_smaller(const Settings *config, Image *img, Output *out)
 static void
 try_simpler(const Settings *config, Image *img, Buffer *file)
 {
-	if (!simplify_colors((uint32_t *) img->frame, img->width, img->height, config->quality))
+	if (!simplify_colors((uint32_t *) img->frame, img->width, img->height, config->quality, config->look))
 		return;
 	Buffer fewer = { 0 };
 	make_lossless(img, &fewer);

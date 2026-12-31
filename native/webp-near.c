@@ -12,10 +12,14 @@ enum {
 	PLACES = 2 * MOST_SHADES,
 	EDGE = 16,                   /* levels between two neighbours */
 	FAR = 6,                     /* levels that a color at an edge may move, as one sees it */
+	WIDE = 16,                   /* the same for quality "auto", if a palette can hold the colors after that */
+	PALETTE = 256,
 	CALM_FAR = 2,                /* the same for one that is also anywhere else, such as in a gradient */
 	COMMON = 256,                /* a color with more pixels stays */
-	DRIFT = 1,                   /* levels that the mean of 8 x 8 pixels may change. Below Q100, a lossy file may change it by 1.5. */
+	DRIFT = 1,                   /* levels that the mean of 8 x 8 pixels may change. Below Q100, a lossy file may change it by 1.5, */
+	WIDE_DRIFT = 2,              /* and by 2.2 at Q88, the highest quality that "auto" chooses */
 	POWER = 500,                 /* the largest sum of the squares of all changes in 8 x 8 pixels, for any quality: see most_power() */
+	WIDE_POWER = 3500,
 	STEPS = 2,                   /* looks at colors for each pixel, at most: then a picture has too many near ones, or the same places */
 	CELLS = 4096
 };
@@ -41,6 +45,7 @@ typedef struct {
 	uint16_t cells[2 * CELLS];   /* those that stay, by what they show in front of black: large cells, and behind them small ones */
 	uint16_t counts[COMMON + 1]; /* the others by their number of pixels */
 	int count;
+	int wide;                    /* Do colors move by up to WIDE levels? */
 	int steps;                   /* that are left. Without a limit, 25600 pixels could take 7 ms. */
 } Shades;
 
@@ -220,9 +225,9 @@ PROMISE(needs(alpha <= 255) writes() gives(returned < CELLS))
 
 /* The logarithm of the side of a cell: more than twice the limit, so that near colors are in two cells for each channel */
 INLINE int
-side_of(int calm)
+side_of(const Shades *s, int calm)
 {
-	return calm ? 10 : 12;
+	return calm ? 10 : s->wide ? 13 : 12;
 }
 
 /* Proof: z3 */
@@ -233,7 +238,7 @@ PROMISE(needs(SHADES(s) && IS_SHADE(shade)) writes(*s) gives(SHADES_RIGHT(s) && 
 	for (int calm = 0; calm < 2; calm++)
 	LOOP(writes(calm, whole(s)) keeps(calm >= 0 && calm <= 2 && SHADES_RIGHT(s) && s->count == entered(s->count)) lessens(2 - calm))
 	{
-		const vec at = wasm_u32x4_shr(s->sums[shade], side_of(calm));
+		const vec at = wasm_u32x4_shr(s->sums[shade], side_of(s, calm));
 		const unsigned cell = CELLS * calm + cell_of(calm, wasm_i32x4_extract_lane(at, 0), wasm_i32x4_extract_lane(at, 1), wasm_i32x4_extract_lane(at, 2), s->shades[shade].color >> 24);
 		s->shades[shade].next[calm] = shade_in_cell(s, cell);
 		s->cells[cell] = shade;
@@ -245,15 +250,15 @@ static uint32_t
 nearest(Shades *s, unsigned shade, int calm)
 PROMISE(needs(SHADES(s) && IS_SHADE(shade) && calm >= 0 && calm <= 1) writes(s->steps))
 {
-	_Static_assert(255 * 2 * CALM_FAR < 1 << 10 && 255 * 2 * FAR < 1 << 12, "cells are large enough");
-	const vec sums = s->sums[shade], place = wasm_u32x4_shr(sums, side_of(calm) - 1);
+	_Static_assert(255 * 2 * CALM_FAR < 1 << 10 && 255 * 2 * FAR < 1 << 12 && 255 * 2 * WIDE < 1 << 13, "cells are large enough");
+	const vec sums = s->sums[shade], place = wasm_u32x4_shr(sums, side_of(s, calm) - 1);
 	/* The other cell of each channel is on the side where the color is nearer to the border. */
 	const vec one = wasm_i32x4_splat(1), here = wasm_u32x4_shr(place, 1), other = wasm_i32x4_add(here, wasm_i32x4_sub(wasm_i32x4_shl(wasm_v128_and(place, one), 1), one));
 	const unsigned blue[2] = { wasm_i32x4_extract_lane(here, 0), wasm_i32x4_extract_lane(other, 0) }, green[2] = { wasm_i32x4_extract_lane(here, 1), wasm_i32x4_extract_lane(other, 1) },
 		red[2] = { wasm_i32x4_extract_lane(here, 2), wasm_i32x4_extract_lane(other, 2) };
 	const uint32_t color = s->shades[shade].color;
 	uint32_t to = color;
-	int best = 255 * (calm ? CALM_FAR : FAR) + 1, left = s->steps;
+	int best = 255 * (calm ? CALM_FAR : s->wide ? WIDE : FAR) + 1, left = s->steps;
 	for (int n = 0; n < 8; n++)
 	LOOP(writes(n, best, left, to) keeps(n >= 0 && n <= 8) lessens(8 - n))
 	{
@@ -279,7 +284,7 @@ PROMISE(needs(SHADES(s) && IS_SHADE(shade) && calm >= 0 && calm <= 1) writes(s->
 /* The rules of Loss.lean are about brightness and both differences of color (Colors.lean). None of these three changes by more than
  * the root of this, for a color whose channels change by so many 1/255 levels. So a sum of these for some pixels is never less than
  * what a rule counts. The largest channel would be simpler, but for most colors that is far more. This is in 1/255, because whole
- * numbers would be far too much for faint pixels. It's at most 255 * FAR * FAR, so the sum for a square fits, too. */
+ * numbers would be far too much for faint pixels. It's at most 255 * WIDE * WIDE, so the sum for a square fits, too. */
 static int
 square_of(vec changes)
 PROMISE(needs(1) writes())
@@ -345,11 +350,11 @@ free_allowance(int quality)
 /* The largest sum of square_of() for all changes in a square with n pixels of the picture. By rule 2 of Loss.lean, a lossy
  * file may have the square of 8 + (1.75 allowances - 1) * sqrt(n). A square at the right or lower end can have only 1. */
 static uint32_t
-most_power(int quality, int n)
+most_power(int quality, int n, int wide)
 PROMISE(needs(n >= 0) writes())
 {
-	const double side = 8 + (1.75 * free_allowance(quality) - 0.61) * sqrt(n), most = side * side;
-	return 255 * (most < POWER ? most : POWER);
+	const double side = 8 + (1.75 * free_allowance(quality) - 0.61) * sqrt(n), most = side * side, limit = wide ? WIDE_POWER : POWER;
+	return 255 * (most < limit ? most : limit);
 }
 
 /* The same for the whole picture. By rule 3, this is the square of the allowance for each pixel, less for transparent ones. The
@@ -369,11 +374,11 @@ PROMISE(needs(SHADES(s)) writes())
 	return (int64_t) (each * each * seen / 255);
 }
 
-/* Is the mean of these changes in a square more than a level? */
+/* Is one of these changes, in 1/255 levels, larger than this? */
 INLINE int
-drifts(vec changes)
+above(vec changes, int most)
 {
-	return wasm_v128_any_true(wasm_i32x4_gt(wasm_i32x4_abs(changes), wasm_i32x4_splat(DRIFT * 255 * 64)));
+	return wasm_v128_any_true(wasm_i32x4_gt(wasm_i32x4_abs(changes), wasm_i32x4_splat(most)));
 }
 
 /* What changes in a square of 8 x 8 pixels */
@@ -386,9 +391,9 @@ typedef struct {
 #define ACROSS(w) (((w) + 7) >> 3)
 #define ROW(w) (w >= 1 && w <= 8192)
 
-/* Change the pixels of a row. Returns whether any may be different. Proof: z3 */
+/* Change the pixels of a row, or only those that move by up to FAR levels. Returns whether any may be different. Proof: z3 */
 static int
-change_row(const Shades *s, uint32_t *row, int w, Square *squares)
+change_row(const Shades *s, uint32_t *row, int w, Square *squares, int all)
 PROMISE(
 	needs(SHADES(s) && ROW(w) && object(row, 4 * w) && object(squares, sizeof(Square) * ACROSS(w)))
 	writes(bytes(row, 4 * w), whole(squares))
@@ -404,7 +409,7 @@ PROMISE(
 			last = row[x];
 			shade = shade_at(s, place_of(s, last));
 		}
-		if (s->shades[shade].to != last) {
+		if (s->shades[shade].to != last && (all || !above(s->sums[shade], 255 * FAR))) {
 			row[x] = s->shades[shade].to;
 			squares[x >> 3].drift = wasm_i32x4_add(squares[x >> 3].drift, s->sums[shade]);
 			squares[x >> 3].power += s->shades[shade].square;
@@ -433,9 +438,35 @@ PROMISE(
 	}
 }
 
+/* May a square change like this? `left` is what the picture may still change, and becomes less then. */
+static int
+may_change(const Square *square, uint32_t most, int wide, int64_t *left)
+PROMISE(needs(object(square, sizeof(Square)) && object(left, 8)) writes(*left))
+{
+	if (square->power > most || square->power > *left || above(square->drift, (wide ? WIDE_DRIFT : DRIFT) * 255 * 64))
+		return 0;
+	*left -= square->power;
+	return 1;
+}
+
+/* Change only what moves by up to FAR levels in square i, which has its old pixels. */
+static void
+change_less(const Shades *s, uint32_t *pixels, int w, int rows, int i, Square *square)
+PROMISE(
+	needs(SHADES(s) && ROWS(rows, w) && i >= 0 && i < ACROSS(w) && object(pixels, 4 * PRODUCT(rows, w)) && object(square, sizeof(Square)))
+	writes(bytes(pixels, 4 * PRODUCT(rows, w)), *square)
+)
+{
+	const int n = w - 8 * i < 8 ? w - 8 * i : 8;
+	*square = (Square) { 0 };
+	for (int y = 0; y < rows; y++)
+	LOOP(writes(y, *square, bytes(pixels, 4 * PRODUCT(rows, w))) keeps(y >= 0 && y <= rows) lessens(rows - y))
+		change_row(s, pixels + line_start(y, rows, w) + 8 * i, n, square, 0);
+}
+
 /* Change the pixels in some rows of squares of 8 x 8, except for squares that would become lighter or darker, or get
  * another tint, or would change too much, also as a part of the picture: `left` is what may still change there. Their pixels
- * come back from `old`. Returns whether any pixel may be different. */
+ * come back from `old`. If colors move far, those that only move a bit still may. Returns whether any pixel may be different. */
 static int
 change_rows(const Shades *s, uint32_t *pixels, int w, int rows, int quality, uint32_t *old, Square *squares, int64_t *left)
 PROMISE(
@@ -445,33 +476,45 @@ PROMISE(
 )
 {
 	const int across = ACROSS(w);
-	const uint32_t most = most_power(quality, 8 * rows), last_most = most_power(quality, (w - 8 * (across - 1)) * rows);
+	const uint32_t most = most_power(quality, 8 * rows, s->wide), last_most = most_power(quality, (w - 8 * (across - 1)) * rows, s->wide);
 	int changed = 0;
 	memcpy(old, pixels, 4 * product(rows, w));
 	memset(squares, 0, across * sizeof(Square));
 	for (int y = 0; y < rows; y++)
 	LOOP(writes(y, changed, bytes(pixels, 4 * PRODUCT(rows, w)), whole(squares)) keeps(y >= 0 && y <= rows) lessens(rows - y))
-		changed |= change_row(s, pixels + line_start(y, rows, w), w, squares);
+		changed |= change_row(s, pixels + line_start(y, rows, w), w, squares, 1);
 	for (int i = 0; changed && i < across; i++)
-	LOOP(writes(i, *left, bytes(pixels, 4 * PRODUCT(rows, w))) keeps(i >= 0 && i <= across) lessens(across - i))
+	LOOP(writes(i, *left, whole(squares), bytes(pixels, 4 * PRODUCT(rows, w))) keeps(i >= 0 && i <= across) lessens(across - i))
 	{
-		const Square *const square = &squares[i];
-		if (square->power <= (i + 1 < across ? most : last_most) && square->power <= *left && !drifts(square->drift))
-			*left -= square->power;
-		else
+		const uint32_t here = i + 1 < across ? most : last_most;
+		if (may_change(&squares[i], here, s->wide, left))
+			continue;
+		restore_square(pixels, old, w, rows, i);
+		if (!s->wide)
+			continue;
+		change_less(s, pixels, w, rows, i, &squares[i]);
+		if (!may_change(&squares[i], here, 1, left))
 			restore_square(pixels, old, w, rows, i);
 	}
 	return changed;
 }
 
-/* Proof: z3 */
-int
-simplify_colors(uint32_t *pixels, int w, int h, int quality)
+enum { TOO_MANY = -1 };
+
+/* The same as simplify_colors(), but nothing changes and this returns TOO_MANY if colors may move far, and still are too many for a palette
+ * or take too long to compare. Proof: z3 */
+static int
+move_colors(uint32_t *pixels, int w, int h, int quality, int wide)
+PROMISE(
+	needs(quality >= 0 && quality <= 100 && w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
+	writes(whole(pixels), heap)
+)
 {
 	Shades *const s = try_calloc(1, planned_first(sizeof(Shades)));
 	if (!s)
 		return 0;
 	int few = 1, changed = 0;
+	s->wide = wide;
 	const uint32_t size = product(h, w);
 	s->steps = STEPS * size;
 	for (int y = 0; few && y < h; y++)
@@ -482,7 +525,10 @@ simplify_colors(uint32_t *pixels, int w, int h, int quality)
 		inside(y, 1, h, w);
 		few = count_row(s, pixels, size, line_start(y, h, w), y ? w : 0, y + 1 < h ? w : 0, w);
 	}
-	if (few && merge_shades(s)) {
+	const int merged = few ? merge_shades(s) : 0;
+	if (few && wide && (s->steps <= 0 || s->count - merged > PALETTE))
+		changed = TOO_MANY;
+	else if (merged) {
 		Square *const squares = try_malloc(planned_first(ACROSS(w) * sizeof(Square)));
 		uint32_t *const old = try_malloc(planned_first(8 * 4 * (size_t) w));
 		if (squares && old) {
@@ -502,4 +548,11 @@ simplify_colors(uint32_t *pixels, int w, int h, int quality)
 	}
 	free(s);
 	return changed;
+}
+
+int
+simplify_colors(uint32_t *pixels, int w, int h, int quality, int wide)
+{
+	const int changed = wide ? move_colors(pixels, w, h, quality, 1) : TOO_MANY;
+	return changed == TOO_MANY ? move_colors(pixels, w, h, quality, 0) : changed;
 }

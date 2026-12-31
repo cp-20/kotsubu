@@ -454,7 +454,8 @@ write the pixels:
   1. A lossless one. It's also taken if it needs about as few bytes as a lossy one.
   2. A lossless one with fewer colors, which is usual for drawings, and for many screenshots and stamps: rare colors at
      edges become similar ones of the same picture. No red, green or blue moves by more than 6 of
-     255 levels, as seen against the same background. So the stored color of a nearly
+     255 levels, as seen against the same background. Without `quality`, or with `"auto"`, it's up to 16 if at most 256
+     colors are left: a lossy file with the same goal changes such edges far more. The stored color of a nearly
      transparent pixel can move further. Transparency stays the same, and edges are sharper than in a lossy file.
   3. A lossy one, which is usual for photos.
 

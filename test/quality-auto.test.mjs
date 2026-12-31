@@ -54,6 +54,22 @@ test("quality auto also chooses the colors of a still JPEG picture, unless the c
     assert.deepEqual([...ways].sort(), ["fine", "simple"]);
 });
 
+test("without a quality, rare colors at the edges of a lossless WebP file move farther", async () => {
+    // Discs whose edges have many shades. On the white ground, each one has a color that is no neighbour of another.
+    const side = 240, data = Buffer.alloc(3 * side * side, 255), colors = [[200, 40, 30], [30, 90, 200], [20, 140, 60], [90, 30, 120]];
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+        const at = Math.floor(x / 60) + 4 * Math.floor(y / 60), away = Math.hypot(x % 60 - 29.5 + at / 16, y % 60 - 29.5), part = Math.min(1, Math.max(0, 22.5 + at / 9 - away));
+        for (let c = 0; c < 3; c++) data[3 * (side * y + x) + c] = Math.round(255 + part * (colors[at % 4][c] - 255));
+    }
+    const file = await sharp(data, { raw: { width: side, height: side, channels: 3 } }).png().toBuffer(), sizes = [];
+    for (const [options, most] of [[{ lossless: true }, 0], [{ quality: 90 }, 6], [{}, 16]]) {
+        const found = Buffer.from((await convert(file, { format: "webp", ...options })).data); assert(found.includes("VP8L"), "it has no losses");
+        const levels = await sharp(found).removeAlpha().raw().toBuffer(), far = levels.reduce((all, v, i) => Math.max(all, Math.abs(v - data[i])), 0);
+        assert(far <= most && (!most || far > most / 2), `colors move by ${far} levels with ${JSON.stringify(options)}`); sizes.push(found.length);
+    }
+    assert(sizes[2] < sizes[1] && sizes[1] < sizes[0], `${sizes.join(", ")} bytes`);
+});
+
 test("everything else gets a quality that is enough for nearly all pictures", async () => {
     const file = await pixels(200, 150, 20).png().toBuffer();
     assert(same(await convert(file, { format: "png", quality: "auto" }), await convert(file, { format: "png" })));

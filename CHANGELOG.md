@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.0
+
+**Small drawings, icons and screenshots without `quality` have cleaner edges and take fewer bytes as WebP.** In a lossless file with fewer colors, rare colors at
+edges can now move by up to 16 of 255 levels, and not 6, if a palette can hold the colors after that. More pictures get such a file instead of a lossy one, whose thin red
+lines are pale and whose edges have a haze. Of 858 public screenshots, drawings, charts and icons with up to 360 pixels, 137 change, by 10 % on average. All 858 take 1.7 %
+fewer bytes on average, or 1.0 % with `accept` for AVIF and WebP, and 0.6 % and 0.4 % less together: small files change the most. With up to 1000 pixels, it's 0.6 % and
+0.3 % on average. None of the changed files has less than 78 points of SSIMULACRA2, and 6 are more than 1 % larger, by up to 66 bytes. It takes no more time.
+Files with a `quality` or with `lossless: true` stay the same, byte for byte.
+
 ## 0.12.0
 
 ### Read this before you update
