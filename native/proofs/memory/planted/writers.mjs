@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the final flush checks the slot after the array", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "ACWindow.flags o.cells (o.count - 1)", "ACWindow.flags o.cells o.count"],
+    ["the flush permits one extra carried square", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "before ≤ 32735", "before ≤ 32736"],
+    ["the run length sent to the writer includes the next block", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "o.count (run scan src before) o.words", "o.count (run scan src before + 1) o.words"],
+    ["the physical output reverses the correction words", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "ACManyEnd.words s.mode pending).map", "ACManyEnd.words s.mode pending).reverse.map"],
+    ["the flushed state keeps its first block", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "(sent scan src before o).2 = 0", "(sent scan src before o).2 = 1"],
+    ["the final run starts one token later", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "(left.length + j) y", "(left.length + j + 1) y"],
+    ["the reader returns the first pending level twice", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "pending.map (ACMany.updated scan)", "(pending.take 1 ++ pending).map (ACMany.updated scan)"],
+    ["the final correction bit is counted a second time", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "i + (s.stream words).length, 0", "i + (s.stream words).length + 1, 0"],
     ["the final sign test accepts only quiet blocks", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "¬ RefinementQuiet.quiet scan a.q", "RefinementQuiet.quiet scan a.q"],
     ["a new sign leaves the previous pending span in place", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "run scan (left ++ a :: src) before", "run scan (left ++ src) before"],
     ["the last signed square is counted twice at the boundary", "proofs/Spec/JpegRefinementRemainder.lean", "Spec.JpegRefinementRemainder", "RefinementPending.run s scan a.q (targets src)).length", "RefinementPending.run s scan a.q (a.q :: targets src)).length"],
