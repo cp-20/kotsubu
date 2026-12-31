@@ -2,6 +2,14 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a tied pair of weights may ignore the symbol byte", "jpeg-writer.c", "insert_symbol", "for (; list[at - 1] > now; at--)", "for (; list[at - 1] >> 8 > now >> 8; at--)", "only larger words move past the new one"],
+    ["the first symbol stays ahead of a lighter one", "jpeg-writer.c", "insert_symbol", "for (; list[at - 1] > now; at--)", "for (; at > 2 && list[at - 1] > now; at--)", "only larger words move past the new one"],
+    ["a lighter symbol may be moved to the right", "jpeg-writer.c", "insert_symbol", "for (; list[at - 1] > now; at--)", "for (; at > 1 && list[at - 1] < now; at--)", keeps],
+    ["an equal nonzero key may move past the inserted key", "jpeg-writer.c", "insert_symbol", "for (; list[at - 1] > now; at--)", "for (; at > 1 && list[at - 1] >= now; at--)", keeps],
+    ["the position of the new key is always at the back", "jpeg-writer.c", "insert_symbol", "*where = NAME_PLACE(track, i, at);", "*where = track == i ? i : NAME_PLACE(track, i, at);", "each word moves to its own side of the cut"],
+    ["the first shifted key keeps its old position", "jpeg-writer.c", "insert_symbol", "*where = NAME_PLACE(track, i, at);", "*where = track == at ? track : NAME_PLACE(track, i, at);", "each word moves to its own side of the cut"],
+    ["the second key is never inserted", "jpeg-writer.c", "order_symbols", "for (int i = 2; i <= n; i++)\n\tLOOP(\n\t\twrites(i, here, done", "for (int i = 3; i <= n; i++)\n\tLOOP(\n\t\twrites(i, here, done", "keeps() isn't true when this loop begins"],
+    ["the last key is left unsorted", "jpeg-writer.c", "order_symbols", "for (int i = 2; i <= n; i++)\n\tLOOP(\n\t\twrites(i, here, done", "for (int i = 2; i < n; i++)\n\tLOOP(\n\t\twrites(i, here, done", "the sorted prefix reaches every listed symbol"],
     ["the mean appears again in the AC positions", "jpeg-writer.c", "put_levels", "uint64_t mask = b->masks[0][block] & ~(uint64_t) 1;", "uint64_t mask = b->masks[0][block];", keeps],
     ["the first AC slot is removed with the mean", "jpeg-writer.c", "put_levels", "uint64_t mask = b->masks[0][block] & ~(uint64_t) 1;", "uint64_t mask = b->masks[0][block] & ~(uint64_t) 3;", keeps],
     ["every list of levels comes from block zero", "jpeg-writer.c", "put_levels", "const int8_t *const levels = b->levels + SQUARE * block;", "const int8_t *const levels = b->levels;", keeps],

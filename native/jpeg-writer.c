@@ -2427,11 +2427,16 @@ PROMISE(
 		writes(at, whole(list))
 		keeps(at >= 1 && at <= i && list[0] == 0)
 		keeps(track == i || NAME_RETAINED(list, track, i, at, original))
+		keeps(track < at || track >= i || original > now)
 		lessens(at)
 	)
 		list[at] = list[at - 1];
 	list[at] = now;
-	only_proof(*where = NAME_PLACE(track, i, at);)
+	only_proof(
+		*where = NAME_PLACE(track, i, at);
+		__CPROVER_assert(NAME_SPLIT(track, i, at, original, now), "only larger words move past the new one");
+		__CPROVER_assert(NAME_TARGET(track, i, at, *where), "each word moves to its own side of the cut");
+	)
 }
 
 /* Sort the entries from list[1] to list[n], and put a 0 in front of them. */
@@ -2445,16 +2450,20 @@ PROMISE(
 	gives(*where >= 1 && *where <= n && list[*where] == before(list[track]))
 )
 {
-	only_proof(const uint64_t original = list[track]; int here = track;)
+	only_proof(const uint64_t original = list[track]; int here = track, done = 1;)
 	list[0] = 0;
 	for (int i = 2; i <= n; i++)
 	LOOP(
-		writes(i, here, whole(list))
-		keeps(i >= 2 && i <= n + 1 && list[0] == 0)
+		writes(i, here, done, whole(list))
+		keeps(i >= 2 && i <= n + 1 && list[0] == 0 && done == i - 1)
 		keeps(here >= 1 && here <= n && list[here] == original)
 		lessens(n + 1 - i)
 	)
+	{
 		insert_symbol(list, i only_proof(, here, &here));
+		only_proof(done++;)
+	}
+	only_proof(__CPROVER_assert(done == n, "the sorted prefix reaches every listed symbol");)
 	only_proof(*where = here;)
 }
 
