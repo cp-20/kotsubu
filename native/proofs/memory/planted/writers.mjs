@@ -451,6 +451,20 @@ export default [
 ];
 
 export const programs = [
+    ["a previously blank frequency has a positive amplitude", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .blank | .first _ => 0", "| .blank | .first _ => 1"],
+    ["the next scan receives a value with the opposite sign", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .old v _ => v\n", "| .old v _ => -v\n"],
+    ["a zero becomes a new coefficient", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .blank => 0", "| .blank => 1"],
+    ["a newly seen negative coefficient becomes positive", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .first p => value p low", "| .first p => value true low"],
+    ["an old coefficient receives the inverted correction", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .old v b => update low v b", "| .old v b => update low v (!b)"],
+    ["the old sign belongs only to zero", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "| .old v _ => v ≠ 0", "| .old v _ => v = 0"],
+    ["a coefficient smaller than one unit is transmitted", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "if n = 0 then .blank", "if n = 0 then .first positive"],
+    ["the first nonzero frequency is lost", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "n = 1 then .first positive", "n = 1 then .blank"],
+    ["previous magnitudes use the current scan units", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "else .old (scaled positive (low + 1) (n / 2))", "else .old (scaled positive low (n / 2))"],
+    ["the next correction comes from a higher bit", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "(n / 2)) (decide (n % 2 = 1))", "(n / 2)) (decide (n / 2 % 2 = 1))"],
+    ["the magnitude offered to the writer is rounded up", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "choose (decide (0 ≤ v)) low (v.natAbs / 2 ^ low)", "choose (decide (0 ≤ v)) low ((v.natAbs + 1) / 2 ^ low)"],
+    ["the AC writer uses the sign of the residual", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "choose (decide (0 ≤ v)) low", "choose (decide (v ≤ 0)) low"],
+    ["a negative AC approximation is rounded towards negative infinity", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "scaled (decide (0 ≤ v)) low (v.natAbs / 2 ^ low)", "scaled (decide (0 ≤ v)) low ((v.natAbs + 2 ^ low - 1) / 2 ^ low)"],
+    ["the last scan keeps the coefficient even", "proofs/Spec/JpegACChange.lean", "Spec.JpegACChange", "approx 0 v = v", "approx 1 v = v"],
     ["the refinement suffix comes before all the new signs", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "inputs p.ops ++ RefineEnd.words mode p.endKind (Refine.bits p.tail)", "RefineEnd.words mode p.endKind (Refine.bits p.tail) ++ inputs p.ops"],
     ["the refinement suffix belongs to the next square", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "(Refine.bits p.tail)\n\ndef allowed", "(Refine.bits p.tail).reverse\n\ndef allowed"],
     ["a pending end is ignored when there are new instructions", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "(c.ends = 0 ∨ p.ops = [])", "(c.ends ≤ 1 ∨ p.ops = [])"],
