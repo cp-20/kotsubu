@@ -531,6 +531,18 @@ export default [
 ];
 
 export const programs = [
+    ["one omitted end costs two spare words", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "blocks w = 0 then 1 else 0", "blocks w = 0 then 2 else 0"],
+    ["a record at the current rank is skipped too soon", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "k ≤ number w ∧ blocks w = 0", "k < number w ∧ blocks w = 0"],
+    ["the spare space counts only nonempty runs", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "∧ blocks w = 0 then", "∧ blocks w ≠ 0 then"],
+    ["the next rank can spend the same record again", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "remaining (k + 1) ws < remaining k ws", "remaining k ws < remaining k ws"],
+    ["a missing end consumes no record", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "xs = [] → (query k ws).1 = 0", "xs = [] → (query k ws).1 = 1"],
+    ["the search stays at the rank of the omitted end", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "covered ws (k + 1) rest", "covered ws k rest"],
+    ["waiting slots are counted without their disappearing ends", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "rest.flatten.length + remaining k ws", "rest.flatten.length"],
+    ["the initial join reserves only one word per stored pair", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "≤ 2 * 2392 - 140", "≤ 2392 - 140"],
+    ["the initial join is given the output of forty squares", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "≤ 32 * 126", "≤ 40 * 126"],
+    ["only one sparse record is included in the full bound", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "(left ++ right).flatten.length + ws.length", "(left ++ right).flatten.length + 1"],
+    ["the refinement budget omits the extra entries", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "≤ 2392 - 2 * 140", "≤ 2328 - 2 * 140"],
+    ["one extra square is ready for refinement", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "≤ 32 * 64", "≤ 33 * 64"],
     ["the tail grows by one correction that is absent from the list", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "ACWindow.raw xs start (n - start)", "ACWindow.raw xs start (n + 1 - start)"],
     ["an empty tail spends its pending run", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "else ([], run)", "else ([], 0)"],
     ["the saved run is issued twice", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", " t (first own n) n, 0)", " t (first own n) n, run)"],
