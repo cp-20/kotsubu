@@ -451,6 +451,19 @@ export default [
 ];
 
 export const programs = [
+    ["a DC scan enters the AC refinement proof", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "band scan ∧ 0 < scan.first", "band scan ∧ 0 ≤ scan.first"],
+    ["the refinement precision may be that of an initial scan", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "scan.high = scan.low + 1", "scan.high = scan.low"],
+    ["the next scan may use the sequential mode", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "∧ scan.progressive = true", "∧ scan.progressive = false"],
+    ["the refinement channel uses the first-pass AC table", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "SequentialBlock.component s 0 1 1", "SequentialBlock.component s 1 1 1"],
+    ["the file reader starts at the next bit", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "raw previous (initial scan q bit)", "raw previous (initial scan q (bit + 1))"],
+    ["the starting levels belong to the next square", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "raw previous (initial scan q bit)", "raw previous (initial scan (fun i => q (i + 1)) bit)"],
+    ["the end count need not cover this block", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "theorem square {s : HeaderNames.Scan} {scan blocks left right} (q : Nat → Int)\n    (mode : s.mode = 2) (ac : later scan) (count : 0 < blocks", "theorem square {s : HeaderNames.Scan} {scan blocks left right} (q : Nat → Int)\n    (mode : s.mode = 2) (ac : later scan) (count : 0 ≤ blocks"],
+    ["a whole further byte may already be held", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "b.held.size < 8)\n    (tail : List UInt8) (back : List Bool) :", "b.held.size ≤ 8)\n    (tail : List UInt8) (back : List Bool) :"],
+    ["the refinement result is given the earlier pending run", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "expected s scan q blocks bit", "expected s scan q (blocks + 1) bit"],
+    ["the cursor forgets the initial partial byte", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "let bit := (b.bits .jpeg).length + (s.stream left).length\n    read", "let bit := (s.stream left).length\n    read"],
+    ["the scan drops every coefficient's sign after unpacking", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "pure out.levels", "pure (out.levels.map fun v => -v)"],
+    ["the byte-level result is compared to a shifted block", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", ".ok (Dense.array q)", ".ok (Dense.array (fun i => q (i + 1)))"],
+    ["the byte-level result is claimed before the final bit", "proofs/Spec/JpegACBytes.lean", "Spec.JpegACBytes", "(low : scan.low = 0)", "(low : scan.low = 1)"],
     ["the assumed AC order allows the band to start after its end", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "scan.first ≤ scan.last ∧", "scan.first ≤ scan.last + 1 ∧"],
     ["the refinement array has a sixty-fifth entry", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "scan.last < 64 ∧", "scan.last ≤ 64 ∧"],
     ["the level may have one more bit than permitted", "proofs/Spec/JpegACTarget.lean", "Spec.JpegACTarget", "1 + scan.low ≤ scan.bits + 2", "scan.low ≤ scan.bits + 2"],
