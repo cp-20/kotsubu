@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["the DC kind is classified by component number", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "b.side = side ∧ size", "b.channel = side ∧ size"],
+    ["the DC directory includes one extra unused slot", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "j < s.n ∧ s.kind", "j ≤ s.n ∧ s.kind"],
+    ["the slot multiplier loses the table side", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "s.kind j = 16 * side", "s.kind j = 8 * side"],
+    ["the DC meaning includes a separate sign bit", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "⟨side, n, n⟩", "⟨side, n, n + 1⟩"],
+    ["the block uses the token after its actual word", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "targets s ts tail i j ∧", "targets s ts tail (i + 1) j ∧"],
+    ["a DC code is unpacked as the absolute mean", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "input b.side (differenceAt p xs i b)", "input b.side (b.q 0)"],
+    ["a DC code may share an entry with a different size", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "∀ k, slotFor s b.side n k", "∀ k, slotFor s b.side (n + 1) k"],
+    ["the existence test checks only the first entry", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "(∃ j, slotFor s side n j)", "(∃ j, slotFor s side n j ∧ j = 0)"],
+    ["two different DC widths identify one entry", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "(second : slotFor s side n k)", "(second : slotFor s side (n + 1) k)"],
+    ["a real DC entry is restricted to ten amplitude bits", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "size p xs i b ≤ 11", "size p xs i b ≤ 10"],
     ["the first colored row uses the state after itself", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "(MeanRows.color r per w y))", "(MeanRows.color r per w (y + 1)))"],
     ["each gray row resets to the initial state", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "(last MeanFile.initial (SequentialFile.plain r w y))", "MeanFile.initial"],
     ["an observed color scan drops its final row", "proofs/Spec/JpegMeanArrays.lean", "Spec.JpegMeanArrays", "y < h → MeanWrites.color", "y + 1 < h → MeanWrites.color"],
