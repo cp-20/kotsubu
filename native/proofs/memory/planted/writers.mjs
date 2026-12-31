@@ -635,6 +635,17 @@ export default [
 ];
 
 export const programs = [
+    ["the JPEG reader skips the first MCU line", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "p.y / per else p.y", "p.y / per + 1 else p.y"],
+    ["the chroma row index follows the brightness height", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "p.y / per else p.y", "p.y / per else p.y / per"],
+    ["a strip takes each block from the next column", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "let address := offset per w x i", "let address := offset per w (x + 1) i"],
+    ["the strip uses the same chroma index twice", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "⟨channel per i, r.levels", "⟨min 1 (channel per i), r.levels"],
+    ["the strip takes its words from the next MCU row", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "r.raw y address⟩", "r.raw (y + 1) address⟩"],
+    ["the selected plane level lags one square", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "r.levels y a, r.raw", "r.levels y (a - 1), r.raw"],
+    ["a JPEG MCU omits the second color block", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "(List.range (per * per + 2)).map (sourceBlock", "(List.range (per * per + 1)).map (sourceBlock"],
+    ["the emitted blocks exchange row and column", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "sourceBlock r per w xy.1 xy.2", "sourceBlock r per w xy.2 xy.1"],
+    ["a row of JPEG data is repeated at a chunk boundary", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "xy.flatMap (emit r per w) :=", "(xy ++ xy).flatMap (emit r per w) :="],
+    ["the scan exchanges its height and width", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "(interleaved (parts s per) w h).flatten", "(interleaved (parts s per) h w).flatten"],
+    ["the one-component row is read as a column", "proofs/Spec/JpegSequentialStrip.lean", "Spec.JpegSequentialStrip", "r.levels p.2 p.1, r.raw p.2 p.1", "r.levels p.1 p.2, r.raw p.2 p.1"],
     ["the writer sends the two chroma predictors as one", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "then 0 else 1 + i - per * per", "then 0 else 1"],
     ["the row doubles the number of color squares", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "List.range (per * per + 2)).map (location per x y) := by\n  have", "List.range (per * per + 4)).map (location per x y) := by\n  have"],
     ["the horizontal coordinate is the vertical position in the MCU", "proofs/Spec/JpegSequentialOrder.lean", "Spec.JpegSequentialOrder", "x * per + i % per", "x * per + i / per"],
