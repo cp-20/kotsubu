@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a green lookup counts the special flag as a bit", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "used l.tag + width ls", "used l.tag + 1 + width ls"],
+    ["the second table lookup reads from the next byte", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "(pos + ks.length) (i + n) ls rest", "(pos + ks.length) (i + n + 8) ls rest"],
+    ["the lookup code sequence omits the first bit", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "Symbols c f pos i ks (i + n) →", "Symbols c f pos (i + 1) ks (i + n) →"],
+    ["the table emits the next packed value", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "⟨entry ks.length n, v⟩", "⟨entry ks.length n, v + 1⟩"],
+    ["the decoded green list includes a padding byte", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "(buf.take ks.length)", "(buf.take (ks.length + 1))"],
+    ["a serial reader advances by the number of hits in bits", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "next f (i + width ls)", "next f (i + ks.length)"],
     ["a cache stream uses the following column", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "(pos % c.w)", "((pos + 1) % c.w)"],
     ["a hit reads a code from the preceding row", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "(pos / c.w)", "(pos / c.w - 1)"],
     ["the cache follows only twenty-three length symbols", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "(280 + k, j) →", "(279 + k, j) →"],
