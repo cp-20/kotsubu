@@ -615,6 +615,16 @@ export default [
 ];
 
 export const programs = [
+    ["a level below the bit being sent can stay in the list", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "(has : 2 ^ low ≤ v.natAbs)", "(has : 2 ^ low ≤ v.natAbs + 1)"],
+    ["a ten-bit AC approximation is required to fit nine bits", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "Signed.width (shifted low v) + low ≤ 10", "Signed.width (shifted low v) + low ≤ 9"],
+    ["the marked AC source accepts the first eleven-bit magnitude", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "(bound : v.natAbs < 1024)", "(bound : v.natAbs ≤ 1024)"],
+    ["the first initial level may overwrite an earlier place", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "k ≤ i ∧ i ≤ scan.last", "k ≤ i + 1 ∧ i ≤ scan.last"],
+    ["the sparse list may use a place outside its band", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "k ≤ i ∧ i ≤ scan.last", "k ≤ i ∧ i ≤ scan.last + 1"],
+    ["two successive levels may claim one AC position", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "eligible scan (i + 1) xs", "eligible scan i xs"],
+    ["the listed approximation is stored one position late", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "image.setIfInBounds i (ACChange.approx low v)", "image.setIfInBounds (i + 1) (ACChange.approx low v)"],
+    ["one extra bit is dropped before updating the square", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "ACChange.approx low v", "ACChange.approx (low + 1) v"],
+    ["the observed AC interval is interpreted through the other table", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "(BandProgram.inputs 1 0 program)", "(BandProgram.inputs 1 1 program)"],
+    ["the initial read still has an unfinished end count", "proofs/Spec/JpegInitialRead.lean", "Spec.JpegInitialRead", "after.ends = 0 ∧ Gaps.precedes", "after.ends = 1 ∧ Gaps.precedes"],
     ["the ordinary interval comes from the next gap", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "xs = [direct gap (shifted low (InitialCode.byte v))]", "xs = [direct (gap + 1) (shifted low (InitialCode.byte v))]"],
     ["the ordinary interval uses the next lower approximation", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "(shifted low (InitialCode.byte v))]", "(shifted (low + 1) (InitialCode.byte v))]"],
     ["the rare interval uses a sequential table payload", "proofs/Spec/JpegInitialWords.lean", "Spec.JpegInitialWords", "CheckedAC.Interval 8 0", "CheckedAC.Interval 7 0"],
