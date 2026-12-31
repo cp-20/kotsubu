@@ -517,6 +517,18 @@ export default [
 ];
 
 export const programs = [
+    ["the tail starts on the last occupied slot", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "entry own (count - 1) + 1", "entry own (count - 1)"],
+    ["a list of corrections skips its first bit", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "if count = 0 then 0", "if count = 0 then 1"],
+    ["the last cursor walks one group fewer", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "own k 127 ACCursor.first", "own k 126 ACCursor.first"],
+    ["the tail is requested at the first unused rank", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "entry own (count - 1)", "entry own count"],
+    ["the last entry belongs to the next list", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "own (n - 1) = false", "own n = false"],
+    ["a trailing sign starts a correction sequence", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "own (n - 1) = false", "own (n - 1) = true"],
+    ["the empty list is also given a final run", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "0 < n ∧ own (n - 1)", "0 ≤ n ∧ own (n - 1)"],
+    ["a final single old level has no suffix", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "remains own n ↔ first own n < n", "remains own n ↔ first own n + 1 < n"],
+    ["the last slot is included among the tail entries", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "(low : first own n ≤ i)", "(low : first own n ≤ i + 1)"],
+    ["a trailing mark is claimed after the final slot", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "a = 0 ∨ own (a - 1) = true", "a = 0 ∨ own a = true"],
+    ["the first missing bit is left outside the suffix", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "∀ i, a ≤ i → i < n", "∀ i, a < i → i < n"],
+    ["the last correction reads one slot past the list", "proofs/Spec/JpegACTail.lean", "Spec.JpegACTail", "∀ i, a ≤ i → i < n", "∀ i, a ≤ i → i ≤ n"],
     ["the 16 corrections use the unreversed lane order", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "(15 - i % 16) = ACWindow.bit", "(i % 16) = ACWindow.bit"],
     ["the mask is taken one entry too late", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "= ACWindow.bit (xs i)", "= ACWindow.bit (xs (i + 1))"],
     ["the interval loses its final correction", "proofs/Spec/JpegACReadEnd.lean", "Spec.JpegACReadEnd", "(start + n) = ACWindow.raw xs start n", "(start + n) = ACWindow.raw xs start (n - 1)"],
