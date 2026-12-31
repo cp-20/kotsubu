@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the source calls are interpreted backwards", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "(cs.map Call.packet)\n\nstructure", "(cs.reverse.map Call.packet)\n\nstructure"],
+    ["the physical histogram is from the tail of the word list", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "totals : PhysicalCounts.Measured s (actual scan 0 cs)", "totals : PhysicalCounts.Measured s (actual scan 0 cs).tail"],
+    ["the row observations use a stale initial count", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "observed : RefinementCalls.observed scan 0 cs", "observed : RefinementCalls.observed scan 1 cs"],
+    ["the directory validates only the low bits", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "PhysicalSlot.high 2 x", "PhysicalSlot.low 2 x"],
+    ["the slot is needed in the previous scan only", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "∃ x ∈ actual scan 0 cs, slot s x j", "∃ x ∈ actual scan 1 cs, slot s x j"],
+    ["the recovery includes bytes after the token vector", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "(RefinementCalls.packed scan cs) tail", "(RefinementCalls.packed scan cs ++ tail) tail"],
+    ["the input belongs to the next physical slot", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "let t := value s x j", "let t := value s x (j + 1)"],
+    ["the recovered request comes from the next field", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "(intended s scan cs)[i]?", "(intended s scan cs)[i + 1]?"],
     ["the counters use the low payload instead of the kind", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "raw.map (high m)", "raw.map (low m)"],
     ["the final token does not take part in counting", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "raw.map (high m)", "raw.dropLast.map (high m)"],
     ["the plain bits are recovered from the wrong end", "proofs/Spec/JpegPhysicalCounts.lean", "Spec.JpegPhysicalCounts", "low m x = t.payload", "high m x = t.payload"],
