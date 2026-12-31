@@ -635,6 +635,16 @@ export default [
 ];
 
 export const programs = [
+    ["a full block is counted in the next refinement run", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "if full then between else between + 1", "if full then between + 1 else between + 1"],
+    ["an unfinished block loses its own run entry", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "if full then between else between + 1", "if full then between else between"],
+    ["a missing end emits a one-block run", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "then .covered else .run between", "then .run 1 else .run between"],
+    ["a full block can absorb the following empty block", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "if between = 0 then .covered", "if between ≤ 1 then .covered"],
+    ["the ordinary end is used despite an outstanding mark", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "marked || between != 0", "between != 0"],
+    ["the note after a gap charges one block less", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "then .run (between + 1)", "then .run between"],
+    ["a skipped block can contain a new sign", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "∀ b ∈ bs, b.signs = 0", "∀ b ∈ bs, b.signs ≤ 1"],
+    ["a full block may omit its end record", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "= false ↔ between = [] ∧ b.full = false", "= false ↔ between = []"],
+    ["the replacement note points to the preceding sign", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "now.index = before.index + 1 + b.signs", "now.index = before.index + b.signs"],
+    ["the prefix changes the number of intervening blocks", "proofs/Spec/JpegRefinementOwner.lean", "Spec.JpegRefinementOwner", "now.pending = length b.full between.length", "now.pending = length b.full (left ++ between).length"],
     ["a refinement word is placed a byte too late", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "(left.length + i) x)", "(left.length + i + 1) x)"],
     ["a refinement word searches the table after the tail", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "(left ++ xs ++ right)", "(left ++ right ++ xs)"],
     ["the final refinement starts on a token boundary instead of a bit boundary", "proofs/Spec/JpegRefinementBytes.lean", "Spec.JpegRefinementBytes", "(s.stream left).length\n      let data", "left.length\n      let data"],
