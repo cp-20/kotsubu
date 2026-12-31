@@ -113,7 +113,7 @@ export default [
     ["a code is looked up in the next symbol slot", "jpeg-writer.c", "use_code", "bits_of(of[used[i].meaning.symbol],", "bits_of(of[used[i].meaning.symbol ^ 1],", keeps],
     ["all kinds are sent with the same plain width", "jpeg-writer.c", "use_code", "bits_of(of[used[i].meaning.symbol], used[i].meaning.plain);", "bits_of(of[used[i].meaning.symbol], 0);", keeps],
     ["the first table supplies both chroma and luma codes", "jpeg-writer.c", "use_code", "if (used[i].meaning.code == number) {\n\t\t\tbits[", "if ((used[i].meaning.code & ~1) == (number & ~1)) {\n\t\t\tbits[", keeps],
-    ["an extra bit is set in a code with no suffix", "jpeg-writer.c", "use_code", "used[i].meaning.plain);\n\t\t\tonly_proof(", "used[i].meaning.plain) | 0x100;\n\t\t\tonly_proof(", keeps],
+    ["an extra bit is set in a code with no suffix", "jpeg-writer.c", "use_code", "bits_of(of[used[i].meaning.symbol], used[i].meaning.plain);", "bits_of(of[used[i].meaning.symbol], used[i].meaning.plain) | 0x100;", keeps],
     ["the new header forgets that it has symbols", "jpeg-writer.c", "use_code", "only_proof(got->numbered = 1;)", "c->symbols = 0;\n\tonly_proof(got->numbered = 1;)", gives],
     ["the next payload begins inside a JPEG code", "jpeg-writer.c", "bits_of", "(entry >> 8) << plain % 32", "(entry >> 8) << (plain + 1) % 32", gives],
     ["the code table records only the length of the prefix", "jpeg-writer.c", "bits_of", "<< 8 | ((entry & 255) + plain);", "<< 8 | (entry & 255);", gives],
