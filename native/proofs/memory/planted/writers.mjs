@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the call consumes the old run even after a forced close", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "remaining s scan (keep old) b.src", "remaining s scan old b.src"],
+    ["the input count keeps the old span after a forced close", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "if close n then 0 else n", "if close n then n else n"],
+    ["the observed compacted array omits one source square", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "stored scan b.src b.stored.cells", "stored scan b.src.tail b.stored.cells"],
+    ["the surviving queue retains an extra copy of the suffix", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "RefinementContinue.later (ending s scan old b)", "RefinementContinue.later (ending s scan old b) ++ ending s scan old b"],
+    ["the retained length is one less than the surviving run", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "(next s scan old b).length)", "((next s scan old b).length - 1))"],
+    ["the output reverses the selected suffix", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "(ending s scan old b)).map", "(ending s scan old b)).reverse.map"],
+    ["the flush predicate loses the final old digit", "proofs/Spec/JpegRefinementCall.lean", "Spec.JpegRefinementCall", "ACMany.corrections (ending s scan old b) ≠ []", "(ACMany.corrections (ending s scan old b)).dropLast ≠ []"],
     ["the largest run that still fits is closed early", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "32767 - 32 < n", "32767 - 32 ≤ n"],
     ["the next batch reserves one too few blocks", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "32767 - 32 < n", "32767 - 31 < n"],
     ["a forced run drops its earliest square", "proofs/Spec/JpegRefinementReserve.lean", "Spec.JpegRefinementReserve", "then old else []", "then old.tail else []"],
