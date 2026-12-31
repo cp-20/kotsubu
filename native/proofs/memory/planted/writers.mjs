@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["a full-resolution DC group has four brightness blocks", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "if per = 2 then 4 else 1", "if per = 2 then 4 else 4"],
+    ["the two color rows share a predictor", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "else i - light per + 1", "else 1"],
+    ["the brightness field reuses the top address on the lower row", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "2 * (x + i / 2 * w) + i % 2", "2 * x + i % 2"],
+    ["the two light columns are transposed", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "2 * (x + i / 2 * w) + i % 2", "2 * (x + i / 2 * w) + (1 - i % 2)"],
+    ["the color planes start at the end of their first row", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "then i * w + x", "then (i + 1) * w + x"],
+    ["the stored predictor is interpreted as unsigned", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "(v + 32768) % 65536 - 32768", "v % 65536"],
+    ["a brightness value uses itself as predictor", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "(place per w (x + j) (i - 1))", "(place per w (x + j) i)"],
+    ["the previous group is read at the current column", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "(place per w (x + j - 1) (light per - 1 + c)) 0\n\nvariable", "(place per w (x + j) (light per - 1 + c)) 0\n\nvariable"],
+    ["a zero-based block reads the color predictor for every channel", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "then half (p c)", "then half (p 1)"],
+    ["the saved mean is taken at the start of the final group", "proofs/Spec/JpegMeanAddress.lean", "Spec.JpegMeanAddress", "(light per - 1 + c)) 0 := by", "c) 0 := by"],
     ["a later DC call starts from the predictor of the preceding row", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "last p (MeanChunk.row r per w 0 y x)) r per w", "last p (MeanChunk.row r per w 0 (y - 1) x)) r per w"],
     ["the first mean of a gray call repeats the last column of its predecessor", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "r x y (count 1024 w k)", "r (x - 1) y (count 1024 w k)"],
     ["a color call drops the last group of a short row", "proofs/Spec/JpegMeanCalls.lean", "Spec.JpegMeanCalls", "x y (count 512 w k)", "x y (count 512 w k - 1)"],
