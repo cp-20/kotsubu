@@ -91,7 +91,7 @@ On an AMD EPYC 9V74, this takes 0.1 ms, and 0.2 to 0.3 ms for photos with 1000 p
 - With `effort: "small"`, all large lossless WebP files with more than 256 colors get this search. Half of the files with 1000 pixels take 5 % less
   space and 2 ms more than before, and one took 13 ms more.
 
-`kotsubu/write/avif` has @@AVIF@@ KB after gzip instead of 81.
+`kotsubu/write/avif` has 101 KB after gzip instead of 81.
 
 ## 0.10.0
 
