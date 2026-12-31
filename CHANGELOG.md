@@ -2,6 +2,9 @@
 
 ## 0.11.0
 
+Most files get smaller: animations with `format: "auto"` by half, AVIF files of screenshots and drawings by 11 to 19 %, other AVIF animations by
+8 %, and WebP photos by 2 %, all with the same look. If you compare results with files that you keep, expect other bytes.
+
 **With `format: "auto"`, opaque animations become AVIF now, which makes them half as large.** That happens if `accept` has AVIF. Until now, they
 were always WebP or PNG files. The table compares public recordings of screens with `quality: "auto"`:
 
@@ -23,6 +26,51 @@ The times are means on an AMD EPYC 9V74. No file got larger.
 than Q65, it stays Q69. For 129 public animations, files are 13 to 18 % smaller than with Q69 for all, and one more
 has a frame with less than 71 points.
 
+**AVIF files of screenshots and drawings are 11 to 19 % smaller with the same look.** The encoder now tries several ways for blocks with
+letters, lines and edges, and takes the one with the fewest bits for its losses. And it knows pictures with many equal pixels next to each
+other: these need other settings than photos. Compared with files of 0.10.0 for Q80, with the same score of SSIMULACRA2:
+
+| Public pictures that we didn't tune with | Bytes, 360 pixels | Bytes, 1000 pixels | CPU time, 360 pixels |
+| --- | ---: | ---: | ---: |
+| 244 screenshots and charts | -11 % | -12 % | 3.2 → 3.5 ms |
+| 199 drawings and logos | -14 % | -19 % | 3.1 → 3.2 ms |
+| 180 photos | -2 % | 0 % | 5.6 → 5.9 ms |
+| 49 scans and comics | -2 % | -3 % | 7.4 → 7.7 ms |
+
+By butteraugli, another measure, it's 9 to 14 % for the first two. The times are means on an AMD EPYC 9V74, for some of the pictures.
+
+The same `quality` looks as before on average, and files are smaller: all of these together by 3 to 5 % at Q50, and by 8 to 11 % at Q90.
+Single pictures differ. This is about still pictures.
+
+- **Fewer AVIF files with `quality: "auto"` look bad.** The guess knows the new settings. Of 512 public pictures at 360 pixels that no formula was
+  fitted to, 8 have less than 71 points of SSIMULACRA2 instead of 15. At 1000 pixels, it's 12 of 400 instead of 9. Files of photos are 1 % smaller than
+  in 0.10.0, and all others are as large as before.
+- With `effort: "small"`, still AVIF files are now 2 to 5 % smaller than usual instead of 1 %, and take about twice as long.
+
+**AVIF animations are 8 % smaller, and animated PNG and WebP files take half the time to become AVIF.** They look the same by
+SSIMULACRA2, also in their worst frame. The table compares this version with 0.9.0, for results at Q80:
+
+| Public recordings | Files | Bytes, all together | In the mean | The best one | CPU time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GIF, 360 pixels | 64 | -8 % | -8 % | -36 % | 48 ms instead of 47 |
+| GIF, 1000 pixels | 49 | -8 % | -6 % | -32 % | 57 ms instead of 55 |
+| GIF, 360 pixels, not used for tuning | 23 | -11 % | -6 % | -30 % | 30 ms, as before |
+| Animated PNG, 360 pixels | 39 | -9 % | -6 % | -36 % | 21 ms instead of 49 |
+| Animated PNG, 1000 pixels | 31 | -9 % | -4 % | -32 % | 33 ms instead of 45 |
+| Animated WebP, 360 pixels | 39 | -9 % | -6 % | -36 % | 21 ms instead of 40 |
+| Animated WebP, 1000 pixels | 31 | -9 % | -4 % | -32 % | 33 ms instead of 40 |
+
+The times are means from an AMD EPYC 9V74. No file grew by more than 1 %. Large animations need up to 10 MB more memory.
+
+- When a menu closes or a page is shown again, that part of the picture is now predicted
+  from one of seven earlier frames, and not only from the last one. It doesn't need to be exactly the same.
+- If a page scrolls, its parts often move by a fraction of a pixel, because the picture got smaller. AVIF files can now say that, in quarters
+  of a pixel. That alone saves up to 29 %.
+- Animated PNG and WebP files are only drawn and reduced where a frame changes something. Each frame also counts only with that part, as for
+  WebP results, so longer ones can become AVIF: 13 of the 44 PNG files were refused at 1000 pixels before.
+- If nothing changes in a frame, it has 3 bytes instead of about 20. That is so for almost a quarter of the frames of 64 public recordings
+  with 360 pixels.
+
 **Still WebP files are smaller at the same look.** Errors are easy to see next to a weak pattern and in the dark, and hide in a strong one.
 So each square of 16 × 16 pixels can now have slightly finer or coarser steps than the rest of the picture. The points of SSIMULACRA2 and
 the errors that butteraugli finds stay about the same for each quality, and files get smaller:
@@ -43,27 +91,7 @@ On an AMD EPYC 9V74, this takes 0.1 ms, and 0.2 to 0.3 ms for photos with 1000 p
 - With `effort: "small"`, all large lossless WebP files with more than 256 colors get this search. Half of the files with 1000 pixels take 5 % less
   space and 2 ms more than before, and one took 13 ms more.
 
-**AVIF files of screenshots and drawings are 11 to 19 % smaller with the same look.** The encoder now tries several ways for blocks with
-letters, lines and edges, and takes the one with the fewest bits for its losses. And it knows pictures with many equal pixels next to each
-other: these need other settings than photos. Compared with files of 0.10.0 for Q80, with the same score of SSIMULACRA2:
-
-| Public pictures that we didn't tune with | Bytes, 360 pixels | Bytes, 1000 pixels | CPU time, 360 pixels |
-| --- | ---: | ---: | ---: |
-| 244 screenshots and charts | -11 % | -12 % | 3.2 → 3.5 ms |
-| 199 drawings and logos | -14 % | -19 % | 3.1 → 3.2 ms |
-| 180 photos | -2 % | 0 % | 5.6 → 5.9 ms |
-| 49 scans and comics | -2 % | -3 % | 7.4 → 7.7 ms |
-
-By butteraugli, another measure, it's 9 to 14 % for the first two. The times are means on an AMD EPYC 9V74, for some of the pictures.
-
-The same `quality` looks as before on average, and files are smaller: all of these together by 3 to 5 % at Q50, and by 8 to 11 % at Q90.
-Single pictures differ. This is about still pictures. Animations stay nearly as they were.
-
-- **Fewer AVIF files with `quality: "auto"` look bad.** The guess knows the new settings. Of 512 public pictures at 360 pixels that no formula was
-  fitted to, 8 have less than 71 points of SSIMULACRA2 instead of 15. At 1000 pixels, it's 12 of 400 instead of 9. Files of photos are 1 % smaller than
-  in 0.10.0, and all others are as large as before.
-- With `effort: "small"`, still AVIF files are now 2 to 5 % smaller than usual instead of 1 %, and take about twice as long.
-- `kotsubu/write/avif` has 96 KB after gzip instead of 81.
+`kotsubu/write/avif` has @@AVIF@@ KB after gzip instead of 81.
 
 ## 0.10.0
 
