@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the final set of levels is processed backwards", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "RefinementFold.pending (levels scan src) []", "RefinementFold.pending (levels scan src).reverse []"],
+    ["a correction is flushed when the final entry owns a slot", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "ACWindow.flags xs (n - 1) = false", "ACWindow.flags xs (n - 1) = true"],
+    ["the run entering the batch is incremented", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "(state scan src before).pending", "(state scan src (before + 1)).pending"],
+    ["the empty suffix discards its run", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "then ([], run scan src before)", "then ([], 0)"],
+    ["the flushed suffix leaves a unit run behind", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "(bits scan src), 0)", "(bits scan src), 1)"],
+    ["the outgoing word omits the last pending square", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "ACTailWords.wanted 2 (run scan src before)", "ACTailWords.wanted 2 (run scan src before - 1)"],
+    ["the final raw group must contain at least two bits", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "(bits scan src).length + 15", "(bits scan src).length + 14"],
+    ["the run word aliases the last of the 128 correction words", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", ".1.length ≤ 129", ".1.length ≤ 128"],
     ["a stored refinement list admits a thirty-third block", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "src.length ≤ 32", "src.length ≤ 33"],
     ["the observation permits an extra old level", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "n = (levels scan src).length", "n = (levels scan src).length + 1"],
     ["the stored array is traversed from the end", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "RefinementFold.placed xs (levels scan src)", "RefinementFold.placed xs (levels scan src).reverse"],
