@@ -1805,7 +1805,8 @@ const MEANING = relies("jpeg-writer.c", "return (Meaning) { 2 + set, high << 4 |
 // A token for each level of a scan with first bits: 16 times the zeros in front of it plus its size, and then its bits. An end of
 // blocks has the token 0. Tokens for more than 15 zeros or for levels from 124 on are odd, and other code makes them.
 const NO_FRONT = 255;
-proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], [2, 5]]).map(x => x.flat()), relies("jpeg-writer.c", "enum { NO_FRONT = 255 };"), MEANING, function* jpeg_first(execute, n, low, front) {
+proof("MAKE_JPEG", pairs(range(0, 33), [...pairs([0, 1, 2], [NO_FRONT, 8]), [2, 5]]).map(([n, settings]) => [n, ...settings]),
+    relies("jpeg-writer.c", "enum { NO_FRONT = 255 };"), relies("jpeg-writer.c", "LARGE = 124,"), MEANING, function* jpeg_first(execute, n, low, front) {
     // Behind the last entry are others, whose tokens nobody uses.
     const all = n + upTo(n, 16);
     const prepare = m => {
@@ -1814,10 +1815,15 @@ proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], 
         // Each block with levels has an end in front of them, so that there are never more than 62 zeros between two entries.
         m.ends = m.levels.map((level, i) => Or(level.eq(0), front === NO_FRONT ? BoolVal(false) : m.places[i + 1].and(63).eq(front)));
         m.zeros = m.levels.map((_, i) => whole(m.places[i + 1].sub(m.places[i]).sub(1)));
-        m.assumed = m.levels.flatMap((level, i) => [level.ne(-128), Or(m.ends[i], m.zeros[i].lt(63))]);
+        m.assumed = many(n, i => Or(m.ends[i], m.zeros[i].lt(63)));
         m.choose = () => {
             const chosen = {};
             for (let i = 0, place = chosen.p0 = random.some(256); i < all; i++) {
+                if (i >= n) {
+                    chosen[`p${i + 1}`] = random.some(256);
+                    chosen[`l${i}`] = random.some(256);
+                    continue;
+                }
                 chosen[`p${i + 1}`] = place = (place + 1 + random.some(random.often(90) ? 4 : 62)) % 256;
                 chosen[`l${i}`] = random.often(20) ? 0 : random.one([1, 255]) * (random.often(95) ? random.one([1, 2, 5, 17, 60, 123]) : 127) % 256;
             }
@@ -1831,7 +1837,10 @@ proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], 
         for (let i = 0; i < all; i++) {
             const isEnd = m.ends[i], zeros = m.zeros[i], level = signed(m.levels[i]), amount = LShR(magnitude(level), low);
             const value = If(level.lt(0), amount.neg(), amount), size = bitsFor(amount, 7);
-            const isOdd = And(Not(isEnd), Or(zeros.gt(15), magnitude(level).ge(124)));
+            // Padding can trigger a join, but cannot remove one. The high bit after the
+            // byte addition of 112 is set for distances from 16 through 143.
+            const wide = i < n ? zeros.gt(15) : And(zeros.gt(15), zeros.lt(144));
+            const isOdd = And(Not(isEnd), Or(wide, magnitude(level).ge(124)));
             odds.push(isOdd);
             yield [Extract(i % 8, i % 8, bits[i >> 3]), If(isOdd, BitVecVal(1, 1), 0)];
             if (i >= n) continue;

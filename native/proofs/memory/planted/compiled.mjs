@@ -4,6 +4,20 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["the level at the first place of a late band becomes an end", "jpeg-writer.c", "jpeg_first", "wasm_v128_and(place, SPLAT8(SQUARE - 1)), front", "wasm_v128_and(place, SPLAT8(SQUARE - 1)), wasm_i8x16_add(front, SPLAT8(1))", wrong, "jpeg_first(1, 0, 8)"],
+    ["a leading end keeps the coefficient from the preceding band", "jpeg-writer.c", "jpeg_first", "level = wasm_v128_andnot(level, end);", "level = wasm_v128_andnot(level, zero);", wrong, "jpeg_first(4, 1, 8)"],
+    ["the distance in an initial band includes the preceding place", "jpeg-writer.c", "jpeg_first", "wasm_i8x16_sub(place, before), SPLAT8(-1)", "wasm_i8x16_sub(place, before), SPLAT8(0)", wrong, "jpeg_first(4, 0, 255)"],
+    ["the first scan discards the second bit twice", "jpeg-writer.c", "jpeg_first", "wasm_u16x8_shr(exact, low)", "wasm_u16x8_shr(exact, low + 1)", wrong, "jpeg_first(5, 2, 255)"],
+    ["a shift keeps one low bit from the following magnitude", "jpeg-writer.c", "jpeg_first", "wasm_u16x8_shr(exact, low), wasm_i8x16_splat(127 >> low)", "wasm_u16x8_shr(exact, low), wasm_i8x16_splat(255 >> (low - 1))", wrong, "jpeg_first(2, 1, 255)"],
+    ["the upper nibble contributes one bit less to the initial size", "jpeg-writer.c", "jpeg_first", "KEPT8(0, 5, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8), wasm_v128_and(wasm_u16x8_shr(amount, 4)", "KEPT8(0, 4, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8), wasm_v128_and(wasm_u16x8_shr(amount, 4)", wrong, "jpeg_first(2, 0, 8)"],
+    ["an initial negative value is encoded like a positive one", "jpeg-writer.c", "jpeg_first", "wasm_v128_xor(amount, negative), used", "amount, used", wrong, "jpeg_first(2, 0, 255)"],
+    ["the zero run moves into the low nibble of the initial kind", "jpeg-writer.c", "jpeg_first", "wasm_i16x8_shl(wasm_v128_and(zeros, nibble), 4)", "wasm_i16x8_shl(wasm_v128_and(zeros, nibble), 3)", wrong, "jpeg_first(3, 2, 8)"],
+    ["an initial vector repeats the low eight codes", "jpeg-writer.c", "jpeg_first", "t + i + 8, zip_high8(plain, kind)", "t + i + 8, zip_low8(plain, kind)", wrong, "jpeg_first(9, 1, 8)"],
+    ["the sixteenth preceding zero still gets a plain initial code", "jpeg-writer.c", "jpeg_first", "wasm_i8x16_add(zeros, SPLAT8(112))", "wasm_i8x16_add(zeros, SPLAT8(111))", wrong, "jpeg_first(1, 1, 255)"],
+    ["the first magnitude with a large marker gets a plain code", "jpeg-writer.c", "jpeg_first", "wasm_i8x16_add(exact, SPLAT8(128 - LARGE))", "wasm_i8x16_add(exact, SPLAT8(127 - LARGE))", wrong, "jpeg_first(1, 2, 8)"],
+    ["unused initial places keep the high bit after the byte addition wraps", "jpeg-writer.c", "jpeg_first", "wasm_i8x16_add(zeros, SPLAT8(112))", "wasm_u8x16_add_sat(zeros, SPLAT8(112))", wrong, "jpeg_first(1, 0, 255)"],
+    ["the second group of initial markers replaces the first", "jpeg-writer.c", "jpeg_first", "memcpy(l->odd + i / 8, &bits, 2);", "memcpy(l->odd, &bits, 2);", wrong, "jpeg_first(17, 1, 8)"],
+    ["only the last group can request an initial join", "jpeg-writer.c", "jpeg_first", "any = wasm_v128_or(any, odd);\n\t}\n\treturn wasm_i8x16_bitmask(any) != 0;\n}\n\n/* The tokens for the end", "any = odd;\n\t}\n\treturn wasm_i8x16_bitmask(any) != 0;\n}\n\n/* The tokens for the end", wrong, "jpeg_first(17, 2, 8)"],
     ["a first JPEG end is treated as a positive sign", "jpeg-writer.c", "jpeg_last", "wasm_i16x8_shl(bits, 1), 15", "wasm_i16x8_shl(bits, 2), 15", wrong, "jpeg_last(8, 'ends')"],
     ["the end takes one correction too many", "jpeg-writer.c", "jpeg_last", "wasm_u16x8_shr(all, 1), all, wasm_v128_or(negative, end)", "all, all, wasm_v128_or(negative, end)", wrong, "jpeg_last(8, 'ends')"],
     ["a long correction sequence is marked one slot late", "jpeg-writer.c", "jpeg_last", "used, SPLAT16(MOST_LAST + 1)", "used, SPLAT16(MOST_LAST + 2)", wrong, "jpeg_last(8, 'ends')"],
