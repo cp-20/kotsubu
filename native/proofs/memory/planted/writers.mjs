@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the final quiet blocks are recorded in reverse order", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "src.map Source.q", "src.reverse.map Source.q"],
+    ["the last square can have a sign in a quiet suffix", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "∀ a ∈ src, RefinementQuiet.quiet", "∀ a ∈ src.dropLast, RefinementQuiet.quiet"],
+    ["a later square's corrections precede the old string", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "bs ++ RefinementDigits.square scan a.q", "RefinementDigits.square scan a.q ++ bs"],
+    ["a quiet suffix drops the first digit of each batch", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "bs ++ digits scan src := by", "bs ++ (digits scan src).tail := by"],
+    ["the new run forgets the carried squares", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "= before + src.length", "= src.length"],
+    ["the new run includes the first signed square twice", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "= before + src.length", "= before + src.length + 1"],
+    ["the old square count contributes as many zero digits", "proofs/Spec/JpegRefinementLast.lean", "Spec.JpegRefinementLast", "bits scan src = digits scan src", "bits scan src = List.replicate before false ++ digits scan src"],
     ["the final set of levels is processed backwards", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "RefinementFold.pending (levels scan src) []", "RefinementFold.pending (levels scan src).reverse []"],
     ["a correction is flushed when the final entry owns a slot", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "ACWindow.flags xs (n - 1) = false", "ACWindow.flags xs (n - 1) = true"],
     ["the run entering the batch is incremented", "proofs/Spec/JpegRefinementFlush.lean", "Spec.JpegRefinementFlush", "(state scan src before).pending", "(state scan src (before + 1)).pending"],
