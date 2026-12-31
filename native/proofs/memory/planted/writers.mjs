@@ -2,6 +2,14 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a level list omits the last nonempty group", "jpeg-writer.c", "list_groups", "for (int i = 0; i < groups; i++)\n\tLOOP(\n\t\twrites(i, count, next, filled", "for (int i = 0; i + 1 < groups; i++)\n\tLOOP(\n\t\twrites(i, count, next, filled", "the final entry count includes every group"],
+    ["a level list reads the first group twice", "jpeg-writer.c", "list_groups", "const int number = l->group[i];", "const int number = l->group[0];", "each listed group contributes its set bits exactly once"],
+    ["a group ignores its highest level bit", "jpeg-writer.c", "list_groups", "const unsigned some = mask[number];", "const unsigned some = mask[number] & 127;", "each listed group contributes its set bits exactly once"],
+    ["a group stores the order of a complementary mask", "jpeg-writer.c", "list_groups", "wasm_v128_load64_zero(ORDERS[some]);\n\t\twasm_v128_store64_lane(l->level", "wasm_v128_load64_zero(ORDERS[255 - some]);\n\t\twasm_v128_store64_lane(l->level", "each set bit appends its signed source level and byte position in order"],
+    ["the coefficient source wraps after four squares", "jpeg-writer.c", "list_groups", "levels + 8 * number), order), 0);", "levels + (uint8_t) (8 * number)), order), 0);", "each set bit appends its signed source level and byte position in order"],
+    ["a level place counts groups instead of coefficients", "jpeg-writer.c", "list_groups", "wasm_i8x16_splat((int8_t) (8 * number))", "wasm_i8x16_splat((int8_t) number)", "each set bit appends its signed source level and byte position in order"],
+    ["a group overwrites the first pair after storing the next one", "jpeg-writer.c", "list_groups", "count += __builtin_popcount(some);\n\t\tonly_proof(", "count += __builtin_popcount(some);\n\t\tif (i) l->place[FRONT] = 1;\n\t\tonly_proof(", "a group keeps all earlier levels and places"],
+    ["all eight positions count even when the group has gaps", "jpeg-writer.c", "list_groups", "count += __builtin_popcount(some);\n\t\tonly_proof(", "count += 8;\n\t\tonly_proof(", "each listed group contributes its set bits exactly once"],
     ["a 511 block run loses its single token", "jpeg-writer.c", "first_ends", "if (blocks && blocks <= SHORT_RUN)", "if (blocks && blocks < SHORT_RUN)", "only an empty or long initial run needs a separate token"],
     ["a 512 block run is treated as a single token", "jpeg-writer.c", "first_ends", "if (blocks && blocks <= SHORT_RUN)", "if (blocks && blocks <= SHORT_RUN + 1)", "only an empty or long initial run needs a separate token"],
     ["an empty initial end is emitted as a token", "jpeg-writer.c", "first_ends", "if (blocks && blocks <= SHORT_RUN)", "if (blocks <= SHORT_RUN)", "the selected initial end receives the original short count"],

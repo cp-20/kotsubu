@@ -1631,8 +1631,12 @@ PROMISE(
 	return groups;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-list-groups.h"
+#endif
+
 /* Put the levels of these groups on the list. */
-/* Proof: any-loads */
+/* Proof: values; separate */
 STEP void
 list_groups(List *l, const int8_t *levels, int groups)
 PROMISE(
@@ -1643,22 +1647,41 @@ PROMISE(
 {
 	const uint8_t *const mask = (const uint8_t *) l->mask;
 	int count = 0;
+	only_proof(int next = 0, filled = 0;)
 #pragma clang loop unroll(disable)
 	for (int i = 0; i < groups; i++)
 	LOOP(
-		writes(i, count, ALL(l->place), ALL(l->level))
+		writes(i, count, next, filled, ALL(l->place), ALL(l->level))
+		keeps(i == next && count == filled)
 		keeps(i >= 0 && i <= groups && count >= 0 && count <= SIDE * i)
 		lessens(groups - i)
 	)
 	{
+		only_proof(
+			const int at = 8 * l->group[next] + GROUP_PLACE;
+			const unsigned selected = (uint8_t) (l->mask[at / SQUARE] >> (at % SQUARE & ~7));
+			const int pos = filled + GROUP_BEFORE(selected);
+			const int8_t was = l->level[GROUP_ENTRY];
+			const uint8_t code = l->place[FRONT + GROUP_ENTRY];
+		)
 		const int number = l->group[i];
 		const unsigned some = mask[number];
 		const vec order = wasm_v128_load64_zero(ORDERS[some]);
 		wasm_v128_store64_lane(l->level + count, pick(wasm_v128_load64_zero(levels + 8 * number), order), 0);
 		wasm_v128_store64_lane(l->place + FRONT + count, wasm_i8x16_add(order, wasm_i8x16_splat((int8_t) (8 * number))), 0);
 		count += __builtin_popcount(some);
+		only_proof(
+			__CPROVER_assert(count == filled + __builtin_popcount(selected),
+				"each listed group contributes its set bits exactly once");
+			__CPROVER_assert(!GROUP_SELECTED(selected) || (pos < count && GROUP_MATCH(l, pos, levels, at)),
+				"each set bit appends its signed source level and byte position in order");
+			__CPROVER_assert(GROUP_STAYS(l, filled, was, code), "a group keeps all earlier levels and places");
+			filled = count;
+			next++;
+		)
 	}
 	l->count = count;
+	only_proof(__CPROVER_assert(next == groups && l->count == filled, "the final entry count includes every group");)
 }
 
 #ifdef CBMC
