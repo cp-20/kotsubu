@@ -1,6 +1,6 @@
 # Kotsubu for Go
 
-Make thumbnails and convert images to WebP, JPEG or PNG. Animated GIFs stay animated. There is no cgo and nothing
+Make thumbnails and convert images to WebP, AVIF, JPEG or PNG. Animated GIFs stay animated. There is no cgo and nothing
 else to install: the C code of [Kotsubu](https://github.com/cp-20/kotsubu) is inside as WebAssembly, which
 [wazero](https://wazero.io) runs. The results have the same bytes as those of the npm package.
 
@@ -30,8 +30,8 @@ means WebP at quality 90 in the same size.
 | `Optimize` | The smallest of the original, a new file and, for SVG, a shorter drawing. A JPEG source can also come back [with the same pixels in fewer bytes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#repacked-jpeg-files). That one and the original can be larger than the bounds. |
 | `Metadata` | Format, dimensions and number of frames |
 
-It reads JPEG, PNG, GIF, WebP, TIFF, BMP and SVG files up to 8 MiB (SVG: 1 MiB), and writes WebP, JPEG and PNG.
-**It can't read or write AVIF and HEIC.** The npm package can.
+It reads JPEG, PNG, GIF, WebP, TIFF, BMP and SVG files up to 8 MiB (SVG: 1 MiB), and writes WebP, AVIF, JPEG and PNG.
+**It can't read AVIF and HEIC, or write AVIF animations.** The npm package can.
 
 ## Smaller files
 
@@ -45,9 +45,10 @@ w.Header().Set("Content-Type", out.ContentType)
 w.Header().Set("Vary", "Accept")
 ```
 
-- The result is WebP if the header names it or if there is none. Otherwise it is JPEG for photos, PNG for transparent pictures and animations,
-  and the smaller one for drawings. The npm package can also pick AVIF, so its results are smaller.
-- A still WebP file gets a quality from 50 to 80, and other files a fixed one.
+- If the header names AVIF and WebP, photos usually become AVIF, and drawings and small pictures WebP. Animations become WebP.
+- With only one of them, the result has that format. Without a header, it is WebP.
+- With neither, it is JPEG for photos, PNG for transparent pictures and animations, and the smaller one for drawings.
+- A still WebP file gets a quality from 50 to 80, a still AVIF file one from 55 to 69, and other files a fixed one.
   [How it works](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#one-look-for-all-pictures)
 
 What `Optimize` has chosen is in `out.Action`: `Encoded`, `Repacked`, `Original` or `Shorter`.
@@ -96,12 +97,15 @@ curl --data-binary @photo.jpg localhost:8080 -o thumbnail.webp
 
 - **The first call compiles the code**, which takes about half a second of CPU time. `kotsubu.WarmUp(ctx)` does that when your
   program starts. For programs that start often, `Config.CacheDir` keeps the compiled code: then it takes about 25 ms.
-- **After that, a conversion takes about 1.8 times as long as with the npm package in Node.js**, measured on one CPU of an
-  AMD EPYC 9V74.
+- **The first AVIF file also compiles some code**, for 35 ms with four CPUs and 70 ms with one.
+- **After that, a conversion takes about 1.8 times as long as with the npm package in Node.js**, and twice as long for an AVIF file,
+  measured on one CPU of an AMD EPYC 9V74.
 - Any number of goroutines can call these functions. As many conversions run at the same time as `GOMAXPROCS` says, and
   the others wait until it's their turn or `ctx` ends. A conversion that has begun goes on to its end. An
   engine with `Interruptible: true` stops it, but all its conversions take two to four times as long.
-- Each conversion needs up to 64 MiB of memory. For fewer at the same time, make an engine of your own:
+- Each conversion needs up to 64 MiB of memory, and up to 128 MiB if it writes an AVIF file. Most need much less: a program that converts photos
+  one after the other has about 30 MB for results of 360 pixels. At 2000 pixels, it's 41 MB for WebP files and 74 for AVIF files at Q80.
+  For fewer conversions at the same time, make an engine of your own:
 
 ```go
 engine, err := kotsubu.New(ctx, kotsubu.Config{Concurrency: 2, CacheDir: "/var/cache/my-service"})
@@ -127,4 +131,4 @@ which wazero doesn't know. No proof covers these. Tests compare the results of b
 
 ## License
 
-[MIT](LICENSE). [THIRD_PARTY.txt](THIRD_PARTY.txt) has the notices for the parts of others in `raster.wasm`.
+[MIT](LICENSE). [THIRD_PARTY.txt](THIRD_PARTY.txt) has the notices for the parts of others in `raster.wasm` and `avif.wasm`.

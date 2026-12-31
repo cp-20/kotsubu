@@ -27,14 +27,14 @@
 
 ## The Go package
 
-`go get` takes the files of a tag from this repository, so the module of the Go package has to
-be in git: `go/raster.wasm`, 1.5 MB, or about 0.56 MB compressed. Each version of it stays in the history forever. So it only
-changes for a release:
+`go get` takes the files of a tag from this repository, so the modules of the Go package have to
+be in git: `go/raster.wasm` and `go/avif.wasm`, 1.9 MB, or about 0.68 MB compressed. Each version of them stays in the history forever. So they
+only change for a release:
 
-1. After `npm run build`, run `bash scripts/build-go.sh`. It writes `go/raster.wasm`, its notices
+1. After `npm run build`, run `bash scripts/build-go.sh`. It writes both modules, their notices
    and the license. Commit them together with the version of the release.
-2. The workflow in `ci.yml` always builds the module from the sources and tests the Go
-   package with that one. For a tag, it also requires that the one in git is the same.
+2. The workflow in `ci.yml` always builds the modules from the sources and tests the Go
+   package with those. For a tag, it also requires that those in git are the same.
 3. A module in a folder has tags with the name of that folder: `go/v0.5.0` for version 0.5.0. Both
    packages have the same version. The tag has to be on the commit that `v0.5.0` is on. Only `go/v0.4.0` is on a later one
    than `v0.4.0`, because the Go package came after that release. Nothing else publishes

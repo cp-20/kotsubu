@@ -261,9 +261,9 @@ These things are not covered:
   its own, and has [only tests](#avif-files).
 - **The library for HEIC,** and [our code](../native/complete/heic.cpp) around it. They work in a module of their own, and can't write
   into the memory of the common one.
-- **[The Go package](../go/README.md).** Its module comes from the same C code, but has [other
+- **[The Go package](../go/README.md).** Its two modules come from the same C code, but have [other
   instructions](../native/simd.h) in place of four kinds of relaxed SIMD. For one of them, the sum of
-  products, CBMC proves that the C code is right. No proof covers the others, or the compiled module.
+  products, CBMC proves that the C code is right. No proof covers the others, or the compiled modules.
   Tests compare its results with those of the npm package, byte for byte.
 
 Tests also run the whole common module with sanitizers, which stop at wrong

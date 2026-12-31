@@ -32,7 +32,7 @@ func TestMemoryStays(t *testing.T) {
 			go func() {
 				defer all.Done()
 				for i := int(next.Add(1)); i <= count; i = int(next.Add(1)) {
-					e.Convert(context.Background(), files[i%len(files)], &Options{Width: 1 + i%90, Format: []Format{WebP, PNG, JPEG}[i%3]})
+					e.Convert(context.Background(), files[i%len(files)], &Options{Width: 1 + i%90, Format: []Format{WebP, PNG, JPEG, AVIF}[i%4]})
 				}
 			}()
 		}

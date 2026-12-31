@@ -1,5 +1,5 @@
-// Package kotsubu converts pictures quickly: photos, screenshots, icons, drawings and animations become small WebP, PNG or
-// JPEG files.
+// Package kotsubu converts pictures quickly: photos, screenshots, icons, drawings and animations become small WebP, AVIF,
+// PNG or JPEG files.
 //
 //	out, err := kotsubu.Convert(ctx, src, &kotsubu.Options{Width: 360, Height: 360, Quality: 80})
 //	// out.Data, out.ContentType, out.Width, out.Height, out.Frames
@@ -168,14 +168,14 @@ func common(ctx context.Context) (*Engine, error) {
 }
 
 // WarmUp compiles the code for the functions of this package, so that the first of them doesn't have to. Call it when a
-// program starts. It is not necessary.
+// program starts. It is not necessary. The code that writes AVIF files still waits for the first of them.
 func WarmUp(ctx context.Context) error {
 	_, err := common(ctx)
 	return err
 }
 
 // Convert returns the picture in the format of the options, even if the file gets larger than src. An animation stays one, so it can't
-// become a JPEG file. Without options, the result is a WebP file at quality 90 with the size of the source.
+// become a JPEG or AVIF file. Without options, the result is a WebP file at quality 90 with the size of the source.
 //
 // src must not change meanwhile.
 // While other conversions have all turns, this waits, and returns the error of ctx when that ends. A conversion that has begun goes on,

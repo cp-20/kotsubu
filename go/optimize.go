@@ -17,9 +17,15 @@ const (
 // attempt converts a file, and once more with less memory if it doesn't fit.
 func (e *Engine) attempt(ctx context.Context, file []byte, kind Format, s settings, needed int) (result, error) {
 	for {
-		out, refused, err := e.do(ctx, func(ctx context.Context, m *instance) (result, error) { return m.run(ctx, file, kind, s, needed) })
+		out, refused, err := e.do(ctx, &e.raster, func(ctx context.Context, m *instance) (result, error) { return m.run(ctx, file, kind, s, needed) })
 		if out.vector != nil {
 			out.vector = shorterVector(out.vector)
+		}
+		again := refused && !s.careful
+		if err == nil && out.raw != nil {
+			var full bool
+			out, full, err = e.write(ctx, out, s)
+			refused = refused || full
 		}
 		if err != nil && !errors.Is(err, ErrCodec) {
 			return out, err
@@ -27,12 +33,37 @@ func (e *Engine) attempt(ctx context.Context, file []byte, kind Format, s settin
 		if !refused || out.status != statusLimit && out.status != statusDecode && out.status != statusCodec {
 			return out, err
 		}
-		if s.careful {
+		if !again {
 			out.status = statusLimit
 			return out, nil
 		}
 		s.careful = true
 	}
+}
+
+// write makes an AVIF file of pixels, or a WebP file if that is shorter. The second result tells whether the first one needed too much memory.
+func (e *Engine) write(ctx context.Context, raw result, s settings) (result, bool, error) {
+	quality := s.quality
+	if s.format == AutoFormat {
+		quality = s.qualityFor(AVIF)
+	}
+	out, refused, err := e.do(ctx, &e.avif, func(ctx context.Context, m *instance) (result, error) { return m.still(ctx, raw, quality, s.ways) })
+	if err != nil {
+		return out, refused, err
+	}
+	// A drawing keeps these, whatever becomes of its pixels.
+	out.vector, out.safe = raw.vector, raw.safe
+	if s.format != AutoFormat || raw.raw.most == 0 || len(out.data) <= int(raw.raw.most) {
+		return out, refused, nil
+	}
+	webp, _, err := e.do(ctx, &e.raster, func(ctx context.Context, m *instance) (result, error) { return m.shorter(ctx, raw, s, len(out.data)) })
+	if err != nil {
+		return result{status: webp.status}, refused, err
+	}
+	if len(webp.data) > 0 {
+		out.data, out.format = webp.data, webp.format
+	}
+	return out, refused, nil
 }
 
 // measure returns the size that a picture would get. For everything but SVG, that needs a tiny conversion, which also checks
@@ -94,7 +125,7 @@ func (e *Engine) repacked(ctx context.Context, file []byte, best *Image, s setti
 		way = uint32(slices.Index(efforts, Small))
 	}
 	// This makes a new file from the same source, so nothing is lost if it fails.
-	out, _, err := e.do(ctx, func(ctx context.Context, m *instance) (result, error) { return m.pack(ctx, file, way) })
+	out, _, err := e.do(ctx, &e.raster, func(ctx context.Context, m *instance) (result, error) { return m.pack(ctx, file, way) })
 	if err != nil && !errors.Is(err, ErrCodec) {
 		return nil, err
 	}

@@ -15,7 +15,8 @@ import (
 // Config sets up an Engine. The zero value is what the functions of this package use.
 type Config struct {
 	// Concurrency is how many conversions run at the same time. All others wait for their turn.
-	// The default is runtime.GOMAXPROCS(0). Each of them needs up to 64 MiB of memory, also for half a minute after its end.
+	// The default is runtime.GOMAXPROCS(0). Each of them needs up to 64 MiB of memory, also for half a minute after its end, and as much
+	// again if it writes AVIF files.
 	Concurrency int
 	// CacheDir is a folder for the compiled code, so that only the first process on this computer has to compile it.
 	// Nobody else should be able to write there. The default is no folder.
@@ -29,8 +30,9 @@ type Config struct {
 // the functions of this package share one, which begins with the first call.
 type Engine struct {
 	runtime wazero.Runtime
-	code    wazero.CompiledModule
 	cache   wazero.CompilationCache
+	// raster does everything but writing AVIF files. Most programs only need this one.
+	raster, avif module
 	// Whoever has put something in here may run a conversion.
 	turns         chan struct{}
 	interruptible bool
@@ -38,9 +40,16 @@ type Engine struct {
 	failure       error // of Close
 
 	mu     sync.Mutex
-	idle   []idleInstance // the one that rests for the shortest time is the last one
-	clean  *time.Timer    // calls trim, or nil if nothing is idle
+	clean  *time.Timer // calls trim, or nil if nothing is idle
 	closed bool
+}
+
+// A module has some instances that rest. The mutex of the engine is also for them.
+type module struct {
+	compile sync.Once
+	code    wazero.CompiledModule
+	err     error
+	idle    []idleInstance // the one that rests for the shortest time is the last one
 }
 
 type idleInstance struct {
@@ -52,7 +61,7 @@ type idleInstance struct {
 var ErrClosed = errors.New("kotsubu: the engine is closed")
 
 // New compiles the code of an Engine. This takes about half a second of CPU time, unless Config.CacheDir has
-// the code already.
+// the code already. The code that writes AVIF files is only compiled for the first of them, in about a tenth of that time.
 //
 // It fails on processors with 32 bits, where wazero gives wrong results.
 func New(ctx context.Context, config Config) (*Engine, error) {
@@ -80,8 +89,9 @@ func newEngine(ctx context.Context, config Config, settings wazero.RuntimeConfig
 		e.cache = cache
 		settings = settings.WithCompilationCache(cache)
 	}
-	var err error
-	if e.runtime, e.code, err = compile(ctx, settings); err != nil {
+	e.runtime = wazero.NewRuntimeWithConfig(ctx, settings)
+	if err := e.prepare(ctx, &e.raster); err != nil {
+		e.runtime.Close(ctx)
 		if e.cache != nil {
 			e.cache.Close(ctx)
 		}
@@ -111,7 +121,7 @@ func (e *Engine) close() error {
 	if e.clean != nil {
 		e.clean.Stop()
 	}
-	e.idle = nil
+	e.raster.idle, e.avif.idle = nil, nil
 	e.mu.Unlock()
 	ctx := context.Background()
 	err := e.runtime.Close(ctx)
@@ -125,10 +135,10 @@ func (e *Engine) close() error {
 // after many conversions at the same time, or large ones. A new instance costs some milliseconds.
 const longestRest = 30 * time.Second
 
-func (e *Engine) put(m *instance) {
+func (e *Engine) put(from *module, m *instance) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.idle = append(e.idle, idleInstance{m, time.Now()})
+	from.idle = append(from.idle, idleInstance{m, time.Now()})
 	if e.clean == nil {
 		e.clean = time.AfterFunc(longestRest, e.trim)
 	}
@@ -141,41 +151,53 @@ func (e *Engine) trim() {
 	if e.closed {
 		return
 	}
-	n := 0
-	for n < len(e.idle) && time.Since(e.idle[n].since) >= longestRest {
-		e.idle[n].module.Close(context.Background())
-		n++
+	next := time.Duration(-1)
+	for _, from := range []*module{&e.raster, &e.avif} {
+		n := 0
+		for n < len(from.idle) && time.Since(from.idle[n].since) >= longestRest {
+			from.idle[n].module.Close(context.Background())
+			n++
+		}
+		from.idle = slices.Delete(from.idle, 0, n)
+		if len(from.idle) > 0 {
+			if rest := longestRest - time.Since(from.idle[0].since); next < 0 || rest < next {
+				next = max(rest, 0)
+			}
+		}
 	}
-	e.idle = slices.Delete(e.idle, 0, n)
-	if len(e.idle) == 0 {
+	if next < 0 {
 		e.clean = nil
 		return
 	}
-	e.clean.Reset(longestRest - time.Since(e.idle[0].since))
+	e.clean.Reset(next)
 }
 
-func (e *Engine) take(ctx context.Context) (*instance, error) {
+func (e *Engine) take(ctx context.Context, from *module) (*instance, error) {
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
 		return nil, ErrClosed
 	}
-	if n := len(e.idle); n > 0 {
-		m := e.idle[n-1].instance
-		e.idle = slices.Delete(e.idle, n-1, n)
+	if n := len(from.idle); n > 0 {
+		m := from.idle[n-1].instance
+		from.idle = slices.Delete(from.idle, n-1, n)
 		e.mu.Unlock()
 		return m, nil
 	}
 	e.mu.Unlock()
-	m, err := instantiate(ctx, e.runtime, e.code)
+	err := e.prepare(ctx, from)
+	var m *instance
+	if err == nil {
+		m, err = instantiate(ctx, e.runtime, from.code)
+	}
 	if err != nil {
 		return nil, statusError(statusCodec, err)
 	}
 	return m, nil
 }
 
-// do runs one step of a conversion. The second result tells whether the module needed more memory than it can have.
-func (e *Engine) do(ctx context.Context, step func(context.Context, *instance) (result, error)) (out result, refused bool, err error) {
+// do runs one step of a conversion with an instance of raster or avif. The second result tells whether that needed more memory than it can have.
+func (e *Engine) do(ctx context.Context, from *module, step func(context.Context, *instance) (result, error)) (out result, refused bool, err error) {
 	if err = ctx.Err(); err != nil {
 		return
 	}
@@ -186,7 +208,7 @@ func (e *Engine) do(ctx context.Context, step func(context.Context, *instance) (
 	}
 	defer func() { <-e.turns }()
 	always := context.WithoutCancel(ctx)
-	m, err := e.take(always)
+	m, err := e.take(always, from)
 	if err != nil {
 		return out, false, err
 	}
@@ -204,7 +226,7 @@ func (e *Engine) do(ctx context.Context, step func(context.Context, *instance) (
 	}
 	n, failure := call(always, m.exhausted)
 	if err = errors.Join(err, failure); err == nil && n == 0 {
-		e.put(m)
+		e.put(from, m)
 		return out, false, nil
 	}
 	// Nobody uses an instance again after an error, or when it once had too little memory.

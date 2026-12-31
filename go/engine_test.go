@@ -65,6 +65,8 @@ func TestResultIsReadable(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	picture := pngOf(noisy(20, 20))
+	frame := "\x21\xf9\x04\x00\x05\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00"
+	animation := []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00" + frame + frame + ";")
 	heic := []byte("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00heicmif1")
 	for name, c := range map[string]struct {
 		file    []byte
@@ -83,7 +85,8 @@ func TestErrors(t *testing.T) {
 		"output of Optimize": {picture, &Options{Format: SVG}, ErrInvalidOptions},
 		"effort":             {picture, &Options{Effort: "none"}, ErrInvalidOptions},
 		"lossless JPEG":      {picture, &Options{Format: JPEG, Lossless: Exact}, ErrInvalidOptions},
-		"AVIF":               {picture, &Options{Format: AVIF}, ErrUnsupportedFormat},
+		"lossless AVIF":      {picture, &Options{Format: AVIF, Lossless: Exact}, ErrInvalidOptions},
+		"AVIF animation":     {animation, &Options{Format: AVIF}, ErrUnsupportedConversion},
 	} {
 		out, err := Convert(context.Background(), c.file, c.options)
 		var typed *Error
@@ -145,7 +148,7 @@ func TestManyGoroutines(t *testing.T) {
 		}()
 	}
 	all.Wait()
-	if n := len(e.idle); n > 3 || n == 0 {
+	if n := len(e.raster.idle); n > 3 || n == 0 {
 		t.Errorf("%d instances for 3 turns", n)
 	}
 	if err := e.Close(); err != nil {
@@ -184,7 +187,7 @@ func TestCloseWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	began, end := make(chan struct{}), make(chan struct{})
-	go e.do(context.Background(), func(context.Context, *instance) (result, error) {
+	go e.do(context.Background(), &e.raster, func(context.Context, *instance) (result, error) {
 		close(began)
 		<-end
 		return result{}, nil
@@ -237,6 +240,49 @@ func TestInterruptible(t *testing.T) {
 	}
 }
 
+// Those who never write an AVIF file don't pay for it.
+func TestAVIF(t *testing.T) {
+	e, err := New(context.Background(), Config{Concurrency: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	src := pngOf(noisy(300, 200))
+	if _, err := e.Convert(context.Background(), src, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e.avif.code != nil {
+		t.Error("A WebP file needed the code for AVIF.")
+	}
+	files := make([][]byte, 8)
+	var all sync.WaitGroup
+	for i := range files {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			out, err := e.Convert(context.Background(), src, &Options{Width: 150, Format: AutoFormat, Accept: "image/avif", Quality: AutoQuality})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if out.Format != AVIF || out.ContentType != "image/avif" || out.Width != 150 || out.Height != 100 || out.Frames != 1 || identify(out.Data) != AVIF {
+				t.Errorf("%s, %s, %d × %d", out.Format, out.ContentType, out.Width, out.Height)
+			}
+			files[i] = out.Data
+		}()
+	}
+	all.Wait()
+	for _, file := range files {
+		if !bytes.Equal(file, files[0]) {
+			t.Error("The first AVIF files at the same time are different.")
+		}
+	}
+	// It can't become a source.
+	if _, err := e.Convert(context.Background(), files[0], nil); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Error(err)
+	}
+}
+
 func TestDataBelongsToCaller(t *testing.T) {
 	src := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h9v9z"/></svg>`)
 	out, err := Optimize(context.Background(), src, nil)
@@ -259,17 +305,19 @@ func TestIdleInstancesGoAway(t *testing.T) {
 	}
 	defer e.Close()
 	for range 2 {
-		if _, err := e.Convert(context.Background(), pngOf(noisy(9, 9)), nil); err != nil {
+		if _, err := e.Convert(context.Background(), pngOf(noisy(9, 9)), &Options{Format: AVIF}); err != nil {
 			t.Fatal(err)
 		}
-		e.trim()
-		if len(e.idle) != 1 || e.clean == nil {
-			t.Fatalf("%d instances rest, %v", len(e.idle), e.clean)
-		}
-		e.idle[0].since = time.Now().Add(-longestRest)
-		e.trim()
-		if len(e.idle) != 0 || e.clean != nil {
-			t.Fatalf("%d instances rest, %v", len(e.idle), e.clean)
+		for i, from := range []*module{&e.raster, &e.avif} {
+			e.trim()
+			if len(from.idle) != 1 || e.clean == nil {
+				t.Fatalf("%d instances of module %d rest, %v", len(from.idle), i, e.clean)
+			}
+			from.idle[0].since = time.Now().Add(-longestRest)
+			e.trim()
+			if len(from.idle) != 0 || (e.clean == nil) != (i == 1) {
+				t.Fatalf("%d instances of module %d rest, %v", len(from.idle), i, e.clean)
+			}
 		}
 	}
 }
@@ -300,8 +348,8 @@ func FuzzConvert(f *testing.F) {
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"), uint8(0), uint8(2), uint8(90))
 	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0h9v9z" fill="#ff0000"/></svg>`), uint8(9), uint8(3), uint8(0))
 	f.Fuzz(func(t *testing.T, src []byte, width, kind, quality uint8) {
-		formats := []Format{WebP, PNG, JPEG, BaselineJPEG}
-		o := &Options{Width: int(width), Quality: int(quality), Format: formats[kind%4], Effort: efforts[kind>>2%3]}
+		formats := []Format{WebP, PNG, JPEG, BaselineJPEG, AVIF}
+		o := &Options{Width: int(width), Quality: int(quality), Format: formats[kind%5], Effort: efforts[kind/5%3]}
 		ctx := context.Background()
 		_, first := Convert(ctx, src, o)
 		_, second := Optimize(ctx, src, o)

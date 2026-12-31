@@ -11,6 +11,17 @@
 - With `effort: "small"`, lossless files with up to 360,000 pixels are written in all ways, and the smallest one stays. With all of this, 132 of the 777 files
   take 5.9 % less with 360 pixels, and 1.5 ms more.
 
+**The Go package can write AVIF files.** That works with `Format: kotsubu.AVIF`, and `kotsubu.AutoFormat` picks AVIF for a still picture if
+`Accept` names it. So photos get smaller for most browsers. The files have the same bytes as those of the npm package.
+
+- The code for this is a module of its own, which only compiles when the first AVIF file is needed. That takes 35 ms with four CPUs of an AMD EPYC 9V74, and
+  70 ms with one. Programs that never write AVIF start as fast as before. They get 0.24 MB larger.
+- An AVIF file takes about twice as long as with the npm package in Node.js: 7.7 ms on average for 64 public pictures at 360 pixels, where WebP takes 5.4.
+- The writer has a memory of its own: 4 MiB for a photo at 360 pixels, 4 to 6 at 1000, and 7 at 2000. From Q75 on, it's 21 MiB at 2000 pixels, because the
+  file then has the color of each pixel. At most, a conversion can now need 128 MiB instead of 64.
+- After photos at Q80, one after the other, a Go program had 30 MB at 360 pixels, 39 at 1000 and 74 at 2000. With WebP files, that's 27, 32 and 41 MB.
+- Animations can't become AVIF there yet. `AutoFormat` makes WebP or PNG files of them, and `Format: kotsubu.AVIF` gives the error `ErrUnsupportedConversion`.
+
 ## 0.11.0
 
 Most files get smaller: animations with `format: "auto"` by half, AVIF files of screenshots and drawings by 11 to 19 %, other AVIF animations by

@@ -12,16 +12,17 @@ const (
 	// BaselineJPEG is only for Options. It makes a JPEG file that is not progressive, for old programs and devices.
 	// The result has the format JPEG.
 	BaselineJPEG Format = "baseline-jpeg"
-	// AutoFormat is only for Options. It picks the format that is probably the smallest for this picture at the same look: WebP if
-	// Options.Accept allows it, and otherwise JPEG or PNG. Animations then become PNG files.
+	// AutoFormat is only for Options. It picks the format that is probably the smallest for this picture at the same look: AVIF or WebP if
+	// Options.Accept allows them, and otherwise JPEG or PNG. Animations become WebP files, or without that PNG files.
 	AutoFormat Format = "auto"
 	// SVG as an output is only for Optimize, and only from another SVG file.
 	SVG  Format = "svg"
 	GIF  Format = "gif"
 	TIFF Format = "tiff"
 	BMP  Format = "bmp"
-	// AVIF and HEIC are recognized, but this package can't read or write them.
+	// AVIF is only for still pictures. This package can write it, but not read it.
 	AVIF Format = "avif"
+	// HEIC is recognized, but this package can't read or write it.
 	HEIC Format = "heic"
 )
 
@@ -30,8 +31,8 @@ var contentTypes = map[Format]string{
 	TIFF: "image/tiff", BMP: "image/bmp", AVIF: "image/avif", HEIC: "image/heic",
 }
 
-// AutoQuality is a value for Options.Quality. It looks at a still picture first, and gives a WebP file the quality that this picture needs,
-// from 50 to 80. Other files get a fixed one, which is enough for nearly all pictures.
+// AutoQuality is a value for Options.Quality. It looks at a still picture first, and gives the file the quality that this picture needs:
+// WebP from 50 to 80, and AVIF from 55 to 69. Other files get a fixed one, which is enough for nearly all pictures.
 const AutoQuality = -1
 
 // Effort weighs time against bytes, for about the same look.
@@ -190,9 +191,6 @@ func (o *Options) settings(op operation) (settings, error) {
 	// Exact pixels are a promise, so formats refuse what they can't keep or what makes no sense. Only WebP has all values.
 	if exact != 0 && s.format != WebP && !(s.format == PNG && o.Lossless == Exact) {
 		return s, invalid("Lossless: %q makes no sense for %s.", o.Lossless, s.format)
-	}
-	if s.format == AVIF {
-		return s, &Error{Code: ErrUnsupportedFormat, Message: "This package can't write AVIF files."}
 	}
 	return s, nil
 }

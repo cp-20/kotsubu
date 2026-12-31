@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Two modules for AVIF: our writer and our reader. A Worker only contains those that it imports.
+# MODULES has the names of those to link. With RELAXED=0, they have no relaxed SIMD instructions, as in ../compact.sh.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=${OUT_DIR:-$here/dist-complete}
@@ -40,14 +41,21 @@ level() {
     *) echo -Oz ;;
     esac
 }
-for name in "${!files[@]}"; do
+relaxed=(-mrelaxed-simd)
+[[ ${RELAXED:-1} == 1 ]] || relaxed=()
+for name in ${MODULES:-"${!files[@]}"}; do
     objects=()
     for file in ${files[$name]}; do
         objects+=("$tmp/$(basename "$file").o")
-        emcc "$(level "$file")" -fno-unroll-loops -fno-vectorize -fno-slp-vectorize -DNDEBUG -msimd128 -mrelaxed-simd \
+        emcc "$(level "$file")" -fno-unroll-loops -fno-vectorize -fno-slp-vectorize -DNDEBUG -msimd128 "${relaxed[@]}" \
             -Werror=macro-redefined -c "$here/$file.c" -o "${objects[-1]}"
     done
-    link "$name" "${objects[@]}" -mrelaxed-simd -sINITIAL_MEMORY=4194304 -sSTACK_SIZE=524288
+    link "$name" "${objects[@]}" "${relaxed[@]}" -sINITIAL_MEMORY=4194304 -sSTACK_SIZE=524288
     "$(dirname "$(readlink -f "$(command -v emcc)")")/../bin/wasm-dis" "$out/$name.wasm" -o "$tmp/$name.wat"
-    node "$here/test/relaxed.mjs" "$tmp/$name.wat" "$out/$name.wasm.symbols"
+    if [[ ${RELAXED:-1} == 1 ]]; then
+        node "$here/test/relaxed.mjs" "$tmp/$name.wat" "$out/$name.wasm.symbols"
+    elif grep -q "\.relaxed_" "$tmp/$name.wat"; then
+        echo "There are still relaxed SIMD instructions." >&2
+        exit 1
+    fi
 done
