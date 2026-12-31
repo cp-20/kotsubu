@@ -432,6 +432,21 @@ export default [
 ];
 
 export const programs = [
+    ["a zero DC change is assigned one amplitude bit", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "if v = 0 then 0 else v.natAbs.log2 + 1", "if v = 0 then 1 else v.natAbs.log2 + 1"],
+    ["an amplitude omits the highest significant bit", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "else v.natAbs.log2 + 1", "else v.natAbs.log2"],
+    ["the magnitude of a negative coefficient is taken after clipping", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "else v.natAbs.log2 + 1", "else v.toNat.log2 + 1"],
+    ["negative JPEG amplitudes keep their two's complement value", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "v - (if v < 0 then 1 else 0)", "v - (if v < 0 then 0 else 0)"],
+    ["a positive coefficient also loses one before masking", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "v - (if v < 0 then 1 else 0)", "v - (if v < 0 then 1 else 1)"],
+    ["the first negative bit is interpreted as a sign flag", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "v - (if v < 0 then 1 else 0)", "v + (if v < 0 then 1 else 0)"],
+    ["the amplitude is reduced modulo one bit too many", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "adjusted v % (2 ^ width v : Nat)", "adjusted v % (2 ^ (width v + 1) : Nat)"],
+    ["a ten-bit temporary truncates DC changes", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "adjusted v % (2 ^ 32 : Nat)", "adjusted v % (2 ^ 10 : Nat)"],
+    ["the amplitude mask keeps the next higher bit", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "&&& (2 ^ width v - 1)", "&&& (2 ^ (width v + 1) - 1)"],
+    ["the low amplitude bit is missing from the mask", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "&&& (2 ^ width v - 1)", "&&& (2 ^ width v - 2)"],
+    ["the SIMD negative correction omits its final subtraction", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "then ((2 ^ width v : Nat) : Int) - 1 else 0", "then ((2 ^ width v : Nat) : Int) else 0"],
+    ["the threshold includes a magnitude equal to the ceiling", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "width v ≤ n ↔ v.natAbs < 2 ^ n", "width v ≤ n ↔ v.natAbs ≤ 2 ^ n"],
+    ["the sign extension reads one more magnitude bit", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "extend (payload v) (width v) = v", "extend (payload v) (width v + 1) = v"],
+    ["an amplitude reader starts with a leading one", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "((w.bits .jpeg).foldl Writer.extend 0)", "((w.bits .jpeg).foldl Writer.extend 1)"],
+    ["the amplitude is read with its low bit first", "proofs/Spec/JpegSigned.lean", "Spec.JpegSigned", "((w.bits .jpeg).foldl Writer.extend 0)", "((w.bits .deflate).foldl Writer.extend 0)"],
     ["the sender leaves its last token unconsumed", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "consume s.mode s.bits n data", "consume s.mode s.bits (n - 1) data"],
     ["the sender swaps its first two input bytes", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "consume s.mode s.bits n data", "consume s.mode s.bits n ((data.take 2).reverse ++ data.drop 2)"],
     ["the sender reads every scan as a DC scan", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "consume s.mode s.bits n data", "consume 0 s.bits n data"],
