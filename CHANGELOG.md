@@ -18,7 +18,7 @@ in all formats and in the Go package.
 With 1000 pixels, it's about the same: 38 % and 33 % fewer bytes for the first two, and 6 points less. Photos lose more, about 9 points as WebP and 12 as AVIF. 57 public
 recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 
-- **To get the files of before, write `quality: 90`,** or `Quality: 90` in Go. If you set a number already, nothing changes. PNG files, `lossless: true` and
+- **To get the look of before, write `quality: 90`,** or `Quality: 90` in Go. If you set a number already, the look stays the same. PNG files, `lossless: true` and
   `metadata()` are as before, too.
 - **`accept` alone is enough now.** `convert(input, { accept: request.headers.get("Accept") })` means `format: "auto"`, and was an error until now. So the short
   call for the web gives the smallest files. Without `accept` and `format`, you still get WebP.

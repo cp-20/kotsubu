@@ -75,7 +75,7 @@ returns the original, a repacked JPEG file or a vector.
 
 | You want | Set | What you give up |
 | --- | --- | --- |
-| Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about twice as large, or 1.5 times with `accept` |
+| Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about 1.7 times as large as WebP, 1.5 times with `accept`, and twice as JPEG or AVIF |
 | A smaller file | A low `quality`, such as 50 | The look |
 | A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 5 % for still AVIF files, 2 to 12 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP, 70 % for drawings as PNG and 100 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
