@@ -1654,13 +1654,21 @@ PROMISE(
 	gives(within((s)->bits.bytes, (in)->at, before((in)->at))) \
 	gives(POSITION((s)->bits.bytes, (in)->at, (in)->count) >= POSITION((s)->bits.bytes, before((in)->at), before((in)->count)) - (lookups) * MOST_DROPPED)
 
-/* The next code, if it isn't in the table. Returns 0 if there is none for this block. */
+#ifdef CBMC
+#include "proofs/memory/jpeg-solo.h"
+#endif
+
+/* The next code, if it isn't in the table. Returns 0 if there is none for this block.
+ * Proof: values; any-tables */
 STEP uint32_t
 rare_single_code(const uint8_t *input, const Codes *c, Cursor *in, unsigned *ends, uint32_t e, int low)
 PROMISE(
 	needs(object(input, INPUT_ROOM) && object(c, sizeof(*c)) && object(ends, sizeof(*ends)) && low >= 0 && low <= 13)
 	LOOKS(input, in, 2)
 	writes(*ends)
+	gives(!returned || *ends == before(*ends))
+	tells(STEP_OF(before(e)) == STEP_SLOW || SOLO_SAID(before(e), before(*ends)))
+	tells(STEP_OF(before(e)) != STEP_SLOW || SOLO_SLOW(c, low, before(*ends)))
 )
 {
 	(void) input;
@@ -1674,10 +1682,16 @@ PROMISE(
 	return e;
 }
 
-/* The next code, on its own */
+/* The next code, on its own. Proof: values; any-tables; separate; z3 */
 INLINE uint32_t
 single_code(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends)
-PROMISE(IN_CODES(s, b, in, ends, 2))
+PROMISE(
+	IN_CODES(s, b, in, ends, 2)
+	gives(!returned || !*ends || *ends == before(*ends))
+	tells(STEP_OF(SOLO_LOOK) <= STEP_SLOW || SOLO_READ(SOLO_LOOK, before(*ends)))
+	tells(STEP_OF(SOLO_LOOK) >= STEP_SLOW || SOLO_SAID(SOLO_LOOK, 0))
+	tells(STEP_OF(SOLO_LOOK) != STEP_SLOW || SOLO_SLOW((&s->codes[b->ac_codes]), s->low, 0))
+)
 {
 	const uint32_t e = look32(b->ac, AC_BITS, in);
 	if (STEP_OF(e) <= STEP_SLOW) {
@@ -1687,6 +1701,7 @@ PROMISE(IN_CODES(s, b, in, ends, 2))
 		const uint32_t rare = rare_single_code(s->bits.bytes, &s->codes[b->ac_codes], &now, &n, e, s->low);
 		*in = now;
 		*ends = n;
+		only_proof(__CPROVER_assert(SOLO_COPIED(in, now) && *ends == n, "the longer code passes on its whole cursor and end count");)
 		return rare;
 	}
 	drop(in, e);
@@ -1699,10 +1714,15 @@ PROMISE(IN_CODES(s, b, in, ends, 2))
 
 /* Read a block of a scan with the other coefficients, without their lowest bits.
  * ends: how many blocks behind it have none. Returns the set of those which are
- * not zero. */
+ * not zero. Proof: separate; no-tables */
 INLINE uint64_t
-rough_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, int16_t *block)
-PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
+rough_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, int16_t *block only_proof(, Early *picked))
+PROMISE(
+	IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in)
+	needs(object(picked, sizeof(*picked))) writes(*picked)
+	gives(*block == before(*block))
+	gives(EARLY_DONE(*picked))
+)
 {
 	const uint8_t *const to = BY_INDEX(b->to);
 	const int stop = s->last + 1;
@@ -1710,40 +1730,81 @@ PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 	uint64_t set = 0;
 	int k = s->first;
 	unsigned ended = 0;
+	only_proof(
+		const int16_t was = AC_SAMPLE;
+		int16_t wanted = 0;
+		unsigned expected = 0;
+		_Bool written = 0, valid = 1;
+		__CPROVER_assert(k == s->first && stop == s->last + 1, "the first and last coefficients of the band both take part");
+	)
 #define ROUGH_AT(k) *(int16_t *) ((uint8_t *) block + to[-(k)])
 	while (k < stop)
 	LOOP(
-		writes(k, set, ended, *in, bytes(block, BLOCK_BYTES(b->scale)))
+		writes(k, set, ended, *in, bytes(block, BLOCK_BYTES(b->scale)), written, valid, wanted, expected)
+		keeps(!ended && !expected && EARLY_STAYS(k))
 		keeps(k >= entered(k) && k <= 192 && LOOKED(s->bits.bytes, in, 2 * (k < 64 ? k : 64)))
 		lessens(k < stop ? stop - k : 0)
 	)
 	{
 		refill(in);
 		const uint64_t e = rough_steps[in->bits >> (64 - ROUGH_BITS)];
+		only_proof(
+			const int start = k;
+			const uint64_t window = in->bits;
+			const unsigned count = in->count;
+			__CPROVER_assert(e == rough_steps[window >> 53], "the next eleven bits choose a group");
+		)
 		/* A block with its last coefficient has no code for its end. What follows
 		 * belongs to another block. */
 		if (__builtin_expect(!e || k + ROUGH_NEEDED(e) > stop, 0)) {
+			only_proof(__CPROVER_assert(!EARLY_FITS(e, start), "a group that fits is used in full");)
 			const uint32_t one = single_code(s, b, in, &ended);
+			only_proof(expected = ended;)
 			if (!one)
 				break;
 			k += ZEROS_OF(one);
 			ROUGH_AT(k) = VALUE_OF(one);
 			set |= (uint64_t) (VALUE_OF(one) != 0) << (k & 63);
 			k++;
+			only_proof(
+				const int index = start + (int) (~one >> 6 & 15);
+				valid = valid && index <= s->last;
+				if (EARLY_AT == index) {
+					written = 1;
+					wanted = (int16_t) (one >> 16);
+				}
+				__CPROVER_assert(k == index + 1 && EARLY_STAYS(k), "one code puts the signed value and its presence at the end of the run");
+			)
 			continue;
 		}
+		only_proof(__CPROVER_assert(EARLY_FITS(e, start), "a group cannot reach across a block boundary");)
 		drop(in, e);
+		only_proof(__CPROVER_assert(in->bits == window << (e & 63) && ((count - in->count) & 63) == (e & 63),
+			"the cursor advances by the length of the group");)
 		const int first = k + ROUGH_FIRST(e), second = k + ROUGH_SECOND(e);
 		const uint64_t any = (e >> 32 & 0xffff) != 0;
 		ROUGH_AT(second) = (int16_t) (e >> 48);
 		ROUGH_AT(first) = (int16_t) (e >> 32);
 		set |= any << (first & 63) | any << (second & 63);
 		k = second + 1;
+		only_proof(
+			expected = e >> 26 & 63;
+			valid = valid && EARLY_GROUP(e);
+			const int a = start + (int) (e >> 6 & 127), b_ = start + (int) (e >> 13 & 127);
+			if (EARLY_AT == a || EARLY_AT == b_) {
+				written = 1;
+				wanted = EARLY_AT == a ? EARLY_LOW(e) : EARLY_HIGH(e);
+			}
+			__CPROVER_assert(k == b_ + 1 && EARLY_STAYS(k), "both levels and the presence mask agree with the group");
+		)
 		if ((ended = ROUGH_ENDS(e)))
 			break;
 	}
 	*ends = ended - (ended != 0);
 	*block = dc;
+	only_proof(*picked = (Early) { wanted, valid, written };)
+	only_proof(__CPROVER_assert(EARLY_STAYS(k) && ended == expected && *ends == (expected ? expected - 1 : 0),
+		"the block keeps its coefficients and only the unused part of an end");)
 	return set;
 }
 
@@ -1754,11 +1815,11 @@ PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 /* What the rows of the other coefficients write */
 #define OTHERS(s) s->x, s->ends, s->bits.bits, s->bits.count, s->bits.at, whole(s->coefficients)
 
-/* Proof: values; separate */
+/* Proof: values; separate; cases EARLY_SCALE:4 */
 STEP void
 rough_row(Scan *s, int stop)
 PROMISE(
-	ROW(s, stop) needs(s->first) writes(OTHERS(s))
+	ROW(s, stop) needs(s->first) EARLY_ROW(s) writes(OTHERS(s))
 	gives(BAND_RESULT(s))
 	gives((unsigned) (s->x - before(s->x)) >= BAND_SKIP(before(s->ends), (unsigned) (stop - before(s->x))))
 	tells((unsigned) (stop - before(s->x)) > before(s->ends) || BAND_UNTOUCHED(s))
@@ -1793,7 +1854,10 @@ PROMISE(
 		}
 		if (in.at < floor)
 			break;
-		found[x] |= rough_block(s, &b, &in, &ends, scan_block(s, &b, x));
+		only_proof(Early picked; const uint64_t original = found[x];)
+		found[x] |= rough_block(s, &b, &in, &ends, scan_block(s, &b, x) only_proof(, &picked));
+		only_proof(__CPROVER_assert(!picked.valid || !!(found[x] & AC_WATCH) == ((original & AC_WATCH) || EARLY_ON(picked)),
+			"the row adds the new nonzero coefficient to the previous bands");)
 	}
 	keep_cursor(&s->bits, &in);
 	s->ends = ends;

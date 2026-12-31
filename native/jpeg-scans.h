@@ -326,6 +326,10 @@ _Static_assert(1 << ROUGH_BITS <= MOST_STEPS && (int) ROUGH_BITS == AC_BITS, "th
 #define PAIR_IS(ac) (!THE_BITS || ROUGH_RIGHT(rough_steps[any_scan_bits], (ac)[any_scan_bits], ROUGH_BITS, (uint32_t) any_scan_bits, \
 	scan_steps[SINGLES][BEHIND_AT((ac)[any_scan_bits], ROUGH_BITS, (uint32_t) any_scan_bits)], 1))
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-early.h"
+#endif
+
 /* first, second: where they are. values: what they are, with the first one in the lower half */
 INLINE uint64_t
 rough_entry(uint32_t values, int first, int second, uint32_t ends, int bits)
@@ -347,6 +351,7 @@ rough_sum(uint32_t e, uint64_t behind, int two)
 PROMISE(
 	needs((e & 63) <= ROUGH_BITS && (e & 63))
 	writes()
+	gives(!ROUGH_SINGLE(behind) || EARLY_GROUP(returned))
 	gives(!ROUGH_SINGLE(behind) || (ROUGH_SUM(returned, e, behind, two) && (two || ROUGH_SINGLE(returned))))
 )
 {
@@ -390,6 +395,7 @@ rough_step(uint32_t e, int bits, uint32_t next, int two)
 PROMISE(
 	needs(bits >= 1 && bits <= ROUGH_BITS && next < 1u << bits)
 	writes()
+	gives(!returned || !ROUGH_SINGLE(scan_steps[SINGLES][BEHIND_AT(e, bits, next)]) || EARLY_GROUP(returned))
 	gives(ROUGH_RIGHT(returned, e, bits, next, scan_steps[SINGLES][BEHIND_AT(e, bits, next)], two))
 )
 {
