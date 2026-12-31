@@ -18,7 +18,7 @@
 - **WebP animations have a new default.** They had Q80, and now each one gets the quality that it needs. For the files of before, write `quality: 80`, or `Quality: 80` in Go.
 - **Long animations convert now, instead of ending with `LIMIT_EXCEEDED`,** and that can take seconds. On a free Cloudflare Worker,
   [refuse them first](docs/limits.md#long-animations).
-- **Safari plays long WebP and AVIF animations too slowly,** also those of other encoders. We found that now, and it isn't new. [From how many frames on](docs/api.md#formats)
+- On slow devices, Safari can play long WebP and AVIF animations too slowly, also those of other encoders. That isn't new, but we only measured it now. [What we saw](docs/api.md#formats)
 - `metadata()` doesn't notice damaged pixels in later frames of an animation any more, because it doesn't read them.
 - If you keep results in a cache, new ones are different from old ones. Change the key if you don't want both.
 
