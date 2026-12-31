@@ -517,6 +517,15 @@ export default [
 ];
 
 export const programs = [
+    ["a final raw group is charged twice", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(CorrectionString.tokens bs).length ≤", "(CorrectionString.tokens bs).length + 1 ≤"],
+    ["the path has no room for its first correction", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(bits xs)).length ≤ xs.length := by", "(bits xs)).length < xs.length := by"],
+    ["a sign has to fit into the gap before it", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "≤ op.path.length + 1", "≤ op.path.length"],
+    ["the refinement run is charged two words", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(Events.run 2 n).length = 1", "(Events.run 2 n).length = 2"],
+    ["an initial run gets the refinement space allowance", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(Events.run 2 n).length = 1", "(Events.run 1 n).length = 1"],
+    ["the last correction replaces the leading run", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(RefineEnd.words 2 e (bits xs)).length ≤ xs.length + 1", "(RefineEnd.words 2 e (bits xs)).length ≤ xs.length"],
+    ["the final position is omitted when budgeting a band", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "≤ scan.last + 2", "≤ scan.last"],
+    ["a refinement square always fits in half the places", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(words 2 p).length ≤ 64", "(words 2 p).length ≤ 32"],
+    ["the refinement budget ignores the bound of the square", "proofs/Spec/JpegACRoom.lean", "Spec.JpegACRoom", "(bound : scan.last < 64)", "(bound : scan.last < 128)"],
     ["the next block uses the count as its bit address", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "⟨i, n, b.first, b.levels⟩", "⟨n, n, b.first, b.levels⟩"],
     ["the correction reader starts from the first coefficient again", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "⟨i, n, b.first, b.levels⟩", "⟨i, n, 0, b.levels⟩"],
     ["the last old level has no correction", "proofs/Spec/JpegACMany.lean", "Spec.JpegACMany", "b.path.length = scan.last + 1", "b.path.length = scan.last"],
