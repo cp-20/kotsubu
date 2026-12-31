@@ -635,6 +635,16 @@ export default [
 ];
 
 export const programs = [
+    ["a DC word reserves one more low bit for the amplitude", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "kind 11 a % 16", "kind 12 a % 16"],
+    ["the DC table is chosen from the category", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "kind 11 a / 16 = side", "kind 11 a / 8 = side"],
+    ["a DC word may claim a twelfth amplitude bit", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "category a ≤ 11", "category a ≤ 12"],
+    ["the zero sized change admits a nonzero bit", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "low 11 a < 2 ^ category a", "low 11 a ≤ 2 ^ category a"],
+    ["the DC payload omits its eleventh bit", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "(jpegTokenField {} {} (low 11 a)", "(jpegTokenField {} {} (low 10 a)"],
+    ["a zero category denotes a step up", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "low 11 a = 0 ∧ v = 0", "low 11 a = 0 ∧ v = 1"],
+    ["the DC amplitude is the one of the opposite change", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "Signed.payload v = low 11 a", "Signed.payload (-v) = low 11 a"],
+    ["a DC difference goes to the next table", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "Means.word side v = a", "Means.word (side + 1) v = a"],
+    ["a mean emits its category twice", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "(Means.words side previous value).map (TokenBuffer.value 0) = [a]", "(Means.words side previous value).map (TokenBuffer.value 0) = [a, a]"],
+    ["two mean predictions can start with distinct predictors", "proofs/Spec/JpegMeanField.lean", "Spec.JpegMeanField", "second : Says side a (other - previous)", "second : Says side a other"],
     ["a refinement skip covers only fifteen empty places", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "16 * x.skips.length", "15 * x.skips.length"],
     ["the step excludes the sign itself", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "corrections x + 1", "corrections x"],
     ["a correction is counted as an empty place", "proofs/Spec/JpegRefinementShort.lean", "Spec.JpegRefinementShort", "skipped x + entries", "skipped x + entries + 1"],
