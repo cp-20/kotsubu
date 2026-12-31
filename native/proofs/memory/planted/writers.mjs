@@ -580,6 +580,16 @@ export default [
 ];
 
 export const programs = [
+    ["the refinement reserve excludes a third spill buffer", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "≤ 2392 - 2 * 140", "≤ 2392 - 3 * 140"],
+    ["the refinement check has one extra block", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "(few : xs.length ≤ 32) (bound : scan.last < 64) (ok : ∀ x ∈ xs, live scan x) (run : Nat)", "(few : xs.length ≤ 33) (bound : scan.last < 64) (ok : ∀ x ∈ xs, live scan x) (run : Nat)"],
+    ["the refinement count swaps the written and pending slots", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "left ++ right = slots [] xs", "right ++ left = slots [] xs"],
+    ["an old tail can still report an empty pending run", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "(step s (describe x)).pending = 0 → carry", "(step s (describe x)).pending ≤ 1 → carry"],
+    ["an arbitrary tail enters with no unfinished end", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "(start : s.pending = 0 → bs = [])", "(start : 0 < s.pending → bs = [])"],
+    ["every correction tail covers at least two blocks", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "0 < ends before xs ∧", "1 < ends before xs ∧"],
+    ["an initial pending count may leave only 31 free blocks", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "(start : before ≤ 32735) (finalBits : remaining [] xs ≠ []) :", "(start : before ≤ 32736) (finalBits : remaining [] xs ≠ []) :"],
+    ["the correction tail uses the incoming count unchanged", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "n (ends before xs) t =", "n before t ="],
+    ["the correction tail loses the final bit", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "2 (ends before xs) (remaining [] xs)", "2 (ends before xs) (remaining [] xs).dropLast"],
+    ["the flushed chunk carries another pending end", "proofs/Spec/JpegRefinementChunk.lean", "Spec.JpegRefinementChunk", "(TokenBuffer.value 2), 0)", "(TokenBuffer.value 2), 1)"],
     ["two empty square lists create an initial slot", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "count (front ++ back) = count front + count back", "count (front ++ back) = count front + 1 + count back"],
     ["the held cursor stops on a right boundary", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "if c.stop ≤ i then", "if c.stop < i then"],
     ["the previous square is advanced twice", "proofs/Spec/JpegInitialCursor.lean", "Spec.JpegInitialCursor", "⟨c.block + 1, c.stop + n⟩", "⟨c.block + 2, c.stop + n⟩"],
