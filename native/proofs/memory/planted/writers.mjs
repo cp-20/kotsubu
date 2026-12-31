@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["a run record starts with the previous count plus one", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "ACRecord.notes (beginAt run) xs", "ACRecord.notes (beginAt (run + 1)) xs"],
+    ["the end labels use the opposite odd flag", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "(choice s v.odd) bs", "(choice s (!v.odd)) bs"],
+    ["the correction words reverse the incoming digits", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "(.refinement v (raw bs))", "(.refinement v (raw bs.reverse))"],
+    ["the end record is sought in the next slot", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "t.index (.refinement", "(t.index + 1) (.refinement"],
+    ["the selected record is taken from the suffix alone", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "records run (left ++ b :: right)", "records run (b :: right)"],
+    ["the end field is encoded in the initial AC mode", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "RefineEnd.words 2", "RefineEnd.words 1"],
+    ["a nonempty field admits a 32768-block count", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "(bound : s.pending ≤ 32767) (ok : consistent v bs) :", "(bound : s.pending ≤ 32768) (ok : consistent v bs) :"],
+    ["an empty already-covered field still contains the sign's raw word", "proofs/Spec/JpegRefinementEndField.lean", "Spec.JpegRefinementEndField", "field s v bs = [] := by", "field s v bs = [RefineWords.last ⟨0, 0⟩] := by"],
     ["the last run disappears at the end of the scan", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "⟨[], RefinementClose.raw n⟩", "⟨[], []⟩"],
     ["the next batch has a fresh zero count despite a carry", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "actual scan x.2 bs", "actual scan 0 bs"],
     ["the first output token is interpreted as a pending count", "proofs/Spec/JpegRefinementTrace.lean", "Spec.JpegRefinementTrace", "actual scan x.2 bs", "actual scan x.1.length bs"],
