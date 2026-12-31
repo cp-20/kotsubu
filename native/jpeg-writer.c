@@ -4596,6 +4596,10 @@ PROMISE(
 	return n * (w->per == 2 ? 6 : 3);
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-change.h"
+#endif
+
 /* Block i of an MCU */
 static int
 block_of_mcu(const Writer *w, int mcu, int i)
@@ -4603,6 +4607,7 @@ PROMISE(
 	needs(WRITER(w) && mcu >= 0 && mcu < w->mcus && i >= 0 && i < (w->per == 2 ? 6 : 3))
 	writes()
 	gives(returned >= 0 && returned < w->blocks.count)
+	gives(returned == CHANGE_BLOCK(w, mcu, i))
 )
 {
 	if (w->per == 1 || i > 3)
@@ -4611,6 +4616,7 @@ PROMISE(
 }
 
 /* Means and levels of n MCUs, in the same order */
+/* Proof: separate */
 STEP int
 all_tokens(const Writer *w, Scan *s, int from, int n)
 PROMISE(
@@ -4624,25 +4630,41 @@ PROMISE(
 	const int bright = w->per == 2 ? 4 : 1, all = bright + 2;
 	uint16_t *const t = w->tokens;
 	int count = 0;
+	only_proof(int visited = 0, emitted = 0;)
 	for (int i = 0, mcu = from; mcu < from + n; i++)
 	LOOP(
-		writes(i, mcu, count, ALL(s->before), whole(t))
+		writes(i, mcu, count, visited, emitted, ALL(s->before), whole(t))
 		keeps(mcu >= from && mcu <= from + n && i >= 0 && i < all && count >= 0 && count <= (MOST_TOKENS + 2) * ((mcu - from) * (w->per == 2 ? 6 : 3) + i))
 		keeps(i >= 0 && i < all && (mcu < from + n || i == 0))
+		keeps(emitted == count && visited == (mcu - from) * CHANGE_GROUP(w) + i)
 		lessens(from + n - mcu, all - i)
 	)
 	{
 		const int component = i < bright ? 0 : 1 + i - bright, set = (component > 0) << 8;
 		const int block = block_of_mcu(w, mcu, i), mean = b->means[block], change = mean - (int16_t) s->before[component];
+		only_proof(
+			const int item = visited % CHANGE_GROUP(w);
+			const int expected = CHANGE_BLOCK(w, from + visited / CHANGE_GROUP(w), item), which = CHANGE_COMPONENT(w, item);
+			const int start = emitted, prior = (int16_t) s->before[which];
+			const int y = s->before[0], cb = s->before[1], cr = s->before[2];
+		)
 		s->before[component] = mean;
 		count += (int) (put_level(t + count, set | MEAN, 4, change, LESS_PLAIN) - (t + count));
-		only_proof(Issued issued;)
+		only_proof(
+			__CPROVER_assert(component == which && block == expected && s->before[which] == w->blocks.means[expected] &&
+				(which == 0 || s->before[0] == y) && (which == 1 || s->before[1] == cb) &&
+				(which == 2 || s->before[2] == cr) &&
+				CHANGE_SAYS(t + start, (which != 0), count - start, w->blocks.means[expected] - prior),
+				"the DC token follows its own component");
+			Issued issued;
+		)
 		count += put_levels(t + count, b, block, set only_proof(, &issued));
 		if (i == all - 1) {
 			i = -1;
 			mcu++;
 		}
 	}
+	only_proof(__CPROVER_assert(visited == n * CHANGE_GROUP(w) && emitted == count, "the sequential row ends at the last AC word");)
 	return count;
 }
 
@@ -4852,6 +4874,7 @@ PROMISE(
 }
 
 /* The same with all of their levels */
+/* Proof: separate */
 static int
 gray_levels(const Writer *w, Scan *s, int first, int n)
 PROMISE(
@@ -4863,21 +4886,40 @@ PROMISE(
 {
 	uint16_t *const t = w->tokens;
 	int count = 0;
+	only_proof(int visited = 0, emitted = 0;)
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, count, ALL(s->before), whole(t))
+		writes(i, count, visited, emitted, ALL(s->before), whole(t))
 		keeps(i >= 0 && i <= n && count >= 0 && count <= (MOST_TOKENS + 2) * i)
+		keeps(emitted == count && visited == i)
 		lessens(n - i)
 	)
 	{
 		const int mean = w->blocks.means[first + i], change = mean - (int16_t) s->before[0];
+		only_proof(
+			const int expected = first + visited, which = 0;
+			const int start = emitted, prior = (int16_t) s->before[which];
+			const int y = s->before[0], cb = s->before[1], cr = s->before[2];
+		)
 		s->before[0] = mean;
 		count += (int) (put_level(t + count, MEAN, 4, change, LESS_PLAIN) - (t + count));
-		only_proof(Issued issued;)
+		only_proof(
+			__CPROVER_assert(s->before[which] == w->blocks.means[expected] &&
+				(which == 0 || s->before[0] == y) && (which == 1 || s->before[1] == cb) &&
+				(which == 2 || s->before[2] == cr) &&
+				CHANGE_SAYS(t + start, (which != 0), count - start, w->blocks.means[expected] - prior),
+				"the gray DC token follows the previous square");
+			Issued issued;
+		)
 		count += put_levels(t + count, &w->blocks, first + i, 0 only_proof(, &issued));
 	}
+	only_proof(__CPROVER_assert(visited == n && emitted == count, "the sequential row ends at the last AC word");)
 	return count;
 }
+
+#ifdef CBMC
+#undef put_levels
+#endif
 
 /* A row of blocks from this one on, for a scan of means or of everything in a file with brightness only */
 static int
