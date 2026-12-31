@@ -1,8 +1,9 @@
 // How good is the search? Plant each known mistake in the code, build the module, and see whether the search finds it:
 //     node test/properties/planted.mjs [--seconds 60] [--seed 1] [--shard 1/4] [--jobs N] [--none] [--small] [--sanitize] [--only PROPERTY] [--list FILE] [--past] [WORDS...]
 // The mistakes are those of native/proofs/memory/planted/ and mistakes.mjs. A mistake that only changes proofs, or gives the same module, doesn't count.
-// With --past, they are only those of past.mjs. WORDS chooses those that have one of them in their description or file. --none first searches without a mistake, which must find nothing. --small prints
-// the smallest examples. --sanitize uses a module that stops at wrong accesses, which is slower.
+// With --past, they are only those of past.mjs. WORDS chooses those that have one of them in their description or file. It first tries 300 examples
+// without a mistake, which must find nothing. --none does that for all of the time. --small prints the smallest examples. --sanitize uses a module that
+// stops at wrong accesses, which is slower.
 import { execFile } from "node:child_process";
 import { cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import mistakes from "./mistakes.mjs";
 import past, { fixed } from "./past.mjs";
+import { filesOfModule } from "../../native/test/unmarked.mjs";
 
 const { values, positionals: words } = parseArgs({ allowPositionals: true, options: { seconds: { type: "string", default: "60" }, seed: { type: "string", default: "1" }, shard: { type: "string", default: "1/1" },
     jobs: { type: "string", default: String(availableParallelism()) }, none: { type: "boolean" }, small: { type: "boolean" }, only: { type: "string" }, sanitize: { type: "boolean" }, list: { type: "string" }, past: { type: "boolean" } } });
@@ -19,10 +21,7 @@ const must = async (...all) => { const { good, text } = await run(...all); if (!
 
 /* ---- A quick build: only the files that a mistake changes are compiled again ---- */
 
-const link = readFileSync(join(native, "compact.sh"), "utf8"), names = text => text.split(",").map(name => name.trim());
-const cold = link.match(/^for name in (.*); do/m)[1].split(" ").map(name => `svg/${name}`);
-const sources = [...names(link.match(/\/\{(alpha-mask[^}]*)\}\.c/)[1]), ...names(link.match(/svg\/\{(cover[^}]*)\}\.c/)[1]).map(name => `svg/${name}`), ...cold,
-    ...names(link.match(/vp8\/\{([^}]*)\}\.c/)[1]).map(name => `vp8/${name}`), "complete/codec", ...values.sanitize ? ["test/record"] : ["grow"]];
+const sources = [...filesOfModule().filter(name => name.endsWith(".c")).map(name => name.slice(0, -2)), values.sanitize ? "test/record" : "grow"];
 const sanitized = ["-O1", "-fsanitize=address,undefined,float-cast-overflow", "-fno-sanitize=alignment,function,vptr,pointer-overflow", "-DRECORD_REQUESTS", "-DEMSCRIPTEN_JAVASCRIPT"];
 const flags = [...values.sanitize ? sanitized : ["-O2"], "-DNDEBUG", "-msimd128", "-mrelaxed-simd", `-I${join(build, "font")}`];
 const objectOf = (folder, name) => join(folder, name.replaceAll("/", "_") + ".o");
@@ -46,10 +45,9 @@ if (!values.sanitize) {
         await must("emcc", ["-O2", "-DNDEBUG", "-fno-builtin", "-c", file, "-o", memory.at(-1)]);
     }
 }
-/** Link these objects to a copy of dist/ in a folder. */
+/** Link these objects to a module in a folder, for engineOf(). */
 async function assemble(objects, folder) {
     mkdirSync(join(folder, "wasm"), { recursive: true });
-    cpSync(join(root, "src/engine"), join(folder, "engine"), { recursive: true });
     const wasm = join(folder, "wasm/raster.wasm");
     if (values.sanitize) {
         await must("emcc", ["-O1", ...sanitized.slice(1, 3), "--no-entry", ...objects, "-sENVIRONMENT=node", "-sSTACK_SIZE=8388608", "-sINITIAL_MEMORY=1073741824", "-sMAXIMUM_MEMORY=4294967296", "-sMODULARIZE=1", "-sEXPORT_ES6=1",
@@ -63,8 +61,8 @@ async function assemble(objects, folder) {
 }
 
 /** How the search ends for this module: what it found and after how many seconds, or nothing */
-async function search(folder) {
-    const begin = Date.now(), { good, killed, text } = await run("node", [join(import.meta.dirname, "run.mjs"), ...values.small ? [] : ["--first"], "--dist", folder, ...values.only ? ["--only", values.only] : [], "--seconds", values.seconds, "--seed", values.seed], { timeout: 1000 * values.seconds + 30000, killSignal: "SIGKILL" });
+async function search(folder, ...more) {
+    const begin = Date.now(), { good, killed, text } = await run("node", [join(import.meta.dirname, "run.mjs"), ...values.small ? [] : ["--first"], "--dist", folder, ...values.only ? ["--only", values.only] : [], "--seconds", values.seconds, "--seed", values.seed, ...more], { timeout: 1000 * values.seconds + 30000, killSignal: "SIGKILL" });
     const seconds = (Date.now() - begin) / 1000;
     return good ? undefined : { seconds, why: killed ? "it never ends" : values.small ? text.trim() : text.trim().split("\n")[0].slice(0, 170) };
 }
@@ -75,11 +73,10 @@ const lists = await Promise.all(globSync(join(native, "proofs/memory/planted/*.m
 const all = (values.past ? past : [...mistakes.map(m => ["own: " + m[0], ...m.slice(1)]), ...lists.flat()]).filter(([, file]) => !file.startsWith("proofs/")).filter(([what, file]) => !words.length || words.some(word => what.includes(word) || file.includes(word)));
 const [part, parts] = values.shard.split("/").map(Number), chosen = all.filter((_, i) => i % parts === part - 1), done = [];
 const right = await assemble(sources.map(name => known.get(name).object), join(work, "right"));
-if (values.none) {
-    const found = await search(join(work, "right"));
-    if (found) { console.log(`The code without a mistake fails: ${found.why}`); process.exit(1); }
-    console.log("nothing found without a mistake");
-}
+// Always try some examples without a mistake: if the search itself didn't start, it would seem to find each of them.
+const wrong = await search(join(work, "right"), ...values.none ? [] : ["--count", "300"]);
+if (wrong) { console.log(`The code without a mistake fails: ${wrong.why}`); process.exit(1); }
+console.log("nothing found without a mistake");
 await each(chosen, jobs, async ([what, file, , from, to, ...others], i) => {
     // Further edits are lists. The mistakes of the proofs also have a reason and the name of a proof there.
     const folder = join(work, String(i)), copy = join(folder, "native"), edits = Object.groupBy([[file, from, to], ...others.filter(Array.isArray)], ([file]) => file), result = { what, file };

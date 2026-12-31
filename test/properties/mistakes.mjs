@@ -13,7 +13,7 @@ export default [
     ["alpha filter: without matches, the head names the other one", few, "", "return filter == HORIZONTAL ? add_plane(v, plane, w, n, filter, most, out) : 0;", "return filter == HORIZONTAL ? add_plane(v, plane, w, n, GRADIENT, most, out) : 0;"],
     ["plain: the head says opaque if no bit is missing in all pixels", few, "vp8l_plan_plain", "put(&b, opaque != 255, 4);", "put(&b, !opaque, 4);"],
     ["groups: a gradient gets the alpha of a drawing", any, "", "g->uses[k][ALPHAS + (predicted ? 0 : 255)] = 1;", "g->uses[k][ALPHAS + 255] = 1;"],
-    ["hidden: a table also clears pixels with alpha 1", few, "vp8l_new", "v->clear_below = 1u << 24;", "v->clear_below = 1u << 25;"],
+    ["hidden: a table also clears pixels with alpha 1", few, "vp8l_new", "ignore_hidden ? 1u << 24 : 0;", "ignore_hidden ? 1u << 25 : 0;"],
     ["profile: it forgets the alpha of a lossless file", webp, "add_rgb_profile", "\t\tflags |= old[24] & ALPHA_FLAG;", "\t\tflags |= 0;"],
     ["padding: the additional byte keeps what was there", webp, "", "\t\tp[8 + payload] = 0;", "\t\t(void) 0;"],
     ["last byte: its unused bits keep what was there", any, "write_photo_file", "\tif (g.used)\n\t\t*last &= (1 << g.used) - 1;\n", "\t(void) last;\n"],

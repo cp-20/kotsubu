@@ -91,7 +91,7 @@ export default [
     ["a single new row has no filter", "resize.c", "resize_new", "Filter *const f = calloc(1, planned_constant(sizeof(*f), PLAN_FILTER));", "Filter *const f = out_h == 1 ? NULL : calloc(1, sizeof(*f));", value],
     ["a canvas can't become half as large", "shrink.c", "shrink_new", "	if (s->half)\n		return s;", "	if (s->half) {\n		shrink_free(s);\n		return NULL;\n	}", value],
     ["planes can't be as large as the canvas", "gif-planes.c", "planes_new", "	if (p->copies)\n		return p;", "	if (p->copies) {\n		planes_free(p);\n		return NULL;\n	}", value],
-    ["a movie can't have a single column", "webp.c", "movie_new", "Movie *const m = calloc(1, sizeof(*m));", "Movie *const m = img->width == 1 ? NULL : calloc(1, sizeof(*m));", value],
+    ["a movie can't have a single column", "webp.c", "movie_new", "Movie *const m = calloc(1, planned_constant(sizeof(*m), PLAN_MOVIE));", "Movie *const m = img->width == 1 ? NULL : calloc(1, planned_constant(sizeof(*m), PLAN_MOVIE));", value],
     ["an animation has no frame", "codecs.c", "new_frame", "img->animated ? calloc(1, planned(size, PLAN_FRAME(img->height, img->width))) :", "img->animated ? NULL :", value],
     ["a picture can't be upside down", "codecs.c", "prepare", "if (!img->filter || (!img->animated", "if (!img->filter || orientation == 3 || (!img->animated", value],
     ["planes can't lie on their side", "codecs.c", "prepare_planes", "	img->planes = malloc(planned(planes_bytes(img), PLAN_PLANES((img->height + 15) & ~15, (img->width + 15) & ~15)));", "	img->planes = orientation >= 5 ? NULL : malloc(planned(planes_bytes(img), PLAN_PLANES((img->height + 15) & ~15, (img->width + 15) & ~15)));", value],

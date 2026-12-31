@@ -15,7 +15,7 @@ export default [
     ["the TIFF picture forgets the color planes", "tiff-reader.c", "read_tiff_picture", "free(file);\n\treturn status;", "free(file); img->shares = 0;\n\treturn status;", gives],
     ["all TIFF files can share colors", "tiff-reader.c", "decode_tiff", "return read_tiff_picture(img, &t);", "img->may_share = 1; return read_tiff_picture(img, &t);", writes],
     ["the reader can share colors even at fine settings", "complete/codec.c", "read_file", "img->may_share = config->colors == COLORS_AUTO;", "img->may_share = 1;", gives],
-    ["the JPEG writer asks for full planes after the reader shared colors", "complete/codec.c", "write_jpeg", ".halved = HALVED(img, config)", ".halved = !WANTS_FINE(config->quality, config->colors)", calls("jpeg_write_planes")],
+    ["the JPEG writer asks for full planes after the reader shared colors", "complete/codec.c", "write_jpeg", "halved = HALVED(img, config);", "halved = !WANTS_FINE(config->quality, config->colors);", calls("jpeg_write_planes")],
     ["an embedded picture can change the color setting", "complete/codec.c", "read_first_picture", "const int status = img->len && img->src[0] == 'G' ?", "img->whole_colors = 0; const int status = img->len && img->src[0] == 'G' ?", gives],
     ["an embedded picture allows the JPEG reader to halve its colors", "complete/codec.c", "decode_picture", ".frames = 1, .target = RGBA_OUT };", ".frames = 1, .target = RGBA_OUT, .whole_colors = 1, .may_share = 1 };", calls("read_first_picture")],
 

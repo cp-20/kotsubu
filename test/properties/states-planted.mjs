@@ -1,23 +1,9 @@
 // Can states.mjs find anything? Plant mistakes in a copy of the C code, build the module, and search: node test/properties/states-planted.mjs [--seconds 60] [--jobs 2] [--shard 1/4] [WORDS...]
-// [what, mode, KIND of files or "", file, before, after]
 import { execFile } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-
-const mistakes = [
-    ["the levels for a gamma stay when the depth is another one", "again", "png", "png-reader.c", "shared_gamma == r->gamma && shared_largest == largest", "shared_gamma == r->gamma"],
-    ["the tables of a scan stay for the next picture", "again", "jpeg", "jpeg-reader.c", "s->tables = ++numbers.last;", "s->tables = numbers.last = 1;"],
-    ["colors behind the end of a small table are those of a frame before", "again", "gif", "gif-reader.c", "\tmemset(colors + count, 0, (COLORS - count) * 4);\n", ""],
-    ["the canvas of an animation begins with old bytes", "filled", "gif", "gif-reader.c", "canvas = calloc(1, planned(room,", "canvas = malloc(planned(room,"],
-    ["fax data can use codes that the table doesn't have", "filled", "tiff", "tiff-fax.c", "calloc(1, planned_constant(sizeof(FaxCodes), PLAN_FAX_CODES))", "malloc(planned_constant(sizeof(FaxCodes), PLAN_FAX_CODES))"],
-    ["coefficients of the last picture stay where a scan has none", "filled", "jpeg", "jpeg-reader.c", "\t\t\tmemset(row_of(s, p) + p->row_bytes - n, 0, n);\n", "\t\t\t(void) n;\n"],
-    ["a reader of JPEG files keeps the codes of its scans", "lanes", "jpeg", "jpeg-reader.c", "\tfree(r->kept_codes);\n", ""],
-    ["there is no room behind the last pixels of an animation", "wrong", "gif", "gif-reader.h", "GIF_BEHIND = 32,", "GIF_BEHIND = 0,"],
-    ["a scan may have levels behind the last one", "wrong", "jpeg", "jpeg-reader.c", "s->last < s->first || s->last > 63", "s->last < s->first"],
-    ["the lanes count more markers than there is room for", "lanes", "", "jpeg-lanes.h", "\t\t\tif (lanes.marks >= lane_limits.marks)\n\t\t\t\tbreak;\n", ""],
-    ["nobody asks whether there is memory for a scan", "refused", "jpeg", "jpeg-reader.c", "\tr->scan = calloc(1, sizeof(Scan));\n", "\tr->scan = calloc(1, sizeof(Scan));\n\tr->scan->first = 0;\n"],
-];
+import mistakes from "./states-mistakes.mjs";
 
 const { values, positionals: words } = parseArgs({ allowPositionals: true, options: { seconds: { type: "string", default: "60" }, jobs: { type: "string", default: "2" }, shard: { type: "string", default: "1/1" }, seed: { type: "string", default: "1" } } });
 const root = resolve(import.meta.dirname, "../.."), [part, parts] = values.shard.split("/").map(Number), run = (command, args, options) => new Promise(done => execFile(command, args, { maxBuffer: 2 ** 26, ...options }, (error, out, errors) => done({ code: error ? error.code ?? 1 : 0, text: out + errors })));
