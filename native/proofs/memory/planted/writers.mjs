@@ -495,6 +495,18 @@ export default [
 ];
 
 export const programs = [
+    ["a plain first end uses the refinement tag", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "if m = 1 then 0 else 256", "if m = 1 then 256 else 256"],
+    ["an ordinary end takes a correction bit", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "else 256 * 2 ^ 23", "else 257 * 2 ^ 23"],
+    ["a provisional refinement word starts one bit early", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "256 * 2 ^ 23", "256 * 2 ^ 22"],
+    ["an implicit end carries a single zero correction", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "RefineWords.last ⟨0, 0⟩", "RefineWords.last ⟨1, 0⟩"],
+    ["an implicit end sets the low payload bit", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "RefineWords.last ⟨0, 0⟩", "RefineWords.last ⟨0, 1⟩"],
+    ["a single record means two blocks", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "then RunToken.input 1 else bare", "then RunToken.input 2 else bare"],
+    ["the implicit and explicit cases trade slots", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "m = 1 ∨ explicit then", "m = 1 ∨ !explicit then"],
+    ["a missing initial record selects a refinement slot", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "m = 1 ∨ explicit then", "m = 2 ∨ explicit then"],
+    ["a single end forgets an earlier odd flag", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "⟨provisional m, marked⟩ records", "⟨provisional m, false⟩ records"],
+    ["the two end names can use the same enumeration index", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "i ≠ j ∧ s.kind i", "i = j ∧ s.kind i"],
+    ["the shared end decoder advances one more block", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "length, ends := 1", "length, ends := 2"],
+    ["a plain end consumes one bit after the shared code", "proofs/Spec/JpegACOneEnd.lean", "Spec.JpegACOneEnd", "c.bit + (s.stream [entry s.mode recorded]).length, ends", "c.bit + (s.stream [entry s.mode recorded]).length + 1, ends"],
     ["a patch stores the run length one place too low", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "(Ends.size n <<< (Passes.shift m + 4)) ||| (n -", "(Ends.size n <<< (Passes.shift m + 3)) ||| (n -"],
     ["the run payload includes the leading one", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "(n - (1 <<< Ends.size n))", "n"],
     ["an empty JPEG block run can use a single token", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "decide (0 < n)", "decide (0 ≤ n)"],
