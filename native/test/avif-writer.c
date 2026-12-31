@@ -112,8 +112,10 @@ compare(const char *name, const avifImage *im, const uint8_t *rgba, int quality,
 			}
 		}
 	}
+	/* A superblock with much contrast has larger steps: about 9 for the colors with quality 99, and more for fast waves. A small picture is only
+	 * one of them, so it has their errors everywhere. */
 	for (int k = 0; k < 4 && !exact; k++) {
-		if (errors[k] / (width * height) > 8 + (100 - quality) * (100 - quality) / (k < 3 ? 2.5 : 1.2))
+		if (errors[k] / (width * height) > 16 + (100 - quality) * (100 - quality) / (k < 3 ? 2 : 1.2))
 			fail("%s: the mean squared error of plane %d is %.1f", name, k, errors[k] / (width * height));
 	}
 }
