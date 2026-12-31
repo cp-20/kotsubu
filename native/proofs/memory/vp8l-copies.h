@@ -3,7 +3,7 @@
 #pragma once
 
 /* The color of a pixel in the memory of a loop */
-#define LOOP_COLOR(s, style, pixels, i) (ONE_BYTE(style) ? (s)->constant | (uint32_t) (pixels)[i] << 8 : ((const AnyWord *) ((pixels) + 4 * (i)))->v)
+#define LOOP_COLOR(s, style, pixels, i) (ONE_BYTE(style) ? (s)->constant | (uint32_t) (pixels)[i] << 8 : COLOR_READ(style, ((const AnyWord *) ((pixels) + 4 * (i)))->v))
 /* Any pixel from the byte `noted` up to `out` has the color of the picture, see NOTED_SAME() for those in front of it. */
 #define NEW_SAME(s, style, pixels, noted, out) (any_old < 0 || (uint32_t) any_old < (s)->gone + (noted) / PIXEL_SIZE(style) || (uint32_t) any_old >= (s)->gone + (out) / PIXEL_SIZE(style) || \
 	LOOP_COLOR(s, style, pixels, (uint32_t) any_old - (s)->gone) == picture[any_old])
@@ -17,7 +17,7 @@
 	(PIXEL_SIZE(style) * (distance) > (out) || any_pixel < 0 || any_source < 0 || (uint32_t) any_pixel < (out) || (uint32_t) any_pixel - (out) >= PIXEL_SIZE(style) * (count) || \
 		(uint32_t) any_source != (uint32_t) any_pixel - PIXEL_SIZE(style) * (distance) || (pixels)[any_pixel] == (pixels)[any_source]) && NOTED_SAME(s, style, out))
 /* This byte of a pixel is that of the color. If a pixel has only one, it has the whole color. */
-#define HAS_BYTE(s, style, byte, color, channel) (ONE_BYTE(style) ? ((s)->constant | (uint32_t) (byte) << 8) == (color) : (byte) == (uint8_t) ((color) >> 8 * (channel)))
+#define HAS_BYTE(s, style, byte, color, channel) (ONE_BYTE(style) ? ((s)->constant | (uint32_t) (byte) << 8) == (color) : (byte) == (uint8_t) ((color) >> COLOR_SHIFT(style, channel)))
 /* So each byte of the i-th pixel is the one of the picture where the copy comes from. */
 /* Proof: choose; separate */
 static void
@@ -55,7 +55,7 @@ PROMISE(
 	((i) == (count_) || (steps.copied == (i) && steps.count == (count_) && steps.distance == (distance_))))
 #define STEPS_ENTERED (steps.at == entered(steps.at) && steps.w == entered(steps.w) && steps.all == entered(steps.all) && steps.cache_bits == entered(steps.cache_bits) && (!entered(steps.wrong) || steps.wrong))
 /* The program takes all pixels of a copy without a cache. */
-/* Proof: separate */
+/* Proof: separate; batch 16 */
 static void
 loop_copy(const Symbols *s, const uint8_t *pixels, Style style, uint32_t out, uint32_t count, uint32_t distance)
 PROMISE(
@@ -173,7 +173,7 @@ PROMISE(
 }
 
 /* Pixels of a copy whose sources came not long ago */
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; batch 48 */
 static void
 loop_recent_run(const Symbols *s, const uint32_t *cache, const uint8_t *pixels, Style style, uint32_t fresh, uint32_t out, uint32_t count, uint32_t distance, uint32_t from)
 PROMISE(
@@ -252,7 +252,7 @@ PROMISE(
 /* All that is known about a copy while its colors go into the cache. `there` are the pixels that are in memory already. */
 #define COPY_SOURCE(s, cache, pixels, style, out, there, distance) (LOOP_COPIED(s, pixels, style, out, there, distance) && CACHE_THERE(s, cache) && CACHED(style) && (out) >= PIXEL_SIZE(style))
 /* Pixels from the one with the number `from` up to `to` equal those on their left. The bits of a mask say that, which begin with the pixel `first`. */
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; batch 48 */
 static void
 loop_same_run(const Symbols *s, const uint32_t *cache, const uint8_t *pixels, Style style, uint32_t fresh, uint32_t out, uint32_t there, uint32_t count, uint32_t distance, uint32_t first, uint32_t mask, uint32_t from, uint32_t to)
 PROMISE(

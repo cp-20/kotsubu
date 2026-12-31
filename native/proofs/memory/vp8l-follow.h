@@ -22,7 +22,7 @@ anything(any_recent);
 #define OLD_FOLLOWED(count) (any_old < 0 || (uint32_t) any_old >= (count) || its_color == picture[any_old])
 #define IN_CACHE(p) (any_place >= 0 && any_place < CACHED_COLORS(p))
 /* The caches are the same. After a single new pixel, the reader doesn't have that one in its cache yet. */
-extern _Bool cache_says, one_says, places_say, ahead_says;
+extern _Bool cache_says, one_says, places_say, ahead_says, green_says, recent_says;
 #define CACHE_FOLLOWED(p) CLOSED(cache_says, !IN_CACHE(p) || (p)->cache[any_place] == steps_cache[STEP_CACHED + any_place])
 #define NEW_COLOR picture[steps.done - 1]
 #define HASHED(color, bits) HASH_PLACE(color, 32 - (bits))
@@ -65,8 +65,20 @@ extern _Bool cache_says, one_says, places_say, ahead_says;
 /* Nothing changes at all. */
 #define STEPS_SAME (steps.done == before(steps.done) && steps.part == before(steps.part) && steps.copied == before(steps.copied) && steps.count == before(steps.count) && \
 	steps.distance == before(steps.distance) && steps.wrong == before(steps.wrong))
+/* The uncached four-channel loop stores G, R, B, A in consecutive bytes.
+ * The program and the cache compare ARGB numbers. Keep the old bytes
+ * of an unfinished pixel across a lookup or an input boundary. */
+#define WHOLE_COLOR(v) (((v) & 0xffffu) << 8 | ((v) >> 16 & 255u) | ((v) & 0xff000000u))
+#define WHOLE_PREFIX(v, part) (((v) & 255u) << 8 | ((part) >= BLUE ? ((v) >> 8 & 255u) << 16 : 0) | \
+	((part) == ALPHA ? (v) >> 16 & 255u : 0))
+#define WHOLE_PART(v, q) (steps.part == (q) && ((q) == GREEN || steps.color == WHOLE_PREFIX(v, q)))
+#define WHOLE_WORD(pixels, out) (((const AnyWord *) ((pixels) + ((out) & ~3u)))->v)
+#define LOOP_PART(pixels, style, out) ((style) == WHOLE_COLORS ? WHOLE_PART(WHOLE_WORD(pixels, out), (out) & 3) : steps.part == STEP_GREEN)
+#define COLOR_READ(style, v) ((style) == WHOLE_COLORS ? WHOLE_COLOR(v) : (v))
+#define COLOR_SHIFT(style, i) (((style) != WHOLE_COLORS || (i) == ALPHA ? (i) : (i) == BLUE ? 0u : (i) + 1u) * 8)
+
 /* The color of any_old, if it's in front of the byte `noted`. Loops for green pixels only note that part. */
-#define NOTED_COLOR(s, style) (ONE_BYTE(style) ? (s)->constant | (its_color & 255) << 8 : its_color)
+#define NOTED_COLOR(s, style) (ONE_BYTE(style) ? (s)->constant | (its_color & 255) << 8 : COLOR_READ(style, its_color))
 #define NOTED_SAME(s, style, noted) (any_old < 0 || (uint32_t) any_old >= (s)->gone + (noted) / PIXEL_SIZE(style) || NOTED_COLOR(s, style) == picture[any_old])
 /* The program is at this bit, and at the pixel that belongs to the byte `out`. */
 #define LOOP_AT(s, style, bit, out) (steps.at == bits_before + (bit) && steps.done == (s)->gone + (out) / PIXEL_SIZE(style) && steps.w == (s)->w && steps.all == (s)->all && steps.cache_bits == (CACHED(style) ? HASH_BITS(s) : 0))
@@ -81,24 +93,41 @@ extern _Bool cache_says, one_says, places_say, ahead_says;
 #define PLACES_AHEAD(cache, color) CLOSED(ahead_says, !ANY_IS_PLACE || ((uint32_t) any_place == HASHED(color, steps.cache_bits) ? steps_cache[STEP_CACHED + any_place] == (color) : PLACE_HAS(cache, any_place)))
 /* Pixels from `fresh` on are still there. A copy of these changes nothing. */
 #define IS_RECENT(back, count) (any_recent >= 0 && (uint32_t) any_recent < (count) && (count) - (uint32_t) any_recent <= (back))
-#define THESE_HAVE(s, cache, back, count) (!IS_RECENT(back, count) || (picture[any_recent] != UNWRITTEN && (cache)[1 + HASHED(picture[any_recent], HASH_BITS(s))] == picture[any_recent]))
+/* A change in the extent of a recent run only changes the guard.
+ * Its pixel, the hash and the slot depend on the physical cache. */
+#define THESE_HAVE(s, cache, back, count) (!IS_RECENT(back, count) || CLOSED(recent_says, picture[any_recent] != UNWRITTEN && (cache)[1 + HASHED(picture[any_recent], HASH_BITS(s))] == picture[any_recent]))
 /* There is at least one, if there are `count` pixels at all. After a lap, the first one can be in front of the memory. */
 #define BACK_RIGHT(each, back, count) ((count) <= 1 << 28 && (back) % (each) == 0 && (back) / (each) <= (count) && ((count) == 0 || (back) / (each) >= 1))
 #define RECENT_RIGHT(s, style, fresh, out) BACK_RIGHT(PIXEL_SIZE(style), (out) - (fresh), (s)->gone + (out) / PIXEL_SIZE(style))
 #define RECENT_HAVE(s, style, cache, fresh, out) THESE_HAVE(s, cache, ((out) - (fresh)) / PIXEL_SIZE(style), (s)->gone + (out) / PIXEL_SIZE(style))
+/* The loop stores just one byte. All other components of a cached
+ * pixel have to be those of the constant color of the picture. */
+#define GREEN_FULL(s, color) ((s)->constant | ((color) & 0xff00))
+#define GREEN_SOURCE(s, cache, i) ((cache)[1 + (i)] == UNWRITTEN || (cache)[1 + (i)] == GREEN_FULL(s, (cache)[1 + (i)]))
+/* This fact is about the physical cache and the fixed fields of
+ * Symbols. Changes to the program's cache alone leave it in force.
+ * green_place and remember_color open the fact at the chosen slot. */
+#define GREEN_ALL(s, cache) CLOSED(green_says, any_place < 0 || HASH_BITS(s) > MOST_CACHE_BITS || \
+	(uint32_t) any_place >= 1u << HASH_BITS(s) || GREEN_SOURCE(s, cache, any_place))
+
+#define GREEN_CACHE(s, style, cache) ((style) != GREEN_AND_CACHE || GREEN_ALL(s, cache))
+/* A zero slot can only occur when the constant channels of the
+ * green loop are zero too. The other unused slots are sentinels. */
+#define GREEN_SEED(p) ((p)->style != GREEN_AND_CACHE || !IN_CACHE(p) || (p)->cache[1 + any_place] == UNWRITTEN || !(p)->symbols.constant)
+
 /* No pixel has the color UNWRITTEN itself. */
 #define NONE_UNWRITTEN(count) (any_old < 0 || (uint32_t) any_old >= (count) || picture[any_old] != UNWRITTEN)
-#define CACHE_FITS(s, style, cache, fresh, out) (!CACHED(style) || (PLACES_HAVE(cache) && RECENT_RIGHT(s, style, fresh, out) && RECENT_HAVE(s, style, cache, fresh, out) && NONE_UNWRITTEN((s)->gone + (out) / PIXEL_SIZE(style))))
+#define CACHE_FITS(s, style, cache, fresh, out) (!CACHED(style) || (GREEN_CACHE(s, style, cache) && PLACES_HAVE(cache) && RECENT_RIGHT(s, style, fresh, out) && RECENT_HAVE(s, style, cache, fresh, out) && NONE_UNWRITTEN((s)->gone + (out) / PIXEL_SIZE(style))))
 /* These loops tell the program what they read. */
-#define LOOP_TELLS(s, style) (!tables_lost && ((style) == ONLY_GREEN ? (s)->green_room == GREEN_ROOM : (style) == COLORS_AND_CACHE && (s)->all <= 1 << 28 && (s)->cache_shift < 32 && (s)->cache_shift >= 32 - MOST_CACHE_BITS && \
+#define LOOP_TELLS(s, style) (!tables_lost && ((style) == ONLY_GREEN || (style) == WHOLE_COLORS ? (s)->green_room == GREEN_ROOM : CACHED(style) && (s)->all <= 1 << 28 && (s)->cache_shift < 32 && (s)->cache_shift >= 32 - MOST_CACHE_BITS && \
 	(s)->green_room == GREEN_ROOM + (1 << HASH_BITS(s))))
 /* Between two calls of a loop, nothing is new. */
-#define LOOP_STATE_FOLLOWED(s, cache, style, bit) (!FOLLOWS || (LOOP_TELLS(s, style) && LOOP_AT(s, style, bit, (s)->out) && steps.part == STEP_GREEN && NOTED_SAME(s, style, (s)->out) && CACHE_FITS(s, style, cache, (s)->fresh, (s)->out)))
+#define LOOP_STATE_FOLLOWED(s, b, style, bit) (!FOLLOWS || (LOOP_TELLS(s, style) && LOOP_AT(s, style, bit, (s)->out) && LOOP_PART((b)->pixels, style, (s)->out) && NOTED_SAME(s, style, (s)->out) && CACHE_FITS(s, style, (b)->cache, (s)->fresh, (s)->out)))
 
 /* A large picture is read with a loop, or with the simple function. These are the ones that tell the program what they read. */
-#define IS_TOLD(style) ((style) == SIMPLE || (style) == ONLY_GREEN || (style) == COLORS_AND_CACHE)
-#define LARGE_COLOR(p) (HAS_GREEN(p) ? (p)->constant | (its_color & 255) << 8 : its_color)
-#define LARGE_FITS(p) (!CACHED((p)->style) || ((p)->symbols.cache_shift == 32 - (p)->cache_bits && PLACES_HAVE((p)->cache) && BACK_RIGHT(PIXEL_SIZE((p)->style), PIXEL_SIZE((p)->style) * (p)->at - (p)->symbols.fresh, (p)->done) && \
+#define IS_TOLD(style) ((style) == SIMPLE || (style) == ONLY_GREEN || (style) == WHOLE_COLORS || CACHED(style))
+#define LARGE_COLOR(p) (HAS_GREEN(p) ? (p)->constant | (its_color & 255) << 8 : COLOR_READ((p)->style, its_color))
+#define LARGE_FITS(p) (!CACHED((p)->style) || ((p)->symbols.cache_shift == 32 - (p)->cache_bits && GREEN_CACHE(&(p)->symbols, (p)->style, (p)->cache) && PLACES_HAVE((p)->cache) && BACK_RIGHT(PIXEL_SIZE((p)->style), PIXEL_SIZE((p)->style) * (p)->at - (p)->symbols.fresh, (p)->done) && \
 	THESE_HAVE(&(p)->symbols, (p)->cache, (PIXEL_SIZE((p)->style) * (p)->at - (p)->symbols.fresh) / PIXEL_SIZE((p)->style), (p)->done) && NONE_UNWRITTEN((p)->done)))
 #define PICTURE_FOLLOWED(b, p) ((p)->style == SIMPLE ? FOLLOWED(b, p) : !FOLLOWS || (IS_TOLD((p)->style) && STEPS_AT(p, (b)->at, (p)->done) && steps.part == STEP_GREEN && \
 	(any_old < 0 || (uint32_t) any_old >= (p)->done || LARGE_COLOR(p) == picture[any_old]) && LARGE_FITS(p)))

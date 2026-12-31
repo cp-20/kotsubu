@@ -1,5 +1,5 @@
 /* The same as vp8l-follow.h for the loops of ../../vp8l-symbols.c, which includes this in its middle: the program takes each codeword that a
- * loop reads. So far, that is only true for ONLY_GREEN and COLORS_AND_CACHE. Before other loops, the program stops. */
+ * loop reads. A whole-color lookup can stop in the middle of a pixel. */
 #pragma once
 
 /* This codeword begins at the bit `from` of the data of a loop. It has this symbol, and ends at `to`. */
@@ -8,7 +8,7 @@
 /* The data has the bits of a codeword from there on, and of a number behind it. */
 #define LOOP_BITS(b, size, at) ((size) <= 1 << 30 && object((b)->data, size) && (at) <= (1u << 31) + 512 && ((at) >> 3) + 32 <= (size))
 #define LOOP_DATA(b, size, at) (object(b, sizeof(Buffers)) && LOOP_BITS(b, size, at))
-#define LOOP_FOLLOWED(s, b, l, style, bit, out) (!FOLLOWS || (LOOP_TELLS(s, style) && LOOP_AT(s, style, bit, out) && steps.part == STEP_GREEN && \
+#define LOOP_FOLLOWED(s, b, l, style, bit, out) (!FOLLOWS || (LOOP_TELLS(s, style) && LOOP_AT(s, style, bit, out) && LOOP_PART((b)->pixels, style, out) && \
 	NOTED_SAME(s, style, (l)->noted) && NEW_SAME(s, style, (b)->pixels, (l)->noted, out) && CACHE_FITS(s, style, (b)->cache, (l)->fresh, out)))
 
 /* After the look-ups of a segment, the program has only taken what belongs to it. The last look-up can have begun in front of its end and end behind it. */
@@ -17,7 +17,8 @@
 #define KNOWN_OUT(l, style) ((l)->out - (LOOKED_TOO_FAR(l, style) ? (l)->entry >> 5 : 0))
 #define LOOKS_FOLLOWED(s, b, l, style, wide) (LOOP_FOLLOWED(s, b, l, style, KNOWN_AT(l, style), KNOWN_OUT(l, style)) && \
 	(!FOLLOWS || !LOOKED_TOO_FAR(l, style) || (KNOWN_OUT(l, style) < (l)->stop && !((l)->entry & SPECIAL) && LOW_BITS((l)->looked, bits_at((b)->data, KNOWN_AT(l, style)), wide) && \
-		(l)->entry == ((b)->tables + (l)->tables)[(l)->looked & ((1u << (wide)) - 1)])))
+		(l)->entry == ((b)->tables + (l)->tables)[(l)->looked & ((1u << (wide)) - 1)] && \
+		((style) != GREEN_AND_CACHE || GREEN_WRITTEN(b, VALUE_THERE((b)->tables + (l)->tables, wide, 1u, 0, (l)->looked & ((1u << (wide)) - 1)))))))
 
 /* The program takes the codeword for a part of a color that isn't the last one. */
 /* Proof: separate */

@@ -472,18 +472,21 @@ static uint32_t any_hashes[__CPROVER_constant_infinity_uint];
 /* A file that defines KNOWS_STEPS also knows the program that runs next to a loop, see vp8l-follow.h. */
 #if defined CBMC && defined KNOWS_STEPS
 #include "proofs/memory/vp8l-follow.h"
-#define LOOP_STEPS , STEPS_CHANGE
+#define LOOP_STEPS , STEPS_CHANGE ALSO(green_says) ALSO(recent_says)
+#define LOOP_FINISHED(style, out) ((style) != WHOLE_COLORS || !FOLLOWS || (out) % 4 == 0)
 #else
 #define LOOP_STEPS
-#define LOOP_STATE_FOLLOWED(s, cache, style, bit) 1
+#define LOOP_FINISHED(style, out) 1
+#define LOOP_STATE_FOLLOWED(s, b, style, bit) 1
 #endif
 /* Read until there are so many bytes. A copy can add more. */
 #define LOOP_PROMISE(s, b, until, style, bits) PROMISE( \
 	READS(needs, s, b, until, style, bits) \
 	needs(CACHED(style) ? object((b)->cache, 4 * CACHE_ENTRIES) : missing((b)->cache)) \
-	needs(STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, (b)->cache, style, (s)->at)) \
+	needs(STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, b, style, (s)->at)) \
 	/* The segments lead to the tables of the tile that has the next pixel. */ \
 	needs(TILES_READ(s, (b)->segments, until, style)) \
+	needs((style) != WHOLE_COLORS || (s)->count != 1 || (s)->stop >= (until)) \
 	/* And these say what the codes of its group do. */ \
 	needs(TILES_SAY(s, (b)->tables, style, bits) && NEAR_SAYS((s)->near, PIXEL_SIZE(style), (s)->w)) \
 	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->row, (s)->y, (s)->fresh COLOR_NOTE LOOP_STEPS ALSO(tiles_say) ALSO(place_says) ALSO(place_singles); CACHED(style): whole((b)->cache); 1: whole((b)->pixels), *(b)->repeats) \
@@ -491,10 +494,12 @@ static uint32_t any_hashes[__CPROVER_constant_infinity_uint];
 	gives(CACHED(style) || returned != UNUSUAL) \
 	gives(returned == DAMAGED || ((s)->out >= BYTES_KEPT(style, before((s)->out)) && (s)->out <= (s)->end && ((style) != COLORS_AND_CACHE || (s)->out % 4 == 0))) \
 	gives(returned != OUT_OF_BITS || (s)->at > (s)->limit) \
+	gives(returned == DAMAGED || (style) != WHOLE_COLORS || (s)->count != 1 || (s)->stop == (until)) \
+	gives(returned != FINISHED || LOOP_FINISHED(style, (s)->out)) \
 	gives((s)->next >= 0 && (s)->next < (s)->count) \
 	gives(returned == DAMAGED || ROW_KNOWN(s, s, until, style)) \
 	/* No old pixel changes, and the new ones stay, too. */ \
-	gives(returned == DAMAGED || (STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, (b)->cache, style, (s)->at))) \
+	gives(returned == DAMAGED || (STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, b, style, (s)->at))) \
 	gives(!(any_old >= 0 && (uint32_t) any_old < (s)->gone + before((s)->out) / PIXEL_SIZE(style)) || its_color == before(its_color)) \
 )
 /* Proof: separate; cases OPAQUE:1 */

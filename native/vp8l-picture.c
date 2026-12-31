@@ -1014,7 +1014,7 @@ PROMISE(
 	needs(p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && object(p->cache, 4 * CACHE_ENTRIES) && object(p->pixels, PIXEL_BYTES(p) + BYTES_BEHIND))
 	needs(count >= 1 && count <= p->at && from == p->at - count && (copied || count == 1))
 	needs(copied ? COPY_FOLLOWED(b, p, 0, count) && (!FOLLOWS || COPY_FACTS(p, count, steps.distance)) : ONE_FOLLOWED(b, p))
-	writes(whole(p->cache), STEPS_CHANGE)
+	writes(whole(p->cache), STEPS_CHANGE ALSO(green_says) ALSO(recent_says))
 	gives(FOLLOWED(b, p))
 )
 {
@@ -1023,7 +1023,7 @@ PROMISE(
 	const int shift = 32 - p->cache_bits;
 	for (uint32_t i = 0; i < count; i++)
 	LOOP(
-		writes(i, whole(cache), STEPS_CHANGE)
+		writes(i, whole(cache), STEPS_CHANGE ALSO(green_says) ALSO(recent_says))
 		keeps(i <= count && (copied ? COPY_FOLLOWED(b, p, i, count) && (!FOLLOWS || steps.distance == entered(steps.distance)) : i ? FOLLOWED(b, p) : ONE_FOLLOWED(b, p)) && (!entered(steps.wrong) || steps.wrong))
 		lessens(count - i)
 	)
@@ -1305,6 +1305,7 @@ static void
 follow_picture(const Vp8lBits *b, const Vp8lPicture *p)
 PROMISE(
 	needs(STEPS_NEED(b, p) && p->done == 0 && IS_TOLD(p->style) && (!IN_CACHE(p) || (p->style == SIMPLE ? p->cache[any_place] == 0 : p->cache[1 + any_place] == UNWRITTEN || (any_place == 0 && p->cache[1] == 0))))
+	needs(GREEN_SEED(p))
 	needs(p->style == SIMPLE || (CACHED(p->style) == (p->cache_bits > 0) && p->at == 0 && p->symbols.fresh == 0 && p->symbols.cache_shift == 32 - p->cache_bits))
 	writes(followed, STEPS_CHANGE)
 	gives(followed && !steps.wrong && PICTURE_FOLLOWED(b, p))
@@ -1429,7 +1430,7 @@ PROMISE(
 	needs(!copied || !FOLLOWS || COPIES_OLD(SIMPLE, p->pixels, GONE(p), LAP_NOW(p), 4 * p->at, 4 * p->at, 4 * count, 4 * distance))
 	needs(!copied || !FOLLOWS || p->at < distance || !IS_COPIED(4 * p->at, 4 * (p->at - distance), 4 * count) || p->pixels[any_pixel] == p->pixels[any_source])
 	needs(!FOLLOWS || OLD_FOLLOWED(p->done))
-	writes(p->at, p->done PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	writes(p->at, p->done PIXEL_NOTE ALSO(green_says) ALSO(recent_says); p->cache != NULL: whole(p->cache))
 	gives(p->at == before(p->at) + count && p->done == before(p->done) + count && followed == before(followed) && PROGRESS_RIGHT(p) && PIXELS_STAY(p))
 	gives(any_old < 0 || (uint32_t) any_old >= before(p->done) || its_color == before(its_color))
 	gives(FOLLOWED(b, p))
@@ -1458,7 +1459,7 @@ place_pixels(Vp8lBits *b, Vp8lPicture *p, const uint16_t *tables, uint32_t symbo
 PROMISE(
 	SYMBOL_NEEDS(b, p, tables, symbol, group, begin)
 	needs(p->style == SIMPLE && !p->narrow && PLACES_RIGHT(p) && PROGRESS_RIGHT(p) && object(p->pixels, 4 * p->room + BYTES_BEHIND) && PIXELS_STAY(p))
-	writes(b->at, p->at, p->done, whole(p->pixels) PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	writes(b->at, p->at, p->done, whole(p->pixels) PIXEL_NOTE ALSO(green_says) ALSO(recent_says); p->cache != NULL: whole(p->cache))
 	gives(followed == before(followed) && (!returned || FOLLOWED(b, p)))
 	gives(p->at == before(p->at) + returned && p->done == before(p->done) + returned && PROGRESS_RIGHT(p) && returned <= p->all)
 	gives(!returned || (PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= before(p->done) || its_color == before(its_color))))
@@ -1509,7 +1510,7 @@ PROMISE(
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(p->done < p->all && x < (uint32_t) p->w && y <= (uint32_t) p->h && PRODUCT(y, p->w) + x == p->done && FOLLOWED(b, p))
-	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE ALSO(green_says) ALSO(recent_says); p->cache != NULL: whole(p->cache))
 	gives(TABLE_STAYS(p) && returned <= p->all && p->done == before(p->done) + returned && p->at == before(p->at) + returned)
 	gives(!returned || (PIXELS_STAY(p) && COLOR_SAME(p) && SINGLE_RIGHT(p) && PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && FOLLOWED(b, p)))
 	gives((!before(followed) || followed || tables_lost) && (!before(tables_lost) || tables_lost) && (p->groups.tiles || tables_lost == before(tables_lost)))
@@ -1553,7 +1554,7 @@ PROMISE(
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all && FOLLOWED(b, p))
-	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE ALSO(green_says) ALSO(recent_says); p->cache != NULL: whole(p->cache))
 	gives(TABLE_STAYS(p) && (!returned || (PIXELS_STAY(p) && COLOR_SAME(p) && SINGLE_RIGHT(p))))
 	gives(!returned || (PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at) && FOLLOWED(b, p)))
 	gives((!before(followed) || followed || tables_lost) && (!before(tables_lost) || tables_lost) && (p->groups.tiles || tables_lost == before(tables_lost)))
@@ -1568,7 +1569,7 @@ PROMISE(
 	uint32_t x = p->done - product(y, w);
 	while (p->done < until)
 	LOOP(
-		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE ALSO(green_says) ALSO(recent_says); p->cache != NULL: whole(p->cache))
 		keeps(x < w && y <= (uint32_t) p->h && PRODUCT(y, w) + x == p->done)
 		keeps(TABLE_STAYS(p) && SINGLE_RIGHT(p) && PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= entered(p->done) || its_color == entered(its_color)))
 		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done >= entered(p->done) && p->done - p->at == entered(p->done) - entered(p->at))
@@ -1604,7 +1605,7 @@ PROMISE(
 	TABLES_THERE(needs, p, 1)
 	needs(p->groups.tiles || !SLOT_IS_ANY(p) || SLOT_HAS(0, 0))
 	needs(p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache))
-	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES TILE_NOTES CACHE_CHANGES; p->cache != NULL: whole(p->cache))
+	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES TILE_NOTES CACHE_CHANGES ALSO(green_says) ALSO(recent_says); p->cache != NULL: whole(p->cache))
 	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments) && heap_can_fail)
 	gives(!returned || LOOP_NUMBERS(p))
 	/* Nobody has written to the cache. The color 0 belongs to the first place, unless no pixel can have it. */
@@ -1866,8 +1867,8 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && CACHED(p->style) && p->room <= 1 << 26 && p->at <= p->room)
 	needs(object(p->pixels, 4 * p->room) && object(p->cache, 4 * CACHE_ENTRIES))
 	needs(PROGRESS_RIGHT(p) && PLACES_RIGHT(p) && PIXELS_STAY(p))
-	needs(!FOLLOWS || (p->style == COLORS_AND_CACHE && p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && p->symbols.cache_shift == 32 - p->cache_bits && steps.cache_bits == p->cache_bits && PLACES_HAVE(p->cache)))
-	writes(p->style, p->repeats, whole(p->pixels), whole(p->cache), its_color CACHE_CHANGES ALSO(slot_loops))
+	needs(!FOLLOWS || (p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && p->symbols.cache_shift == 32 - p->cache_bits && steps.cache_bits == p->cache_bits && PLACES_HAVE(p->cache)))
+	writes(p->style, p->repeats, whole(p->pixels), whole(p->cache), its_color CACHE_CHANGES ALSO(green_says) ALSO(recent_says) ALSO(slot_loops))
 	gives(p->style == SIMPLE && PIXELS_STAY(p) && COLOR_SAME(p))
 	gives(!FOLLOWS || CACHE_FOLLOWED(p))
 )
@@ -1914,7 +1915,7 @@ PROMISE(
 #define LOOP_KNOWN(p) STAYS_KNOWN(&(p)->symbols, (p)->pixels, (p)->style, (p)->symbols.out, (p)->symbols.out)
 /* The program is at the same bit, and at the pixel that the loop reads next. */
 #define LOOP_IS_FOLLOWED(b, p) (!FOLLOWS || (IS_TOLD((p)->style) && (p)->symbols.cache_shift == 32 - (p)->cache_bits && steps.at == (b)->at && steps.done == (p)->symbols.gone + (p)->symbols.out / PIXEL_SIZE((p)->style) && steps.w == (p)->symbols.w && \
-	steps.all == (p)->symbols.all && steps.cache_bits == (p)->cache_bits && steps.part == STEP_GREEN && NOTED_SAME(&(p)->symbols, (p)->style, (p)->symbols.out) && \
+	steps.all == (p)->symbols.all && steps.cache_bits == (p)->cache_bits && LOOP_PART((p)->pixels, (p)->style, (p)->symbols.out) && NOTED_SAME(&(p)->symbols, (p)->style, (p)->symbols.out) && \
 	CACHE_FITS(&(p)->symbols, (p)->style, (p)->cache, (p)->symbols.fresh, (p)->symbols.out)))
 
 #ifdef CBMC
@@ -1965,8 +1966,9 @@ PROMISE(
 	/* The picture bound proved by below_limit in read_part also applies to the loop's pixel count. */
 	needs(p->symbols.all == p->all && p->symbols.all <= 1u << 28)
 	needs(LOOP_IS_FOLLOWED(b, p))
+	needs(p->style != WHOLE_COLORS || p->symbols.count != 1 || p->symbols.stop >= goal)
 	needs(LOOP_STATE(p) && LOOP_KNOWN(p) && goal <= p->symbols.end && (p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0))
-	writes(b->at, p->symbols, p->repeats, whole(p->pixels) PIXEL_NOTE ALSO(segments_say); p->cache != NULL: whole(p->cache))
+	writes(b->at, p->symbols, p->repeats, whole(p->pixels) PIXEL_NOTE ALSO(green_says) ALSO(recent_says) ALSO(segments_say); p->cache != NULL: whole(p->cache))
 	gives(SEGMENTS_KNOWN(&p->symbols, p->segments, p->style))
 	gives(returned == DAMAGED || LOOP_IS_FOLLOWED(b, p))
 	gives(STILL_FOLLOWED(before, p->style) && p->symbols.all == before(p->symbols.all))
@@ -1974,6 +1976,7 @@ PROMISE(
 	gives(p->symbols.gone == before(p->symbols.gone) && p->symbols.lap == before(p->symbols.lap) && (returned == DAMAGED || LOOP_KNOWN(p)))
 	gives(any_old < 0 || (uint32_t) any_old >= p->symbols.gone + before(p->symbols.out) / PIXEL_SIZE(p->style) || its_color == before(its_color))
 	gives(returned != FINISHED || p->symbols.out >= goal)
+	gives(returned != FINISHED || p->style != WHOLE_COLORS || !FOLLOWS || p->symbols.out % 4 == 0)
 	gives(returned != UNUSUAL || CACHED(p->style))
 	gives(returned == DAMAGED || p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0)
 	gives(returned == DAMAGED || (p->symbols.out >= BYTES_KEPT(p->style, before(p->symbols.out)) && p->symbols.out <= p->symbols.end))
@@ -2027,7 +2030,7 @@ PROMISE(
 	needs(p->done < until && until <= p->all && each == PIXEL_SIZE(p->style) && w == (uint32_t) p->w && PICTURE_FOLLOWED(b, p))
 	/* This row and everything behind it is in memory. */
 	needs(first_row < 1 << 15 && PRODUCT(first_row, p->w) <= p->done && p->done - PRODUCT(first_row, p->w) <= p->at)
-	writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, p->symbols, p->repeats, whole(p->pixels), whole(p->segments) TILE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, p->symbols, p->repeats, whole(p->pixels), whole(p->segments) TILE_NOTES PIXEL_NOTE ALSO(green_says) ALSO(recent_says); p->cache != NULL: whole(p->cache))
 	gives(TABLE_STAYS(p) && (returned == FINISHED || returned == DAMAGED || (returned == UNUSUAL && CACHED(p->style))))
 	gives(returned == DAMAGED || (PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= before(p->done) || its_color == before(its_color))))
 	gives(returned == DAMAGED || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
@@ -2102,7 +2105,7 @@ PROMISE(
 	const uint32_t each = has_green(p) ? 1 : 4, w = p->w;
 	while (p->done < until)
 	LOOP(
-		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, p->symbols, p->repeats, whole(p->pixels), whole(p->segments) TILE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, p->symbols, p->repeats, whole(p->pixels), whole(p->segments) TILE_NOTES PIXEL_NOTE ALSO(green_says) ALSO(recent_says); p->cache != NULL: whole(p->cache))
 		keeps(PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= entered(p->done) || its_color == entered(its_color)))
 		keeps(TABLE_STAYS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p))
 		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && LOOP_NUMBERS(p) && p->done >= entered(p->done) && p->done - p->at == entered(p->done) - entered(p->at))
@@ -2157,7 +2160,7 @@ PROMISE(
 	move_to_front(p->pixels, (size_t) each * p->at, (size_t) each * p->lap THESE_PLACES only_proof(, PIXEL_BYTES(p) + BYTES_BEHIND));
 }
 
-/* Proof: closed-tables; separate */
+/* Proof: closed-tables; separate; batch 48 */
 int
 read_picture_rows(Vp8lBits *b, Vp8lPicture *p, int y, int count)
 {
@@ -2182,7 +2185,7 @@ static int
 open_cache(Vp8lBits *b, Vp8lPicture *p)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits == 0 && p->cache == NULL)
-	writes(b->at, p->cache_bits, pointer(p->cache), heap ALSO(slot_codes) ALSO(slot_loops) CACHE_CHANGES)
+	writes(b->at, p->cache_bits, pointer(p->cache), heap ALSO(slot_codes) ALSO(slot_loops) CACHE_CHANGES ALSO(green_says) ALSO(recent_says))
 	gives(returned == 0 || (returned == 413 && heap_can_fail) || returned == 422)
 	gives(returned ? missing(p->cache) : p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
 	gives(returned || (p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache)))
@@ -2271,7 +2274,7 @@ static void
 begin_picture(Vp8lPicture *p, int w, int h, int opaque)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE)
-	writes(*p ALSO(slot_codes) ALSO(slot_loops) ALSO(segments_say) CACHE_CHANGES)
+	writes(*p ALSO(slot_codes) ALSO(slot_loops) ALSO(segments_say) CACHE_CHANGES ALSO(green_says) ALSO(recent_says))
 	gives(PICTURE_SIDES(p) && p->w == w && p->h == h && p->look_up == 8 && p->opaque == opaque && p->style == SIMPLE && !p->plain && !p->never_zero && !p->cache_bits)
 	gives(p->at == 0 && p->done == 0 && p->groups.tiles == 0 && p->groups.across == 1 && p->groups.shift == 0)
 	gives(PICTURE_BLOCKS(missing, p))
@@ -2290,13 +2293,14 @@ PROMISE(
 	TABLES_THERE(needs, p, 1)
 	needs(p->groups.tiles || !SLOT_IS_ANY(p) || SLOT_HAS(0, 0))
 	needs(p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache))
-	writes(p->lap, p->room, p->narrow, pointer(p->pixels), bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES TILE_NOTES CACHE_CHANGES; p->style != SIMPLE && p->cache != NULL: whole(p->cache))
+	writes(p->lap, p->room, p->narrow, pointer(p->pixels), bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES TILE_NOTES CACHE_CHANGES ALSO(green_says) ALSO(recent_says); p->style != SIMPLE && p->cache != NULL: whole(p->cache))
 	gives(returned || heap_can_fail)
 	gives(returned ? object(p->pixels, PIXEL_BYTES(p) + BYTES_BEHIND) : p->pixels == NULL || object(p->pixels, 1))
 	gives(returned && p->style != SIMPLE ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments))
 	gives(!returned || (PLACES_RIGHT(p) && !!p->narrow == (p->style == ONLY_GREEN) && PIXELS_STAY(p)))
 	gives(!returned || p->style == SIMPLE || (LOOP_NUMBERS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
 	gives(!returned || p->style == SIMPLE || !IN_CACHE(p) || p->cache[1 + any_place] == UNWRITTEN || (any_place == 0 && p->cache[1] == 0))
+	gives(!returned || GREEN_SEED(p))
 	gives(!returned || p->style == SIMPLE || p->symbols.fresh == 0)
 	gives(TABLE_STAYS(p) && SINGLE_RIGHT(p) && its_group == before(its_group) && its_byte == before(its_byte) && tables_lost == before(tables_lost))
 )
