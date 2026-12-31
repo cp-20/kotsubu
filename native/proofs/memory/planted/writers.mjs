@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the adjacent correction tail comes from the following square", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "Refine.bits (ACTarget.layout scan d.prior 1).tail", "Refine.bits (ACTarget.layout scan d.next 1).tail"],
+    ["an adjacent sign consumes the previous correction tail twice", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "RefinementPending.string scan d.prior d.between =", "RefinementPending.string scan d.prior (d.prior :: d.between) ="],
+    ["the adjacent record refers to the next layout", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "v b (ACTarget.layout scan d.prior 1)", "v b (ACTarget.layout scan d.next 1)"],
+    ["the adjacent sign count comes from the following square", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "ys.length = (note scan d.prior).signs", "ys.length = (note scan d.next).signs"],
+    ["the decoded square is the one after the end token", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "returned s scan d.prior v.odd", "returned s scan d.next v.odd"],
+    ["the adjacent run uses the opposite end mark", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "returned s scan d.prior v.odd", "returned s scan d.prior (!v.odd)"],
+    ["the end is placed in front of the signs", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "raw ++ RefinementNotice.output (batch scan d) v b", "RefinementNotice.output (batch scan d) v b ++ raw"],
+    ["the last slot of an adjacent pair is thrown away", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "raw ++ RefinementNotice.output", "raw.dropLast ++ RefinementNotice.output"],
     ["the count range includes a coefficient after the band", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "(List.range n).filter", "(List.range (n + 1)).filter"],
     ["a new sign at the band start is never counted", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "fresh scan q (i + j)", "fresh scan q (i + j + 1)"],
     ["the count recurrence uses the next magnitude", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "(fresh scan q i).toNat", "(fresh scan q (i + 1)).toNat"],
