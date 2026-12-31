@@ -432,6 +432,21 @@ export default [
 ];
 
 export const programs = [
+    ["the numbered word retains only sixteen bits", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "def narrow (x : Nat) := x % 2 ^ 32", "def narrow (x : Nat) := x % 2 ^ 16"],
+    ["the next row starts at the previous unshifted code", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "| x, 0 => narrow (2 * x)", "| x, 0 => narrow x"],
+    ["the start of a new row skips an extra word", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "| x, i + 1 => next (narrow (x + 1)) i", "| x, i + 1 => next (narrow (x + 2)) i"],
+    ["two symbols on a line use the same code", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "say s n (narrow (x + 1)) ks", "say s n (narrow x) ks"],
+    ["the low byte gives the following length", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "if s = k then some (narrow (256 * x + n))", "if s = k then some (narrow (256 * x + (n + 1)))"],
+    ["the value overlaps the high bit of the length byte", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "if s = k then some (narrow (256 * x + n))", "if s = k then some (narrow (128 * x + n))"],
+    ["a symbol is stored in its neighbor's slot", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "if s = k then some (narrow (256 * x + n))", "if s = k + 1 then some (narrow (256 * x + n))"],
+    ["a different symbol erases the watched code", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "256 * x + n)) else w", "256 * x + n)) else none"],
+    ["the next row advances by two code lengths", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "run s (n + 1) (next", "run s (n + 2) (next"],
+    ["the new code skips the last symbol of this row", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "next x line.length", "next x (line.length - 1)"],
+    ["the next length begins with an empty watch", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "more (say s n x line w)", "more (say s n x line none)"],
+    ["the first code already has its low bit set", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "run s 1 0 (rows table 1 16)", "run s 1 1 (rows table 1 16)"],
+    ["the longest row is never visited", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "run s 1 0 (rows table 1 16)", "run s 1 0 (rows table 1 15)"],
+    ["symbol 255 may escape the comparison with the final array", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "∀ s, s < 256 → ∀ v", "∀ s, s < 255 → ∀ v"],
+    ["the final slot receives the previous code", "proofs/Spec/JpegNumbered.lean", "Spec.JpegNumbered", "some v → out s = v", "some v → out s = v - 1"],
     ["a stored weight comes from the following parent", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "| .join i _ _ => sums i", "| .join i _ _ => sums (i + 1)"],
     ["a tied comparison can take the old pair", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "→ sums j < value sums x", "→ sums j ≤ value sums x"],
     ["a larger original weight may go first", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "w ≤ value sums b", "w ≤ value sums b + 1"],

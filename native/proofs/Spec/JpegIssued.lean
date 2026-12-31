@@ -42,7 +42,7 @@ def ready (tables : Array Alphabet) (output : Nat → Nat → Nat) (t : Item) : 
     ∃ a, tables[t.meaning.code]? = some a ∧ valid .jpeg a.size a.table ∧
       Assigned .jpeg a.table (output t.meaning.code) ∧ (a.table.lookup t.meaning.symbol).isSome
 
-private theorem bounds {size table symbol code} (v : valid .jpeg size table)
+theorem bounds {size table symbol code} (v : valid .jpeg size table)
     (has : (number .jpeg table).lookup symbol = some code) :
     code.Clean ∧ 1 ≤ code.size ∧ code.size ≤ 16 := by
   have ok := canonical _ _ _ v
