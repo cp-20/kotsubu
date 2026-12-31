@@ -2463,8 +2463,13 @@ PROMISE(
 	return 16 * *word + (bits ? __builtin_ctz(bits) : 0);
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-last-join.h"
+#endif
+
 /* Copy the tokens to a room for TOKENS, with those of odd entries. Returns the
  * number of tokens. */
+/* Proof: separate; z3 */
 STEP int
 last_join(const List *l, uint32_t *room)
 PROMISE(
@@ -2474,9 +2479,11 @@ PROMISE(
 )
 {
 	int n = 0, done = 0, end = 0, word = 0, first = 0;
+	only_proof(int consumed = 0, written = 0, finished = 1;)
 	for (int i; (i = next_odd(l, done, l->own_count)) < l->own_count;)
 	LOOP(
-		writes(i, n, done, end, word, first, whole(room))
+		writes(i, n, done, end, word, first, consumed, written, finished, whole(room))
+		keeps(done == consumed && n == written && finished == 1)
 		keeps(done >= 0 && done <= l->own_count && end >= 0 && end <= CHUNK && word >= 0 && word < 4 * CHUNK && first >= 0 && (first == 0 || first < done))
 		keeps(done >= 0 && done <= l->own_count && n >= 0 && n <= TOKENS && n + (l->own_count - done) <= TOKENS - AT_MOST)
 		lessens(l->own_count - done)
@@ -2485,10 +2492,17 @@ PROMISE(
 		/* This never happens. */
 		if (n + l->own_count - done > TOKENS - 2 * AT_MOST)
 			break;
+		only_proof(
+			const int until = i;
+			int request = i ? i - 1 : 0, begin_entry = 0, final_entry = 0, pending = -1;
+			finished = 0;
+		)
 		memcpy(room + n, l->tokens + done, (i - done) * sizeof(*room));
 		n += i - done;
 		done = i + 1;
 		const int from = i ? entry_with(l, i - 1, &word, &first) + 1 : 0, to = entry_with(l, i, &word, &first);
+		only_proof(__CPROVER_assert(request == i + 1 && from == begin_entry && to == final_entry,
+			"a replacement spans from just after its predecessor to the selected entry");)
 		if (l->level[to]) {
 			only_proof(NewPart record;)
 			n += put_new_level(room + n, l, smaller(from, to), to only_proof(, &record));
@@ -2499,9 +2513,22 @@ PROMISE(
 			room[n++] = run_token(blocks);
 		n += put_last_bits(room + n, l, from, to);
 	}
+	only_proof(const int until = l->own_count;)
 	memcpy(room + n, l->tokens + done, (l->own_count - done) * sizeof(*room));
+	only_proof(__CPROVER_assert(consumed == l->own_count && written == n + l->own_count - done,
+		"the trailing copy accounts for every slot and output word");)
 	return n + l->own_count - done;
 }
+
+#ifdef CBMC
+#undef put_last_bits
+#undef blocks_of
+#undef JOIN_LEVEL
+#undef put_new_level
+#undef entry_with
+#undef memcpy
+#undef next_odd
+#endif
 
 /* One more bit for all levels of n blocks */
 STEP Tokens
