@@ -439,6 +439,20 @@ export default [
 ];
 
 export const programs = [
+    ["the first AC scan may include the DC value", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "ac : 0 < scan.first", "ac : 0 ≤ scan.first"],
+    ["the first AC band extends past the end of the square", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "bound : scan.last < 64", "bound : scan.last ≤ 64"],
+    ["an AC refinement is treated as an initial band", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "first : scan.high = 0", "first : scan.high = 1"],
+    ["a sequential scan allows a common progressive end", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "progressive : scan.progressive = true", "progressive : scan.progressive = false"],
+    ["the initial AC tokens use the second table", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "Trailing.tokens mode 0 blocks", "Trailing.tokens mode 1 blocks"],
+    ["the first band forgets its first position", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "blocks scan.last scan.first xs", "blocks scan.last (scan.first + 1) xs"],
+    ["the remaining run includes the current first-scan square", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "then blocks - 1 else 0", "then blocks else 0"],
+    ["a full first-scan band carries the end of another square", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "then blocks - 1 else 0", "then blocks - 1 else 1"],
+    ["the first-band run cannot end on its last unfilled position", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "if endAt scan.first xs ≤ scan.last then blocks - 1", "if endAt scan.first xs < scan.last then blocks - 1"],
+    ["a pending first AC run consumes a bit in each empty block", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", ".ok ⟨start, left, scan.first, a⟩", ".ok ⟨start + 1, left, scan.first, a⟩"],
+    ["a carried first AC run skips two empty blocks at once", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", ".ok ⟨start, left, scan.first, a⟩", ".ok ⟨start, left - 1, scan.first, a⟩"],
+    ["an empty first AC block erases the existing means", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", ".ok ⟨start, left, scan.first, a⟩", ".ok ⟨start, left, scan.first, blank⟩"],
+    ["the initial AC byte reader overwrites the whole array", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "endAt scan.first xs,\n          write scan a xs", "endAt scan.first xs,\n          write scan blank xs"],
+    ["the initial AC byte reader drops the last payload bit", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "i + (s.stream part).length, remaining", "i + (s.stream part).length - 1, remaining"],
     ["the mean scan also consumes the first AC value", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "first := 0, last := 0", "first := 0, last := 1"],
     ["the progressive DC scan omits its low bit", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "high := 0, low := 0, parts", "high := 0, low := 1, parts"],
     ["the mean token encodes the previous value minus the current value", "proofs/Spec/JpegMeans.lean", "Spec.JpegMeans", "Events.dc 0 side (value - previous)", "Events.dc 0 side (previous - value)"],
