@@ -35,7 +35,7 @@ def fill (n : Nat) (kind : Nat → Nat) (value : Nat → Meaning) (out : Codes)
     (bits : Words) :=
   (List.range 5).foldl (pass n kind value out) bits
 
-private theorem through_slots {kind : Nat → Nat} (value : Nat → Meaning) (out : Codes)
+theorem through_slots {kind : Nat → Nat} (value : Nat → Meaning) (out : Codes)
     (table k i : Nat) (index : kind i = k) (slots : List Nat)
     (unique : ∀ j ∈ slots, kind j = k → j = i) (bits : Words) :
     slots.foldl (put kind value out table) bits k =

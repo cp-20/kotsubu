@@ -307,6 +307,21 @@ export default [
 ];
 
 export const programs = [
+    ["a JPEG trial renames both AC tables to DC", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "{ m with code := first }", "{ m with code := 0 }"],
+    ["a JPEG trial keeps the second code number", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "m.code = first + 1 then", "m.code = first then"],
+    ["a shared DC table changes its symbol", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "{ m with code := 0 }\n  else if ac", "{ m with code := 0, symbol := 0 }\n  else if ac"],
+    ["a shared AC table changes its plain width", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "{ m with code := 2 }\n  else m", "{ m with code := 2, plain := 0 }\n  else m"],
+    ["the first shared code uses the chroma header", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "dc && table == 0", "dc && table == 1"],
+    ["the last shared code uses the wrong alphabet", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "ac && table == 2", "ac && table == 3"],
+    ["a winning candidate sends the old code", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "then together table else apart table", "then apart table else apart table"],
+    ["the first trial is taken on the AC decision", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "if dc then candidate", "if ac then candidate"],
+    ["a rejected second trial loses the first one", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "together 2 middle else middle", "together 2 middle else start"],
+    ["the AC trial writes the preceding table", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "together 2 middle else middle", "together 1 middle else middle"],
+    ["a second candidate is based on the old words", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "together 2 middle else middle", "together 2 start else middle"],
+    ["a shared AC header updates the following slot", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "merge first (value i)", "merge first (value (i + 1))"],
+    ["a trial omits the last slot", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "pass n kind (fun i =>", "pass (n - 1) kind (fun i =>"],
+    ["a raw token is given the code of the first table", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "dc && m.code == 1", "dc && m.code == 4"],
+    ["the selected payload loses one correction bit", "proofs/Spec/JpegSharing.lean", "Spec.JpegSharing", "bits dc ac k) payload", "bits dc ac k) (payload / 2)"],
     ["the symbol pass ignores the last slot", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "(List.range n).foldl", "(List.range (n - 1)).foldl"],
     ["there is no final pass for raw tokens", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "(List.range 5).foldl", "(List.range 4).foldl"],
     ["the slot is written to the next kind", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "table ∧ kind i = k then", "table ∧ kind i + 1 = k then"],
