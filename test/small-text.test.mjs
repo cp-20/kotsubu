@@ -31,7 +31,8 @@ async function screen(file) {
 const windows = { "a window": { kind: "screen", w: 1280, h: 716, seed: 5, knobs: [0.25, 0.5, 0.5, 0, 0.3] }, "a page of black text": { kind: "text", w: 1000, h: 734, seed: 7, knobs: [0.4, 0.5, 0, 1, 0] },
     "a large window": { kind: "screen", w: 1913, h: 819, seed: 9, knobs: [0.3, 0.8, 0.2, 0, 1] } };
 // What may be wrong. With two rows and columns for each new one, it was 0.18 to 0.35 in all of these.
-const ways = { "WebP at quality 80": [0.1, { format: "webp" }], "WebP without losses": [0.02, { format: "webp", lossless: true }], PNG: [0.02, { format: "png" }], AVIF: [0.1, { format: "avif", quality: 80 }] };
+// Without a quality, it depends on the guess of what the recording needs: a page of text gets less than 80, and has 0.12.
+const ways = { "WebP at quality 80": [0.1, { format: "webp", quality: 80 }], "WebP without a quality": [0.13, { format: "webp" }], "WebP without losses": [0.02, { format: "webp", lossless: true }], PNG: [0.02, { format: "png" }], AVIF: [0.1, { format: "avif", quality: 80 }] };
 for (const [name, picture] of Object.entries(windows)) test(`small letters stay when a recording of ${name} becomes smaller`, async () => {
     const count = 3, { w, h, frames } = record({ move: "typing", count, ...picture, knobs: [...picture.knobs, 0.2, 0.2, 0.2] });
     const file = await sharp(Buffer.concat(frames.map(f => Buffer.from(f.pixels.buffer))), { raw: { width: w, height: h * count, channels: 4, pageHeight: h } }).gif({ delay: Array(count).fill(100) }).toBuffer(), source = await screen(file);
