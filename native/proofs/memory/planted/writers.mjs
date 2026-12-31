@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["the first gray word subtracts the saved red component", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "MeanAddress.half (p 0)", "MeanAddress.half (p 2)"],
+    ["a later gray word subtracts the first value from the current group", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "(x + (i - 1))", "(x + 0)"],
+    ["the gray width bound skips the last observed sample", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "i < n → range", "i + 1 < n → range"],
+    ["a gray observation binds the next word in the array", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "tokens[i]? = some t", "tokens[i + 1]? = some t"],
+    ["the gray raw field belongs to the previous call", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "r.raw y (x + i)", "r.raw y i"],
+    ["a gray DC field uses the second table", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "MeanField.Says 0 t", "MeanField.Says 1 t"],
+    ["the sign of a gray difference is reversed", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "(current - old)", "(old - current)"],
+    ["a recorded mean belongs to the next row", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "MeanGray.all p r x y n", "MeanGray.all p r x (y + 1) n"],
+    ["a short gray call includes a sentinel", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "n ≤ tokens.length ∧ tokens.take n", "n + 1 ≤ tokens.length ∧ tokens.take n"],
+    ["the prefix of the gray buffer includes all spare lanes", "proofs/Spec/JpegMeanPlain.lean", "Spec.JpegMeanPlain", "tokens.take n =", "tokens.take (n + 7) ="],
     ["the DC vector uses an unwritten sentinel after the last block", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "k < xs.length →", "k + 1 < xs.length →"],
     ["the mean buffer skips the first payload", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "tokens[k]? = some t", "tokens[k + 1]? = some t"],
     ["a DC observation counts as two copies of its word", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "b.raw = [t]", "b.raw = [t, t]"],
