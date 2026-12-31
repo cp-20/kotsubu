@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["a quiet refinement square may have a unit magnitude", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "2 ^ scan.low ≠ 1", "2 ^ scan.low ≠ 2"],
+    ["the quiet band excludes its last place", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "→ i ≤ scan.last →", "→ i < scan.last →"],
+    ["a new sign means a magnitude of two", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "2 ^ scan.low = 1 := by", "2 ^ scan.low = 2 := by"],
+    ["the test for a new sign starts one coefficient late", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "(cells scan q) scan.first (scan.last", "(cells scan q) (scan.first + 1) (scan.last"],
+    ["a blank place produces a false correction bit", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "| _ => none", "| _ => some false"],
+    ["an old refinement level inverts its correction", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "| .old _ b => some b", "| .old _ b => some (!b)"],
+    ["the refinement path reuses the previous coefficient", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", ":: path xs (i + 1) n", ":: path xs i n"],
+    ["one extra place is consumed before an end", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "(path xs i n).length = n", "(path xs i n).length = n + 1"],
+    ["a quiet writer reorders the previous and current corrections", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "finish (early ++ path xs (k + early.length) n)", "finish (path xs (k + early.length) n ++ early)"],
+    ["a quiet writer adds a pending block", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "early.length) n) blocks := by", "early.length) n) (blocks + 1) := by"],
     ["the DC kind is classified by component number", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "b.side = side ∧ size", "b.channel = side ∧ size"],
     ["the DC directory includes one extra unused slot", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "j < s.n ∧ s.kind", "j ≤ s.n ∧ s.kind"],
     ["the slot multiplier loses the table side", "proofs/Spec/JpegMeanKinds.lean", "Spec.JpegMeanKinds", "s.kind j = 16 * side", "s.kind j = 8 * side"],
