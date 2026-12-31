@@ -439,6 +439,22 @@ export default [
 ];
 
 export const programs = [
+    ["the joined payload loses its first correction", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "CorrectionString.word (if joined then bs else [])", "CorrectionString.word (if joined then bs.drop 1 else [])"],
+    ["corrections already present in the sign are emitted again", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "if joined then [] else bs", "if joined then bs else bs"],
+    ["a split sign sends only the corrections after the first", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "if joined then [] else bs", "if joined then [] else bs.drop 1"],
+    ["a refinement skip omits the raw group after it", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "[RefineStep.skip] ++ CorrectionString.tokens bs", "[RefineStep.skip]"],
+    ["the new level uses another zero count", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "[sign (zeros op.path) positive (fieldWord joined bs)]", "[sign (zeros op.path + 1) positive (fieldWord joined bs)]"],
+    ["a split refinement level is written with the opposite sign", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "[sign (zeros op.path) positive (fieldWord joined bs)]", "[sign (zeros op.path) (!positive) (fieldWord joined bs)]"],
+    ["corrections on the same level are reversed", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "CorrectionString.tokens (extra joined bs)", "CorrectionString.tokens (extra joined bs).reverse"],
+    ["a vacant sixteenth position becomes a negative level", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "| .skip => 0", "| .skip => -1"],
+    ["a fresh value is refined at the next higher bit", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "=> RefineStep.value positive scan.low", "=> RefineStep.value positive (scan.low + 1)"],
+    ["the instruction also counts the following code's first bit", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "(level scan op.kind) (s.stream (words op))", "(level scan op.kind) (s.stream (words op) ++ [true])"],
+    ["an occupied level may be replaced by a new sign", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "Valid scan c op.path ∧ last.levels[last.k]! = 0", "Valid scan c op.path ∧ last.levels[last.k]! ≠ 0"],
+    ["a queue of refinement instructions can end in a skip", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "last.k < scan.last ∧ zeros op.path = 15", "last.k ≤ scan.last ∧ zeros op.path = 15"],
+    ["an incomplete skip has as many zeros as a full one", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "last.k < scan.last ∧ zeros op.path = 15", "last.k < scan.last ∧ zeros op.path = 14"],
+    ["the sign token accepts all sixteen preceding zeros", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "zeros op.path < 16 ∧", "zeros op.path ≤ 16 ∧"],
+    ["the sign code takes a fourteenth inline correction", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "(bits op.path).length ≤ 13", "(bits op.path).length ≤ 14"],
+    ["every refinement instruction is claimed to consume two places", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "c.k < out.k ∧", "c.k + 1 < out.k ∧"],
     ["a raw correction word begins with a one even if empty", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "| [] => ⟨0, 0⟩", "| [] => ⟨0, 1⟩"],
     ["a raw correction string is folded from the wrong end", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "(RefineWords.digit b).join .jpeg (word bs)", "(word bs).join .jpeg (RefineWords.digit b)"],
     ["the first correction is inverted when building the word", "proofs/Spec/JpegCorrectionString.lean", "Spec.JpegCorrectionString", "(RefineWords.digit b).join", "(RefineWords.digit (!b)).join"],
