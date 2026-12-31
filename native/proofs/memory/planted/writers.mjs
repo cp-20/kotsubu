@@ -635,6 +635,18 @@ export default [
 ];
 
 export const programs = [
+    ["a luma square uses the color tables", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "then 0 else 1", "then 1 else 1"],
+    ["the second color uses the luma tables", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "if b.channel = 0 then 0", "if b.channel = 0 ∨ b.channel = 2 then 0"],
+    ["a mean updates the next predictor", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "i = b.channel then", "i = b.channel + 1 then"],
+    ["a mean update also erases the other channels", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "then b.q 0 else p i", "then b.q 0 else 0"],
+    ["a predictor keeps the first AC level", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "then b.q 0 else p i", "then b.q 1 else p i"],
+    ["a row starts all components from the first predictor", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "xs.foldl advance p", "xs.foldl advance (fun _ => p 0)"],
+    ["the emitted DC difference uses a shared color predictor", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "m b.side (p b.channel) b.q", "m b.side (p b.side) b.q"],
+    ["the observed predictor is already updated", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "Observed b.side (p b.channel)", "Observed b.side (b.q 0)"],
+    ["the observed row forgets each predictor as it goes", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "follows (advance p b) bs", "follows p bs"],
+    ["the computed stream forgets the preceding block", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "inputs m (advance p b) bs", "inputs m p bs"],
+    ["an extra copy of the first token is stored at a row split", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "b.words m p ++ inputs", "b.words m p ++ (b.words m p).take 1 ++ inputs"],
+    ["the physical sequence reverses every square's words", "proofs/Spec/JpegSequentialPredict.lean", "Spec.JpegSequentialPredict", "= xs.flatMap Block.raw", "= xs.flatMap (fun t => t.raw.reverse)"],
     ["a shifted AC list begins one coefficient late", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "endAt k (levels low xs)", "endAt (k + 1) (levels low xs)"],
     ["a coefficient at the end requires an initial marker", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "if endAt scan.first xs ≤ scan.last then", "if endAt scan.first xs ≤ scan.last + 1 then"],
     ["a stored end records the following run", "proofs/Spec/JpegInitialBytes.lean", "Spec.JpegInitialBytes", "ACFinal.says a b blocks", "ACFinal.says a b (blocks + 1)"],
