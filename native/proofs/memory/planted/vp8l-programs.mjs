@@ -3,6 +3,17 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the retained table belongs to the following group", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "bank (t.slot k) = source k", "bank (t.slot k) = source (k + 1)"],
+    ["an evicted group treats its old slot as a hit", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "if t.slot key < slots ∧ t.group (t.slot key) = key then bank", "if t.slot key < slots then bank"],
+    ["a WebP table hit erases the bank", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "= key then bank", "= key then fun _ _ => 0"],
+    ["the freshly built table is written one position late", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "if i = pos then data", "if i = pos + 1 then data"],
+    ["replacing a tile group clears the other table slots", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "then data else bank i", "then data else fun _ => 0"],
+    ["the new group uses the old bytes of its slot", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "then data else bank i", "then bank i else bank i"],
+    ["a hit obtains its neighbor's table", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "bank pos = source key", "bank (pos + 1) = source key"],
+    ["only the other slots may change on a miss", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "install t bank key pos data i = bank i", "install t bank key pos data i = bank pos"],
+    ["the rebuilt WebP table swaps two bytes", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "correct (choice.load needed) (install t bank key pos data) source", "correct (choice.load needed) (install t bank key pos (fun j => data (j ^^^ 1))) source"],
+    ["a table still needed on this line loses its backlink", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "updated.slot (t.group i) = i", "updated.slot (t.group i) = pos"],
+    ["the retained table serves the following byte", "proofs/Spec/Vp8lSlotBytes.lean", "Spec.Vp8lSlotBytes", "i j = source (t.group i) j", "i j = source (t.group i) (j + 1)"],
     ["the circular hand advances beyond the last slot", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "pos + 1 < slots then", "pos + 1 ≤ slots then"],
     ["the hand skips the first slot when it wraps", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "then pos + 1 else 0", "then pos + 1 else 1"],
     ["one WebP slot is skipped in each turn", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "then pos + 1 else 0", "then pos + 2 else 0"],
