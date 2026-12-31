@@ -15,6 +15,17 @@
 | Photos as AVIF, for the same look | -0.7 % | -0.9 % |
 | Screenshots, drawings, charts and icons as WebP | -1.7 % | -0.6 % |
 
+All still pictures together, compared with 0.12.0. Photos as WebP and all JPEG files hardly change:
+
+| 1,282 public still pictures, 360 pixels | Bytes, all together | On average | Points, on average | Below 71 points |
+| --- | ---: | ---: | ---: | ---: |
+| WebP, the usual format | -0.4 % | -1.4 % | 81.8 → 81.8 | 47 → 41 |
+| `accept` with AVIF and WebP | -1.6 % | -2.6 % | 82.6 → 82.2 | 27 → 27 |
+| `format: "jpeg"` | 0.0 % | 0.0 % | 78.6 → 78.6 | 28 → 28 |
+| `format: "avif"` | -1.6 % | -2.5 % | 79.6 → 79.7 | 26 → 26 |
+
+With 1000 pixels, WebP files are 0.7 % smaller on average, files with `accept` 2.2 % and AVIF files 2.7 %, with the same points within 0.2.
+
 - **WebP animations have a new default.** They had Q80, and now each one gets the quality that it needs. For the files of before, write `quality: 80`, or `Quality: 80` in Go.
 - **Long animations convert now, instead of ending with `LIMIT_EXCEEDED`,** and that can take seconds. On a free Cloudflare Worker,
   [refuse them first](docs/limits.md#long-animations).
