@@ -623,6 +623,18 @@ export default [
 ];
 
 export const programs = [
+    ["the DC interval starts from the current rather than previous mean", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "(q 0 - previous)", "(q 0 - q 0)"],
+    ["the sequential block uses the first AC level for its mean", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "(q 0 - previous)", "(q 1 - previous)"],
+    ["the DC and AC intervals use opposite tables", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "∧ observed q t e side ∧", "∧ observed q t e (1 - side) ∧"],
+    ["the last AC position is dropped from the block", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "adjacent q r 64 ∧", "adjacent q r 63 ∧"],
+    ["the final AC slot is separated by a gap", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "Final t e side (r + 1)", "Final t e side (r + 2)"],
+    ["the DC interval follows the AC block", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "raw = SequentialDC.words a b ++ t", "raw = t ++ SequentialDC.words a b"],
+    ["the observed square uses the progressive packing shift", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", ".map (TokenBuffer.value s.mode)", ".map (TokenBuffer.value 1)"],
+    ["the checked fit includes an out-of-range previous mean", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "Events.fits s.mode (SquareBytes.words s.mode side previous q)", "Events.fits s.mode (SquareBytes.words s.mode side (previous + 1) q)"],
+    ["the sequential bytes reader starts after one extra bit", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "(w.bits .jpeg).length + (s.stream left).length", "(w.bits .jpeg).length + (s.stream left).length + 1"],
+    ["the physical slot of the sequential token starts one word late", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "(left.length + i) x", "(left.length + i + 1) x"],
+    ["the sequential reader ends at the bit before the block", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", "start + (s.stream xs).length", "start"],
+    ["the recovered square interchanges two coefficients", "proofs/Spec/JpegSequentialBytes.lean", "Spec.JpegSequentialBytes", ", array q⟩", ", array (fun k => q (if k < 2 then 1 - k else k))⟩"],
     ["the prefix moves each observed word by one slot", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "(left ++ xs ++ right)[left.length + i]?", "(left ++ xs ++ right)[left.length + i + 1]?"],
     ["one physical position picks its neighbor", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "∃ t, xs[i]? = some t", "∃ t, xs[i + 1]? = some t"],
     ["a repeated physical word gets an empty payload", "proofs/Spec/JpegPhysicalWords.lean", "Spec.JpegPhysicalWords", "TokenBuffer.value s.mode t = x", "TokenBuffer.value s.mode t = 0"],
