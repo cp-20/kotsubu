@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["the final quiet position is omitted", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "scan.last + 1 - scan.first", "scan.last - scan.first"],
+    ["a pending block begins at zero", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "⟨scan.first, array", "⟨0, array"],
+    ["the previous approximation is already at the new precision", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "array scan q (scan.low + 1)", "array scan q scan.low"],
+    ["the correction walk begins on the next coefficient", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "(cells scan q) scan.first (length scan)⟩", "(cells scan q) (scan.first + 1) (length scan)⟩"],
+    ["a pending square stops at the final coefficient", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", ".path.length = scan.last + 1", ".path.length = scan.last"],
+    ["a quiet writer discards every correction", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "ACEnd.finish (block scan q).path n", "ACEnd.finish [] n"],
+    ["the pending run uses one fewer block", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "ACTarget.layout scan q n =", "ACTarget.layout scan q (n - 1) ="],
+    ["the through state uses the old precision", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "ACState.Through scan.low", "ACState.Through (scan.low + 1)"],
+    ["a corrected block is still the coarse approximation", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "= array scan q scan.low := by", "= array scan q (scan.low + 1) := by"],
+    ["the last square loses the sign of every coefficient", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "= Dense.array q := by", "= Dense.array (fun i => -q i) := by"],
     ["a quiet refinement square may have a unit magnitude", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "2 ^ scan.low ≠ 1", "2 ^ scan.low ≠ 2"],
     ["the quiet band excludes its last place", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "→ i ≤ scan.last →", "→ i < scan.last →"],
     ["a new sign means a magnitude of two", "proofs/Spec/JpegRefinementQuiet.lean", "Spec.JpegRefinementQuiet", "2 ^ scan.low = 1 := by", "2 ^ scan.low = 2 := by"],
