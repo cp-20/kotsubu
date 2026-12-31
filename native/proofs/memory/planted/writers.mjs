@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["the old correction batch follows the new prefix", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "d.old ++ d.left", "d.left ++ d.old"],
+    ["the previous run can include an extra square", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "d.old.length ≤ 32735", "d.old.length ≤ 32736"],
+    ["the current list can contain a thirty-third square", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "(batch d).length ≤ 32", "(batch d).length ≤ 33"],
+    ["the quiet check skips the last pending square", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "∀ q ∈ waiting d,", "∀ q ∈ (waiting d).dropLast,"],
+    ["the first signed square must have no sign", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "¬ RefinementQuiet.quiet scan d.next", "RefinementQuiet.quiet scan d.next"],
+    ["the first record skips the following square", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "start scan d.old d.left d.next d.right", "start scan d.old d.left d.next d.right.tail"],
+    ["the leading record counts the signed square", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "selectedEnd (waiting d).length", "selectedEnd ((waiting d).length + 1)"],
+    ["the incoming end ignores its mark", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "(waiting d).length v.odd", "(waiting d).length false"],
+    ["the immediate case leaves a spurious zero token", "proofs/Spec/JpegRefinementFirst.lean", "Spec.JpegRefinementFirst", "(record scan d) v b = [] := by", "(record scan d) v b = [0] := by"],
     ["the adjacent correction tail comes from the following square", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "Refine.bits (ACTarget.layout scan d.prior 1).tail", "Refine.bits (ACTarget.layout scan d.next 1).tail"],
     ["an adjacent sign consumes the previous correction tail twice", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "RefinementPending.string scan d.prior d.between =", "RefinementPending.string scan d.prior (d.prior :: d.between) ="],
     ["the adjacent record refers to the next layout", "proofs/Spec/JpegRefinementPair.lean", "Spec.JpegRefinementPair", "v b (ACTarget.layout scan d.prior 1)", "v b (ACTarget.layout scan d.next 1)"],
