@@ -50,9 +50,9 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
   same points, that's 6 % less for screenshots, 8 % for drawings, 1.9 % for photos and 1 % for scans and prints. At 80, it's 3.4, 3.1, 0.7 and 0.5 %. For
   photos in JPEG files it starts at 85, with 1 % at 90. It takes up to 0.1 ms with 360 pixels. Without `quality`, hardly anything changes.
 - **Fewer WebP files look bad without `quality`.** The guess now also counts colors that get lost, and a few bad squares on much empty ground, such as
-  thin colored lines, small letters or an object in front of a wall. Pictures that need more than quality 80 can get up to 88. Of 594 public pictures with
-  360 pixels, 14 have less than 71 points now, and not 32. With 1000 pixels, it's 13 instead of 32. All together, PNG files take 2 to 3 % more bytes, and
-  the original files, which are mostly photos in JPEG files, 2 % less to 2 % more. It takes 0.02 ms.
+  thin colored lines, small letters or an object in front of a wall. Pictures that need more than quality 80 can get up to 88. Of 594 public pictures, 18 have
+  less than 71 points now with 360 pixels, and not 20, and 11 instead of 21 with 1000 pixels. If the source is a PNG file that has this size already, it's 14 instead of 32, and
+  13 instead of 32. The original files, which are mostly photos in JPEG files, become 2 % smaller to 2 % larger, and such PNG files 2 to 3 % larger. It takes 0.02 ms.
 - **JPEG files take less time where a result is about 4 or 8 times smaller,** up to 10 %, for example 11.4 → 10.5 ms. Photos of some cameras are faster, too:
   those with a restart marker behind every 16 blocks, such as from an Olympus TG-4 or TG-6 or a Kodak DC290. At 360 pixels, eight of them took 4 to 23 % less, for example
   28 → 21.5 ms. Every pixel is the same as before.
