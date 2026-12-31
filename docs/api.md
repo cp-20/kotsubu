@@ -77,7 +77,7 @@ returns the original, a repacked JPEG file or a vector.
 | --- | --- | --- |
 | Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about twice as large, or 1.5 times with `accept` |
 | A smaller file | A low `quality`, such as 50 | The look |
-| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 5 % for still AVIF files, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP, 70 % for drawings as PNG and 100 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
+| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 5 % for still AVIF files, 2 to 12 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP, 70 % for drawings as PNG and 100 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 3 to 5 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
@@ -486,6 +486,12 @@ the next, and codes each block in the way that seems best at first. Files of pho
 15 % and those of drawings 30 to 50 %. Pictures that get smaller also have the shorter
 filter. With `"small"`, it tries nearly all ways that it knows for each small block of a still picture. Files are then
 2 to 5 % smaller, and take about twice as long. At Q100, all pixels stay exact. The transparency of an animation always does.
+
+With `effort: "small"`, each part of an animation can move on its own: people, leaves, or a window over another one. A block of 8, 16, 32 or 64 pixels
+then tells how far it went since the last frame, in quarters of a pixel. Otherwise, only the whole picture moves. Animations with a
+camera or drawn scenes are 12 % smaller at the same look, and some almost by half. For recordings of screens, it's 2 to 7 %, mostly from those
+with something that moves. A few get up to 2 % larger. It takes about
+1.4 times as long as the default, and at most twice.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,

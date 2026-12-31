@@ -36,8 +36,12 @@ typedef struct {
 	int steps, color_steps;      /* how far these modes are turned */
 	Around around;               /* the brightness, for that */
 	int factors[2];              /* of the brightness, for both colors */
-	int ends[PLANES][4];         /* for each transform, one more than the number of the last wave, or 0 */
-	uint8_t transforms[4];       /* of the brightness, enum Transform */
+	/* In a later frame, a block of 16 x 16 pixels can have a transform for each quarter, or four of 4 x 4. Then these are for the
+	 * brightness: whether it is so, for which quarters, and the ends of four transforms for each of them. */
+	int parted;
+	uint8_t quartered[4];
+	int ends[PLANES][MOST_PARTS]; /* for each transform, one more than the number of the last wave, or 0 */
+	uint8_t transforms[MOST_PARTS]; /* of the brightness, enum Transform */
 	const Palette *palettes[2];  /* for flat modes, or NULL */
 } Block;
 

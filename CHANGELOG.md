@@ -58,6 +58,22 @@ which saves 6 % without any loss.
 - After photos at Q80, one after the other, a Go program had 30 MB at 360 pixels, 39 at 1000 and 74 at 2000. With WebP files, that's 27, 32 and 41 MB.
 - Animations can't become AVIF there yet. `AutoFormat` makes WebP or PNG files of them, and `Format: kotsubu.AVIF` gives the error `ErrUnsupportedConversion`.
 
+**With `effort: "small"`, AVIF animations in which things move are up to 46 % smaller.** Until now, a frame could only move as a whole.
+Now each block can tell where it was in the last frame, also in quarters of a pixel, and blocks with an edge can be split for its difference.
+Files at the same score of SSIMULACRA2, against `effort: "small"` of 0.11.0:
+
+| Public animations, at most 360 pixels | Files | Mean | Median | Smallest and largest change | CPU time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| With a camera or drawn scenes | 19 | -12 % | -8 % | -46 % to 0 % | 246 → 306 ms |
+| Recordings of screens | 44 | -5.5 % | -2 % | -31 % to +1.5 % | 49 → 63 ms |
+| Recordings of screens, not used for tuning | 19 | -2 % | -0.3 % | -24 % to +2.4 % | 31 → 40 ms |
+
+The worst frame of each file improved about as much. Seven of the 82 files grew by more than 0.5 %. The times are means on an AMD EPYC 9V74,
+for all files of these sets that fit. They are about 1.4 times those of the default.
+
+- Nothing changes with the default `effort: "balanced"`. Its files have the same bytes.
+- `kotsubu/avif` and the whole package are 13 KB larger, or 7 KB with gzip.
+
 ## 0.11.0
 
 Most files get smaller: animations with `format: "auto"` by half, AVIF files of screenshots and drawings by 11 to 19 %, other AVIF animations by

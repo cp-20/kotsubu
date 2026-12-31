@@ -174,7 +174,7 @@ exact_change(const uint8_t *at, const uint8_t *before, vec *waves)
  * all of them cost at least as much as a limit, otherwise the mode, with the
  * levels and the end of each transform. The limit becomes its cost. */
 STEP int
-code_exactly(uint8_t *const *at, int planes, int has_above, int has_left, int *limit, int16_t (*levels)[256], int (*ends)[4])
+code_exactly(uint8_t *const *at, int planes, int has_above, int has_left, int *limit, int16_t (*levels)[256], int (*ends)[MOST_PARTS])
 {
 	int least = *limit;
 	vec waves[MODES_TO_TRY][2][8];

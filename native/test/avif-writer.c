@@ -150,6 +150,7 @@ check(int frames, int pattern)
 	const int least = pattern < 0 ? 1 : 20, quality = some(4) ? least + some(100 - least) : 100, alpha = pattern < 0 ? some(KINDS_OF_ALPHA) : 0;
 	const enum AvifInput input = quality == 100 || alpha || frames > 1 ? AVIF_PIXELS : some(3);
 	const int halved = input == AVIF_HALVED || (input == AVIF_PIXELS && some(2));
+	const enum Effort effort = some(3);
 	const unsigned plays = some(3) ? some(5) : (unsigned) some(-1);
 	/* What the colors mean: nothing, two numbers, or a profile */
 	uint8_t colors[3000];
@@ -158,12 +159,12 @@ check(int frames, int pattern)
 		colors[i] = kind == 1 ? (const uint8_t[]) { 1, 9, 12, 13, 16, 18 }[some(3) + 3 * i] : some(256);
 	/* Without losses, a file with a profile has the numbers of sRGB. */
 	const int usual = !kind || (kind == 2 && quality == 100), primaries = usual ? 1 : kind == 1 ? colors[0] : 2, transfer = usual ? 13 : kind == 1 ? colors[1] : 2;
-	char name[140];
-	snprintf(name, sizeof(name), "%d x %d, quality %d, alpha %d, input %d, halved %d, %d frames, %u plays, %d bytes for colors", width, height, quality, alpha, input, halved, frames, plays, size_of_colors);
+	char name[160];
+	snprintf(name, sizeof(name), "%d x %d, quality %d, alpha %d, input %d, halved %d, %d frames, %u plays, %d bytes for colors, effort %d", width, height, quality, alpha, input, halved, frames, plays, size_of_colors, effort);
 	const size_t size = (size_t) 4 * width * height;
 	uint8_t *const rgba = malloc(size * frames);
 	unsigned durations[1000];
-	AvifWriter *const w = avif_new(&(AvifSettings) { .width = width, .height = height, .quality = quality, .input = input, .halved = halved, .frames = frames, .plays = plays,
+	AvifWriter *const w = avif_new(&(AvifSettings) { .width = width, .height = height, .quality = quality, .input = input, .halved = halved, .effort = effort, .frames = frames, .plays = plays,
 		.colors = colors, .colors_size = size_of_colors });
 	for (int i = 0; i < frames; i++) {
 		uint8_t *const now = rgba + size * i, *const before = i ? now - size : NULL;
@@ -174,6 +175,16 @@ check(int frames, int pattern)
 			paint_pattern(now, width, height, pattern, i & 1);
 		else if (i && some(2))
 			memcpy(now, before, size / 4 / height * some(height + 1) * 4);
+		else if (i && some(2)) {
+			/* Two halves of the last frame can move in different ways. */
+			for (int half = 0; half < 2; half++) {
+				const int across = (int) some(17) - 8, down = (int) some(17) - 8;
+				for (int y = half * height / 2; y < (half + 1) * height / 2; y++)
+					for (int x = 0; x < width; x++)
+						if (x + across >= 0 && x + across < width && y + down >= 0 && y + down < height)
+							memcpy(now + 4 * (y * width + x), before + 4 * ((y + down) * width + x + across), 4);
+			}
+		}
 		uint8_t *const planes = input == AVIF_PIXELS ? NULL : planes_of(now, width, height, input);
 		/* The writer only compares the rows that can be different, or a few more. */
 		const size_t row = (size_t) 4 * width;

@@ -3,7 +3,7 @@
 #pragma once
 #include <string.h>
 #include "encoder.h"
-#include "encoder-moves.h"
+#include "encoder-later.h"
 
 /* These run once for a picture, or for few blocks. */
 #pragma clang attribute push(__attribute__((minsize)), apply_to = function)
@@ -193,6 +193,8 @@ tile_side(int width)
 /* What moves in a later frame, see encoder-later.h */
 typedef struct {
 	int kinds;                   /* of blocks */
+	int guided;                  /* Blocks can have vectors, and kinds other numbers. */
+	int parts;                   /* Vectors can have parts of a pixel. */
 	int new;                     /* The frame before had other ones, or none. */
 	Shift shift, before;         /* of this frame and the last one */
 	/* Where decoders have the last frame and the earlier one that is used, and where they put this one */
@@ -209,24 +211,17 @@ add_segments(Bits *b, const Moves *m)
 		return;
 	}
 	add_bits(b, 5, 3);
-	add_bits(b, 0, 5);
-	add_bits(b, 8, 4);           /* always from the same frame */
-	add_bits(b, 0, 2);
-	add_bits(b, 0, 5);
-	add_bits(b, 9, 4);           /* from the last one, */
-	add_bits(b, 1, 2);           /* and the same place */
-	add_bits(b, 0, 5);
-	add_bits(b, 9, 4);
-	add_bits(b, 3, 2);           /* without a difference */
-	if (m->kinds > 3) {
+	/* Where all blocks of a kind come from: this frame (0), the last one (1), the last one that moves as a whole (2), or an earlier one
+	 * (3). Then whether they have no difference, and no vectors. */
+	static const uint8_t features[ALL_KINDS][3] = { [OWN] = { 0, 0, 0 }, [CHANGED] = { 1, 0, 1 }, [SAME] = { 1, 1, 1 }, [MOVED] = { 2, 0, 1 }, [BACK] = { 3, 0, 1 }, [GUIDED] = { 1, 0, 0 } };
+	uint8_t kinds[ALL_KINDS];
+	for (int i = 0; i < ALL_KINDS; i++)
+		kinds[number_of_kind(i, m->guided)] = i;
+	for (int i = 0; i < m->kinds; i++) {
+		const uint8_t *const f = features[kinds[i]];
 		add_bits(b, 0, 5);
-		add_bits(b, 10, 4);  /* from the second reference, */
-		add_bits(b, 1, 2);   /* which moves as a whole */
-	}
-	if (m->kinds > 4) {
-		add_bits(b, 0, 5);
-		add_bits(b, 11, 4);  /* from the third one, which is an earlier frame, */
-		add_bits(b, 1, 2);
+		add_bits(b, 8 + f[0], 4);
+		add_bits(b, 2 * f[1] + f[2], 2);
 	}
 	for (int i = m->kinds; i < 8; i++)
 		add_bits(b, 0, 8);
@@ -287,7 +282,7 @@ add_place(Bits *b, int number, const Moves *m)
 		add_bits(b, 0, 1);   /* and needs others. */
 	add_bits(b, 0, 1);           /* Probabilities adapt. */
 	/* With palettes, and only with whole vectors if nothing moves by a part of a pixel */
-	const int parts = number && (m->shift.x | m->shift.y) & 3;
+	const int parts = number && m->parts;
 	add_bits(b, 2 + !parts, 2);
 	add_bits(b, 0, 1);           /* in the size of the sequence */
 	if (!number) {

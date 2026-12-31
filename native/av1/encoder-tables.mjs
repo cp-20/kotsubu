@@ -89,6 +89,21 @@ const MODES = [
     ["TYPE_LATER16", 12, ["Inter_Tx_Type_Set2"]],
     ["TYPE_LATER32", 2, ["Inter_Tx_Type_Set3"], (i) => i === 3],
     ["PARTS_LATER", 2, ["Txfm_Split"], (i) => i > 5 && i % 6 < 3],
+    // and the same for the quarters of a block of 16 x 16 pixels
+    ["PARTS_INSIDE", 2, ["Txfm_Split"], (i) => i > 14 && i < 18],
+    // Blocks with a vector of their own: is it one of the likely ones, is there one at all, and which one it is
+    ["NEW", 2, ["New_Mv"]],
+    ["STILL", 2, ["Zero_Mv"]],
+    ["NEAR", 2, ["Ref_Mv"]],
+    ["FURTHER", 2, ["Drl_Mode"]],
+    // The difference of a new one: which of its two axes have one, and for both of them its sign, class and bits
+    ["AXES", 4, ["Mv_Joint"]],
+    ["DISTANCE", 11, ["Mv_Class"]],
+    ["DISTANCE_SIGN", 2, ["Mv_Sign", "Mv_Sign"]],
+    ["DISTANCE_FIRST", 2, ["Mv_Class0_Bit", "Mv_Class0_Bit"]],
+    ["DISTANCE_BIT", 2, ["Mv_Bit", "Mv_Bit"]],
+    ["DISTANCE_PART_FIRST", 4, ["Mv_Class0_Fr"]],
+    ["DISTANCE_PART", 4, ["Mv_Fr"]],
 ];
 // Name, number of symbols, name in the specification, and which tables of each quantizer are needed:
 // those of square transforms up to 32 x 32. Only the brightness of blocks up to 8 x 8 has transforms along one direction, whose

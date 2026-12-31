@@ -14,6 +14,7 @@ enum {
 	PLANE_BYTES = (SIDE + 1) * PITCH,
 	/* Planes */
 	LUMA = 0, BLUE = 1, RED = 2, PLANES = 3,
+	MOST_PARTS = 16,             /* transforms for the brightness of a block */
 };
 
 /* The pixels above and on the left of a block with sides of up to 32 */

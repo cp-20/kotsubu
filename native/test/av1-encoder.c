@@ -25,6 +25,11 @@ static int wild;
 #define COST_OF_CHANGE COST(-48)
 #define COST_OF_EXACT_CHANGE COST(24)
 #define SHIFT(found) (wild && some(2) ? any_shift() : (found))
+#define COST_OF_VECTOR COST(40)
+#define JOINED_SAVES COST(60)
+#define LEAST_GUIDED (wild ? 1 + (int) some(20) : 16)
+#define MOST_EXACT (wild ? (int) some(5) : 2)
+#define VECTOR(found, square, number) any_vector(found, square, number)
 #define COST_OF_FACTORS COST(56)
 #define COST_OF_SLANTED (wild ? (int) some(100) : 70)
 #define COST_OF_SAME_MODE COST(24)
@@ -62,10 +67,35 @@ any_shift(void)
 	return some(2) ? (Shift) { distance, 0 } : (Shift) { 0, distance };
 }
 
+#include "../av1/encoder-later.h"
+static Vector any_vector(Vector found, const void *square, int number);
+
 struct Av1;
 static void keep(const struct Av1 *a);
 #define AFTER_SUPERBLOCK(a) keep(a)
 #include "../av1/encoder.c"
+
+/* In wild pictures, squares of 8, 16, 32 or 64 pixels of a superblock have any vector that is possible: with parts of a pixel or without
+ * them, often as far as it goes, up to the edges of the picture, or one that another square had. The first call for a superblock has
+ * the number 0. */
+static Vector
+any_vector(Vector found, const void *square, int number)
+{
+	static Vector chosen[64], last[4];
+	static int way, log;
+	if (!number) {
+		way = wild ? some(3) : 0;
+		log = some(4);
+	}
+	const int first = (number & 56 & -(8 << log)) | (number & 7 & -(1 << log));
+	if (first == number) {
+		const int unit = some(3) ? PIXEL : QUARTER, most = some(3) ? PIXEL * (int) some(MOST_VECTOR + 1) : PIXEL * MOST_VECTOR, count = most / unit;
+		const Vector new = { unit * ((int) some(2 * count + 1) - count), some(8) ? unit * ((int) some(2 * count + 1) - count) : most * (some(2) ? 1 : -1) };
+		chosen[number] = !some(6) ? (Vector) { 0, 0 } : some(3) ? new : last[some(4)];
+		last[some(4)] = chosen[number];
+	}
+	return way && is_possible_vector(square, chosen[first]) ? chosen[first] : found;
+}
 
 enum { ROW = AV1_SIDE, ROWS = 512 };
 static uint8_t kept_pixels[PLANES][ROW * ROWS];
@@ -271,7 +301,8 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 	uint8_t *const states = malloc((size_t) 4 * width * height * STATES);
 	for (int i = 0; i < STATES && returns; i++)
 		paint(states + (size_t) 4 * width * height * i, width, height, some(KINDS));
-	const enum Effort effort = some(3);
+	/* Vectors are only in the smallest animations. */
+	const enum Effort effort = frames > 1 && some(2) ? EFFORT_SMALL : some(3);
 	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .effort = effort, .animated = frames > 1 });
 	/* The encoder doesn't know the pixels after the filters. */
 	filtered = frames == 1 && !a->lossless && some(8) == 0;

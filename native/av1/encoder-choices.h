@@ -77,6 +77,29 @@
 #define PRICE_OF_ERROR(error) ((error) * (error) * 16 / 9)
 #endif
 
+/* With the smallest files, parts of an animation can move on their own, see encoder-vectors.h. Only frames where so many squares of
+ * 8 x 8 pixels changed are searched. A block with a vector costs this much more than its bits say, and one block with four parts so
+ * much less than four blocks. They only become one if no more of them than the last number are exactly the same as somewhere:
+ * these cost almost nothing on their own. */
+#ifndef COST_OF_VECTOR
+#define COST_OF_VECTOR 40
+#define JOINED_SAVES 60
+#define LEAST_GUIDED 16
+#define MOST_EXACT 2
+#endif
+/* A square of 16 x 16 pixels isn't searched if its difference from the last frame is smaller than the first number. If it's still so
+ * large after the usual search, vectors between pixels, others for its quarters, and a grid of far ones are tried. */
+#define LEAST_FOR_SEARCH 128
+#define LEAST_FOR_PARTS 256
+#define LEAST_FOR_QUARTERS 512
+#define LEAST_FOR_GRID 1024
+/* The grid goes this many pixels to each side, in such steps. */
+#define MOST_OF_GRID 32
+#define STEP_OF_GRID 4
+/* The difference that a bit is worth, by the step of the quantizer in 1 / 8, and the bits of a quarter with another vector */
+#define PRICE_OF_BIT(step) ((float) (step) / 64.0f)
+#define BITS_OF_QUARTER 16.0f
+
 /* What isn't tried, because it hardly ever makes a file smaller: predictions of blocks that cost less than this, blocks of
  * 16 x 16 pixels in place of more small transforms or palettes than this, and palettes in most of the blocks after so many
  * without one */
