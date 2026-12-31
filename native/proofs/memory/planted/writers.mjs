@@ -302,6 +302,22 @@ export default [
 ];
 
 export const programs = [
+    ["the coded symbol of a JPEG request names its table", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "some (t.meaning.code, t.meaning.symbol), field t", "some (t.meaning.code, t.meaning.code), field t"],
+    ["a raw request asks for a code", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "t.meaning.code = 4 then none", "t.meaning.code = 3 then none"],
+    ["a JPEG payload loses its last bit before the reader", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "⟨t.meaning.plain, t.payload⟩", "⟨t.meaning.plain, t.payload / 2⟩"],
+    ["a numbered table uses the next symbol", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "output t.meaning.code t.meaning.symbol", "output t.meaning.code (t.meaning.symbol + 1)"],
+    ["a raw group receives a one-bit prefix", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "t.meaning.code = 4 then 0 else", "t.meaning.code = 4 then 1 else"],
+    ["a table entry omits the high code byte", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "storedCode / 256 * 2 ^ n", "storedCode / 65536 * 2 ^ n"],
+    ["the field begins a bit later than its length", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "storedCode / 256 * 2 ^ n", "storedCode / 256 * 2 ^ (n + 1)"],
+    ["the length byte loses its last bit", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "storedCode % 256 + n", "storedCode % 256 / 2 * 2 + n"],
+    ["raw and coded pieces both use the symbol for their payload", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "t.meaning.plain) t.payload", "t.meaning.plain) t.meaning.symbol"],
+    ["a clean coded piece may exceed the thirty-bit limit", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "t.meaning.plain ≤ 14 ∧", "t.meaning.plain ≤ 15 ∧"],
+    ["raw fields may have any length", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "then t.meaning.plain ≤ 16", "then t.meaning.plain ≤ 32"],
+    ["the chosen slot keeps the next symbol", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "value i = ⟨table, symbol, plain⟩", "value i = ⟨table, symbol + 1, plain⟩"],
+    ["a stream repeats its first request at the end", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "write .jpeg tables (items.map request)", "write .jpeg tables ((items ++ items.take 1).map request)"],
+    ["the bit buffer reads the requests backwards", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "b.run .jpeg (items.map", "b.run .jpeg (items.reverse.map"],
+    ["a JPEG token stream is read with the last bit first", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "(items.map (word output)).flatMap (·.bits .jpeg)", "(items.map (word output)).flatMap (·.bits .webp)"],
+    ["the reader stops one bit past the end of the last request", "proofs/Spec/JpegIssued.lean", "Spec.JpegIssued", "i + (stream output items).length)", "i + (stream output items).length + 1)"],
     ["a DC width is read as a table number", "proofs/memory/jpeg-kinds.h", "Spec.JpegKinds", "(top) % 2, low, low", "(low) % 2, low, low"],
     ["a sequential mean uses a symbol from above its width", "proofs/memory/jpeg-kinds.h", "Spec.JpegKinds", "KIND_SET(k), top, KIND_ROOM", "KIND_SET(k), (top) + 1, KIND_ROOM"],
     ["a sequential token borrows an eighth payload bit", "proofs/memory/jpeg-kinds.h", "Spec.JpegKinds", "EVERYTHING ? 7 :", "EVERYTHING ? 8 :"],
