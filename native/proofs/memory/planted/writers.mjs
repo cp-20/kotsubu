@@ -420,6 +420,21 @@ export default [
 ];
 
 export const programs = [
+    ["the last unmoved symbol may be heavier than the new word", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "last ≤ key", "last ≤ key + 1"],
+    ["a shifted word may be lighter than the incoming one", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "x ∈ right, key < x", "x ∈ right, key ≤ x + 1"],
+    ["the first word occupies two positions", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "Moved [key] [key]", "Moved [key] [key, key]"],
+    ["a shifted suffix starts before its new key", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "Moved (input ++ [key]) (left ++ key :: right)", "Moved (input ++ [key]) (left ++ right ++ [key])"],
+    ["a symbol count starts at the seventh bit", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "256 * count s + s", "128 * count s + s"],
+    ["the low field can spill into the weight", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "(small : s < 256) (bound", "(small : s ≤ 256) (bound"],
+    ["one frequency exceeds the high word by one", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "(bound : count s < 2 ^ 32)", "(bound : count s ≤ 2 ^ 32)"],
+    ["the queue reads only the upper 31 count bits", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "words.map (· / 256)", "words.map (· / 512)"],
+    ["a header loses bit seven of each symbol", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "(words.map (· % 256)).reverse", "(words.map (· % 128)).reverse"],
+    ["the header includes an extra sentinel", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "(words.map (· % 256)).reverse", "0 :: (words.map (· % 256)).reverse"],
+    ["a listed zero frequency can enter the positive queue", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "(positive : ∀ s ∈ rows, 0 < count s)\n    (small : (rows.map count).sum < 2 ^ 32) (few : rows.length ≤ 256)\n    (record : Moved (rows.map (word count)) words) :", "(positive : ∀ s ∈ rows, 0 ≤ count s)\n    (small : (rows.map count).sum < 2 ^ 32) (few : rows.length ≤ 256)\n    (record : Moved (rows.map (word count)) words) :"],
+    ["the count limit excludes the first real symbol", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "(small : (rows.map count).sum < 2 ^ 32) (few : rows.length ≤ 256)\n    (record : Moved (rows.map (word count)) words) :", "(small : (rows.tail.map count).sum < 2 ^ 32) (few : rows.length ≤ 256)\n    (record : Moved (rows.map (word count)) words) :"],
+    ["the missing key at the start of the header is ignored", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "HeaderNames.tracked rows (symbols words) := by\n  have p", "HeaderNames.tracked rows (symbols words).tail := by\n  have p"],
+    ["the same queue runs with twice as many weights", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "Queues.fromList (weights words))", "Queues.fromList (weights words ++ weights words))"],
+    ["the histogram omits the root depth increment", "proofs/Spec/JpegInsertion.lean", "Spec.JpegInsertion", "Balance.Tree (depths (.join a b)) ∧", "Balance.Tree (depths a ++ depths b) ∧"],
     ["a tie may take the joined front first", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "mass b < mass a) →", "mass b ≤ mass a) →"],
     ["the leaf queue may give its heavier front first", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "mass a ≤ mass b) →\n      Take", "mass a ≤ mass b + 1) →\n      Take"],
     ["the pair comparison allows a heavier parent", "proofs/Spec/JpegQueues.lean", "Spec.JpegQueues", "mass b < mass a) →", "mass b < mass a + 2) →"],
