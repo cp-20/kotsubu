@@ -574,6 +574,19 @@ export default [
 ];
 
 export const programs = [
+    ["a square with one level is treated as empty", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "if x.levels.length = 0 then []\n  else .initial", "if x.levels.length ≤ 1 then []\n  else .initial"],
+    ["a level count includes its own initial end", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "⟨x.levels.length, decide", "⟨x.levels.length + 1, decide"],
+    ["the initial list repeats the end slot", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", ".initial x.markedEnd :: InitialSlots.slots", ".initial x.markedEnd :: .initial false :: InitialSlots.slots"],
+    ["the first initial level begins after the scan start", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "InitialSlots.slots x.marked scan.first x.levels", "InitialSlots.slots x.marked (scan.first + 1) x.levels"],
+    ["the first gap is read from coefficient zero", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "(Sparse.code scan.first x.levels)", "(Sparse.code 0 x.levels)"],
+    ["an incoming run is increased at a nonempty block", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "ACEndSlot.portion 1 s.pending ++ body", "ACEndSlot.portion 1 (s.pending + 1) ++ body"],
+    ["an empty initial block emits the preceding end", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "if x.levels.length = 0 then []\n  else ACEndSlot", "if x.levels.length = 0 then ACEndSlot.portion 1 s.pending\n  else ACEndSlot"],
+    ["the initial chunk uses the refinement form of a token", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "(tokens scan s x).map (TokenBuffer.value 1)", "(tokens scan s x).map (TokenBuffer.value 2)"],
+    ["the nonempty initial square exceeds its slot count", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "s.index + (one scan x).length", "s.index + 1 + (one scan x).length"],
+    ["a full initial list is one slot shorter", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "(describe scan x).signs ≤ 63", "(describe scan x).signs ≤ 62"],
+    ["two continuation words have no room in the initial list", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "(words scan s x).length ≤ 128", "(words scan s x).length ≤ 126"],
+    ["the lookup of a starting end assumes an empty incoming run", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "let notes := ACRecord.notes (beginAt run)", "let notes := ACRecord.notes (beginAt 0)"],
+    ["an initial record is read after advancing the position", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "(expand notes s.index (one scan x))", "(expand notes (s.index + 1) (one scan x))"],
     ["the first-pass level has no word at a zero gap", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(inputs 1 0 (Gaps.coding gap v)).map", "(if gap = 0 then [] else inputs 1 0 (Gaps.coding gap v)).map"],
     ["a marked level loses its extra words", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "then .level t tail", "then .level t []"],
     ["a short unmarked level needs a join", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "if marked || !tail.isEmpty", "if true || !tail.isEmpty"],
