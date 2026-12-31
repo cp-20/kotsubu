@@ -495,6 +495,22 @@ export default [
 ];
 
 export const programs = [
+    ["an end record shifts the block count by fifteen places", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "s.pending * 65536", "s.pending * 32768"],
+    ["the recorded token is the following token", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "s.pending * 65536 + s.index", "s.pending * 65536 + s.index + 1"],
+    ["the two bytes naming a run lose their top token bits", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "w % 65536", "w % 256"],
+    ["the next run is taken from the high byte alone", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "w / 65536", "w / 16777216"],
+    ["the first record is always written for a single block", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "s.pending != 1", "s.pending == 1"],
+    ["an isolated predecessor is treated as adjacent", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "else !s.plain", "else s.plain"],
+    ["the first exception is tested at the second token", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "if s.index = 0 then", "if s.index = 1 then"],
+    ["a single sign cannot introduce a run record", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "if b.signs > 0 ∧", "if b.signs > 1 ∧"],
+    ["the run cursor requests the slot after the leading end", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "∧ query t.index (notes (beginAt run)", "∧ query (t.index + 1) (notes (beginAt run)"],
+    ["the absent record gives an empty run", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "| [] => (1, [])", "| [] => (0, [])"],
+    ["the run cursor skips the requested entry", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "if number w < k", "if number w ≤ k"],
+    ["every future record supplies its run now", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "if number w = k then", "if number w ≥ k then"],
+    ["the equal record is reported as consumed", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "else 1, w :: ws)", "else 1, ws)"],
+    ["the next explicit run erases a missing single end", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "then blocks w else 1,", "then blocks w else 0,"],
+    ["one table slot fewer suffices for all end records", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "(notes s bs).length ≤ bs.length", "(notes s bs).length < bs.length"],
+    ["the packed record must fit in thirty bits", "proofs/Spec/JpegACRecord.lean", "Spec.JpegACRecord", "word t < 2 ^ 31", "word t < 2 ^ 30"],
     ["a raw JPEG word is recovered least significant bit first", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "word (w.bits .jpeg) = w := by", "word (w.bits .jpeg).reverse = w := by"],
     ["the raw input takes fifteen bits as a whole word", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "whole : front.length = 16", "whole : front.length = 15"],
     ["the first raw word is selected from the tail", "proofs/Spec/JpegACRaw.lean", "Spec.JpegACRaw", "Fragments.raw (word front) :: put k back", "Fragments.raw (word back) :: put k back"],
