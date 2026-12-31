@@ -37,7 +37,7 @@ const parts = {
     "write-webp": `look vp8/encoder vp8l vp8l-any vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols vp8l-writer webp webp-choice webp-file
         webp-near`,
     // Who only reads JPEG files never writes them again with fewer bytes.
-    "write-jpeg": "jpeg-repack jpeg-writer",
+    "write-jpeg": "jpeg-look jpeg-repack jpeg-writer look",
     // An animated PNG file also needs the writer for WebP, which finds out what changes between the frames.
     "write-png": "deflate deflate-blocks deflate-parts deflate-paths png-writer",
 };

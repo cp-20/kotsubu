@@ -76,7 +76,7 @@ pictures if `time_for_file` or `time_for_drawing` in [format-choice.c](../native
 factors between the colors: `survey_all`, `survey_quarters`, `predict_view`, `refine_factors`, `write_quarters`, `hide_colors`, `clear_hidden`, `way_for_all`, `is_late` and the functions that they call are new,
 and `copy_view`, `view`, `predict_band`, `count_noisy`, `relate_all`, `write_photo_head`, `write_drawing_tokens`, `write_photo`, `write_gradient`, `write_from_left`, `write_predicted`, `write_smaller`,
 `write_best`, `write_steady`, `write_chosen`, `write_as`, `write_checked`, `try_part`, `photo_begin` and `vp8l_any` have changed for that. [One test](../native/test/predict.c) compares them with plain code. The
-code that chooses the quality, [look.c](../native/look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c).
+code that chooses the quality, [look.c](../native/look.c), [jpeg-look.c](../native/jpeg-look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c), and `write_jpeg` in codec.c has changed for it.
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `drawing_must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
 `avif_pays_until` and the functions around them.

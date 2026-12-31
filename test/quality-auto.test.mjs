@@ -36,14 +36,30 @@ for (const [format, least, most] of [["webp", 50, 88], ["avif", 45, 80]]) test(`
     assert(found.size > 1, "different pictures need different qualities");
 });
 
+test("quality auto also chooses the colors of a still JPEG picture, unless the caller does", async () => {
+    const found = new Set(), ways = new Set();
+    // Red and blue stripes of one pixel need the color of each pixel.
+    const stripes = sharp(Buffer.from(Array.from({ length: 3 * 320 * 240 }, (_, i) => [[230, 20, 30], [20, 40, 220]][Math.floor(i / 3) % 320 >> 1 & 1][i % 3])), { raw: { width: 320, height: 240, channels: 3 } });
+    for (const picture of [pixels(400, 300, 0, true), pixels(400, 300, 12, false), pixels(400, 300, 60, false), stripes])
+        for (const [format, colors] of [["jpeg", "auto"], ["jpeg", "simple"], ["jpeg", "fine"], ["baseline-jpeg", "auto"]]) {
+            const file = await picture.clone().png().toBuffer(), auto = await convert(file, { format, quality: "auto", colors }), matches = [];
+            for (const own of colors === "auto" ? ["simple", "fine"] : [colors])
+                for (let quality = 60; quality <= 88; quality++)
+                    if (same(auto, await convert(file, { format, quality, colors: own }))) matches.push([quality, own]);
+            assert(matches.length, `no quality gives this ${format} file with ${colors}`);
+            found.add(matches[0][0]);
+            if (colors === "auto") ways.add(matches[0][1]);
+        }
+    assert(found.size > 1, "different pictures need different qualities");
+    assert.deepEqual([...ways].sort(), ["fine", "simple"]);
+});
+
 test("everything else gets a quality that is enough for nearly all pictures", async () => {
     const file = await pixels(200, 150, 20).png().toBuffer();
-    for (const format of ["jpeg", "baseline-jpeg"])
-        assert(same(await convert(file, { format, quality: "auto" }), await convert(file, { format, quality: enough[format] })), format);
     assert(same(await convert(file, { format: "png", quality: "auto" }), await convert(file, { format: "png" })));
     assert(same(await convert(movie(), { quality: "auto" }), await convert(movie(), { quality: enough.webp })));
     const small = await pixels(40, 40, 20).png().toBuffer();
-    for (const format of ["webp", "avif"])
+    for (const format of ["webp", "avif", "jpeg"])
         assert(same(await convert(small, { format, quality: "auto" }), await convert(small, { format, quality: enough[format] })), "a small picture says too little");
 });
 

@@ -14,6 +14,7 @@
 #include "../careful.h"
 #include "../codec.h"
 #include "../format-choice.h"
+#include "../jpeg-look.h"
 #include "../jpeg-reader.h"
 #include "../jpeg-repack.h"
 #include "../jpeg-writer.h"
@@ -227,9 +228,15 @@ PROMISE(
 )
 {
 	const int w = img->width, h = img->height;
+	int quality = config->quality, halved = HALVED(img, config);
+	if (config->look) {
+		const Looks look = { img->planes ? img->planes : img->frame, !img->planes ? LOOK_BGRA : halved ? LOOK_HALVED : LOOK_WHOLE, w, h, img->type == 0xff };
+		/* Planes already have their colors. And a source with one color for 2 x 2 pixels has no others. */
+		quality = jpeg_quality(&look, &halved, !img->planes && !img->shares && config->colors == COLORS_AUTO, quality);
+	}
 	const JpegSettings settings = {
-		.width = w, .height = h, .quality = config->quality,
-		.halved = HALVED(img, config), .effort = config->effort,
+		.width = w, .height = h, .quality = quality,
+		.halved = halved, .effort = config->effort,
 		.progressive = img->target == JPEG_OUT, .careful = img->careful,
 		.profile = img->profile.bytes, .profile_size = img->profile.size,
 	};

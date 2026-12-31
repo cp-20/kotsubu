@@ -62,6 +62,11 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
   to 45, which makes them 3 % and 6 % smaller. Pictures that need more than 69 can get up to 80. Of 1,281 public pictures, 13 have less than 71 points now with 1000
   pixels, and not 24. With 360, it's 22 and not 18: photos stay the same, but 7 instead of 3 screenshots are below, all with 67 points or more. All files together take
   2.5 % and 0.8 % fewer bytes. Pictures with more than quality 69, about one in 10, take 2 to 7 % more time.
+- **JPEG files without `quality` get what each picture needs, too,** from quality 60 to 88, and not 75 for all. If one color for 2 × 2 pixels isn't good enough, for example
+  for thin red lines, a file gets the color of each pixel. Of 1,282 public pictures, 26 have less than 71 points now with 360 pixels, and not 39, and 28 instead of 37 with
+  1000. Only 4 and 3 of these are photos, and not 16 and 14. With 1000 pixels, 12 instead of 10 screenshots are below. All files together take 3 % fewer bytes: drawings
+  10 to 12 %, screenshots 3 to 7 %, photos about as many as before. It takes about 0.1 ms. If you
+  write `colors: "simple"` or `"fine"`, the colors stay as you say, and only the quality follows the picture.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of

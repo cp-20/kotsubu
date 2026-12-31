@@ -137,8 +137,8 @@ export async function* stretches(v) {
     for (const field of ["23 colors", "a slope with noise", "a circle"]) for (const [quantity, sides, sizes] of shapes) for (const saver of ["jpeg", "progressive"])
         yield { name: `the ${quantity} of a repacked file with ${field}, ${saver}`, from: "jpeg", to: "repacked", options: {}, sizes, make: n => save(saver, ...sides(n), paint(...sides(n), fields[field])) };
     // quality: "auto" looks at some macroblocks, and at least at one of each row.
-    for (const [quantity, sides, sizes] of shapes) for (const from of ["png", "jpeg"]) yield {
-        name: `the ${quantity} of a picture whose quality is found, ${from}`, from, to: "webp", options: { quality: 80, ways: look | chosen({ lossless: false }) }, sizes, make: n => save(from, ...sides(n), paint(...sides(n), fields["a slope with noise"])),
+    for (const [quantity, sides, sizes] of shapes) for (const from of ["png", "jpeg"]) for (const [to, quality, lossless] of [["webp", 80, false], ["jpeg", 75, "auto"]]) yield {
+        name: `the ${quantity} of a picture whose quality is found, ${from} to ${to}`, from, to, options: { quality, ways: look | chosen({ lossless }) }, sizes, make: n => save(from, ...sides(n), paint(...sides(n), fields["a slope with noise"])),
     };
     // Files of all kinds
     const [stills, movies] = await addNoise(() => v, []);

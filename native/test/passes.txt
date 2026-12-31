@@ -497,6 +497,8 @@ jpeg-levels.h
     row_to_layer 1: 0.125 pixels + 65536
     row_to_layer 2: 8 bytes + 65536
     row_to_layer 3: 8 bytes + 65536
+jpeg-look.c
+    good_enough: 65536
 jpeg-pixels.h
     color_row 1: 16 pixels + 262144
     color_row 2: 0.5 pixels + 65536
