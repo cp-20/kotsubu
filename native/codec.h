@@ -98,8 +98,9 @@ typedef struct {
 	enum Effort effort;
 	enum Fineness colors;
 	enum Exactness exactness;
-	int look;                    /* A still picture gets the quality that it needs, and the one above only if it's too small for a guess. */
+	int look;                    /* A still picture gets the quality that it needs, and the one above only if it's too small for a guess. With LOOK_DONE, that is the one above. */
 } Settings;
+enum { LOOK_DONE = 2 };
 /* Whether thin colored lines and edges matter more than time and bytes. From this quality on, they do, unless the caller says something else. */
 enum { FINE_QUALITY = 90 };
 #define WANTS_FINE(quality, colors) ((colors) == COLORS_FINE || ((colors) == COLORS_AUTO && (quality) >= FINE_QUALITY))
@@ -265,6 +266,14 @@ PROMISE(
 	writes(pointer(img->frame), pointer(img->planes), img->effort, img->smooth, *out, heap; IF_ANY(img->frame))
 	frees(img->frame, img->planes)
 	gives(RESULT_USED(img))
+);
+/* Look for the quality that the picture needs, unless it's known or the caller has chosen one. A file without losses needs none, so this waits
+ * until something else does. */
+void settle_quality(Settings *config, const Image *img)
+PROMISE(
+	needs(object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100 && object(img, sizeof(Image)) && !img->whole_colors && RESULT(img))
+	writes(config->quality, config->look)
+	gives(config->quality >= 1 && config->quality <= 100)
 );
 /* How many colors there are, or 0 if there are more than 64, or 255 in an SVG file */
 unsigned small_palette(const Image *img)

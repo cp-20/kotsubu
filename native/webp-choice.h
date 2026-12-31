@@ -58,6 +58,9 @@ PROMISE(needs(object(g, sizeof(Guess))) writes());
  * instead of an exact one if that would pay. If there is too little time, the exact one comes first. */
 int may_simplify(const Guess *g, Took took, size_t lossy, size_t exact)
 PROMISE(needs(object(g, sizeof(Guess))) writes());
+/* Before any file, so many pixels have to get another color. */
+uint32_t simplifies_from(const Guess *g)
+PROMISE(needs(object(g, sizeof(Guess))) writes());
 /* With this guess for fewer colors: whether that file is worth its time next to these, or in place of the exact one */
 int simpler_is_smaller(const Guess *g, const Guess *simpler, size_t lossy, size_t exact)
 PROMISE(needs(object(g, sizeof(Guess)) && object(simpler, sizeof(Guess))) writes());

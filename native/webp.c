@@ -806,12 +806,13 @@ PROMISE(needs(object(img, sizeof(Image)) && FRAME(img) && object(guess, sizeof(G
 /* Before there is any file, make the lossless one with fewer colors if it is probably smaller. The pixels are as before after that,
  * for a lossy file. Returns whether it had more time than usual. */
 static int
-make_simpler(Image *img, Guess *guess, int quality, int wide, Buffer *file)
+make_simpler(Settings *config, Image *img, Guess *guess, Buffer *file)
 PROMISE(
-	needs(object(img, sizeof(Image)) && FRAME(img) && object(guess, sizeof(Guess)) && quality >= 1 && quality <= 100)
+	needs(object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
+	needs(object(img, sizeof(Image)) && FRAME(img) && !img->whole_colors && img->planes == NULL && object(guess, sizeof(Guess)))
 	needs(object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
-	writes(*file, *guess, whole(img->frame), heap)
-	gives(BUFFER(file))
+	writes(config->quality, config->look, *file, *guess, whole(img->frame), heap)
+	gives(BUFFER(file) && config->quality >= 1 && config->quality <= 100)
 )
 {
 	if (!may_simplify(guess, time_so_far(img), 0, 0))
@@ -822,10 +823,9 @@ PROMISE(
 	if (!old)
 		return 0;
 	int longer = 0;
-	memcpy(old, img->frame, size);
-	if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality, wide)) {
+	if (simplify_colors(img, config, simplifies_from(guess), (uint32_t *) old)) {
 		Guess simpler;
-		if (is_simpler(img, guess, quality, 0, 0, &simpler))
+		if (is_simpler(img, guess, config->quality, 0, 0, &simpler))
 			longer = make_lossless(img, file);
 		if (file->size)
 			take_simpler(guess, &simpler);
@@ -838,11 +838,12 @@ PROMISE(
 /* There is a lossy file with so many bytes. Make a lossless one as well if that may pay.
  * The pixels are free after that. */
 static void
-try_lossless(Image *img, const Guess *guess, int quality, int wide, size_t lossy, Buffer *file)
+try_lossless(Settings *config, Image *img, const Guess *guess, size_t lossy, Buffer *file)
 PROMISE(
-	needs(object(img, sizeof(Image)) && FRAME(img) && img->planes == NULL && object(guess, sizeof(Guess)) && quality >= 1 && quality <= 100)
+	needs(object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
+	needs(object(img, sizeof(Image)) && FRAME(img) && !img->whole_colors && img->planes == NULL && object(guess, sizeof(Guess)))
 	needs(object(file, sizeof(Buffer)) && BUFFER(file))
-	writes(whole(img->frame), pointer(img->frame), pointer(img->planes), *file, heap)
+	writes(config->quality, config->look, whole(img->frame), pointer(img->frame), pointer(img->planes), *file, heap)
 	frees(img->frame, file->data)
 	gives(gone(before(img->frame)) && missing(img->frame) && missing(img->planes))
 	gives(BUFFER_AFTER(file))
@@ -857,7 +858,7 @@ PROMISE(
 	if (may_simplify(guess, took, usual, file->size)) {
 		exchanged(img->width, img->height);
 		Guess simpler;
-		if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality, wide) && is_simpler(img, guess, quality, usual, file->size, &simpler)) {
+		if (simplify_colors(img, config, 0, NULL) && is_simpler(img, guess, config->quality, usual, file->size, &simpler)) {
 			Buffer fewer = { 0 };
 			(void) make_lossless(img, &fewer);
 			if (fewer.size && (!file->size || fewer.size < file->size)) {
@@ -883,13 +884,13 @@ PROMISE(
  * that it may pay, this makes one. The result is the lossless file if that isn't larger than the lossy one.
  * If this fails for a lack of memory, the frame or the planes are often still there. Proof: cases LOSSY_PLANES; parts 6; separate; no-tables */
 static int
-encode_lossy(const Settings *config, Image *img, const Guess *guess, Buffer *file, Output *out)
+encode_lossy(Settings *config, Image *img, const Guess *guess, Buffer *file, Output *out)
 PROMISE(
 	needs(object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
 	needs(object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
 	needs(LOSSY_INPUT(img))
 	needs(object(guess, sizeof(Guess)) && object(file, sizeof(Buffer)) && BUFFER(file))
-	writes(pointer(img->frame), pointer(img->planes), *file, *out, heap; IF_ANY(img->frame))
+	writes(config->quality, config->look, pointer(img->frame), pointer(img->planes), *file, *out, heap; IF_ANY(img->frame))
 	frees(img->frame, img->planes, file->data)
 	gives(used_up(img->frame) && used_up(img->planes))
 	gives(BUFFER_AFTER(file))
@@ -919,7 +920,7 @@ PROMISE(
 		const size_t both = alpha && img->profile.size ? STILL_HEAD(1) - STILL_HEAD(0) : 0;
 		size_t size = STILL_HEAD(alpha) + lossy_size(&l, 0) - both;
 		if (!only)
-			try_lossless(img, guess, config->quality, config->look, size, file);
+			try_lossless(config, img, guess, size, file);
 		if (alpha)
 			size = shorten_still(&l, w, h, size + both, file->size ? file->size + both : 0) - both;
 		status = file->size && lossless_wins(file->size, size) ? take_file(file, out) : write_still(&l, alpha, w, h, out);
@@ -929,16 +930,26 @@ PROMISE(
 	return status;
 }
 
+void
+settle_quality(Settings *config, const Image *img)
+{
+	if (config->look != 1)
+		return;
+	config->look = LOOK_DONE;
+	/* A file from a JPEG picture starts with this byte. */
+	const Looks l = { img->planes ? img->planes : img->frame, img->planes ? LOOK_WEBP_PLANES : LOOK_BGRA, img->width, img->height, img->type == 0xff };
+	if (img->planes)
+		is_product((img->height + 15) & ~15, (img->width + 15) & ~15, LOOKS_BLOCKS(&l));
+	config->quality = webp_quality(&l, config->quality, 0);
+}
+
 /* Only the promises of the other encoders mention table entries. Proof: no-tables */
 int
 encode_webp(const Settings *wanted, Image *img, Output *out)
 {
 	int status = 413;
 	Settings own = *wanted;
-	const Settings *const config = &own;
-	/* A file from a JPEG picture starts with this byte. */
-	if (own.look && !own.lossless && !img->careful)
-		own.quality = webp_quality(&(Looks) { img->planes ? img->planes : img->frame, img->planes ? LOOK_WEBP_PLANES : LOOK_BGRA, img->width, img->height, img->type == 0xff }, own.quality, 0);
+	Settings *const config = &own;
 	img->effort = config->effort;
 	img->smooth = 0;
 	if (!img->careful) {
@@ -953,6 +964,8 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 			exchanged(img->width, img->height);
 			const uint32_t pixels = product(img->height, img->width);
 			guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
+			if (guess.hidden)
+				settle_quality(config, img);
 			if (guess.hidden && clear_colors((uint32_t *) img->frame, pixels))
 				guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
 			img->smooth = guess.smooth;
@@ -964,11 +977,13 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 		int longer = 0;
 		const int first = !img->planes && !never && lossless_first(&guess);
 		if (!exact && first)
-			longer = make_simpler(img, &guess, config->quality, config->look, &file);
-		if ((exact || first) && !file.size)
+			longer = make_simpler(config, img, &guess, &file);
+		if ((exact || first) && !file.data)
 			longer = make_lossless(img, &file);
-		if (!exact && !(file.size && lossless_enough(&guess, usual_size(file.size, longer))))
+		if (!exact && !(file.size && lossless_enough(&guess, usual_size(file.size, longer)))) {
+			settle_quality(config, img);
 			status = encode_lossy(config, img, &guess, &file, out);
+		}
 		/* It is also good if there was not enough memory for the lossy one. */
 		if (status == 413 && file.size)
 			status = take_file(&file, out);
@@ -1012,6 +1027,15 @@ profile_bytes(const Image *img)
 	return img->profile.size ? chunk_size(img->profile.size) + 8 + VP8X_CHUNK_SIZE : 0;
 }
 
+/* The same settings, but the quality was found for an AVIF file, which stays */
+static Settings
+known_quality(const Settings *config)
+{
+	Settings own = *config;
+	own.look = own.look ? LOOK_DONE : 0;
+	return own;
+}
+
 int
 encode_if_smaller(const Settings *config, Image *img, Output *out)
 {
@@ -1028,7 +1052,8 @@ encode_if_smaller(const Settings *config, Image *img, Output *out)
 	const int late = avif_is_late(type, took, area, guess.lossless);
 	guess.few = !late && small_palette(img);
 	if (lossless_before_avif(&guess, late)) {
-		make_simpler(img, &guess, config->quality, config->look, &file);
+		Settings own = known_quality(config);
+		make_simpler(&own, img, &guess, &file);
 		if (!file.size)
 			make_lossless(img, &file);
 		const size_t size = file.size + profile_bytes(img);
@@ -1047,7 +1072,8 @@ encode_if_smaller(const Settings *config, Image *img, Output *out)
 static void
 try_simpler(const Settings *config, Image *img, Buffer *file)
 {
-	if (!simplify_colors((uint32_t *) img->frame, img->width, img->height, config->quality, config->look))
+	Settings own = known_quality(config);
+	if (!simplify_colors(img, &own, 0, NULL))
 		return;
 	Buffer fewer = { 0 };
 	make_lossless(img, &fewer);

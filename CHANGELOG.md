@@ -7,7 +7,11 @@ edges can now move by up to 16 of 255 levels, and not 6, if a palette can hold t
 lines are pale and whose edges have a haze. Of 858 public screenshots, drawings, charts and icons with up to 360 pixels, 137 change, by 10 % on average. All 858 take 1.7 %
 fewer bytes on average, or 1.0 % with `accept` for AVIF and WebP, and 0.6 % and 0.4 % less together: small files change the most. With up to 1000 pixels, it's 0.6 % and
 0.3 % on average. None of the changed files has less than 78 points of SSIMULACRA2, and 6 are more than 1 % larger, by up to 66 bytes. It takes no more time.
-Files with a `quality` or with `lossless: true` stay the same, byte for byte.
+With a `quality` or with `lossless: true`, this changes nothing.
+
+**SVG files take less time as WebP again.** 0.12.0 looked for similar colors in each of them, and half of them have none. Now, that takes half the time, it stops where hardly any
+pixel would change, and a file without losses doesn't look for a quality. With 360 pixels, drawings take about 10 % less than with 0.12.0, and all pictures 1 %.
+Of 2,654 files of public pictures, 5 have another size, by 3 % less to 7 % more.
 
 **WebP animations without `quality` get the quality that they need, too.** Until now, all of them had Q80. Now it's between Q50 and Q88, as for still pictures: what the first
 frame needs, and more from there on if a later one needs that. For public recordings, stickers and other animations, with up to 12 frames of each:

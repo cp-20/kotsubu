@@ -22,7 +22,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 883 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 884 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -78,8 +78,9 @@ and `copy_view`, `view`, `predict_band`, `count_noisy`, `relate_all`, `write_pho
 `write_best`, `write_steady`, `write_chosen`, `write_as`, `write_checked`, `try_part`, `photo_begin` and `vp8l_any` have changed for that. [One test](../native/test/predict.c) compares them with plain code. The
 code that chooses the quality, [look.c](../native/look.c), [jpeg-look.c](../native/jpeg-look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c), and `write_jpeg` in codec.c has changed for it. For WebP animations, `choose_quality`
 in webp.c calls it, and `movie_add`, `movie_add_planes` there and `send_planes` in [gif.c](../native/gif.c) have changed.
-In [webp-near.c](../native/webp-near.c), colors can move farther with `quality: "auto"`: `move_colors`, `may_change` and `change_less` are new, and `side_of`, `nearest`, `keep_shade`,
-`most_power`, `change_row`, `change_rows` and `simplify_colors` have changed, like `make_simpler` and `try_simpler` in webp.c, which call it. The [test](../native/test/webp-near.c) knows both ways.
+In [webp-near.c](../native/webp-near.c), colors can move farther with `quality: "auto"`, and runs of a color take less time: `may_change`, `change_less`, `run_end`, `separate_shades` and `moving_pixels` are new, and `side_of`, `nearest`, `keep_shade`,
+`merge_shades`, `most_power`, `count_row`, `change_row`, `change_rows` and `simplify_colors` have changed, like `make_simpler`, `try_simpler`, `try_lossless`, `encode_lossy` and `encode_webp` in webp.c, which call it.
+`settle_quality` and `simplifies_from` are new there. The [test](../native/test/webp-near.c) knows both ways.
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `drawing_must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
 `avif_pays_until` and the functions around them.
@@ -215,7 +216,7 @@ step](proofs.md#gif). For all other formats, it is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 519 of these 883
+and another order of steps than the specification. For 519 of these 884
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.

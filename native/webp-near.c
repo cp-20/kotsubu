@@ -177,6 +177,23 @@ PROMISE(needs(ROW_OF(pixels, size, at, up, down, w) && x >= 0 && x < w) writes()
 	return edges_of(wasm_v128_load(c), wasm_v128_load(l), wasm_v128_load(r), wasm_v128_load(u), wasm_v128_load(d));
 }
 
+/* Where a run of this color ends in a row, or up to 15 pixels before that. Most pixels of a drawing are in long runs. Proof: z3 */
+static int
+run_end(const uint32_t *row, int w, int x, uint32_t color)
+PROMISE(needs(w >= 1 && w <= 8192 && x >= 0 && x <= w && object(row, 4 * w)) writes() gives(returned >= x && returned <= w))
+{
+	const vec c = wasm_i32x4_splat((int) color);
+	for (; x + 16 <= w; x += 16)
+	LOOP(writes(x) keeps(x >= entered(x) && x <= w) lessens(w - x))
+	{
+		const vec a = wasm_v128_or(wasm_v128_xor(wasm_v128_load(row + x), c), wasm_v128_xor(wasm_v128_load(row + x + 4), c));
+		const vec b = wasm_v128_or(wasm_v128_xor(wasm_v128_load(row + x + 8), c), wasm_v128_xor(wasm_v128_load(row + x + 12), c));
+		if (wasm_v128_any_true(wasm_v128_or(a, b)))
+			break;
+	}
+	return x;
+}
+
 /* Returns 0 if there are too many colors, or no steps left. Proof: z3 */
 static int
 count_row(Shades *s, const uint32_t *pixels, uint32_t size, uint32_t at, int up, int down, int w)
@@ -184,15 +201,19 @@ PROMISE(needs(SHADES(s)) needs(ROW_OF(pixels, size, at, up, down, w)) writes(*s)
 {
 	const uint32_t *const row = pixels + at;
 	unsigned last = 0;
-	for (int x = 0; x < w; x += 4)
-	LOOP(writes(x, last, whole(s)) keeps(x >= 0 && x <= w + 3 && IS_SHADE(last) && SHADES_RIGHT(s)) lessens(w + 3 - x))
+	for (int x = 0, n; x < w; x += n)
+	LOOP(writes(x, n, last, whole(s)) keeps(x >= 0 && x <= w && IS_SHADE(last) && SHADES_RIGHT(s)) lessens(w - x))
 	{
-		const int n = w - x < 4 ? w - x : 4, edges = edges_at(pixels, size, at, up, down, w, x);
+		n = w - x < 4 ? w - x : 4;
 		if (last && n == 4 && !wasm_v128_any_true(wasm_v128_xor(wasm_v128_load(row + x), wasm_i32x4_splat((int) s->shades[last].color)))) {
-			s->shades[last].count += 4;
-			s->shades[last].calm |= edges != 15;
+			if (!s->shades[last].calm)
+				s->shades[last].calm = edges_at(pixels, size, at, up, down, w, x) != 15;
+			else
+				n = run_end(row, w, x + 4, s->shades[last].color) - x;
+			s->shades[last].count += n;
 			continue;
 		}
+		const int edges = edges_at(pixels, size, at, up, down, w, x);
 		for (int k = 0; k < n; k++)
 		LOOP(writes(k, last, whole(s)) keeps(k >= 0 && k <= n && IS_SHADE(last) && SHADES_RIGHT(s)) lessens(n - k))
 		{
@@ -299,7 +320,7 @@ PROMISE(needs(1) writes())
  * these are, or 0 if it would take too long. Proof: z3 */
 static int
 merge_shades(Shades *s)
-PROMISE(needs(SHADES(s)) writes(*s) gives(SHADES_RIGHT(s)))
+PROMISE(needs(SHADES(s)) writes(*s) gives(SHADES_RIGHT(s) && returned >= 0 && returned <= MOST_SHADES))
 {
 	for (int i = s->count; i > 0; i--)
 	LOOP(writes(i, whole(s)) keeps(i >= 0 && i <= MOST_SHADES && SHADES_RIGHT(s)) lessens(i))
@@ -408,6 +429,12 @@ PROMISE(
 		if (row[x] != last) {
 			last = row[x];
 			shade = shade_at(s, place_of(s, last));
+		} else if (!(x & 15) && s->shades[shade].to == last) {
+			const int end = run_end(row, w, x + 1, last);
+			if (end > x + 1) {
+				x = end - 1;
+				continue;
+			}
 		}
 		if (s->shades[shade].to != last && (all || !above(s->sums[shade], 255 * FAR))) {
 			row[x] = s->shades[shade].to;
@@ -499,22 +526,42 @@ PROMISE(
 	return changed;
 }
 
-enum { TOO_MANY = -1 };
-
-/* The same as simplify_colors(), but nothing changes and this returns TOO_MANY if colors may move far, and still are too many for a palette
- * or take too long to compare. Proof: z3 */
-static int
-move_colors(uint32_t *pixels, int w, int h, int quality, int wide)
-PROMISE(
-	needs(quality >= 0 && quality <= 100 && w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
-	writes(whole(pixels), heap)
-)
+/* Forget what merge_shades() did, but not the numbers of pixels. Proof: z3 */
+static void
+separate_shades(Shades *s)
+PROMISE(needs(SHADES(s)) writes(*s) gives(SHADES_RIGHT(s) && s->count == before(s->count)))
 {
+	memset(s->cells, 0, sizeof(s->cells));
+	memset(s->counts, 0, sizeof(s->counts));
+	for (int i = s->count; i > 0; i--)
+	LOOP(writes(i, whole(s)) keeps(i >= 0 && i <= MOST_SHADES && SHADES_RIGHT(s) && s->count == entered(s->count)) lessens(i))
+		s->shades[i].to = s->shades[i].color;
+}
+
+/* How many pixels have a color that moves */
+static uint32_t
+moving_pixels(const Shades *s)
+PROMISE(needs(SHADES(s)) writes())
+{
+	uint32_t pixels = 0;
+	for (int i = s->count; i > 0; i--)
+	LOOP(writes(i, pixels) keeps(i >= 0 && i <= MOST_SHADES) lessens(i))
+		pixels += s->shades[i].to != s->shades[i].color ? s->shades[i].count : 0;
+	return pixels;
+}
+
+/* Proof: z3 */
+int
+simplify_colors(const Image *img, Settings *config, uint32_t least, uint32_t *copy)
+{
+	const int w = img->width, h = img->height;
+	uint32_t *const pixels = (uint32_t *) img->frame;
 	Shades *const s = try_calloc(1, planned_first(sizeof(Shades)));
 	if (!s)
 		return 0;
 	int few = 1, changed = 0;
-	s->wide = wide;
+	s->wide = !!config->look;
+	exchanged(w, h);
 	const uint32_t size = product(h, w);
 	s->steps = STEPS * size;
 	for (int y = 0; few && y < h; y++)
@@ -525,14 +572,23 @@ PROMISE(
 		inside(y, 1, h, w);
 		few = count_row(s, pixels, size, line_start(y, h, w), y ? w : 0, y + 1 < h ? w : 0, w);
 	}
-	const int merged = few ? merge_shades(s) : 0;
-	if (few && wide && (s->steps <= 0 || s->count - merged > PALETTE))
-		changed = TOO_MANY;
-	else if (merged) {
+	const int steps = s->steps;
+	int merged = few ? merge_shades(s) : 0;
+	/* If colors may move far, and still are too many for a palette or take too long to compare, they move less. */
+	if (few && s->wide && (s->steps <= 0 || s->count - merged > PALETTE)) {
+		separate_shades(s);
+		s->wide = 0;
+		s->steps = steps;
+		merged = merge_shades(s);
+	}
+	if (merged && moving_pixels(s) >= least) {
 		Square *const squares = try_malloc(planned_first(ACROSS(w) * sizeof(Square)));
 		uint32_t *const old = try_malloc(planned_first(8 * 4 * (size_t) w));
 		if (squares && old) {
-			int64_t left = most_in_all(s, quality);
+			settle_quality(config, img);
+			int64_t left = most_in_all(s, config->quality);
+			if (copy)
+				memcpy(copy, pixels, 4 * (size_t) size);
 			(void) product(8, w);
 			for (int y = 0; y < h; y += 8)
 			LOOP(writes(y, changed, left, whole(pixels), whole(old), whole(squares)) keeps(y >= 0 && y <= h + 7) lessens(h + 7 - y))
@@ -540,7 +596,7 @@ PROMISE(
 				const int rows = h - y < 8 ? h - y : 8;
 				inside(y, rows, h, w);
 				inside(0, rows, 8, w);
-				changed |= change_rows(s, pixels + line_start(y, h, w), w, rows, quality, old, squares, &left);
+				changed |= change_rows(s, pixels + line_start(y, h, w), w, rows, config->quality, old, squares, &left);
 			}
 		}
 		free(squares);
@@ -548,11 +604,4 @@ PROMISE(
 	}
 	free(s);
 	return changed;
-}
-
-int
-simplify_colors(uint32_t *pixels, int w, int h, int quality, int wide)
-{
-	const int changed = wide ? move_colors(pixels, w, h, quality, 1) : TOO_MANY;
-	return changed == TOO_MANY ? move_colors(pixels, w, h, quality, 0) : changed;
 }

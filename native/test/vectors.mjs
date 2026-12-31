@@ -55,7 +55,7 @@ const tested = {
     'vp8l-any.c': 'prediction predict_part bits_left sum8 bits_of_modes survey_quarters split_colors related_part bits_of_red bits_of_blue',
   }],
   'webp-near': ['Plain code for each pixel, its neighbours, all colors, and each square: which ones change, how far, and to what', {
-    'webp-near.c': 'edges_of count_row sums_of keep_shade nearest merge_shades square_of above change_row edges_at',
+    'webp-near.c': 'edges_of run_end count_row sums_of keep_shade nearest merge_shades square_of above change_row edges_at',
   }],
   look: ['Plain code with the definition of the cosine transform, for each number that the guess of a quality is made of', {
     'look.c': 'all_of sum_of turn squares_of_waves add_losses logarithm bytes_at load_pixels load_plane load_planes halve turn_rows roughness add_square add_means',
