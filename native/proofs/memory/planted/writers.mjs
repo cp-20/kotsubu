@@ -2,6 +2,13 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a known coefficient counts as another skipped zero", "jpeg-writer.c", "pass_zeros", "*passed += (uint8_t) (place[i] - place[i - 1] - 1);", "*passed += (uint8_t) (place[i] - place[i - 1]);", "one entry adds the byte gap before its own position"],
+    ["the gap before a known coefficient is read backwards", "jpeg-writer.c", "pass_zeros", "*passed += (uint8_t) (place[i] - place[i - 1] - 1);", "*passed += (uint8_t) (place[i - 1] - place[i] - 1);", "one entry adds the byte gap before its own position"],
+    ["an AC run stops after fifteen zeros", "jpeg-writer.c", "pass_zeros", "for (; *passed < 16 && i <= to; i++)", "for (; *passed < 15 && i <= to; i++)", gives],
+    ["a complete AC run eats another known coefficient", "jpeg-writer.c", "pass_zeros", "for (; *passed < 16 && i <= to; i++)", "for (; *passed <= 16 && i <= to; i++)", "one entry adds the byte gap before its own position"],
+    ["a gap across a byte boundary is reduced modulo 128", "jpeg-writer.c", "pass_zeros", "*passed += (uint8_t) (place[i] - place[i - 1] - 1);", "*passed += (place[i] - place[i - 1] - 1) & 127;", "one entry adds the byte gap before its own position"],
+    ["the gap of the new coefficient never contributes", "jpeg-writer.c", "pass_zeros", "for (; *passed < 16 && i <= to; i++)", "for (; *passed < 16 && i < to; i++)", gives],
+    ["one refinement gap is skipped", "jpeg-writer.c", "pass_zeros", "for (; *passed < 16 && i <= to; i++)", "for (; *passed < 16 && i <= to; i += 2)", keeps],
     ["a symbol from the other table can be added to this one", "jpeg-writer.c", "use_code", "if (used[i].meaning.code == number && of[symbol] && symbols < 256)", "if (of[symbol] && symbols < 256)", keeps],
     ["the source of each weighted word is the next used kind", "jpeg-writer.c", "use_code", "if (symbols == CODE_ROW) origin = i;", "if (symbols == CODE_ROW) origin = i + 1;", keeps],
     ["a later symbol can replace the first contributing slot", "jpeg-writer.c", "use_code", "if (symbols == CODE_ROW) origin = i;", "if (symbols >= CODE_ROW) origin = i;", keeps],

@@ -2181,6 +2181,7 @@ PROMISE(
 
 /* Go on with entry i until at least 16 zeros have passed, and count them. Returns
  * the first entry which isn't counted yet. */
+/* Proof: values; separate; tables */
 static int
 pass_zeros(const List *l, int i, int to, int *passed)
 PROMISE(
@@ -2188,16 +2189,28 @@ PROMISE(
 	writes(*passed)
 	gives(returned >= i && returned <= to + 1 && *passed >= 0 && *passed < 256 + 16)
 	gives(returned > i || i > to || before(*passed) > 15)
+	gives(returned > to || *passed >= 16)
+	gives(*passed >= before(*passed))
 )
 {
 	const uint8_t *const place = l->place + FRONT;
+	only_proof(int gap_next = i, gap_sum = *passed;)
 	for (; *passed < 16 && i <= to; i++)
 	LOOP(
-		writes(i, *passed)
+		writes(i, *passed, gap_next, gap_sum)
+		keeps(i == gap_next && *passed == gap_sum && gap_sum >= entered(*passed))
 		keeps(i >= entered(i) && i <= to + 1 && *passed >= 0 && *passed < 256 + 16 && (i > entered(i) || *passed == entered(*passed)))
 		lessens(to + 1 - i)
 	)
+	{
 		*passed += (uint8_t) (place[i] - place[i - 1] - 1);
+		only_proof(
+			__CPROVER_assert(gap_sum < 16 && gap_next <= to && *passed == gap_sum + GAP_STEP(l, i),
+				"one entry adds the byte gap before its own position");
+			gap_next++;
+			gap_sum = *passed;
+		)
+	}
 	return i;
 }
 
