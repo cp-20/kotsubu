@@ -439,6 +439,21 @@ export default [
 ];
 
 export const programs = [
+    ["the nonzero list appends a spurious zero", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "| _, 0 => []", "| k, 0 => [(k, 0)]"],
+    ["collecting the next coefficient skips a zigzag position", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "collect q (k + 1) n", "collect q (k + 2) n"],
+    ["the encoder retains only zero AC coefficients", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "if q k = 0 then rest", "if q k ≠ 0 then rest"],
+    ["the coefficient list stores the previous position", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "else (k, q k) :: rest", "else (k - 1, q k) :: rest"],
+    ["the coefficient list swaps the sign of each AC value", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "else (k, q k) :: rest", "else (k, -q k) :: rest"],
+    ["the dense block admits an AC value with eleven magnitude bits", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "(q i).natAbs < 1024", "(q i).natAbs ≤ 1024"],
+    ["one fewer source coefficient must satisfy the AC bound", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "1 ≤ i → i < 64 →", "1 ≤ i → i < 63 →"],
+    ["the copied part also contains the first unvisited position", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "if i < k then q i else 0", "if i ≤ k then q i else 0"],
+    ["a sparse write changes the following coefficient", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "(a.setIfInBounds k (q k))", "(a.setIfInBounds (k + 1) (q k))"],
+    ["skipping a zero also consumes the next value", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "through q (k + 1) a := by", "through q (k + 2) a := by"],
+    ["a square carries its final coefficient into the next square", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "through q (k + n) (write", "through q (k + n + 1) (write"],
+    ["the dense result contains only 63 positions", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "(fun i : Fin 64 => q i.val)", "(fun i : Fin 63 => q i.val)"],
+    ["the restored array takes its signs from the following coefficient", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "(fun i : Fin 64 => q i.val)", "(fun i : Fin 64 => q (i.val + 1))"],
+    ["the dense block uses the second level as its predictor", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "levels p (q 0) (collect q 1 63) = array q", "levels p (q 1) (collect q 1 63) = array q"],
+    ["the last AC position is omitted from the dense output", "proofs/Spec/JpegDense.lean", "Spec.JpegDense", "levels p (q 0) (collect q 1 63) = array q", "levels p (q 0) (collect q 1 62) = array q"],
     ["the sequential component uses the other DC book", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "book s side, book s (2 + side)", "book s (1 - side), book s (2 + side)"],
     ["a sequential block shares the DC book with AC symbols", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "book s side, book s (2 + side)", "book s side, book s side"],
     ["the DC range admits a difference of positive 2048", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "-1024 ≤ value ∧ value ≤ 1023", "-1024 ≤ value ∧ value ≤ 1024"],
