@@ -2410,29 +2410,40 @@ PROMISE(
 	only_proof(*where = here;)
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-depths.h"
+#endif
+
 /* Change the numbers of codes for each length, so that none is longer than
  * LONGEST: shorten two codes, and make a shorter one longer for that (T.81,
  * figure K.3). */
+/* Proof: values; tables; separate */
 static void
 shorten_codes(uint32_t *depths)
 PROMISE(
 	needs(object(depths, 4 * (MOST_DEPTH + 1)))
 	writes(whole(depths))
+	gives(DEPTH_PASSED(depths, 16))
 )
 {
 	for (int i = MOST_DEPTH; i > LONGEST; i--)
-	LOOP(writes(i, whole(depths)) keeps(i >= LONGEST && i <= MOST_DEPTH) lessens(i))
+	LOOP(writes(i, whole(depths)) keeps(i >= LONGEST && i <= MOST_DEPTH && DEPTH_PASSED(depths, i)) lessens(i))
 		while (depths[i] > 1)
-		LOOP(writes(whole(depths)) keeps(i > LONGEST && i <= MOST_DEPTH) lessens(depths[i]))
+		LOOP(writes(whole(depths)) keeps(i > LONGEST && i <= MOST_DEPTH && DEPTH_PASSED(depths, i)) lessens(depths[i]))
 		{
+			only_proof(const uint32_t prior = DEPTH_AT(depths);)
 			int j = i - 2;
 			while (j > 1 && !depths[j])
-			LOOP(writes(j) keeps(j >= 1 && j <= i - 2) lessens(j))
+			LOOP(writes(j) keeps(j >= 1 && j <= i - 2 && DEPTH_SEARCH(depths, i - 2, j)) lessens(j))
 				j--;
+			only_proof(__CPROVER_assert(depths[i] >= 2 && j >= 1 && j + 1 < i && (j == 1 || depths[j]) &&
+				DEPTH_SEARCH(depths, i - 2, j), "a pair moves to its parent and the nearest shorter leaf splits");)
 			depths[i] -= 2;
 			depths[i - 1]++;
 			depths[j + 1] += 2;
 			depths[j]--;
+			only_proof(__CPROVER_assert(DEPTH_AT(depths) == prior + DEPTH_DELTA(i, j),
+				"the two replacements preserve all other lengths");)
 		}
 }
 
@@ -2465,12 +2476,21 @@ PROMISE(
 	find_depths(list, n + 1, depths);
 	shorten_codes(depths);
 	int longest = LONGEST;
+	only_proof(const uint32_t original = DEPTH_AT(depths);)
 	while (longest && !depths[longest])
-	LOOP(writes(longest) keeps(longest >= 0 && longest <= LONGEST) lessens(longest))
+	LOOP(writes(longest) keeps(longest >= 0 && longest <= LONGEST && DEPTH_SEARCH(depths, 16, longest)) lessens(longest))
 		longest--;
+	only_proof(__CPROVER_assert((!longest || depths[longest]) && DEPTH_SEARCH(depths, 16, longest),
+		"the reserved code belongs to the last nonempty length");)
 	depths[longest]--;
+	only_proof(__CPROVER_assert(DEPTH_AT(depths) == DEPTH_KEPT(original, longest),
+		"only one longest code is reserved");)
 	for (int i = 0; i <= LONGEST; i++)
-	COUNTS(i, LONGEST + 1, ALL(c->count))
+	LOOP(
+		writes(i, ALL(c->count))
+		keeps(i >= 0 && i <= LONGEST + 1 && DEPTH_BYTES(c, i, original, longest))
+		lessens(LONGEST + 1 - i)
+	)
 		c->count[i] = depths[i];
 }
 

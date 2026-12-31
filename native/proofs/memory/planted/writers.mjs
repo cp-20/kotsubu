@@ -2,6 +2,21 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a long pair is dropped after the first removal", "jpeg-writer.c", "shorten_codes", "while (depths[i] > 1)", "while (depths[i] > 2)", keeps],
+    ["the search ignores a leaf two levels higher", "jpeg-writer.c", "shorten_codes", "int j = i - 2;", "int j = i - 3;", keeps],
+    ["the search can stop on an empty depth of two", "jpeg-writer.c", "shorten_codes", "while (j > 1 && !depths[j])", "while (j > 2 && !depths[j])", "a pair moves to its parent and the nearest shorter leaf splits"],
+    ["one of the sibling leaves survives the join", "jpeg-writer.c", "shorten_codes", "depths[i] -= 2;", "depths[i]--;", "the two replacements preserve all other lengths"],
+    ["the parent of the joined pair skips a level", "jpeg-writer.c", "shorten_codes", "depths[i - 1]++;", "depths[i - 2]++;", "the two replacements preserve all other lengths"],
+    ["a long pair gives two parents", "jpeg-writer.c", "shorten_codes", "depths[i - 1]++;", "depths[i - 1] += 2;", "the two replacements preserve all other lengths"],
+    ["a short leaf splits into only one child", "jpeg-writer.c", "shorten_codes", "depths[j + 1] += 2;", "depths[j + 1]++;", "the two replacements preserve all other lengths"],
+    ["the original short leaf remains in the histogram", "jpeg-writer.c", "shorten_codes", "depths[j]--;", "depths[j] -= 0;", "the two replacements preserve all other lengths"],
+    ["the depth between the split leaves and the parent is cleared", "jpeg-writer.c", "shorten_codes", "depths[j]--;", "depths[j]--;\n\t\t\tdepths[i - 2] = 0;", "the two replacements preserve all other lengths"],
+    ["the deepest length is skipped when reserving the last word", "jpeg-writer.c", "make_code", "int longest = LONGEST;", "int longest = LONGEST - 1;", keeps],
+    ["the search for a spare word stops on an empty one-bit row", "jpeg-writer.c", "make_code", "while (longest && !depths[longest])", "while (longest > 1 && !depths[longest])", "the reserved code belongs to the last nonempty length"],
+    ["the writer reserves two longest words", "jpeg-writer.c", "make_code", "depths[longest]--;", "depths[longest] -= 2;", "only one longest code is reserved"],
+    ["an unrelated short code is removed with the reserved word", "jpeg-writer.c", "make_code", "depths[longest]--;", "depths[longest]--;\n\tdepths[1]--;", "only one longest code is reserved"],
+    ["the header drops the high bit of each count", "jpeg-writer.c", "make_code", "c->count[i] = depths[i];", "c->count[i] = depths[i] & 127;", keeps],
+    ["adjacent code lengths exchange their counts", "jpeg-writer.c", "make_code", "c->count[i] = depths[i];", "c->count[i] = depths[i ^ 1];", keeps],
     ["a raw token also carries a one-bit code", "jpeg-writer.c", "find_codes", "bits_of(0, used[i].meaning.plain);", "bits_of(1, used[i].meaning.plain);", keeps],
     ["the raw field always takes sixteen bits", "jpeg-writer.c", "find_codes", "bits_of(0, used[i].meaning.plain);", "bits_of(0, 16);", keeps],
     ["the raw pass writes into a chroma neighbor", "jpeg-writer.c", "find_codes", "t->bits[used[i].kind % KINDS] = bits_of(0,", "t->bits[(used[i].kind ^ 1) % KINDS] = bits_of(0,", keeps],
