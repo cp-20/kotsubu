@@ -52,6 +52,9 @@ test("a picture with a single transparent pixel keeps it", async () => {
                 pixels.fill(0, 4 * place, 4 * place + 4);
                 const png = await sharp(pixels, { raw: { width, height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
                 const { data } = await convert(png, { format: "webp", quality: 100 });
-                assert(pixels.equals(await sharp(Buffer.from(data)).ensureAlpha().raw().toBuffer()), `pixel ${place} of ${width} × ${height} with ${colors} colors`);
+                const back = await sharp(Buffer.from(data)).ensureAlpha().raw().toBuffer();
+                // Nobody sees its color, so it can have another one.
+                back.fill(0, 4 * place, 4 * place + 3);
+                assert(pixels.equals(back), `pixel ${place} of ${width} × ${height} with ${colors} colors`);
             }
 });

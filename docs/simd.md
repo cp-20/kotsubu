@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-858 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+870 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all samples](#proven-for-all-samples) | 519 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 265 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 277 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 55 | A larger file, more time, or losses that aren't needed |
 
@@ -98,7 +98,8 @@ which sanitizers can check.
 | [jpeg-bits.h](../native/jpeg-bits.h): `copy_input`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`, `list_zeros`<br>[jpeg-steps.h](../native/jpeg-steps.h): `fill_table`, `no_first` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
 | [jpeg-levels.h](../native/jpeg-levels.h): `row_to_layer`<br>[jpeg-repack.c](../native/jpeg-repack.c): `add_bytes` | [jpeg-repack.c](../native/test/jpeg-repack.c) | Files of all kinds of JPEG: libjpeg-turbo has to read the same pixels from the repacked ones |
 | [jpeg-writer.c](../native/jpeg-writer.c): `find_tints`, `sharpen`, `halves_of`, `farther_halves`, `has_mixed_groups`, `has_strong_colors`, `beyond_bytes`, `pushed_levels`, `keep_large`, `gray_means`, `find_edges`, `waves_back`, `sum_of`, `values_behind`, `add_squares`, `file_waves`, `waves_behind`, `square_stays`, `push_behind`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads. For uneven colors, a plain model of `sharp-colors.h` |
-| [changes.h](../native/changes.h): `changes`<br>[vp8l.c](../native/vp8l.c): `match_near`, `index_sixteen`, `nearest_color`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy`, `look_up`, `note_range`, `weigh_group`, `predict_and_count` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other |
+| [changes.h](../native/changes.h): `changes`<br>[vp8l.c](../native/vp8l.c): `match_near`, `index_sixteen`, `nearest_color`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy`, `look_up`, `note_range`, `weigh_group`, `predict_and_count`, `predicted_color`, `survey_all` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other |
+| [vp8l-any.c](../native/vp8l-any.c): `prediction`, `predict_part`, `bits_left`, `sum8`, `bits_of_modes`, `survey_quarters`, `split_colors`, `related_part`, `bits_of_red`, `bits_of_blue` | [predict.c](../native/test/predict.c) | Predictions, one pixel after the other as in RFC 9649, and about how many bits is left of each |
 | [webp-near.c](../native/webp-near.c): `edges_of`, `count_row`, `sums_of`, `keep_shade`, `nearest`, `merge_shades`, `square_of`, `drifts`, `change_row`, `edges_at` | [webp-near.c](../native/test/webp-near.c) | Plain code for each pixel, its neighbours, all colors, and each square: which ones change, how far, and to what |
 | [look.c](../native/look.c): `all_of`, `sum_of`, `turn`, `squares_of_waves`, `add_losses`, `logarithm`, `bytes_at`, `load_pixels`, `load_plane`, `load_planes`, `halve`, `roughness`, `add_square`, `add_means` | [look.c](../native/test/look.c) | Plain code with the definition of the cosine transform, for each number that the guess of a quality is made of |
 | [unseen.c](../native/unseen.c): `values_from`, `seen_bits`, `unseen_row`<br>[marks.c](../native/marks.c): `add_squares`, `four_from`, `all_of`, `add_colors`<br>[alpha-mask.c](../native/alpha-mask.c): `find_changes` | [unseen.c](../native/test/unseen.c) | Plain code for each square, and the alpha that the decoder of libwebp reads |

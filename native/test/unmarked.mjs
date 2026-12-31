@@ -53,6 +53,7 @@ export const FEW = new Map(Object.entries({
         "jpeg-lanes.h BEGINS: do while (++round < ROUNDS)", "jpeg-lanes.h wide_rounds: do while (++round < ROUNDS)", "png-writer.c try_sample: for (int i = 0; i < bands; i++)",
         "svg/filter.c find_pair: while (count < 2 && read_item(&t, &found[count]) && fabs(found[count]) < 1e30)",
         "svg/filter.c find_matrix: while (count < 20 && read_item(&t, &v[count]) && fabs(v[count]) < 1e30)", "tiff-log.c short_pixel: for (int step = 128; step; step /= 2)",
+        "vp8l-any.c refine_factors: for (int step = 8; step >= least_step; step /= 2)", "vp8l-any.c refine_factors: for (int side = -step; side <= step; side += 2 * step)",
         "jpeg-rare.h decide: while (in->range < 1 << 15)",
     ],
     "What is left behind groups of four pixels": ["webp.c keep_last: for (; x < n; x++)"],

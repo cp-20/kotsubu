@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.0
+
+- **Lossless WebP files that aren't drawings are smaller with `lossless: true`.** Each square of 8 × 8 pixels has its own prediction now, one of
+  eight instead of six, and the factors between the colors are chosen by about how many bits they save. Of 777 public screenshots, icons, charts and
+  drawings with 360 pixels, 92 get smaller, by 5.1 % and in 0.35 ms more, and none gets more than 0.2 % larger. Files with more than 160,000 pixels
+  only change with `effort: "small"`, and so do those that would take more than the 10 ms of Workers Free with it.
+- **Black transparent pixels can have another color with `lossless: true`, also in their own size.** They stay transparent. The encoder gives them the color
+  that its prediction expects, which takes no space. Transparent pixels of another color keep it, as before.
+- With `effort: "small"`, lossless files with up to 360,000 pixels are written in all ways, and the smallest one stays. With all of this, 132 of the 777 files
+  take 5.9 % less with 360 pixels, and 1.5 ms more.
+
 ## 0.11.0
 
 Most files get smaller: animations with `format: "auto"` by half, AVIF files of screenshots and drawings by 11 to 19 %, other AVIF animations by

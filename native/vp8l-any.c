@@ -40,6 +40,7 @@ enum {
 	 * With so few of them, even a larger picture gets the careful search if there is time. That
 	 * takes 5 % less space and 1 ms (1000 x 600 pixels, EPYC 9V74). */
 	CAREFUL_FRESH = 25000,
+	TRIES = 600 * 600,         /* with effort: "small", so many pixels are written in all ways (20 ms, EPYC 9V74) */
 	SAMPLED_ROWS = 2,          /* one of so many rows tells the best codes for the tiles of a drawing */
 	NEARLY_ALL = 31,           /* 32nds: if so many of the new pixels are in the cache, there are few colors */
 	/* A copy has at least this many pixels: in a drawing, or of zeros */
@@ -419,6 +420,8 @@ typedef struct {
 	uint8_t mode, group;
 	int8_t green_red, green_blue, red_blue;    /* factors, see less_related() */
 } Tile;
+/* The modes of the quarters of a tile, if each one has its own */
+typedef struct { uint8_t of[4]; } Quarters;
 
 typedef struct {
 	uint32_t *pixels;
@@ -426,11 +429,18 @@ typedef struct {
 	int stride, w, h;
 	int across, down, all;     /* tiles */
 	Tile *tiles;
+	Quarters *quarters;        /* of all tiles, if careful, */
+	Tile *image;               /* and room for an image with them */
 	size_t whole;              /* the pixels of the whole picture, if this is only a part */
 	int careful;               /* there is time for everything that makes the file smaller */
 	int moves;                 /* it is a frame of an animation */
 	int few;                   /* 1: small, and with few new colors, so not written as a photo. 2: with transparent pixels, so copies are looked for behind a prediction */
 	int related;               /* does each tile have factors between its colors? */
+	int patient;               /* a small file is worth more time, */
+	int tries;                 /* and writing it in all ways takes no more than 20 ms */
+	int late;                  /* there is no time left for a smaller file. See is_late(). */
+	int even;                  /* what is left of a prediction repeats, so tiles should be alike */
+	int fine;                  /* do quarters of tiles have modes of their own? */
 	int single;                /* the first tile gives the prediction for all */
 	int hidden;                /* do some transparent pixels have a color? See hide_colors(). */
 	int opaque;                /* are the pixels opaque, as far as we know? */
@@ -450,10 +460,10 @@ typedef struct {
  * on its left, of which only the last one counts. The first row of the picture
  * has none above it, so it isn't a part of its tiles. Tiles at an edge are in a
  * copy with enough room. */
-enum { VIEW = 4 + TILE, VIEW_SIZE = (TILE + 1) * VIEW };
+enum { VIEW = 4 + TILE + 4, VIEW_SIZE = (TILE + 1) * VIEW };
 typedef struct {
 	const uint32_t *block;
-	int stride, rows;
+	int stride, rows, first;   /* Does it lack the first row of the picture? */
 } View;
 
 /* In promises: a block for so many rows, whose distance is `step` */
@@ -472,15 +482,16 @@ PROMISE(
 	size_t at = (size_t) (y - 1) * s->stride;
 	for (int row = 0; row <= rows; row++, at += s->stride)
 	COUNTS(row, rows + 1, at, whole(copy))
-		for (int i = -1; i < TILE; i++)
+		for (int i = -1; i < TILE + 4 * s->fine; i++)
 		LOOP(
 			writes(i, whole(copy))
-			keeps(i >= -1 && i <= TILE)
-			lessens(TILE - i)
+			keeps(i >= -1 && i <= TILE + 4)
+			lessens(TILE + 4 - i)
 		)
 		{
 			const int near = x + i < s->w ? x + i : s->w - 1;
-			const size_t from = at + (near > 0 ? near : 0);
+			/* Behind the right edge, the format goes on with the next row. */
+			const size_t from = s->fine && x + i == s->w && row < rows ? at + s->stride : at + (near > 0 ? near : 0);
 			copy[row * VIEW + 4 + i] = from < s->reach ? s->pixels[from] : 0;
 		}
 }
@@ -490,10 +501,10 @@ view(const Photo *s, int tx, int ty, uint32_t *copy)
 {
 	const int x = tx * TILE, y = ty ? ty * TILE : 1, end = ty * TILE + TILE < s->h ? ty * TILE + TILE : s->h, rows = end - y;
 	const size_t first = (size_t) (y - 1) * s->stride + x;
-	if (x + TILE <= s->w && first >= 4 && first + (size_t) rows * s->stride + TILE <= s->reach)
-		return (View) { s->pixels + first - 4, s->stride, rows };
+	if (x + TILE + 4 * s->fine <= s->w && first >= 4 && first + (size_t) rows * s->stride + TILE + 4 * s->fine <= s->reach)
+		return (View) { s->pixels + first - 4, s->stride, rows, !ty };
 	copy_view(s, x, y, rows, copy);
-	return (View) { copy, VIEW, rows };
+	return (View) { copy, VIEW, rows, !ty };
 }
 
 /* The pixels on the left of `b`, with `a` in front of it */
@@ -697,6 +708,264 @@ sum16(vec x)
 	x = wasm_i32x4_dot_i16x8(x, SPLAT16(1));
 	x = wasm_i32x4_add(x, swap_halves(x));
 	return (unsigned) wasm_i32x4_extract_lane(x, 0) + wasm_i32x4_extract_lane(x, 1);
+}
+
+
+/* ---- Quarters of tiles ---- */
+
+/* With more time, each quarter of a tile has its own way to predict. MORE_MODES are the ones
+ * of whole tiles, and two more. */
+enum { HALF = TILE / 2, MORE_MODES = 8 };
+
+INLINE vec
+prediction(int mode, vec left, vec above, vec between, vec right)
+{
+	switch (mode) {
+	case 0: return left;
+	case 1: return above;
+	case 2: return average(left, above);
+	case 3: return nearer(left, above, between);
+	case 4: return gradient(left, above, between);
+	case 5: return half_gradient(average(left, above), between);
+	case 6: return right;
+	default: return between;
+	}
+}
+
+INLINE int
+predict_part(int mode, const uint32_t *block, int stride, int step, int rows, uint32_t *to, int room)
+{
+	vec all = wasm_i32x4_splat(-1);
+	for (int y = 0; y < rows; y++)
+	COUNTS(y, rows, all, whole(to))
+		for (int x = 0; x < HALF; x += 4) {
+			const uint32_t *const p = block + stride + (size_t) y * step + 4 + x, *const up = p - stride;
+			const vec now = load(p);
+			store(to + (size_t) y * room + x, rest(now, prediction(mode, load(p - 1), load(up), load(up - 1), load(up + 1))));
+			all = wasm_v128_and(all, now);
+		}
+	return is_opaque(all);
+}
+
+/* The same as predict_tile() for a quarter. Each mode has its own loop here, too. */
+static int
+predict_quarter(int mode, const uint32_t *block, int stride, int step, int rows, uint32_t *to, int room)
+{
+#define CASE(mode) case mode: return predict_part(mode, block, stride, step, rows, to, room)
+	switch (mode) {
+	CASE(0);
+	CASE(1);
+	CASE(2);
+	CASE(3);
+	CASE(4);
+	CASE(5);
+	CASE(6);
+	default: return predict_part(7, block, stride, step, rows, to, room);
+	}
+#undef CASE
+}
+
+/* The rows of a quarter in the view of its tile */
+typedef struct { int from, end; } Rows;
+INLINE Rows
+rows_of(View v, int quarter)
+{
+	const int edge = v.first ? HALF - 1 : HALF;
+	return quarter > 1 ? (Rows) { edge, v.rows } : (Rows) { 0, v.rows < edge ? v.rows : edge };
+}
+
+/* What is left of each `step`-th row of the tile with this number. The result is whether they are opaque. */
+static int
+predict_view(const Photo *s, int tile, View v, int step, uint32_t *to, int room)
+{
+	if (!s->fine)
+		return predict_tile(s->tiles[tile].mode, v.block, v.stride, step * v.stride, (v.rows + step - 1) / step, to, room);
+	int opaque = 1;
+	for (int q = 0; q < 4; q++) {
+		const Rows r = rows_of(v, q);
+		const int from = (r.from + step - 1) / step, rows = (r.end + step - 1) / step - from, x = q % 2 * HALF;
+		if (rows > 0)
+			opaque &= predict_quarter(s->quarters[tile].of[q], v.block + (size_t) from * step * v.stride + x, v.stride, step * v.stride, rows, to + (size_t) from * room + x, room);
+	}
+	return opaque;
+}
+
+/* About how many bits each byte takes if x is left: 2 log2(1 + |x|), but at most 8. A
+ * table from the picture itself finds nothing better. */
+INLINE vec
+bits_left(vec x)
+{
+	return wasm_i8x16_relaxed_swizzle(wasm_i8x16_const(0, 2, 3, 4, 5, 5, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8), wasm_u8x16_min(wasm_i8x16_abs(x), SPLAT8(15)));
+}
+
+INLINE unsigned
+sum8(vec x)
+{
+	return sum16(wasm_u16x8_extadd_pairwise_u8x16(x));
+}
+
+enum { VIEW_OF_MODES = 4 + TILE + 4, CHANGE = 3 };    /* another mode than the last one takes about so many bits */
+
+/* About how many bits a quarter takes with each mode. In `plain` are the pixels without
+ * green, so four of the modes take less time. */
+INLINE void
+bits_of_modes(View v, const uint32_t *plain, int quarter, unsigned *bits, vec *equal, vec *seen)
+{
+	const Rows r = rows_of(v, quarter);
+	const int left = 4 + quarter % 2 * HALF;
+	/* A byte has the sum of up to 16 numbers, each at most 8. */
+	vec a = SPLAT8(0), b = a, c = a, d = a, e = a, f = a, g = a, h = a, same = *equal, all = *seen;
+	for (int y = r.from; y < r.end; y++)
+	COUNTS(y, r.end, a, b, g, h, same)
+		for (int x = 0; x < HALF; x += 4) {
+			const uint32_t *const p = plain + (y + 1) * VIEW_OF_MODES + left + x, *const up = p - VIEW_OF_MODES;
+			const vec now = load(p), by_left = wasm_i8x16_sub(now, load(p - 1)), by_above = wasm_i8x16_sub(now, load(up));
+			a = wasm_i8x16_add(a, bits_left(by_left));
+			b = wasm_i8x16_add(b, bits_left(by_above));
+			g = wasm_i8x16_add(g, bits_left(wasm_i8x16_sub(now, load(up + 1))));
+			h = wasm_i8x16_add(h, bits_left(wasm_i8x16_sub(now, load(up - 1))));
+			same = wasm_i32x4_sub(same, wasm_v128_or(wasm_i32x4_eq(by_left, wasm_i32x4_splat(0)), wasm_i32x4_eq(by_above, wasm_i32x4_splat(0))));
+		}
+	for (int y = r.from; y < r.end; y++)
+	COUNTS(y, r.end, c, d, e, f, all)
+		for (int x = 0; x < HALF; x += 4) {
+			const uint32_t *const p = v.block + (size_t) (y + 1) * v.stride + left + x, *const up = p - v.stride;
+			const vec now = load(p), before = load(p - 1), above = load(up), between = load(up - 1), both = average(before, above);
+			all = wasm_v128_and(all, now);
+			c = wasm_i8x16_add(c, bits_left(rest(now, both)));
+			d = wasm_i8x16_add(d, bits_left(rest(now, nearer(before, above, between))));
+			e = wasm_i8x16_add(e, bits_left(rest(now, gradient(before, above, between))));
+			f = wasm_i8x16_add(f, bits_left(rest(now, half_gradient(both, between))));
+		}
+	bits[0] = sum8(a), bits[1] = sum8(b), bits[2] = sum8(c), bits[3] = sum8(d);
+	bits[4] = sum8(e), bits[5] = sum8(f), bits[6] = sum8(g), bits[7] = sum8(h);
+	*equal = same, *seen = all;
+}
+
+/* The same as survey_tile() for the quarters of a tile, by all of its rows. `last` is for the tile on the left, if any.
+ * An energy is what the bits are here. */
+static void
+survey_quarters(View v, const Quarters *last, Tile *tile, Quarters *quarters, vec *seen)
+{
+	uint32_t plain[(TILE + 1) * VIEW_OF_MODES];
+	for (int y = 0; y <= v.rows; y++)
+	COUNTS(y, v.rows + 1, whole(plain))
+		for (int x = 0; x < VIEW_OF_MODES; x += 4)
+			store(plain + y * VIEW_OF_MODES + x, less_green(load(v.block + (size_t) y * v.stride + x)));
+	Quarters modes;
+	vec equal = wasm_i32x4_splat(0);
+	unsigned all = 0;
+	for (int q = 0; q < 4; q++) {
+		unsigned bits[MORE_MODES];
+		bits_of_modes(v, plain, q, bits, &equal, seen);
+		int mode = q % 2 ? modes.of[q - 1] : last ? last->of[q + 1] : 0;
+		unsigned least = bits[mode];
+		for (int k = 0; k < MORE_MODES; k++)
+			if (bits[k] + CHANGE < least) {
+				least = bits[k] + CHANGE;
+				mode = k;
+			}
+		modes.of[q] = mode;
+		all += least;
+	}
+	equal = wasm_i32x4_add(equal, swap_halves(equal));
+	const unsigned same = (unsigned) wasm_i32x4_extract_lane(equal, 0) + wasm_i32x4_extract_lane(equal, 1);
+	const unsigned rows = v.rows > 0 ? v.rows : 1;
+	*tile = (Tile) { .energy = all * 4 / rows, .flat = same * 4 / rows };
+	*quarters = modes;
+}
+
+/* What is left of each color in the rows of a tile. The factors are for green and red, with 16 bits. */
+typedef struct {
+	vec red[TILE], blue[TILE], wide_green[TILE][2], wide_red[TILE][2];
+	int rows;
+} Planes;
+
+static void
+split_colors(const uint32_t *tile, int rows, Planes *to)
+{
+	const vec order = wasm_i8x16_const(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+	to->rows = rows;
+	for (int y = 0; y < rows; y++, tile += TILE)
+	COUNTS(y, rows, tile, whole(to))
+	{
+		const vec a = wasm_i8x16_relaxed_swizzle(load(tile), order), b = wasm_i8x16_relaxed_swizzle(load(tile + 4), order);
+		const vec c = wasm_i8x16_relaxed_swizzle(load(tile + 8), order), d = wasm_i8x16_relaxed_swizzle(load(tile + 12), order);
+		const vec ab = wasm_i32x4_shuffle(a, b, 0, 4, 1, 5), cd = wasm_i32x4_shuffle(c, d, 0, 4, 1, 5), green = wasm_i64x2_shuffle(ab, cd, 1, 3);
+		const vec red = wasm_i64x2_shuffle(wasm_i32x4_shuffle(a, b, 2, 6, 3, 7), wasm_i32x4_shuffle(c, d, 2, 6, 3, 7), 0, 2);
+		to->blue[y] = wasm_i64x2_shuffle(ab, cd, 0, 2);
+		to->red[y] = red;
+		to->wide_green[y][0] = wasm_i16x8_extend_low_i8x16(green);
+		to->wide_green[y][1] = wasm_i16x8_extend_high_i8x16(green);
+		to->wide_red[y][0] = wasm_i16x8_extend_low_i8x16(red);
+		to->wide_red[y][1] = wasm_i16x8_extend_high_i8x16(red);
+	}
+}
+
+/* The same part of 16 values as in less_related() */
+INLINE vec
+related_part(const vec wide[2], int factor)
+{
+	const vec by = wasm_i16x8_splat(factor), low = wasm_i16x8_shr(wasm_i16x8_mul(wide[0], by), 5), high = wasm_i16x8_shr(wasm_i16x8_mul(wide[1], by), 5);
+	return wasm_u8x16_narrow_i16x8(wasm_v128_and(low, SPLAT16(255)), wasm_v128_and(high, SPLAT16(255)));
+}
+
+/* About how many bits red takes with this factor. A byte has the sum of up to 16 numbers, each at most 8. */
+INLINE unsigned
+bits_of_red(const Planes *p, int by_green)
+{
+	vec sum = SPLAT8(0);
+	for (int y = 0; y < p->rows; y++)
+	COUNTS(y, p->rows, sum)
+		sum = wasm_i8x16_add(sum, bits_left(wasm_i8x16_sub(p->red[y], related_part(p->wide_green[y], by_green))));
+	return sum8(sum);
+}
+
+INLINE unsigned
+bits_of_blue(const Planes *p, int by_green, int by_red)
+{
+	vec sum = SPLAT8(0);
+	for (int y = 0; y < p->rows; y++)
+	COUNTS(y, p->rows, sum)
+		sum = wasm_i8x16_add(sum, bits_left(wasm_i8x16_sub(wasm_i8x16_sub(p->blue[y], related_part(p->wide_green[y], by_green)), related_part(p->wide_red[y], by_red))));
+	return sum8(sum);
+}
+
+/* Least squares aren't fewest bits. Begin with the factors from relate_colors(), and look near them for better ones,
+ * in steps of 8 and then smaller ones. The same factors as on the left take no space. */
+static void
+refine_factors(const uint32_t *tile, int rows, const Tile *last, int least_step, Tile *t)
+{
+	Planes p;
+	split_colors(tile, rows, &p);
+	int green_red = t->green_red, green_blue = t->green_blue, red_blue = t->red_blue;
+	unsigned red = bits_of_red(&p, green_red), blue = bits_of_blue(&p, green_blue, red_blue);
+	for (int step = 8; step >= least_step; step /= 2)
+		for (int side = -step; side <= step; side += 2 * step) {
+			unsigned bits = bits_of_red(&p, green_red + side);
+			if (bits + 1 < red) {
+				red = bits;
+				green_red += side;
+			}
+			bits = bits_of_blue(&p, green_blue + side, red_blue);
+			if (bits + 1 < blue) {
+				blue = bits;
+				green_blue += side;
+			}
+			bits = bits_of_blue(&p, green_blue, red_blue + side);
+			if (bits + 1 < blue) {
+				blue = bits;
+				red_blue += side;
+			}
+		}
+	if (last && bits_of_red(&p, last->green_red) + bits_of_blue(&p, last->green_blue, last->red_blue) <= red + blue + rows * 3 / 4) {
+		green_red = last->green_red;
+		green_blue = last->green_blue;
+		red_blue = last->red_blue;
+	}
+	t->green_red = green_red;
+	t->green_blue = green_blue;
+	t->red_blue = red_blue;
 }
 
 /* Choose the prediction for a tile from some rows of its pixels, which also
@@ -1265,6 +1534,9 @@ PROMISE(
 
 #define ITEM_CODES (WIDE_CODE_ROOM + 4 * CODE_ROOM)
 /* In front of the items of a drawing with this many tiles, and of indices */
+/* An image with a value for each quarter takes so much more. */
+#define IMAGE_OF_QUARTERS(tiles) (6 * (size_t) (tiles))
+#define QUARTERS_ROOM(s) ((s)->fine ? IMAGE_OF_QUARTERS((s)->all) : 0)
 #define DRAWING_HEAD(tiles) (HEAD_ROOM + 2 * IMAGE_ROOM(tiles) + FACTORS_ROOM(tiles) + SEVERAL * ITEM_CODES)
 #define INDEX_CODES (2 * CODE_ROOM)
 #define INDEX_HEAD (HEAD_ROOM + INDEX_CODES)
@@ -2886,6 +3158,20 @@ PROMISE(
 	*b = t;
 }
 
+/* An image with the modes of all quarters */
+static void
+write_quarters(Bits *b, const Photo *s)
+{
+	static const uint8_t numbers[MORE_MODES] = { 1, 2, 7, 11, 12, 13, 3, 4 };
+	const int across = (s->w + HALF - 1) / HALF, down = (s->h + HALF - 1) / HALF;
+	for (int y = 0, i = 0; y < down; y++)
+	COUNTS(y, down, i, whole(s->image))
+		for (int x = 0; x < across; x++, i++)
+		COUNTS(x, across, i, whole(s->image))
+			s->image[i].group = numbers[s->quarters[y / 2 * s->across + x / 2].of[y % 2 * 2 + x % 2] % MORE_MODES];
+	write_group_image(b, s->image, across * down, across);
+}
+
 /* ---- Groups of codes for a drawing ---- */
 
 /* Text, icons and smooth areas use other colors and lengths. So the tiles of a
@@ -3345,15 +3631,18 @@ PROMISE(
 	Groups *const g = d->place.lost || s->all < SEVERAL_TILES ? NULL : malloc(sizeof(Groups));
 	const int groups = g ? choose_groups(g, d->t.uses, items, count, list, segments, s->tiles, s->all) : 1;
 	int status = 413;
-	if (!buffer_reserve(out, DRAWING_HEAD(s->all)))
+	if (!buffer_reserve(out, DRAWING_HEAD(s->all) + QUARTERS_ROOM(s)))
 		goto end;
 	uint8_t *const head = out->data + start;
 	Bits b = { head, 0, 0 };
 	write_size(&b, s->w, s->h, opaque);
 	if (predicted) {
-		put(&b, 1 | (TILE_BITS - 2) << 3, 6);
+		put(&b, 1 | (TILE_BITS - s->fine - 2) << 3, 6);
 		/* With only one symbol, all its repetitions take zero bits. */
-		write_image(&b, s->tiles, tiles, 0);
+		if (s->fine)
+			write_quarters(&b, s);
+		else
+			write_image(&b, s->tiles, tiles, 0);
 	}
 	/* Subtract green. */
 	put(&b, 1 | 2 << 1, 3);
@@ -3560,55 +3849,68 @@ PROMISE(
 	return opaque;
 }
 
-/* What a tile with this mode predicts for one pixel, without its alpha */
+/* What is predicted for a pixel that isn't at the upper or left edge, without its alpha */
 INLINE uint32_t
-predicted_color(int mode, uint32_t a, uint32_t b, uint32_t c)
+predicted_color(const Photo *s, int tile, int x, int y)
 {
-	const vec left = wasm_i32x4_splat(a), above = wasm_i32x4_splat(b), between = wasm_i32x4_splat(c);
-	const vec x = mode == 0 ? left : mode == 1 ? above : mode == 2 ? average(left, above) : mode == 3 ? nearer(left, above, between)
-		: mode == 4 ? gradient(left, above, between) : half_gradient(average(left, above), between);
-	return wasm_i32x4_extract_lane(x, 0) & 0xffffff;
+	const uint32_t *const p = s->pixels + (size_t) y * s->stride + x, *const up = p - s->stride;
+	const int mode = s->fine ? s->quarters[tile].of[(y & HALF) / HALF * 2 + (x & HALF) / HALF] : s->tiles[tile].mode;
+	const uint32_t right = x + 1 < s->w ? up[1] : p[-x];
+	return wasm_i32x4_extract_lane(prediction(mode, wasm_i32x4_splat(p[-1]), wasm_i32x4_splat(up[0]), wasm_i32x4_splat(up[-1]), wasm_i32x4_splat(right)), 0) & 0xffffff;
 }
 
-/* The same for the transparent pixels of a tile with these pixels. Returns how many there are. */
-STEP int
-hide_tile(const Photo *s, int x, int y, int cols, int rows, Tile *tile)
-PROMISE(
-	needs(object(s, sizeof(Photo)) && SIZES_OF(s) && object(s->pixels, sizeof(uint32_t) * s->reach) && object(tile, sizeof(Tile)))
-	needs(x >= 0 && y >= 0 && cols >= 1 && cols <= TILE && rows >= 1 && rows <= TILE && x <= s->w - cols && y <= s->h - rows)
-	writes(whole(s->pixels), tile->mode)
-	gives(returned >= 0 && returned <= TILE * TILE)
-)
+/* How many pixels of a tile are 0, or HIDDEN if all of them are */
+enum { HIDDEN = TILE * TILE + 1 };
+INLINE unsigned
+count_hidden(const uint32_t *p, int stride, int cols, int rows)
 {
-	const int stride = s->stride;
-	uint32_t *const first = s->pixels + (size_t) y * stride + x, *p = first;
-	int hidden = 0;
-	for (int i = 0; i < rows; i++, p += stride)
-		for (int j = 0; j < cols; j++)
-			hidden += !p[j];
-	if (!hidden)
-		return 0;
-	p = first;
-	if (hidden == rows * cols) {
-		/* Nothing is left of it with any mode. This one takes the least time. */
-		tile->mode = 0;
-		for (int i = 0; i < rows; i++, p += stride) {
-			const uint32_t color = (x ? p[-1] : y + i ? p[-stride] : 0) & 0xffffff;
-			for (int j = 0; j < cols; j++)
-				p[j] = color;
-		}
-		return hidden;
+	unsigned hidden = 0;
+	for (int y = 0; y < rows; y++, p += stride)
+	COUNTS(y, rows, p, hidden)
+		for (int x = 0; x < cols; x++)
+		COUNTS(x, cols, hidden)
+			hidden += !p[x];
+	return hidden == (unsigned) (rows * cols) ? HIDDEN : hidden;
+}
+
+/* The same for the pixels of a tile in one row. `y` is the row, and `p` begins with its first pixel. */
+INLINE void
+hide_row(const Photo *s, int tile, uint32_t *p, int x, int end, int y, int all)
+{
+	if (all) {
+		/* Nothing is left of such a tile with any mode. This one takes the least time. */
+		const uint32_t color = (x ? p[x - 1] : y ? p[-s->stride] : 0) & 0xffffff;
+		for (; x < end; x++)
+		COUNTS(x, end, whole(s->pixels))
+			p[x] = color;
+		return;
 	}
-	for (int i = 0; i < rows; i++, p += stride)
-		for (int j = 0; j < cols; j++)
-			if (!p[j])
-				p[j] = !(y + i) ? (x + j ? p[j - 1] & 0xffffff : 0) : !(x + j) ? p[j - stride] & 0xffffff
-					: predicted_color(tile->mode, p[j - 1], p[j - stride], p[j - stride - 1]);
-	return hidden;
+	for (; x < end; x++)
+	COUNTS(x, end, whole(s->pixels))
+		if (!p[x])
+			p[x] = x && y ? predicted_color(s, tile, x, y) : (x ? p[x - 1] : y ? p[-s->stride] : 0) & 0xffffff;
 }
 
-/* Nobody sees the colors of transparent pixels. Where they are 0, give them the
- * predicted ones: then nothing is left of them. */
+/* Is this only a part of a picture, to choose a way for all of it? */
+INLINE int is_part(const Photo *s) { return (size_t) s->w * s->h < s->whole; }
+
+/* Does any transparent pixel have a color? */
+static int
+has_hidden_colors(const Photo *s)
+{
+	const uint32_t *p = s->pixels;
+	uint32_t any = 0;
+	for (int y = 0; y < s->h && !any; y++, p += s->stride)
+	COUNTS(y, s->h, p, any)
+		for (int x = 0; x < s->w; x++)
+		COUNTS(x, s->w, any)
+			any |= p[x] >> 24 ? 0 : p[x];
+	return any != 0;
+}
+
+/* Nobody sees the colors of transparent pixels. If all of them are 0, give them the
+ * predicted ones: then nothing is left of them. Others may have to stay. A prediction
+ * can need the pixel above on the right, so this goes on row by row, not tile by tile. */
 static void
 hide_colors(Photo *s)
 PROMISE(
@@ -3616,13 +3918,42 @@ PROMISE(
 	writes(s->hidden, whole(s->pixels), whole(s->tiles))
 )
 {
-	int hidden = 0;
-	for (int ty = 0, first = 0; !s->opaque && ROWS_OF_TILES(ty, first); ty++, first += s->across)
-		for (int tx = 0; tx < s->across; tx++) {
+	uint16_t hidden[8192 / TILE];
+	s->hidden = 0;
+	/* A part of a large picture only has to choose a way. A drawing has more to copy in all of it, so without this, the choice is right more often. */
+	if (s->opaque || (is_part(s) && !s->careful) || has_hidden_colors(s))
+		return;
+	for (int ty = 0, first = 0; ROWS_OF_TILES(ty, first); ty++, first += s->across)
+	LOOP(
+		writes(ty, first, s->hidden, whole(hidden), whole(s->pixels), whole(s->tiles))
+		keeps(ty >= 0 && ty <= s->down && first >= 0 && first <= s->all)
+		lessens(s->down - ty)
+	)
+	{
+		const int rows = rows_at(s, ty), top = ty * TILE;
+		uint32_t *p = s->pixels + (size_t) top * s->stride;
+		unsigned any = 0;
+		for (int tx = 0; tx < s->across; tx++)
+		COUNTS(tx, s->across, any, whole(hidden), whole(s->tiles))
+		{
 			const int x = tx * TILE, cols = s->w - x < TILE ? s->w - x : TILE;
-			hidden |= hide_tile(s, x, ty * TILE, cols, rows_at(s, ty), s->tiles + (s->single ? 0 : first + tx));
+			any |= hidden[tx] = count_hidden(p + x, s->stride, cols, rows);
+			if (hidden[tx] == HIDDEN && !s->single) {
+				s->tiles[first + tx].mode = 0;
+				if (s->fine)
+					s->quarters[first + tx] = (Quarters) { { 0 } };
+			}
 		}
-	s->hidden = hidden != 0;
+		if (!any)
+			continue;
+		s->hidden = 1;
+		for (int y = top; y < top + rows; y++, p += s->stride)
+		COUNTS(y, top + rows, p, whole(s->pixels))
+			for (int tx = 0; tx < s->across; tx++)
+			COUNTS(tx, s->across, whole(s->pixels))
+				if (hidden[tx])
+					hide_row(s, s->single ? 0 : first + tx, p, tx * TILE, s->w - tx * TILE < TILE ? s->w : (tx + 1) * TILE, y, hidden[tx] == HIDDEN);
+	}
 }
 
 /* Before anything else looks at these pixels: the colors are 0 again. */
@@ -3635,7 +3966,9 @@ PROMISE(
 {
 	uint32_t *p = s->pixels;
 	for (int y = 0; s->hidden && y < s->h; y++, p += s->stride)
+	COUNTS(y, s->h, p, whole(s->pixels))
 		for (int x = 0; x < s->w; x++)
+		COUNTS(x, s->w, whole(s->pixels))
 			p[x] = p[x] >> 24 ? p[x] : 0;
 	s->hidden = 0;
 }
@@ -3664,13 +3997,13 @@ PROMISE(
 	)
 	{
 		const View v = view(s, tx, ty, copy);
-		const int cols = w - tx * TILE, mode = s->tiles[s->single ? 0 : first + tx].mode;
+		const int cols = w - tx * TILE, t = s->single ? 0 : first + tx;
 		if (v.rows < 1)
 			break;
 		if (cols >= TILE)
-			opaque &= predict_tile(mode, v.block, v.stride, v.stride, v.rows, place + tx * TILE, w);
+			opaque &= predict_view(s, t, v, 1, place + tx * TILE, w);
 		else {
-			opaque &= predict_tile(mode, v.block, v.stride, v.stride, v.rows, tile, TILE);
+			opaque &= predict_view(s, t, v, 1, tile, TILE);
 			copy_columns(tile, v.rows, cols, place + tx * TILE, w);
 		}
 	}
@@ -4149,7 +4482,7 @@ PROMISE(
 			if (v.rows < 1)
 				continue;
 			const int rows = (v.rows + COUNT_STEP - 1) / COUNT_STEP;
-			predict_tile(now.mode, v.block, v.stride, COUNT_STEP * v.stride, rows, tile, TILE);
+			predict_view(s, first + tx, v, COUNT_STEP, tile, TILE);
 			if (s->related)
 				relate_tile(tile, rows, TILE, TILE, now);
 			count_tile(tile, rows * TILE, transparent, tables[group].uses);
@@ -4209,8 +4542,11 @@ PROMISE(
 	uint8_t *const start = b->out;
 	(void) start;              /* It is only for the proof. */
 	write_size(b, s->w, s->h, opaque);
-	put(b, 1 | 0 << 1 | (TILE_BITS - 2) << 3, 6);
-	write_image(b, s->tiles, s->all, 0);
+	put(b, 1 | 0 << 1 | (TILE_BITS - s->fine - 2) << 3, 6);
+	if (s->fine)
+		write_quarters(b, s);
+	else
+		write_image(b, s->tiles, s->all, 0);
 	/* Subtract green. */
 	put(b, 1 | 2 << 1, 3);
 	if (s->related) {
@@ -4363,7 +4699,7 @@ PROMISE(
 )
 {
 	const size_t start = out->size, most = 4 * n + VP8L_MORE, slack = (size_t) TILE * s->w * 8 + ROW_ROOM(s);
-	if (!buffer_reserve(out, PHOTO_HEAD(s->all)))
+	if (!buffer_reserve(out, PHOTO_HEAD(s->all) + QUARTERS_ROOM(s)))
 		return 413;
 	Bits b = { out->data + start, 0, 0 };
 	const size_t bits = write_photo_head(&b, s, opaque, c, tables, weight);
@@ -4445,7 +4781,7 @@ PROMISE(
 	gives(s->related == 1)
 )
 {
-	enum { STEP_OF_ROWS = 2 };
+	const int step = s->patient ? 1 : 2;
 	uint32_t copy[VIEW_SIZE], tile[TILE * TILE];
 	for (int ty = 0, first = 0; ROWS_OF_TILES(ty, first); ty++, first += s->across)
 	LOOP(
@@ -4461,11 +4797,43 @@ PROMISE(
 			/* Where most pixels are zeros, they should stay so. */
 			if (v.rows < 1 || (s->calm && !t->group && t->flat > 40))
 				continue;
-			const int rows = (v.rows + STEP_OF_ROWS - 1) / STEP_OF_ROWS;
-			predict_tile(t->mode, v.block, v.stride, STEP_OF_ROWS * v.stride, rows, tile, TILE);
+			const int rows = (v.rows + step - 1) / step;
+			predict_view(s, first + tx, v, step, tile, TILE);
 			relate_colors(tile, rows, t);
+			if (s->fine)
+				refine_factors(tile, rows, tx ? t - 1 : NULL, s->patient ? 2 : 4, t);
 		}
 	s->related = 1;
+}
+
+/* Choose the modes of all tiles. */
+static void
+survey_all(Photo *s)
+PROMISE(
+	PHOTO(s)
+	writes(s->opaque, s->fine, whole(s->tiles))
+)
+{
+	s->fine = !s->even && (s->patient || (s->careful && !s->moves && !s->late));
+	if (!s->fine) {
+		survey(s, 0);
+		return;
+	}
+	uint32_t copy[VIEW_SIZE];
+	vec all = wasm_i32x4_splat(-1);
+	for (int ty = 0, first = 0; ROWS_OF_TILES(ty, first); ty++, first += s->across)
+	LOOP(
+		writes(ty, first, all, whole(copy), whole(s->tiles))
+		keeps(ty >= 0 && ty <= s->down && first >= 0 && first <= s->all)
+		lessens(s->down - ty)
+	)
+		for (int tx = 0; tx < s->across; tx++)
+		COUNTS(tx, s->across, all, whole(copy), whole(s->tiles))
+		{
+			Quarters *const q = s->quarters + first + tx;
+			survey_quarters(view(s, tx, ty, copy), tx ? q - 1 : NULL, s->tiles + first + tx, q, &all);
+		}
+	s->opaque &= is_opaque(all);
 }
 
 /* The sampled rows can lack the only pixels which are not opaque. */
@@ -4483,7 +4851,7 @@ PROMISE(
 	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	survey(s, 0);
+	survey_all(s);
 	hide_colors(s);
 	classify(s);
 	if (s->careful)
@@ -4644,9 +5012,12 @@ INLINE int
 photo_begin(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole, enum Effort effort)
 {
 	*s = (Photo) { .pixels = (uint32_t *) pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE, .whole = whole,
-		.careful = whole <= CAREFUL || effort == EFFORT_SMALL };
+		.careful = whole <= CAREFUL || effort == EFFORT_SMALL, .patient = effort == EFFORT_SMALL,
+		.tries = effort == EFFORT_SMALL && whole <= TRIES };
 	s->all = s->across * s->down;
-	s->tiles = malloc(sizeof(Tile) * s->all);
+	s->tiles = malloc((sizeof(Tile) + (s->careful ? 4 * sizeof(Tile) + sizeof(Quarters) : 0)) * s->all);
+	s->image = s->tiles + s->all;
+	s->quarters = (Quarters *) (s->image + 4 * s->all);
 	return s->tiles != NULL;
 }
 
@@ -4677,19 +5048,12 @@ PROMISE(
 	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	survey(s, 0);
+	survey_all(s);
 	hide_colors(s);
 	s->calm = 0;
 	if (s->careful && s->few != 1)
 		relate_all(s);
 	return write_drawing(v, s, n, cache_bits, 1, out);
-}
-
-/* The other way, if a picture isn't a drawing */
-INLINE int
-write_predicted(Vp8l *v, Photo *s, size_t n, int cache_bits, Buffer *out)
-{
-	return s->few ? write_gradient(v, s, n, cache_bits, out) : write_photo(v, s, n, out);
 }
 
 /* Behind `start` there is a file with this size and then another one, unless
@@ -4712,15 +5076,43 @@ PROMISE(
 	return better;
 }
 
-/* Write a picture in both ways, and keep the smaller one. */
+enum { DRAWING, PHOTOGRAPH, TRY_BOTH, GRADIENT, ROW_GRADIENT, TRY_STEADY };
+
+/* The other way, if a picture isn't a drawing. It can be one of two: codes that fit to how noisy a tile is, or copies. */
 static int
-write_smaller(Vp8l *v, Photo *s, size_t n, int cache_bits, int *is_photo, Buffer *out)
+write_predicted(Vp8l *v, Photo *s, size_t n, int cache_bits, Buffer *out)
+{
+	if (!s->tries || s->few == 1)
+		return s->few ? write_gradient(v, s, n, cache_bits, out) : write_photo(v, s, n, out);
+	const size_t start = out->size;
+	const int first = write_photo(v, s, n, out);
+	const size_t photo = out->size - start;
+	clear_hidden(s);
+	const int second = write_gradient(v, s, n, cache_bits, out);
+	keep_smaller(out, start, photo, first, second);
+	return first && second ? second : 0;
+}
+
+/* The way for all of a picture, from the sizes of a part of it. With more pixels, a drawing has more to copy, so it's
+ * better if they are nearly the same. With patience, all pixels decide then. */
+INLINE int
+way_for_all(const Photo *s, size_t drawing, size_t photo)
+{
+	if (s->patient && photo * 10 > drawing * 9 && photo * 20 < drawing * 21)
+		return TRY_BOTH;
+	return (s->fine && !s->patient ? photo * 10 < drawing * 9 : photo < drawing) ? PHOTOGRAPH : DRAWING;
+}
+
+/* Write a picture in both ways, and keep the smaller one. If this was only a part of the picture, `way` is the one for
+ * all of it. */
+static int
+write_smaller(Vp8l *v, Photo *s, size_t n, int cache_bits, int *way, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
 	PHOTO(s)
-	needs(n >= (size_t) s->w && n <= VP8L_AREA && cache_bits >= 7 && cache_bits <= CACHE_BITS && object(is_photo, sizeof(int)))
+	needs(n >= (size_t) s->w && n <= VP8L_AREA && cache_bits >= 7 && cache_bits <= CACHE_BITS && object(way, sizeof(int)))
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(heap, *is_photo, s->opaque, s->calm, s->count, s->related, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	writes(heap, *way, s->opaque, s->calm, s->count, s->related, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size))
@@ -4731,7 +5123,9 @@ PROMISE(
 	const int first = write_drawing(v, s, n, cache_bits, 0, out);
 	const size_t drawing = out->size - start;
 	const int second = write_predicted(v, s, n, cache_bits, out);
-	*is_photo = keep_smaller(out, start, drawing, first, second);
+	const size_t photo = out->size - start - drawing;
+	const int better = keep_smaller(out, start, drawing, first, second);
+	*way = !first && !second ? way_for_all(s, drawing, photo) : better ? PHOTOGRAPH : DRAWING;
 	return first && second ? second : 0;
 }
 
@@ -4763,13 +5157,13 @@ PROMISE(
 )
 {
 	s->single = 1;
+	s->fine = 0;
 	s->related = 0;
 	s->tiles[0] = (Tile) { .mode = 0 };
 	hide_colors(s);
 	return write_drawing(v, s, n, cache_bits, 1, out);
 }
 
-enum { DRAWING, PHOTOGRAPH, TRY_BOTH, GRADIENT, ROW_GRADIENT, TRY_STEADY };
 /* `others` counts the pixels of 2048 that are in no cache, for TRY_STEADY. */
 typedef struct { int cache_bits, way, few; unsigned others; } Choice;
 
@@ -4818,10 +5212,7 @@ write_best(Vp8l *v, Photo *s, size_t n, Choice c, int *way, Buffer *out)
 {
 	if (c.way == TRY_STEADY)
 		return write_steady(v, s, n, c, way, out);
-	int photo = 0;
-	const int status = write_smaller(v, s, n, c.cache_bits, &photo, out);
-	*way = photo ? PHOTOGRAPH : DRAWING;
-	return status;
+	return write_smaller(v, s, n, c.cache_bits, way, out);
 }
 
 /* Which part of a picture tells the best way for all of it: bands of so many
@@ -4850,7 +5241,7 @@ PROMISE(
 
 /* The same for a part of the picture, to find out which way is better */
 static int
-try_part(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, int moves, Choice c, int *way, Buffer *out)
+try_part(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, int moves, int late, Choice c, int *way, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
 	needs(PIXELS_OF(pixels, reach, stride, w, h, (size_t) w) && c.cache_bits >= 7 && c.cache_bits <= CACHE_BITS)
@@ -4884,7 +5275,9 @@ PROMISE(
 		}
 		if (photo_new(&s, some, n, part.w, part.w, rows, (size_t) w * h, v->effort)) {
 			s.few = c.few;
+			s.even = c.way == TRY_STEADY;
 			s.moves = moves;
+			s.late = late;
 			status = write_best(v, &s, n, c, way, out);
 		}
 	}
@@ -4902,17 +5295,28 @@ cache_for(size_t colors)
 	return top < 9 ? 7 : top > 11 ? CACHE_BITS : top - 2;
 }
 
-/* What to do with a photo after the first part of its survey */
+/* 10 ms on Workers Free are about 4.4 on an EPYC 9V74. With `careful`, does a conversion with exact pixels take between
+ * 3.2 and 6 there, so that more work would end too late? What takes longer is late anyway. Fitted to 440 pictures with up
+ * to 360 x 360 pixels: half of the estimates are off by less than 0.4 ms, and nine of ten by less than 1.5. */
+INLINE int
+is_late(Took took, float n, float fresh)
+{
+	const float all = 0.5f + 0.64f * took.ms + 8.5e-6f * n + 9.5e-6f * fresh;
+	return took.ms > 0 && all > 3.2f && all < TOO_LATE;
+}
+
+/* What to do with a photo after the first part of its survey. It also says whether there is no time left. */
 static Choice
-choose_way(const Photo *s)
+choose_way(Photo *s, Took took)
 PROMISE(
 	PHOTO(s)
-	writes()
+	writes(s->late)
 	gives(returned.cache_bits >= 7 && returned.cache_bits <= CACHE_BITS)
 )
 {
 	const Look l = look_at(s->pixels, s->reach, s->stride, s->w, s->h, 0);
 	const size_t n = (size_t) s->w * s->h, photo = photo_bits(s, 0);
+	s->late = is_late(took, n, l.all ? (float) n * l.fresh / l.all : 0);
 	const size_t drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024ull / l.all : 0;
 	const int noisy = photo > 800;
 	/* In a small picture, the codes of a photo take much space. With few colors
@@ -4969,11 +5373,10 @@ PROMISE(
 	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	/* write_predicted() would do the same with one more call, but its proof needs too much memory here. */
-	if (c.way == GRADIENT || (c.way == PHOTOGRAPH && s->few))
+	if (c.way == GRADIENT)
 		return write_gradient(v, s, n, c.cache_bits, out);
 	if (c.way == PHOTOGRAPH)
-		return write_photo(v, s, n, out);
+		return write_predicted(v, s, n, c.cache_bits, out);
 	if (c.way == ROW_GRADIENT)
 		return write_from_left(v, s, n, c.cache_bits, out);
 	return write_drawing(v, s, n, c.cache_bits, 0, out);
@@ -4994,20 +5397,24 @@ PROMISE(
 )
 {
 	s->few = c.few;
+	s->even = (c.way == GRADIENT || c.way == TRY_STEADY);
 	if (c.way == TRY_BOTH || c.way == TRY_STEADY) {
 		int way = DRAWING;
-		if (c.way == TRY_STEADY ? n <= TINY : s->h <= 2 * TRIAL || n <= SMALL)
+		if (c.way == TRY_STEADY ? n <= TINY : s->h <= 2 * TRIAL || n <= SMALL || s->tries)
 			return write_best(v, s, n, c, &way, out);
-		const int status = try_part(v, s->pixels, s->reach, s->stride, s->w, s->h, s->moves, c, &way, out);
+		const int status = try_part(v, s->pixels, s->reach, s->stride, s->w, s->h, s->moves, s->late, c, &way, out);
 		if (status == 413)
 			return status;
+		if (way == TRY_BOTH)
+			return write_best(v, s, n, c, &way, out);
 		c.way = way;
 	}
 	return write_as(v, s, n, c, out);
 }
 
 /* A tiny picture has few pixels to look at, so the signs for these ways are
- * less sure. Then try the usual way for a photo, too. */
+ * less sure. Then try the usual way for a photo, too. A photo is also written with one
+ * mode for each tile, because the modes of the quarters take a larger part of the file. */
 static int
 write_checked(Vp8l *v, Photo *s, size_t n, Choice c, Buffer *out)
 PROMISE(
@@ -5024,10 +5431,12 @@ PROMISE(
 {
 	const size_t start = out->size;
 	const int first = write_chosen(v, s, n, c, out);
-	if (n > TINY || first == 413 || !(c.few || c.way == GRADIENT || c.way == ROW_GRADIENT))
+	const int known = !c.few && c.way != GRADIENT && c.way != ROW_GRADIENT;
+	if (n > TINY || first == 413 || (known && c.way != PHOTOGRAPH))
 		return first;
 	const size_t one = out->size - start;
 	s->single = 0;
+	s->even = known;
 	clear_hidden(s);
 	const int second = write_photo(v, s, n, out);
 	keep_smaller(out, start, one, first, second);
@@ -5041,7 +5450,8 @@ vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int moves, B
 	if (!photo_new(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h, v->effort))
 		return 413;
 	s.moves = moves;
-	const int status = write_checked(v, &s, (size_t) w * h, choose_way(&s), out);
+	const Choice c = choose_way(&s, v->took);
+	const int status = write_checked(v, &s, (size_t) w * h, c, out);
 	clear_hidden(&s);
 	free(s.tiles);
 	return status;

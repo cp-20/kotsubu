@@ -140,6 +140,12 @@ check_any(const char *name, const uint32_t *pixels, int w, int h)
 	uint32_t *const in = spread(pixels, w, h, &stride);
 	const size_t before = start_output();
 	const int status = vp8l_any(encoder, in, stride, w, h, 0, &out);
+	/* Hidden pixels get other colors for a prediction, and then the old ones again. */
+	for (int i = 0; i < w * h; i++) {
+		const uint32_t left = in[(size_t) (i / w) * stride + i % w];
+		if (left != pixels[i])
+			fail("%s: pixel %d is %08x afterwards, not %08x", name, i, left, pixels[i]);
+	}
 	free(in);
 	if (status) {
 		if (status != 415 || out.size != before)

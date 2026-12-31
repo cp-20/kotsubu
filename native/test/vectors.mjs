@@ -49,7 +49,10 @@ const tested = {
     'changes.h': 'changes',
     'vp8l.c': 'match_near index_sixteen nearest_color',
     'vp8l-writer.c': 'find_symbols',
-    'vp8l-any.c': 'survey_row none write_joined find_copy look_up note_range weigh_group predict_and_count',
+    'vp8l-any.c': 'survey_row none write_joined find_copy look_up note_range weigh_group predict_and_count predicted_color survey_all',
+  }],
+  predict: ['Predictions, one pixel after the other as in RFC 9649, and about how many bits is left of each', {
+    'vp8l-any.c': 'prediction predict_part bits_left sum8 bits_of_modes survey_quarters split_colors related_part bits_of_red bits_of_blue',
   }],
   'webp-near': ['Plain code for each pixel, its neighbours, all colors, and each square: which ones change, how far, and to what', {
     'webp-near.c': 'edges_of count_row sums_of keep_shade nearest merge_shades square_of drifts change_row edges_at',

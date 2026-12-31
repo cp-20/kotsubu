@@ -11,8 +11,10 @@ static int part(uint32_t x, int c) { return x >> 8 * c & 255; }
 
 /* What the format predicts in one of the ways that the encoder uses */
 static uint32_t
-model_prediction(int mode, uint32_t left, uint32_t above, uint32_t between)
+model_prediction(int mode, uint32_t left, uint32_t above, uint32_t between, uint32_t right)
 {
+	if (mode > 5)
+		return mode == 6 ? right : between;
 	uint32_t all = 0;
 	int to_left = 0, to_above = 0;
 	for (int c = 0; c < 4; c++) {
@@ -80,7 +82,7 @@ check_tile(void)
 		for (int y = 0; y < rows; y++) {
 			const uint32_t *const p = block + stride + y * (size_t) step + 4, *const up = p - stride;
 			for (int x = 0; x < TILE; x++) {
-				const uint32_t want = model_rest(p[x], model_prediction(mode, p[x - 1], up[x], up[x - 1])), found = to[y * (size_t) room + x];
+				const uint32_t want = model_rest(p[x], model_prediction(mode, p[x - 1], up[x], up[x - 1], 0)), found = to[y * (size_t) room + x];
 				opaque &= p[x] >> 24 == 255;
 				if (found != want)
 					fail("prediction %d at %d, %d of a tile: %08x instead of %08x", mode, x, y, found, want);
@@ -112,7 +114,7 @@ check_survey(void)
 			all &= *p;
 			equal += *p == left || *p == above;
 			for (int mode = 0; mode < 6; mode++) {
-				const uint32_t rest = model_rest(*p, model_prediction(mode, left, above, between));
+				const uint32_t rest = model_rest(*p, model_prediction(mode, left, above, between, 0));
 				for (int c = 0; c < 4; c++)
 					sums[mode] += smaller(abs((int8_t) part(rest, c)), 16);
 			}
@@ -130,6 +132,109 @@ check_survey(void)
 	if (is_opaque(found) != (all >> 24 == 255))
 		fail("survey of %d rows: opaque is %d", rows, is_opaque(found));
 	free(block);
+}
+
+/* About how many bits these bytes take */
+static unsigned
+model_bits(uint32_t x, int first, int last)
+{
+	unsigned bits = 0;
+	for (int c = first; c <= last; c++) {
+		const int size = abs((int8_t) part(x, c));
+		bits += size > 12 ? 8 : (int) (2 * log2(1 + size) + 0.5);
+	}
+	return bits;
+}
+
+/* A tile whose quarters have ways to predict of their own */
+static void
+check_quarters(void)
+{
+	const int stride = VIEW + some(40), first = some(3) == 0, rows = 1 + some(TILE - first), edge = HALF - first, step = 1 + some(8), room = TILE + some(20);
+	const size_t n = rows * (size_t) stride + VIEW;
+	uint32_t *const block = malloc(sizeof(uint32_t) * n), *const to = malloc(sizeof(uint32_t) * TILE * room);
+	draw(block, n, stride);
+	const View v = { block, stride, rows, first };
+	Quarters last, now;
+	Tile tile;
+	for (int q = 0; q < 4; q++)
+		last.of[q] = some(MORE_MODES);
+	const int alone = some(4) == 0;
+	vec found = wasm_i32x4_splat(-1);
+	survey_quarters(v, alone ? NULL : &last, &tile, &now, &found);
+	unsigned sums[4][MORE_MODES] = { { 0 } }, equal = 0, bits = 0;
+	uint32_t all = 0xffffffff;
+	for (int y = 0; y < rows; y++)
+		for (int x = 0; x < TILE; x++) {
+			const uint32_t *const p = block + (y + 1) * (size_t) stride + 4 + x, *const up = p - stride;
+			all &= *p;
+			equal += *p == p[-1] || *p == *up;
+			for (int k = 0; k < MORE_MODES; k++)
+				sums[(y >= edge) * 2 + (x >= HALF)][k] += model_bits(model_rest(*p, model_prediction(k, p[-1], *up, up[-1], up[1])), 0, 3);
+		}
+	for (int q = 0; q < 4; q++) {
+		int best = q % 2 ? now.of[q - 1] : alone ? 0 : last.of[q + 1];
+		unsigned least = sums[q][best];
+		for (int k = 0; k < MORE_MODES; k++)
+			if (sums[q][k] + CHANGE < least) {
+				least = sums[q][k] + CHANGE;
+				best = k;
+			}
+		bits += least;
+		if (now.of[q] != best)
+			fail("quarter %d of %d rows: prediction %d instead of %d", q, rows, now.of[q], best);
+	}
+	if (tile.energy != bits * 4 / rows || tile.flat != equal * 4 / rows)
+		fail("survey of quarters, %d rows: energy %d, flat %d instead of %d, %d", rows, tile.energy, tile.flat, bits * 4 / rows, equal * 4 / rows);
+	if (is_opaque(found) != (all >> 24 == 255))
+		fail("survey of quarters, %d rows: opaque is %d", rows, is_opaque(found));
+	const Photo s = { .fine = 1, .quarters = &now };
+	predict_view(&s, 0, v, step, to, room);
+	for (int y = 0; y * step < rows; y++)
+		for (int x = 0; x < TILE; x++) {
+			const uint32_t *const p = block + (y * step + 1) * (size_t) stride + 4 + x, *const up = p - stride;
+			const int mode = now.of[(y * step >= edge) * 2 + (x >= HALF)];
+			const uint32_t want = model_rest(*p, model_prediction(mode, p[-1], *up, up[-1], up[1]));
+			if (to[y * (size_t) room + x] != want)
+				fail("quarters: %08x instead of %08x with mode %d at %d, %d", to[y * (size_t) room + x], want, mode, x, y * step);
+		}
+	free(to);
+	free(block);
+}
+
+/* About how many bits red and blue take with these factors */
+static unsigned
+related_bits(const uint32_t *tile, int rows, const Tile *t)
+{
+	uint32_t copy[TILE * TILE];
+	unsigned bits = 0;
+	memcpy(copy, tile, sizeof(copy));
+	relate_tile(copy, rows, TILE, TILE, *t);
+	for (int i = 0; i < rows * TILE; i++)
+		bits += model_bits(copy[i], 0, 0) + model_bits(copy[i], 2, 2);
+	return bits;
+}
+
+static void
+check_factors(void)
+{
+	const int rows = 1 + some(TILE), least = some(2) ? 2 : 4;
+	uint32_t tile[TILE * TILE];
+	draw(tile, TILE * TILE, TILE);
+	const Tile last = { .green_red = some(256) - 128, .green_blue = some(256) - 128, .red_blue = some(256) - 128 };
+	Tile t = { 0 }, better;
+	relate_colors(tile, rows, &t);
+	better = t;
+	refine_factors(tile, rows, NULL, least, &better);
+	const unsigned before = related_bits(tile, rows, &t), after = related_bits(tile, rows, &better);
+	if (after > before)
+		fail("factors for %d rows: %u bits after %u", rows, after, before);
+	Tile same = t;
+	refine_factors(tile, rows, &last, least, &same);
+	const int kept = same.green_red == last.green_red && same.green_blue == last.green_blue && same.red_blue == last.red_blue;
+	const int found = same.green_red == better.green_red && same.green_blue == better.green_blue && same.red_blue == better.red_blue;
+	if (related_bits(tile, rows, &last) <= after + rows * 3 / 4 ? !kept : !found)
+		fail("factors for %d rows: neither the best ones nor those of the last tile", rows);
 }
 
 /* A decoder adds parts of green and red, as the format defines it. */
@@ -223,6 +328,8 @@ main(int argc, char **argv)
 	for (int i = 0; i < n; i++) {
 		check_tile();
 		check_survey();
+		check_quarters();
+		check_factors();
 		check_related();
 		check_green();
 		check_equal();
