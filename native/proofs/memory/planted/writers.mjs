@@ -495,6 +495,18 @@ export default [
 ];
 
 export const programs = [
+    ["the end reader consumes a code before checking for zero", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "if n = 0 then Except.ok c", "if n = 1 then Except.ok c"],
+    ["the initial reader selects the chroma book", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "then scan.firstAc (book s 2)", "then scan.firstAc (book s 3)"],
+    ["the refinement reader selects the luminance DC book", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "else scan.laterAc (book s 2)", "else scan.laterAc (book s 0)"],
+    ["the two readers run in the opposite modes", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "else if s.mode = 1 then", "else if s.mode = 2 then"],
+    ["an omitted end advances the bit cursor", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "if t.pending = 0 then c", "if t.pending = 0 then { c with bit := c.bit + 1 }"],
+    ["a stored end consumes its last bit twice", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "(s.stream (wanted s.mode marked t)).length, ends", "(s.stream (wanted s.mode marked t)).length + 1, ends"],
+    ["the run is decremented when reading its code", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "ends := t.pending }", "ends := t.pending - 1 }"],
+    ["the record slots use the next block rank", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "marked st.index records", "marked (st.index + 1) records"],
+    ["a stored JPEG end uses a different input number", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "TokenBuffer.value s.mode input = word ∧", "TokenBuffer.value s.mode input = word + 1 ∧"],
+    ["one extra byte shifts the selected end word", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "s.bits s.mode word = Issued", "s.bits s.mode (word + 256) = Issued"],
+    ["the reconstructed field includes the header bit", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "⟨input.meaning.plain, input.payload⟩", "⟨input.meaning.plain + 1, input.payload⟩"],
+    ["the empty run has one entry after all", "proofs/Spec/JpegACEndValue.lean", "Spec.JpegACEndValue", "t.pending = 0 → wanted s.mode marked t = []", "t.pending = 1 → wanted s.mode marked t = []"],
     ["an empty group writes an end for the next block", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "n = 0 then []", "n = 0 then [input 1]"],
     ["an initial gap is always encoded as one block", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "else Events.run m n", "else Events.run m 1"],
     ["the refinement slots use the initial run limit", "proofs/Spec/JpegACEndSlot.lean", "Spec.JpegACEndSlot", "else Events.run m n", "else Events.run 1 n"],
