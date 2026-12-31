@@ -635,6 +635,19 @@ export default [
 ];
 
 export const programs = [
+    ["the JPEG kind directory leaves its last entry unused", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "j < s.n ∧ s.kind j", "j + 1 < s.n ∧ s.kind j"],
+    ["the slot number is compared to a token's plain bits", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "s.kind j = high s.mode", "s.kind j = low s.mode"],
+    ["two neighboring symbols share the same directory position", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "s.kind j = high", "s.kind (j / 2) = high"],
+    ["the directory assigns a value from the preceding entry", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "s.value j, low", "s.value (j - 1), low"],
+    ["the plain field comes from the next word", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "let word := wordAt s.mode xs tail i", "let word := wordAt s.mode xs tail (i + 1)"],
+    ["reconstructing a token loses its highest kind bit", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "⟨high s.mode word,", "⟨high s.mode word % 256,"],
+    ["the low field is counted as a Huffman prefix", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "s.value j, low s.mode word", "s.value j, high s.mode word"],
+    ["an occupied kind can also own the following slot", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "targets s xs tail i k → k = j", "targets s xs tail i k → k = j + 1"],
+    ["the issued entry uses the next physical word", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "Passes.load s.bits s.mode (wordAt s.mode xs tail i)", "Passes.load s.bits s.mode (wordAt s.mode xs tail (i + 1))"],
+    ["the final byte offset can lie past the last physical token", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "i < xs.length ∧ targets", "xs.length ≤ i ∧ targets"],
+    ["the directory has an unused entry", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "(tail : List UInt8) (inside : j < s.n)", "(tail : List UInt8) (inside : j ≤ s.n)"],
+    ["equal payloads force the same table slot", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "(j = j' ↔ a.kind = b.kind)", "(j = j' ↔ a.payload = b.payload)"],
+    ["one entry forces the same payload for all uses", "proofs/Spec/JpegPhysicalIndex.lean", "Spec.JpegPhysicalIndex", "j = j' → a.meaning = b.meaning", "j = j' → a.payload = b.payload"],
     ["a byte offset is one word late", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", ".drop (i * size m)", ".drop ((i + 1) * size m)"],
     ["a token index counts only the low bytes", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", ".drop (i * size m)", ".drop i"],
     ["every physical JPEG token always uses two bytes", "proofs/Spec/JpegPhysicalSlot.lean", "Spec.JpegPhysicalSlot", ".drop (i * size m)", ".drop (i * 2)"],
