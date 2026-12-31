@@ -432,6 +432,21 @@ export default [
 ];
 
 export const programs = [
+    ["a split shifts away one extra magnitude bit", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "w.value >>> (w.size - p)⟩", "w.value >>> (w.size - p + 1)⟩"],
+    ["a short prefix always fills the token", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "⟨min w.size p, w.value >>>", "⟨p, w.value >>>"],
+    ["the split suffix counts an extra field bit", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "⟨w.size - p, w.value &&&", "⟨w.size - p + 1, w.value &&&"],
+    ["the raw suffix mask includes its neighboring bit", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "w.value &&& (2 ^ (w.size - p) - 1)⟩", "w.value &&& (2 ^ (w.size - p + 1) - 1)⟩"],
+    ["put copies the suffix in place of the high bits", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "symbol, (first p w).size⟩, (first p w).value⟩", "symbol, (first p w).size⟩, (last p w).value⟩"],
+    ["the symbol is emitted with the adjacent kind", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "⟨kind, ⟨table, symbol,", "⟨kind + 1, ⟨table, symbol,"],
+    ["the raw token stores the length without subtracting one", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "Kinds.token 0 (w.size - 1) 15", "Kinds.token 0 w.size 15"],
+    ["a suffix receives a coded table number", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "15, ⟨4, 0, w.size⟩", "15, ⟨3, 0, w.size⟩"],
+    ["a field of exactly one token receives an empty raw token", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "if p < w.size then [raw (last p w)]", "if p ≤ w.size then [raw (last p w)]"],
+    ["a suffix of a single bit is silently omitted", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "if p < w.size then [raw (last p w)]", "if p + 1 < w.size then [raw (last p w)]"],
+    ["the second token repeats the high bits of a wide field", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "then [raw (last p w)]", "then [raw (first p w)]"],
+    ["a lone coefficient token is interpreted as an empty word", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "| [t] => some t.extra", "| [t] => some { t.extra with value := 0 }"],
+    ["the reader combines amplitudes in low-bit order", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "some (t.extra.join .jpeg x)", "some (t.extra.join .deflate x)"],
+    ["the physical suffix uses the run sentinel", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "(((15 ||| ((w.size - p - 1) <<< 4)) <<< p)", "(((14 ||| ((w.size - p - 1) <<< 4)) <<< p)"],
+    ["the stored prefix begins one position before its kind", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "((kind <<< p) ||| (w.value >>> (w.size - p)))", "((kind <<< (p - 1)) ||| (w.value >>> (w.size - p)))"],
     ["a run sets the second bit before taking the logarithm", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "(blocks ||| 1).log2", "(blocks ||| 2).log2"],
     ["the run exponent includes its implicit leading one", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "(blocks ||| 1).log2", "(blocks ||| 1).log2 + 1"],
     ["the last block is omitted from the run category", "proofs/Spec/JpegEnds.lean", "Spec.JpegEnds", "(blocks ||| 1).log2", "((blocks - 1) ||| 1).log2"],
