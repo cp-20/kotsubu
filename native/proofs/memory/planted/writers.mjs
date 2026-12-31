@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["a quiet batch begins with the last block", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "qs.map (block scan)", "qs.reverse.map (block scan)"],
+    ["the expected array stays one refinement behind", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "=> ACSource.array scan q scan.low", "=> ACSource.array scan q (scan.low + 1)"],
+    ["only the first quiet block needs a zero sign count", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "(qs.map (note scan))", "((qs.take 1).map (note scan))"],
+    ["the reported count includes a fictitious end square", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "length = qs.length := by", "length = qs.length + 1 := by"],
+    ["the correction string omits the first quiet square", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "qs.flatMap (RefinementDigits.square scan)", "qs.tail.flatMap (RefinementDigits.square scan)"],
+    ["the restored arrays are paired with the following square", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "= result scan qs := by", "= result scan qs.tail := by"],
+    ["the previous arrays use the new precision", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "qs.map fun q => ACSource.array scan q (scan.low + 1)", "qs.map fun q => ACSource.array scan q scan.low"],
+    ["the last refinement swaps the array order", "proofs/Spec/JpegRefinementSquares.lean", "Spec.JpegRefinementSquares", "result scan qs = qs.map Dense.array", "result scan qs = qs.reverse.map Dense.array"],
     ["a negative coefficient uses a signed quotient for corrections", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "let n := v.natAbs / 2 ^ low", "let n := v.toNat / 2 ^ low"],
     ["a new sign contributes a correction digit", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "if 1 < n then", "if 0 < n then"],
     ["an old nonzero level contributes the opposite digit", "proofs/Spec/JpegRefinementDigits.lean", "Spec.JpegRefinementDigits", "decide (n % 2 = 1)", "decide (n % 2 = 0)"],
