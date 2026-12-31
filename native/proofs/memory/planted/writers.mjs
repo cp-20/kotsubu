@@ -657,6 +657,15 @@ export default [
 ];
 
 export const programs = [
+    ["the progressive mean scan reverses its word buffer", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "(bs.flatMap Block.raw) out", "(bs.flatMap Block.raw).reverse out"],
+    ["the preceding DC blocks are visited in reverse", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "left.map (scanBlock r per w)", "left.reverse.map (scanBlock r per w)"],
+    ["a color DC scan uses the brightness grid for both colors", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "if q.part = 0 then per else 1\n    let prev", "if q.part = 0 then 1 else per\n    let prev"],
+    ["the first color overwrites the red prediction", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "(prev q.part) a", "(prev b.side) a"],
+    ["the bit position for DC includes one extra word", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "stream p early", "stream p (early ++ [b])"],
+    ["the absolute DC cursor drops its previous bits", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "bit + (s.stream (one prev b))", "(s.stream (one prev b))"],
+    ["the new DC value replaces the final AC entry", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "a.setIfInBounds 0 (b.q 0)", "a.setIfInBounds 63 (b.q 0)"],
+    ["the interleaved mean scan drops a complete row", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "(interleaved (parts s per) w h)", "(interleaved (parts s per) w (h - 1))"],
+    ["the gray DC scan reads the height as its stride", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "(Jpeg.alone w h)", "(Jpeg.alone h w)"],
     ["an adjacent marked end uses the opposite branch", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "choose marked (ACTarget.layout", "choose (!marked) (ACTarget.layout"],
     ["a decoded end leaves one extra bit", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "⟨bit + (s.stream", "⟨bit + 1 + (s.stream"],
     ["a sign at the end carries one run into the next square", "proofs/Spec/JpegRefinementStream.lean", "Spec.JpegRefinementStream", "0, scan.last + 1", "1, scan.last + 1"],
