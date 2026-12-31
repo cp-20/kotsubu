@@ -635,6 +635,16 @@ export default [
 ];
 
 export const programs = [
+    ["the byte inverse indexes the first byte after a token", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "data.drop (i * TokenBuffer.size s.mode)", "data.drop (i * TokenBuffer.size s.mode + 1)"],
+    ["a short token is searched by its plain field", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "let kind := high", "let kind := low"],
+    ["the physical inverse skips the last directory slot", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "(List.range s.n).find? (fun k", "(List.range (s.n - 1)).find? (fun k"],
+    ["the directory search accepts the next kind", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "s.kind k == kind)", "s.kind k == kind + 1)"],
+    ["the inverse fetches a neighbor's meaning", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "⟨kind, s.value k, low", "⟨kind, s.value (k + 1), low"],
+    ["the inverse confuses kind and payload", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "s.value k, low s.mode word", "s.value k, high s.mode word"],
+    ["the inverse counts the byte suffix as input", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "data.length / TokenBuffer", "(data.length + tail.length) / TokenBuffer"],
+    ["the inverse puts the suffix before the token data", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "resolve s (data ++ tail)", "resolve s (tail ++ data)"],
+    ["the inverse returns tokens in reverse order", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "tail = xs.map some", "tail = xs.reverse.map some"],
+    ["the same bytes allow reversed token lists", "proofs/Spec/JpegPhysicalInverse.lean", "Spec.JpegPhysicalInverse", "ys) : xs = ys := by", "ys) : xs = ys.reverse := by"],
     ["the row leaves a hole after the selected square", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "b.words m (last p xs) ++", "b.words m (last p xs) ++ b.words m (last p xs) ++"],
     ["the row restarts after the selected square", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "advance (last p xs) b) ys", "advance p b) ys"],
     ["the selected square uses a predictor from the start of the scan", "proofs/Spec/JpegSequentialRun.lean", "Spec.JpegSequentialRun", "b.words m (last p xs) ++", "b.words m p ++"],
