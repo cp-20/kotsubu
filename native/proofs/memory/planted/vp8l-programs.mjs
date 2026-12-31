@@ -3,6 +3,19 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the circular hand advances beyond the last slot", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "pos + 1 < slots then", "pos + 1 ≤ slots then"],
+    ["the hand skips the first slot when it wraps", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "then pos + 1 else 0", "then pos + 1 else 1"],
+    ["one WebP slot is skipped in each turn", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "then pos + 1 else 0", "then pos + 2 else 0"],
+    ["a search for the starting slot costs a full rotation", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "if start ≤ i", "if start < i"],
+    ["the wrapped slot is one place closer than it is", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "i + slots - start", "i + slots - start - 1"],
+    ["a slot of this line can be taken while an unused slot is skipped", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "if marked p then", "if !marked p then"],
+    ["the first free position is reported as the following one", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "else some p", "else some (advance slots p)"],
+    ["an exhausted slot search returns a position", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "| _, 0 => none", "| p, 0 => some p"],
+    ["a slot is counted twice before the next position", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "search slots marked (advance slots p) n", "search slots marked p n"],
+    ["a stale slot number alone is a WebP table hit", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "t.slot key < slots ∧ t.group (t.slot key) = key", "t.slot key < slots"],
+    ["a hit advances the WebP table hand", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "some (t.slot key, hand)", "some (t.slot key, advance slots hand)"],
+    ["the last free position is never examined", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "search slots t.marked hand slots", "search slots t.marked hand (slots - 1)"],
+    ["an installed table is immediately the next replacement", "proofs/Spec/Vp8lSlotSearch.lean", "Spec.Vp8lSlotSearch", "(slot, advance slots slot)", "(slot, slot)"],
     ["a tile just past the groups keeps its own number", "proofs/memory/vp8l-tiles.h", "Spec.Vp8lTiles", "tile < (uint32_t) groups", "tile <= (uint32_t) groups"],
     ["the first line starts with a previous charge", "proofs/memory/vp8l-tiles.h", "Spec.Vp8lTiles", "t->all = 0;", "t->all = 1;"],
     ["the first line starts with the mark of every unused group", "proofs/memory/vp8l-tiles.h", "Spec.Vp8lTiles", "t->line = 0;", "t->line = -1;"],
