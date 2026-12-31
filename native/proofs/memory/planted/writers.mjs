@@ -689,6 +689,12 @@ export default [
 ];
 
 export const programs = [
+    ["the bit within a JPEG value is shifted by one", "proofs/Spec/JpegPhysicalOwner.lean", "Spec.JpegPhysicalOwner", "[b - pos]?", "[b - pos + 1]?"],
+    ["a field test reads a neighboring unstuffed bit", "proofs/Spec/JpegPhysicalOwner.lean", "Spec.JpegPhysicalOwner", "valueAt file b =", "valueAt file (b + 1) ="],
+    ["the first payload bit is assigned to the Huffman prefix", "proofs/Spec/JpegPhysicalOwner.lean", "Spec.JpegPhysicalOwner", "  if b < pos + (code s t).size then matchesBit file b pos (code s t)\n    else", "  if b ≤ pos + (code s t).size then matchesBit file b pos (code s t)\n    else"],
+    ["the last bit of the scan is assigned to the following input word", "proofs/Spec/JpegPhysicalOwner.lean", "Spec.JpegPhysicalOwner", "PhysicalBytes.read s ws tail i = x", "PhysicalBytes.read s ws tail (i + 1) = x"],
+    ["the directory owner changes when locating a bit", "proofs/Spec/JpegPhysicalOwner.lean", "Spec.JpegPhysicalOwner", "points s x k → k = j", "points s x k → k = j + 1"],
+    ["the final ownership statement assigns all payload bits to a prefix", "proofs/Spec/JpegPhysicalOwner.lean", "Spec.JpegPhysicalOwner", "matchesBit file b (pos + (code s t).size) (plain t) := by\n  rw [endPos", "matchesBit file b pos (code s t) := by\n  rw [endPos"],
     ["byte stuffing is removed after skipping a JPEG bit", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "=> bit .jpeg data i", "=> bit .jpeg data (i + 1)"],
     ["a stuffed field counts a position twice", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "valueAt file (pos + i)", "valueAt file (pos + i + i)"],
     ["the two fields are packed in the wrong order", "proofs/Spec/JpegPhysicalBits.lean", "Spec.JpegPhysicalBits", "let file := pack .jpeg ((front ++ (a ++ b)) ++ back)", "let file := pack .jpeg ((front ++ (b ++ a)) ++ back)"],
