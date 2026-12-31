@@ -689,6 +689,15 @@ export default [
 ];
 
 export const programs = [
+    ["the entropy pass counts bytes instead of words", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "tail) ws.length w", "tail) (packed s ws).length w"],
+    ["the scan reads padding before the packed words", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "packed s ws ++ tail", "tail ++ packed s ws"],
+    ["the file loses its leading suffix bit", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "(send s ws w tail) back", "(send s ws w tail) back.tail"],
+    ["the scan silently resets a partial byte", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "w.bits .jpeg ++ s.stream xs", "s.stream xs"],
+    ["the plan covers only the tail of the measured scan", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "∃ plan, Schedule.Plan s xs plan", "∃ plan, Schedule.Plan s xs.tail plan"],
+    ["the common reader skips one bit after the prefix", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "(w.bits .jpeg).length plan", "((w.bits .jpeg).length + 1) plan"],
+    ["the last entropy request is ignored", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", ".ok (xs.map (fun t =>", ".ok (xs.dropLast.map (fun t =>"],
+    ["the next interval starts at the last bit already read", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "(s.stream xs).length)", "(s.stream xs).length - 1)"],
+    ["a change to the following bit string is treated as byte padding", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "file s ws w b back := by", "file s ws w b (true :: back) := by"],
     ["the byte buffer uses a fixed short width", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "ws.flatMap (TokenBuffer.put s.mode)", "ws.flatMap (TokenBuffer.put 0)"],
     ["the token bytes are concatenated backwards", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "ws.flatMap (TokenBuffer.put s.mode)", "ws.reverse.flatMap (TokenBuffer.put s.mode)"],
     ["the byte offset starts one word later", "proofs/Spec/JpegPhysicalBytes.lean", "Spec.JpegPhysicalBytes", "i * TokenBuffer.size s.mode", "(i + 1) * TokenBuffer.size s.mode"],
