@@ -439,6 +439,21 @@ export default [
 ];
 
 export const programs = [
+    ["the refinement gap treats a byte as seven bits", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "1 0 % 256).toNat", "1 0 % 128).toNat"],
+    ["the entry counts its own position in the list of zeros", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "1 0 % 256).toNat", "0 0 % 256).toNat"],
+    ["the correction pass uses the position after the next entry", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "(place (i + 1) % 256 : Nat)", "(place (i + 2) % 256 : Nat)"],
+    ["the correction pass advances even with no entry left", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "| 0, i, passed => (i, passed)", "| 0, i, passed => (i + 1, passed)"],
+    ["sixteen zeros still consume the following correction", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "if passed < 16 then pass", "if passed ≤ 16 then pass"],
+    ["the correction pass stops at fifteen", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "if passed < 16 then pass", "if passed < 15 then pass"],
+    ["a gap advances two correction entries", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "then pass place n (i + 1)", "then pass place n (i + 2)"],
+    ["a saved carry replaces the next gap", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "(passed + step place i) else", "(passed + 1) else"],
+    ["the step forgets zeros carried by the last run", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "(passed + step place i) else", "(step place i) else"],
+    ["the same full position is admitted twice", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "place j < place (j + 1) ∧", "place j ≤ place (j + 1) ∧"],
+    ["an entry can be a byte plus one place beyond its predecessor", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "≤ place j + 256", "≤ place j + 257"],
+    ["the exact count omits the input carry", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "place r.1 + i + passed ∧", "place r.1 + i ∧"],
+    ["the minimal end test admits a fifteen-zero run", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "j + 16 := by", "j + 15 := by"],
+    ["the caller keeps one of the sixteen skipped zeros", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "16 + (r.2 - 16) =", "16 + (r.2 - 15) ="],
+    ["a partial final run returns a carry as if it were complete", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "place i + n + 16 ≤", "place i + n + 15 ≤"],
     ["the first AC scan may include the DC value", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "ac : 0 < scan.first", "ac : 0 ≤ scan.first"],
     ["the first AC band extends past the end of the square", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "bound : scan.last < 64", "bound : scan.last ≤ 64"],
     ["an AC refinement is treated as an initial band", "proofs/Spec/JpegFirstBand.lean", "Spec.JpegFirstBand", "first : scan.high = 0", "first : scan.high = 1"],
