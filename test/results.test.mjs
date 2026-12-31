@@ -151,3 +151,15 @@ test("lossless WebP keeps every frame, and its background is transparent", async
     }
     assert.equal(count, 3);
 });
+
+test("faint steps of a drawing stay in an AVIF file", async () => {
+    // Light gray squares on white. With a strong filter between blocks, their edges are blurred, because they look like errors of the blocks.
+    const side = 256, pixels = Buffer.alloc(3 * side * side, 255), gray = [0xf1, 0xf2, 0xfe];
+    for (let i = 0; i < side * side; i++) if ((i % side >> 6) + (i >> 14) & 1) pixels.set(gray, 3 * i);
+    const drawing = await sharp(pixels, { raw: { width: side, height: side, channels: 3 } }).png().toBuffer();
+    for (const quality of [50, 55, 60, 70]) {
+        const result = await full.convert(drawing, { format: "avif", quality }), shown = await sharp(Buffer.from(result.data)).removeAlpha().raw().toBuffer();
+        const wrong = pixels.reduce((sum, v, i) => sum + Math.abs(shown[i] - v), 0) / pixels.length;
+        assert(wrong < 0.4, `Q${quality}: ${wrong.toFixed(2)} levels`);
+    }
+});

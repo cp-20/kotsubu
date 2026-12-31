@@ -163,6 +163,9 @@ static const Search searches[] = {
 #define FILTERED 1
 #endif
 
+/* How strong the filter between blocks of a drawing is at most */
+#define MOST_EDGES 8
+
 /* Calm areas show errors more clearly than others, so a superblock gets smaller or larger steps than the picture. For each
  * power of two in the mean variance of its blocks, the index changes by this times STEP_OF_INDEX. CALM is the power without
  * a change. LEAST_CONTRAST is added to each variance. */
