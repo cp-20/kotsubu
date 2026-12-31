@@ -1851,6 +1851,49 @@ proof("MAKE_JPEG", pairs(range(0, 33), [...pairs([0, 1, 2], [NO_FRONT, 8]), [2, 
     }
 });
 
+// A full chunk has 256 groups. The place wraps every four squares, but the source
+// level does not. Check every group number with a free mask and all eight signed
+// bytes. Also follow the two stores of a later group across the first one's padding.
+proof("MAKE_JPEG", [...range(0, 256).map(k => [k]), [0, 1], [7, 8], [31, 32], [0, 255], [31, 255], [32, 255], [254, 255]],
+    relies("jpeg-writer.c", "GROUPS = CHUNK * SIDE, ENTRIES = CHUNK * SQUARE, FRONT = 16,"), function* jpeg_groups(execute, first, second = -1) {
+    const groups = second < 0 ? [first] : [first, second];
+    const prepare = m => {
+        m.stackChoices = 9;
+        m.storeLog = [];
+        m.flags = samples(m, "flags", ABOVE, groups.length);
+        m.sources = groups.map((group, i) => samples(m, "level" + i + "_", IN + 8 * group, 8));
+        m.scratch(OUT, 8);
+        return [IN, ABOVE, first, second, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const [level, place] = m.read(OUT, 2, 32).map(t => Number(simplify(t).value));
+        if (Math.abs(level - place) < 8 * groups.length) throw new Error("overlapping JPEG group lists");
+        const writes = start => {
+            const end = start + 8 * groups.length;
+            if (!m.module.stack.has(start) || !m.module.stack.has(end - 1)) throw new Error("missing group list on the stack");
+            const list = m.storeLog.filter(w => w.choices.some(a => a < end && a + w.parts.length > start));
+            if (list.length !== groups.length || list.some(w => w.parts.length !== 8)) throw new Error("unexpected group stores");
+            return list;
+        };
+        const levels = writes(level), places = writes(place);
+        let count = word(0);
+        for (const [i, group] of groups.entries()) {
+            yield [levels[i].address, ZeroExt(32, count).add(level)];
+            yield [places[i].address, ZeroExt(32, count).add(place)];
+            const at = (stores, j) => term(join([stores[i].parts[j]]), 8);
+            let rank = word(0);
+            for (let k = 0; k < 8; k++) {
+                const marked = m.flags[i].and(1 << k).ne(0);
+                const matches = j => And(rank.eq(j), at(levels, j).eq(m.sources[i][k]), at(places, j).eq((8 * group + k) & 255));
+                yield Or(Not(marked), ...many(k + 1, matches));
+                rank = rank.add(oneIf(marked));
+            }
+            count = count.add(rank);
+        }
+        yield [m.returned, count];
+    }
+});
+
 function jpegOwnInputs(m, n) {
     const all = Math.ceil(n / 16) * 16;
     // The high half of the second group starts after at most 24 kept entries.

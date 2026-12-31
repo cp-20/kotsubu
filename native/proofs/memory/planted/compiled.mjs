@@ -4,6 +4,15 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["a signed level uses the group's complement", "jpeg-writer.c", "jpeg_groups", "pick(wasm_v128_load64_zero(levels + 8 * number), order)", "wasm_v128_not(pick(wasm_v128_load64_zero(levels + 8 * number), order))", wrong, "jpeg_groups(255)"],
+    ["a full group reverses the selection bits", "jpeg-writer.c", "jpeg_groups", "const unsigned some = mask[number];", "const unsigned some = mask[number] ^ 255;", wrong, "jpeg_groups(7)"],
+    ["the coefficient source wraps with the byte position", "jpeg-writer.c", "jpeg_groups", "levels + 8 * number), order), 0);", "levels + (uint8_t) (8 * number)), order), 0);", wrong, "jpeg_groups(31, 255)"],
+    ["the high end of a selected byte is dropped", "jpeg-writer.c", "jpeg_groups", "const unsigned some = mask[number];", "const unsigned some = mask[number] & 127;", wrong, "jpeg_groups(254, 255)"],
+    ["the next group overwrites the previous amplitudes", "jpeg-writer.c", "jpeg_groups", "wasm_v128_store64_lane(l->level + count,", "wasm_v128_store64_lane(l->level,", wrong, "jpeg_groups(31, 32)"],
+    ["the next group overwrites previous byte positions", "jpeg-writer.c", "jpeg_groups", "wasm_v128_store64_lane(l->place + FRONT + count,", "wasm_v128_store64_lane(l->place + FRONT,", wrong, "jpeg_groups(0, 1)"],
+    ["the compact byte counts groups rather than coefficients", "jpeg-writer.c", "jpeg_groups", "wasm_i8x16_splat((int8_t) (8 * number))", "wasm_i8x16_splat((int8_t) number)", wrong, "jpeg_groups(32)"],
+    ["the second selected group is another copy of the first", "jpeg-writer.c", "jpeg_groups", "const int number = l->group[i];", "const int number = l->group[0];", wrong, "jpeg_groups(7, 8)"],
+    ["a compiled list counts unselected coefficients", "jpeg-writer.c", "jpeg_groups", "count += __builtin_popcount(some);\n\t}\n\tl->count = count;", "count += __builtin_popcount(some) + 1;\n\t}\n\tl->count = count;", wrong, "jpeg_groups(7)"],
     ["a refinement flag is assigned to the preceding sign", "jpeg-writer.c", "jpeg_last", "l->odd[i / 8] = (uint8_t) wasm_i16x8_bitmask(odd);", "l->odd[i / 8] = (uint8_t) (wasm_i16x8_bitmask(odd) >> 1);", wrong, "jpeg_last(1, 'tail')"],
     ["the last partial refinement group loses its odd flags", "jpeg-writer.c", "jpeg_last", "l->odd[i / 8] = (uint8_t) wasm_i16x8_bitmask(odd);", "l->odd[i / 8] = i + 8 <= n ? (uint8_t) wasm_i16x8_bitmask(odd) : 0;", wrong, "jpeg_last(13, 'tail')"],
     ["a padded refinement group cancels an earlier join", "jpeg-writer.c", "jpeg_last", "any = wasm_v128_or(any, odd);\n\t}\n\treturn wasm_v128_any_true(any);", "any = odd;\n\t}\n\treturn wasm_v128_any_true(any);", wrong, "jpeg_last(9, 'tail')"],

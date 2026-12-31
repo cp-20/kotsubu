@@ -1967,6 +1967,25 @@ jpeg_fourth(int8_t *levels, uint64_t *waves, int count, uint64_t *mask)
 	find_fourth(&b);
 }
 
+/* One group at any byte of the chunk, or two different groups.
+ * Keep the addresses of the two lists for the symbolic store trace. */
+PROVE int
+jpeg_groups(const int8_t *levels, const uint8_t *bits, int first, int second, uintptr_t *where)
+{
+	List l;
+	uint8_t *const bytes = (uint8_t *) l.mask;
+	l.group[0] = (uint8_t) first;
+	bytes[first] = bits[0];
+	if (second >= 0) {
+		l.group[1] = (uint8_t) second;
+		bytes[second] = bits[1];
+	}
+	list_groups(&l, levels, second < 0 ? 1 : 2);
+	where[0] = (uintptr_t) l.level;
+	where[1] = (uintptr_t) (l.place + FRONT);
+	return l.count;
+}
+
 /* Up to 32 entries of a list as tokens. `place` begins with the one in front of them. */
 PROVE int
 jpeg_first(const uint8_t *place, const uint8_t *level, int count, int low, int front, uint16_t *tokens, uint16_t *odd)
