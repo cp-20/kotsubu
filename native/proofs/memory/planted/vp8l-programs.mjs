@@ -3,6 +3,14 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the group search reports the saved end as its length", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "(SameGroups.run fuel s).result =", "(SameGroups.run fuel s).«end» 0 ="],
+    ["the latest above endpoint replaces both endpoints", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "if k = 1 then b.1 else if k = 0 then a.1", "if k = 1 then a.1 else if k = 0 then a.1"],
+    ["a tie of left and above prefers left", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "decide (a.2 < b.2), if best", "decide (a.2 ≤ b.2), if best"],
+    ["seven matching groups already constitute a copy", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "if best ≥ 8 then best else 0", "if best ≥ 7 then best else 0"],
+    ["an empty search starts with one group already matched", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "Ready tiles n across 0 (fun _ => 0)", "Ready tiles n across 0 (fun _ => 1)"],
+    ["a literal in the group image consumes two tiles", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "if p.run ≠ 0 then p.run else 1", "if p.run ≠ 0 then p.run else 2"],
+    ["a group copy can extend into its first mismatched tile", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "j < advance p i → same tiles j", "j ≤ advance p i → same tiles j"],
+    ["the distance flag exchanges the two neighbors", "proofs/Spec/WriterGroupChoice.lean", "Spec.WriterGroupChoice", "if p.left then 1 else across", "if p.left then across else 1"],
     ["the tile comparison advances over two positions", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "scan tiles n d fuel (i + 1)", "scan tiles n d fuel (i + 2)"],
     ["the input offset is advanced by the group search", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "(SameGroups.step1 inner) s).i = s.i := by", "(SameGroups.step1 inner) s).i = s.i + 1 := by"],
     ["an equal group uses the tile after the intended neighbor", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "if i < n ∧ (tiles i.toNat).group = (tiles (i - d).toNat).group", "if i < n ∧ (tiles i.toNat).group = (tiles (i - d + 1).toNat).group"],
