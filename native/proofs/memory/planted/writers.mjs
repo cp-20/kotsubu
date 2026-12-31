@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["a counted word selects the next kind instead", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "s.kind j = high s.mode x", "s.kind (j + 1) = high s.mode x"],
+    ["the last directory entry is excluded", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "j < s.n ∧ s.kind j", "j + 1 < s.n ∧ s.kind j"],
+    ["the lookup returns the neighboring symbol and length", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "s.value j, low s.mode x", "s.value (j + 1), low s.mode x"],
+    ["a field loses the last bit of its payload", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "s.value j, low s.mode x", "s.value j, low s.mode x / 2"],
+    ["the physical reference is off by one", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "raw[i]? = some (TokenBuffer.value", "raw[i + 1]? = some (TokenBuffer.value"],
+    ["the field shape claim exchanges kind and payload", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "high s.mode x = t.kind ∧ low s.mode x = t.payload", "high s.mode x = t.payload ∧ low s.mode x = t.kind"],
+    ["the unique hit is taken at the following input", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "xs[i]? = some (unpack s x j) ∧ ∀ k", "xs[i + 1]? = some (unpack s x j) ∧ ∀ k"],
+    ["a hit is said to recover a later plain value", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "(unpack s x j) := by\n  obtain ⟨k", "(unpack s (x + 1) j) := by\n  obtain ⟨k"],
+    ["the promised use of each slot reads the following word", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "∃ i x : Nat, raw[i]?", "∃ i x : Nat, raw[i + 1]?"],
     ["the source calls are interpreted backwards", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "(cs.map Call.packet)\n\nstructure", "(cs.reverse.map Call.packet)\n\nstructure"],
     ["the physical histogram is from the tail of the word list", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "totals : PhysicalCounts.Measured s (actual scan 0 cs)", "totals : PhysicalCounts.Measured s (actual scan 0 cs).tail"],
     ["the row observations use a stale initial count", "proofs/Spec/JpegRefinementCounted.lean", "Spec.JpegRefinementCounted", "observed : RefinementCalls.observed scan 0 cs", "observed : RefinementCalls.observed scan 1 cs"],
