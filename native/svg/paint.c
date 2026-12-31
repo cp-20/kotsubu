@@ -1096,9 +1096,14 @@ blend_color(int mode, const float under[3], const float top[3], float to[3])
 	}
 }
 
+#ifdef CBMC
+#include "../proofs/memory/svg-layers.h"
+#endif
+
+/* Proof: separate; no-tables */
 static uint32_t
 blend(uint32_t under, uint32_t top, int mode)
-PROMISE(writes() gives(1))
+PROMISE(writes() gives(LAYER_OVER(under, top, LAYER_A(under), LAYER_A(top), mode, returned)))
 {
 	const uint32_t a = under >> 24, b = top >> 24;
 	if (!a || !b)
@@ -1106,7 +1111,12 @@ PROMISE(writes() gives(1))
 	uint32_t sum = 0;
 	if (mode == BLEND_PLUS) {
 		for (int i = 0; i < 4; i++)
-		COUNTS(i, 4, sum)
+		LOOP(
+			writes(i, sum)
+			keeps(i >= 0 && i <= 4)
+			keeps(LAYER_AT(sum) == (LAYER_K < (unsigned) i ? LAYER_PLUS(under, top, LAYER_K) : 0))
+			lessens(4 - i)
+		)
 		{
 			const uint32_t part = (under >> 8 * i & 255) + (top >> 8 * i & 255);
 			sum |= (part < 255 ? part : 255) << 8 * i;
@@ -1124,7 +1134,12 @@ PROMISE(writes() gives(1))
 	const uint32_t alpha = a + b - part_of(a, b);
 	const float share = (float) a * (float) b * (1 / 255.f);
 	for (int i = 0; i < 3; i++)
-	COUNTS(i, 3, sum)
+	LOOP(
+		writes(i, sum)
+		keeps(i >= 0 && i <= 3)
+		keeps(LAYER_A(sum) == 0 && (LAYER_K < (unsigned) i ? LAYER_AT(sum) <= alpha : !LAYER_AT(sum)))
+		lessens(3 - i)
+	)
 	{
 		const float rest = below[i] * ((float) a - share) + above[i] * ((float) b - share);
 		const uint32_t part = (uint32_t) limited(rest + both[i] * share + 0.5f, 255);
@@ -1133,15 +1148,23 @@ PROMISE(writes() gives(1))
 	return sum | alpha << 24;
 }
 
+/* Proof: separate; no-tables */
 static void
 blend_run(uint32_t *to, const uint32_t *from, int count, uint32_t alpha, int mode)
 PROMISE(
 	needs(count >= 0 && count <= MOST_LAYER && PIXELS(to, count) && PIXELS(from, count))
 	writes(bytes(to, sizeof(uint32_t) * count))
+	gives(whichever(layer_place, count, alpha > 255 || LAYER_ON_TOP(before(to[layer_place]), mode)))
 )
 {
 	for (int x = 0; x < count; x++)
-	COUNTS(x, count, whole(to))
+	LOOP(
+		writes(x, whole(to))
+		keeps(x >= 0 && x <= count)
+		keeps(whichever(layer_place, count, layer_place < x ?
+			(alpha > 255 || LAYER_ON_TOP(entered(to[layer_place]), mode)) : to[layer_place] == entered(to[layer_place])))
+		lessens(count - x)
+	)
 		to[x] = blend(to[x], fade(from[x], alpha), mode);
 }
 
@@ -1207,20 +1230,60 @@ clip_canvas(Canvas *c, const Canvas *shape)
 	}
 }
 
+#ifdef CBMC
+/* The two fades get complementary weights. The channel bounds keep
+ * every byte of their sum below 256, including those to the right
+ * of the channel selected for the comparison. */
+#define LAYER_BOUNDS(v, limit) (LAYER_C(v, 0) <= (limit) && LAYER_C(v, 1) <= (limit) && \
+	LAYER_C(v, 2) <= (limit) && LAYER_C(v, 3) <= (limit))
+#ifdef LAYER_COMPONENT
+#define LAYER_CHOICE needs(LAYER_K == LAYER_COMPONENT)
+#else
+#define LAYER_CHOICE
+#endif
+
+/* Proof: separate; no-tables; cases LAYER_COMPONENT:4 */
+static uint32_t
+layer_fade(uint32_t pixel, uint32_t alpha)
+PROMISE(
+	needs(alpha <= 255)
+	LAYER_CHOICE
+	writes()
+	gives(LAYER_BOUNDS(returned, alpha))
+	gives(LAYER_AT(returned) == LAYER_FADE(LAYER_AT(pixel), alpha))
+)
+{
+	return fade(pixel, alpha);
+}
+#define fade(pixel, alpha) layer_fade(pixel, alpha)
+#endif
+
+/* Proof: separate; no-tables */
 static void
 replace_run(uint32_t *to, const uint32_t *from, const uint32_t *shape, int count)
 PROMISE(
 	needs(count >= 0 && count <= MOST_LAYER && PIXELS(to, count) && PIXELS(from, count) && PIXELS(shape, count))
 	writes(bytes(to, sizeof(uint32_t) * count))
+	gives(whichever(layer_place, count, LAYER_PART(before(to[layer_place]))))
 )
 {
 	for (int x = 0; x < count; x++)
-	COUNTS(x, count, whole(to))
+	LOOP(
+		writes(x, whole(to))
+		keeps(x >= 0 && x <= count)
+		keeps(whichever(layer_place, count, layer_place < x ?
+			(LAYER_PART(entered(to[layer_place]))) : to[layer_place] == entered(to[layer_place])))
+		lessens(count - x)
+	)
 	{
 		const uint32_t part = shape[x] >> 24;
 		to[x] = fade(to[x], 255 - part) + fade(from[x], part);
 	}
 }
+
+#ifdef CBMC
+#undef fade
+#endif
 
 void
 replace_canvas(Canvas *c, const Canvas *other, const Canvas *shape)

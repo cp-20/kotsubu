@@ -2,6 +2,21 @@
 import { calls, gives, keeps } from "./reasons.mjs";
 
 export default [
+    ["a transparent backdrop hides the paint above it", "svg/paint.c", "blend", "return a ? under : top;", "return a ? under : under;", gives],
+    ["the transparent source clears its backdrop", "svg/paint.c", "blend", "return a ? under : top;", "return a ? top : top;", gives],
+    ["additive painting wraps its brightest byte", "svg/paint.c", "blend", "sum |= (part < 255 ? part : 255) << 8 * i;", "sum |= (part & 255) << 8 * i;", keeps],
+    ["the additive layer takes both color terms from its backdrop", "svg/paint.c", "blend", "+ (top >> 8 * i & 255);", "+ (under >> 8 * i & 255);", keeps],
+    ["the common opacity is counted in both layers", "svg/paint.c", "blend", "const uint32_t alpha = a + b - part_of(a, b);", "const uint32_t alpha = a + b;", gives],
+    ["a clipped component may exceed the result opacity", "svg/paint.c", "blend", "part < alpha ? part : alpha", "part < alpha ? part : alpha + 1", keeps],
+    ["layer opacity applies to the old pixel instead of the new one", "svg/paint.c", "blend_run", "blend(to[x], fade(from[x], alpha), mode)", "blend(fade(to[x], alpha), from[x], mode)", keeps],
+    ["the second layer always uses plus even for an ordinary blend", "svg/paint.c", "blend_run", "blend(to[x], fade(from[x], alpha), mode)", "blend(to[x], fade(from[x], alpha), BLEND_PLUS)", keeps],
+    ["every painted pixel uses the first pixel of a layer", "svg/paint.c", "blend_run", "blend(to[x], fade(from[x], alpha), mode)", "blend(to[x], fade(from[0], alpha), mode)", keeps],
+    ["the blue component controls the opacity of a replacement", "svg/paint.c", "replace_run", "const uint32_t part = shape[x] >> 24;", "const uint32_t part = shape[x] & 255;", keeps],
+    ["a replacement fades both layers in the same direction", "svg/paint.c", "replace_run", "fade(to[x], 255 - part) + fade(from[x], part)", "fade(to[x], part) + fade(from[x], part)", keeps],
+    ["the replacement starts at the preceding pixel", "svg/paint.c", "replace_run", "fade(to[x], 255 - part) + fade(from[x], part)", "fade(to[x], 255 - part) + fade(from[x ? x - 1 : x], part)", keeps],
+    ["a faded pixel takes the inverse weight", "svg/paint.c", "layer_fade", "return fade(pixel, alpha);", "return fade(pixel, 255 - alpha);", gives],
+    ["a faded pixel drops its red byte", "svg/paint.c", "layer_fade", "return fade(pixel, alpha);", "return fade(pixel & 0xff00ffff, alpha);", gives],
+    ["fading rounds a low product down instead of to the nearest byte", "svg/paint.c", "layer_fade", "gives(LAYER_AT(returned) == LAYER_FADE(LAYER_AT(pixel), alpha))", "gives(LAYER_AT(returned) == LAYER_AT(pixel) * alpha / 255u)", gives],
     ["a CSS keyword check ignores punctuation", "svg/values.c", "same_letters", "!is_letter(a[i]) || (a[i] | 32) != (b[i] | 32)", "(a[i] | 32) != (b[i] | 32)", keeps],
     ["the CSS comparison treats uppercase as a mismatch", "svg/values.c", "same_letters", "(a[i] | 32) != (b[i] | 32)", "a[i] != b[i]", gives],
     ["the last letter of a style word is ignored", "svg/values.c", "same_letters", "for (size_t i = 0; i < n; i++)\n\tLOOP(writes(i) keeps(i <= n) SVG_COMPARE", "for (size_t i = 0; i + 1 < n; i++)\n\tLOOP(writes(i) keeps(i <= n) SVG_COMPARE", gives],
