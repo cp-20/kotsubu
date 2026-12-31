@@ -432,6 +432,23 @@ export default [
 ];
 
 export const programs = [
+    ["a stored weight comes from the following parent", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "| .join i _ _ => sums i", "| .join i _ _ => sums (i + 1)"],
+    ["a tied comparison can take the old pair", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "→ sums j < value sums x", "→ sums j ≤ value sums x"],
+    ["a larger original weight may go first", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "w ≤ value sums b", "w ≤ value sums b + 1"],
+    ["an indexed leaf points to the next join", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "up.leaf k = i →", "up.leaf k = i + 1 →"],
+    ["an old pair points to itself", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "up.pair j = i →", "up.pair j = j →"],
+    ["a leaf remains in the queue after it was picked", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "(.leaf k w) ⟨xs, ys⟩", "(.leaf k w) ⟨.leaf k w :: xs, ys⟩"],
+    ["a pair leaves the queue together with its successor", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "(.join j a b) ⟨xs, ys⟩", "(.join j a b) ⟨xs, ys.drop 1⟩"],
+    ["initial leaf indices advance by two", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "indexed (start + 1) ws", "indexed (start + 2) ws"],
+    ["the original leaf queue starts behind the spare", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "indexed 0 (0 :: weights)", "indexed 1 (0 :: weights)"],
+    ["the indexed queue gives the spare a positive count", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "indexed 0 (0 :: weights)", "indexed 0 (1 :: weights)"],
+    ["the sum of two removals uses one child twice", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "value sums a + value sums b", "value sums a + value sums a"],
+    ["the joined frequency is truncated to 31 bits", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "value sums b) % 2 ^ 32", "value sums b) % 2 ^ 31"],
+    ["a new parent has the previous child's index", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "(add s (.join i a b))\n\nprivate theorem later", "(add s (.join (i - 1) a b))\n\nprivate theorem later"],
+    ["a new pair overtakes all waiting pairs", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "q.pairs ++ [t]", "t :: q.pairs"],
+    ["the two child links are written in successive iterations", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "Pick up sums i r b s →", "Pick up sums (i + 1) r b s →"],
+    ["the depth scan skips the spare leaf", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "(List.range (weights.length + 1)) rows", "(List.range weights.length) rows"],
+    ["the last root has two copies of the same child", "proofs/Spec/JpegJoined.lean", "Spec.JpegJoined", "Histogram.records rows (depths (.join (tree a) (tree b)))", "Histogram.records rows (depths (.join (tree a) (tree a)))"],
     ["a leaf borrows the next leaf's parent", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "up.leaf i = p\n  | .join", "up.leaf (i + 1) = p\n  | .join"],
     ["a joined pair can be its own parent", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "i < p ∧ up.pair i = p", "i ≤ p ∧ up.pair i = p"],
     ["the right child can use the preceding parent", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "linked up i a ∧ linked up i b", "linked up i a ∧ linked up (i - 1) b"],
