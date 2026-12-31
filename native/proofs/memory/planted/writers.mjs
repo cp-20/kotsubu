@@ -615,6 +615,17 @@ export default [
 ];
 
 export const programs = [
+    ["the compact list ends every run at the first level", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(advance s b).pending = (step s b).pending", "(advance s b).pending = 0"],
+    ["the compact list exits with the incoming count", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(finish s bs).pending = (walk t bs).pending", "(finish s bs).pending = t.pending"],
+    ["a compact block ignores an incoming run of one", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(start : s.pending = t.pending) :\n    words", "(start : s.pending = t.pending + 1) :\n    words"],
+    ["the compact block is built from its ending state", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "ShortEnd.slots scan s x ++", "ShortEnd.slots scan (advance s (describe scan x)) x ++"],
+    ["the short list drops a pending end between squares", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "items scan (advance s (describe scan x)) xs", "items scan (beginAt 0) xs"],
+    ["the compact join looks up ends at the full band indices", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "ACJoined.expand ws s.index", "ACJoined.expand ws (walk (beginAt run) left).index"],
+    ["the full block stream starts its suffix at an empty run", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "InitialChunk.writtenBlocks scan (walk (beginAt run) left) xs", "InitialChunk.writtenBlocks scan (beginAt 0) xs"],
+    ["the short chunk includes a ninth AC coefficient", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(last : scan.last = 8)", "(last : scan.last = 9)"],
+    ["the short scan starts at the mean", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(first : scan.first = 1)", "(first : scan.first = 0)"],
+    ["the compact join uses records for another scan", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "(records (beginAt run) (xs.map (describe scan))) left right", "(records (beginAt 0) (xs.map (describe scan))) left right"],
+    ["the short join loses half its room", "proofs/Spec/JpegShortBand.lean", "Spec.JpegShortBand", "≤ 2 * 2392 - 140", "≤ 2392 - 140"],
     ["a short count of two blocks is still implicit", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "if 1 < n then change", "if 2 < n then change"],
     ["the selected count is read out of the next short slot", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "ACEndSlot.write 1 marked k ws", "ACEndSlot.write 1 marked (k + 1) ws"],
     ["a short count is sent as an extra correction token", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "(portion 1 n).map (TokenBuffer.value 1)", "(portion 2 n).map (TokenBuffer.value 1)"],
