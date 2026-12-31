@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["a batch omits the final word of every physical row", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "RefinementRow.read o ws pos x r ++", "(RefinementRow.read o ws pos x r).dropLast ++"],
+    ["the level cursor advances once per source square", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "(pos + (RefinementSuffix.entries scan a.q).length)", "(pos + 1)"],
+    ["the slot is observed at the next level", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "observed o ws (stop scan left) x r", "observed o ws (stop scan left + 1) x r"],
+    ["the next observation skips the latest prefix", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "Saved scan o ws (left ++ [a]) src", "Saved scan o ws left src"],
+    ["an extra row is claimed at the end", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "rs.length = src.length", "rs.length = src.length + 1"],
+    ["the expanded list starts one slot too late", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "(index o (stop scan left)) (slots", "(index o (stop scan left) + 1) (slots"],
+    ["the first physical row skips the first level", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "readAll scan o ws 0 src dst rs", "readAll scan o ws 1 src dst rs"],
+    ["the desired row vector is reversed", "proofs/Spec/JpegRefinementRows.lean", "Spec.JpegRefinementRows", "(slots [] dst)).flatten", "(slots [] dst)).flatten.reverse"],
     ["the mask position counts source blocks", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "(left : List Source) := (levels scan left).length", "(left : List Source) := left.length"],
     ["the earlier squares contribute an extra digit", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "RefinementFold.pending (levels scan left) []", "RefinementFold.pending (levels scan left) [true]"],
     ["the compacted row is inserted at the start", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "levels scan left ++ RefinementSuffix.entries scan a.q", "RefinementSuffix.entries scan a.q ++ levels scan left"],
