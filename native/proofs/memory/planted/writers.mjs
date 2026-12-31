@@ -531,6 +531,18 @@ export default [
 ];
 
 export const programs = [
+    ["a run is read using the other component's table", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "book s 2) file) 64 (beginAt b i 0) = .ok (beginAt b j n)) :\n    scan.square", "book s 3) file) 64 (beginAt b i 0) = .ok (beginAt b j n)) :\n    scan.square"],
+    ["the first block uses a new bit in addition to the end code", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "file 0 (beginAt b j n) := by", "file 0 (beginAt b (j + 1) n) := by"],
+    ["the run is decremented before the first square", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "file 0 (beginAt b j n) := by", "file 0 (beginAt b j (n - 1)) := by"],
+    ["the block already has an end when the run starts", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "file 0 (beginAt b i 0) =", "file 0 (beginAt b i 1) ="],
+    ["the tail reader starts behind the first square", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "file (b :: bs) j n := by", "file bs j n := by"],
+    ["the tail reader replaces the count by the following count", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "file (b :: bs) j n := by", "file (b :: bs) j (n + 1) := by"],
+    ["the raw correction list starts after the first old level", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "bs.length (corrections bs)", "bs.length (corrections bs).tail"],
+    ["the run forgets the first level group", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "wanted m bs.length (corrections bs)", "wanted m (bs.length - 1) (corrections bs)"],
+    ["the end cursor still holds the final square", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "s.mode (b :: bs))).length, 0)", "s.mode (b :: bs))).length, 1)"],
+    ["a run consumes an extra stuffed byte", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "i + (s.stream (words s.mode (b :: bs))).length, 0)", "i + (s.stream (words s.mode (b :: bs))).length + 8, 0)"],
+    ["the first corrected square is not returned", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "((b :: bs).map (updated scan),", "(bs.map (updated scan),"],
+    ["the first corrected square repeats behind its neighbors", "proofs/Spec/JpegACManyEnd.lean", "Spec.JpegACManyEnd", "((b :: bs).map (updated scan),", "((bs ++ [b]).map (updated scan),"],
     ["one omitted end costs two spare words", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "blocks w = 0 then 1 else 0", "blocks w = 0 then 2 else 0"],
     ["a record at the current rank is skipped too soon", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "k ≤ number w ∧ blocks w = 0", "k < number w ∧ blocks w = 0"],
     ["the spare space counts only nonempty runs", "proofs/Spec/JpegJoinRoom.lean", "Spec.JpegJoinRoom", "∧ blocks w = 0 then", "∧ blocks w ≠ 0 then"],
