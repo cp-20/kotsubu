@@ -1335,51 +1335,101 @@ PROMISE(
 
 FITS(5 * AC_BITS, REFILLED);
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-initial-order.h"
+#define INITIAL_SOURCE INITIAL_COMMON(s, initial, lumas)
+#define INITIAL_CODE INITIAL_BOOK(s, initial, lumas)
+#define first(...) INITIAL_ONE(__VA_ARGS__)
+#define first_two(...) INITIAL_TWO(__VA_ARGS__)
+#endif
+
 /* The differences in an MCU: some blocks of the first component, then up to
- * five which share their tables */
+ * five which share their tables. Proof: separate; z3 */
 INLINE void
 first_mcu(const Scan *s, const Blocks *b, int lumas, Cursor *in, int16_t *out)
 PROMISE(
 	IN_FIRSTS(s, in, out)
 	needs(lumas >= 1 && lumas <= s->parts && object(b, 2 * sizeof(*b)) && b[0].dc_codes < MOST_CODES && b[1].dc_codes < MOST_CODES)
 	needs(IN_TABLES(b[1].dc, dc) && IN_TABLES(b[1].ac, ac))
+	needs(INITIAL_GROUPS(s, b, lumas))
 )
 {
 	const uint8_t *const input = s->bits.bytes;
 	const int parts = s->parts;
 	/* This is enough for five codes from the tables. */
 	refill(in);
+	only_proof(int initial = 0; int16_t reported = 0;)
 	int i = 0;
 	for (; i < lumas - 1; i += 2)
-	LOOP(writes(i, *in, whole(out)) keeps(i >= 0 && i <= lumas && LOOKED(input, in, i)) lessens(lumas - i))
+	LOOP(writes(i, initial, *in, whole(out)) keeps(initial == i && i >= 0 && i <= lumas && LOOKED(input, in, i)) lessens(lumas - i))
 		first_two(input, in, scan_pairs[0], shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low, out + i);
 	if (i < lumas)
 		out[i] = first(input, in, shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low);
+	only_proof(__CPROVER_assert(initial == lumas && (i == lumas || out[i] == reported), "all differences of the first component are stored");)
 	if (parts > 5)
 		refill(in);
 	const uint32_t *const pairs = scan_pairs[s->part[parts - 1].slot & 3];
 	for (i = lumas; i < parts - 1; i += 2)
-	LOOP(writes(i, *in, whole(out)) keeps(i >= lumas && i <= parts && LOOKED(input, in, i - lumas)) lessens(parts - i))
+	LOOP(writes(i, initial, *in, whole(out)) keeps(initial == i && i >= lumas && i <= parts && LOOKED(input, in, i - lumas)) lessens(parts - i))
 		first_two(input, in, pairs, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low, out + i);
 	if (i < parts)
 		out[i] = first(input, in, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low);
+	only_proof(__CPROVER_assert(initial == parts && (i == parts || out[i] == reported), "all differences of the common group are stored");)
 }
 
-/* The same for components with any tables */
+#ifdef CBMC
+#undef INITIAL_SOURCE
+#undef INITIAL_CODE
+#define INITIAL_SOURCE (s->part[initial].slot)
+#define INITIAL_CODE (s->part[initial].dc)
+#endif
+
+/* The same for components with any tables. Proof: separate; z3 */
 INLINE void
 mixed_first_mcu(const Scan *s, Cursor *in, int16_t *out)
 PROMISE(IN_FIRSTS(s, in, out) PARTS_FIT(s, needs))
 {
+	only_proof(int initial = 0; int16_t reported = 0;)
 	for (int i = 0; i < s->parts; i++)
-	PARTS_READ(i, 0, s->parts, s->bits.bytes, in, 1, whole(out))
+	LOOP(
+		writes(i, initial, reported, *in, whole(out))
+		keeps(initial == i && i >= 0 && i <= s->parts && LOOKED(s->bits.bytes, in, i))
+		lessens(s->parts - i)
+	)
 	{
 		const Part *const p = &s->part[i];
 		refill(in);
 		out[i] = first(s->bits.bytes, in, table_of[p->slot].ac, table_of[p->slot].dc, &s->codes[p->dc], s->low);
+		only_proof(__CPROVER_assert(initial == i + 1 && out[i] == reported, "the mixed difference reaches its own place");)
 	}
+	only_proof(__CPROVER_assert(initial == s->parts, "all components with distinct codes are read");)
 }
 
+#ifdef CBMC
+#undef first
+#undef first_two
+#undef INITIAL_SOURCE
+#undef INITIAL_CODE
+#endif
+
 FITS(GROUP * MOST_PARTS * MOST_DROPPED + 63, (MCU_BYTES - 16) * 8);
+
+#ifdef CBMC
+#define first_mcu(scan_, blocks_, lumas_, in_, out_) ({ \
+	INITIAL_SENT(0, scan_, in_, out_); \
+	__CPROVER_assert((blocks_) == b && (lumas_) == s->part[0].blocks, "the common tables belong to this row"); \
+	first_mcu(scan_, blocks_, lumas_, in_, out_); \
+})
+#define mixed_first_mcu(scan_, in_, out_) ({ \
+	INITIAL_SENT(1, scan_, in_, out_); \
+	mixed_first_mcu(scan_, in_, out_); \
+})
+#define store_firsts(scan_, sums_, changes_, x_, n_) ({ \
+	__CPROVER_assert((scan_) == s && (sums_) == sums && (changes_) == changes && (x_) == at && (n_) == sent, \
+		"the row stores the differences just read for these MCUs"); \
+	store_firsts(scan_, sums_, changes_, x_, n_); \
+})
+#endif
 
 /* The first coefficients of a progressive scan, without their lowest bits.
  * The input for a group of MCUs is always there. */
@@ -1404,10 +1454,11 @@ first_rows(Scan *s, int stop, int mixed)
 	)
 	{
 		const int n = stop - x < GROUP ? stop - x : GROUP;
+		only_proof(int sent = 0; const int at = x;)
 		for (int i = 0; i < n; i++)
 		LOOP(
-			writes(i, in, whole(changes))
-			keeps(i >= 0 && i <= n && LOOKED(s->bits.bytes, &in, i * parts))
+			writes(i, in, whole(changes), sent)
+			keeps(sent == i && i >= 0 && i <= n && LOOKED(s->bits.bytes, &in, i * parts))
 			lessens(n - i)
 		)
 		{
@@ -1418,22 +1469,33 @@ first_rows(Scan *s, int stop, int mixed)
 		}
 		store_firsts(s, sums, changes, x, n);
 		x += n;
+		only_proof(__CPROVER_assert(x == at + sent, "the next group starts at the first unread MCU");)
 	}
 	keep_cursor(&s->bits, &in);
 	memcpy(s->last_dc, sums, sizeof(sums));
 	s->x = x;
+	only_proof(__CPROVER_assert(s->x == x && s->last_dc[0] == sums[0] && s->last_dc[1] == sums[1] &&
+		s->last_dc[2] == sums[2] && s->last_dc[3] == sums[3], "a row passes all four DC predictors to the next row");)
 }
 
+#ifdef CBMC
+#undef first_mcu
+#undef mixed_first_mcu
+#undef store_firsts
+#endif
+
+/* Proof: separate */
 STEP void
 first_row(Scan *s, int stop)
-PROMISE(ROW(s, stop) writes(FIRSTS(s)))
+PROMISE(ROW(s, stop) needs(!s->mixed) writes(FIRSTS(s)))
 {
 	first_rows(s, stop, 0);
 }
 
+/* Proof: separate */
 STEP void
 mixed_first_row(Scan *s, int stop)
-PROMISE(ROW(s, stop) writes(FIRSTS(s)))
+PROMISE(ROW(s, stop) needs(s->mixed) writes(FIRSTS(s)))
 {
 	first_rows(s, stop, 1);
 }
