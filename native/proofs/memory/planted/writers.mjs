@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["the leading end slot counts only squares of the current batch", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "d.run + d.left.length\n", "d.left.length\n"],
+    ["a leading slot can follow another signed square", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "quiet d.left ∧", "quiet d.left.dropLast ∧"],
+    ["the first signed square contributes to the incoming run", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "d.run + d.left.length\n", "d.run + d.left.length + 1\n"],
+    ["a leading mark is consulted at slot one", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "ACRebuild.attached v 0", "ACRebuild.attached v 1"],
+    ["the first slot is rebuilt using the second note", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "ACRebuild.rebuilt v 0", "ACRebuild.rebuilt v 1"],
+    ["a leading slot with no pending ends has a packed word", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "if n = 0 then .covered", "if n = 0 then .packed"],
+    ["a marked single leading end stays packed", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "n = 1 ∧ mark = false", "n = 1 ∧ mark = true"],
+    ["the incoming run always leaves room for two more squares", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "span d ≤ 32766", "span d ≤ 32765"],
+    ["a leading end uses the wrong correction words", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "checked d v b (ACMany.corrections xs)", "checked d v b (ACMany.corrections xs.reverse)"],
+    ["a leading run uses a different number of squares", "proofs/Spec/JpegRefinementLead.lean", "Spec.JpegRefinementLead", "xs.length = span d", "xs.length + 1 = span d"],
     ["the row starts with its final MCU", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "row r per w x y n ++ emit r per w (x + n, y)", "emit r per w (x + n, y) ++ row r per w x y n"],
     ["the last DC group uses the following row", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "emit r per w (x + n, y)", "emit r per w (x + n, y + 1)"],
     ["the second MCU uses the entry predictors", "proofs/Spec/JpegMeanChunk.lean", "Spec.JpegMeanChunk", "if n = 0 then p c", "if n ≤ 1 then p c"],
