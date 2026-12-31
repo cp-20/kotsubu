@@ -61,6 +61,7 @@
 #define PLAN_ROW(w) (4 * ((uint32_t) (w)))
 #define PLAN_PROFILE (262144)
 #define PLAN_SEQUENCE (1000)
+#define PLAN_MOVIE (35000)
 #define PLAN_STILL_FILE(size) ((uint32_t) (size) + 1000)
 #define PLAN_GIF (3300)
 #define PLAN_GIF_INDICES(all) ((uint32_t) (all) + 576)

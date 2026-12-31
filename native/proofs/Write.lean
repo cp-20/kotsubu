@@ -190,6 +190,7 @@ def entryMacros : String :=
   define ["w"] (Plan.row w) ++
   define [] Plan.profile ++
   define [] Plan.sequence ++
+  define [] Plan.movie ++
   define ["size"] (Plan.stillFile size) ++
   define [] Plan.gif ++
   define ["all"] (Plan.gifIndices all) ++

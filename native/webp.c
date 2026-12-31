@@ -2398,7 +2398,7 @@ PROMISE(
 Movie *
 movie_new(const Image *img, const Settings *config)
 {
-	Movie *const m = calloc(1, sizeof(*m));
+	Movie *const m = calloc(1, planned_constant(sizeof(*m), PLAN_MOVIE));
 	if (!m)
 		return NULL;
 	m->width = img->width;

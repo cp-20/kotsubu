@@ -634,11 +634,14 @@ def writePixels (outW outH : α) : Stage α :=
 
 /- ---- Animations ---- -/
 
+/-- movie_new() in webp.c: a Movie, with 16 bytes for each frame that an animation may have -/
+@[plan_entries] def Plan.movie : α := named "MOVIE" 35000
+
 /-- movie_new() and begin() in webp.c: the Movie, copies of recent pictures if they are
     small, the state of the lossless encoder, and one place for the whole output. For a PNG
     file, png_movie_new() needs less than that encoder. -/
 def movie (outW outH : α) : List (Blocks α) :=
-  [⟨1, Plan.frame outW outH⟩, ⟨1, 34000⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
+  [⟨1, Plan.frame outW outH⟩, ⟨1, Plan.movie⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
    ⟨1, 26000⟩, ⟨1, num mostMovie + 88⟩, ⟨1, num mostPiece⟩]
 
 /-- gif_new() and gif_reserve(): the canvas and a row of it, a bit for each of its pixels,
