@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a cache stream uses the following column", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "(pos % c.w)", "((pos + 1) % c.w)"],
+    ["a hit reads a code from the preceding row", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "(pos / c.w)", "(pos / c.w - 1)"],
+    ["the cache follows only twenty-three length symbols", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "(280 + k, j) →", "(279 + k, j) →"],
+    ["the next cache hit starts at the same pixel", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "Symbols c f (pos + 1) j ks last", "Symbols c f pos j ks last"],
+    ["the remaining green codes include an extra low bit", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "(emitAll c d ks) f last :=", "(emitAll c d ks) f (last + 1) :="],
+    ["a cache hit does not use one of the remaining steps", "proofs/Spec/Vp8lGreenFile.lean", "Spec.Vp8lGreenFile", "(ks.length + remaining) d f i", "(ks.length + remaining + 1) d f i"],
     ["a repeated green hit uses its successor slot", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "d.push c d.cache[k]!", "d.push c d.cache[k+1]!"],
     ["the slot holding a green color is one beyond its hash", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "cacheIndex c.cacheBits d.cache[k]! = k :=", "cacheIndex c.cacheBits d.cache[k]! = k + 1 :="],
     ["the serial green reader repeats a hit twice", "proofs/Spec/Vp8lGreenHits.lean", "Spec.Vp8lGreenHits", "emitAll c (emit c d k) ks", "emitAll c (emit c (emit c d k) k) ks"],
