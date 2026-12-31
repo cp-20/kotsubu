@@ -531,6 +531,18 @@ export default [
 ];
 
 export const programs = [
+    ["the tail grows by one correction that is absent from the list", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "ACWindow.raw xs start (n - start)", "ACWindow.raw xs start (n + 1 - start)"],
+    ["an empty tail spends its pending run", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "else ([], run)", "else ([], 0)"],
+    ["the saved run is issued twice", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", " t (first own n) n, 0)", " t (first own n) n, run)"],
+    ["the run precedes the final sign instead of a correction", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "if 0 < n ∧ own (n - 1) = false", "if 0 < n ∧ own (n - 1) = true"],
+    ["a trailing correction is lost when it is alone", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "if 0 < n ∧ own", "if 1 < n ∧ own"],
+    ["the raw suffix is written from the last occupied entry itself", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "t (first own n) n, 0", "t (first own n - 1) n, 0"],
+    ["the tail count is reset before coding the run", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "code 2 run ::", "code 2 0 ::"],
+    ["the physical list drops the last old level", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", " t (first own n) n, 0", " t (first own n) (n - 1), 0"],
+    ["the tail uses the code for the next run category", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "(.run run) bs", "(.run (run + 1)) bs"],
+    ["the final string reverses every correction", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "(.run run) bs", "(.run run) bs.reverse"],
+    ["the last correction token overlaps the run", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "else 1 + ((corrections xs n).length", "else 0 + ((corrections xs n).length"],
+    ["each group of sixteen bits leaves two unused places", "proofs/Spec/JpegACTailWords.lean", "Spec.JpegACTailWords", "length + 15) / 16", "length + 15) / 14"],
     ["the first and last amplitude fragments must fit in one word", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "(Fragments.put p kind table symbol w).length ≤ 2", "(Fragments.put p kind table symbol w).length ≤ 1"],
     ["an initial level always has just one word", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "(stream mode side op).length ≤ 2", "(stream mode side op).length ≤ 1"],
     ["a single tail word is reserved for all amplitudes", "proofs/Spec/JpegFirstRoom.lean", "Spec.JpegFirstRoom", "(inputs mode side xs).length ≤ 2 * xs.length", "(inputs mode side xs).length ≤ xs.length + 1"],
