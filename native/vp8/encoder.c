@@ -25,7 +25,7 @@ typedef struct {
 	int32_t chroma_score[4] __attribute__((aligned(16)));
 	/* Costs of the bits for the modes, and for having one for each block */
 	unsigned large_bits[4], color_bits[4], small_bits;
-	unsigned second_share;       /* what a cost of averages counts, in 1/256 */
+	unsigned second_share;       /* what a guess for averages counts, in 1/256 */
 	int penalty;                 /* of 4x4 modes */
 	int quiet, quiet_chroma;     /* with smaller squared errors, all levels are zero */
 } Settings;
@@ -250,16 +250,19 @@ anything(any_place);
  * their squares have it, too. */
 enum { COST_UNIT = 64 };
 
-/* How the modes are chosen. Animations have many frames, so they take the modes with the smallest errors, and so do
- * large pictures. Others also compare what some modes cost, and a small one takes little time even if it compares many. Only
- * EFFORT_SMALL compares the costs of a single mode and of one for each block in every macroblock, not just where the errors are near
- * each other. */
-enum { BY_ERRORS, BY_COSTS, THOROUGH, ALL_COSTS };
-/* In macroblocks. So many take about 0.1 ms longer like this. Wide photos with 360 pixels in a row have 345 or 391,
- * and some of them already need nearly the 10 ms that Cloudflare gives a conversion. */
+/* How the modes are chosen:
+ * - BY_ERRORS: the smallest error. Animations have many frames, and large pictures need the most time.
+ * - GUESSES: also a guess of the bits, for two modes with large errors, and where one mode for all blocks is about as good as one for
+ *   each. MORE_GUESSES: for up to three modes
+ * - MOST_COSTS: the bits of the levels, for a few modes of each block, except where the errors are small. In small photos, this takes 0.3 ms
+ *   for files that are 1 % smaller (EPYC 9V74). So code_row() only does it where many macroblocks have no levels.
+ * - ALL_COSTS: this everywhere, and for modes with much larger errors, too */
+enum { BY_ERRORS, GUESSES, MORE_GUESSES, MOST_COSTS, ALL_COSTS };
+/* In macroblocks. So many take about 0.1 ms longer with MORE_GUESSES. Wide photos with 360 pixels in a row have 345 or 391, and some
+ * of them already need nearly the 10 ms that Cloudflare gives a conversion. */
 enum { SMALL_PICTURE = 300 };
-/* Comparing costs makes files about 2 % smaller at any size, but the time for it grows with the size. From about
- * 450 x 450 pixels on, it takes more than 0.4 ms, and that is too much for 2 %. So larger pictures don't do it. */
+/* Guesses make files about 2 % smaller at any size, but from about 450 x 450 pixels on, they take more than 0.4 ms. Costs where many
+ * macroblocks have no levels take 1 to 2 ms in large photos with plain backgrounds, for files that are about 1 % smaller. */
 enum { LARGE_PICTURE = 800 };
 
 /* ---- Quantizers ---- */
@@ -286,9 +289,10 @@ dc_then_ac(int dc, int ac)
 
 /* scale is the scale of the transform output, relative to the format. */
 static void
-set_matrix(Matrix *m, int dc, int ac, int scale, float dead_dc, float dead_ac)
+set_matrix(Matrix *m, int dc, int ac, int scale, float dead_dc, float dead_ac, int eighth)
 PROMISE(
 	needs(object(m, sizeof(Matrix)) && dc >= 4 && dc <= 1000 && ac >= 4 && ac <= 1000 && scale >= 1 && scale <= 4)
+	needs(eighth >= 0 && eighth <= INT16_MAX)
 	writes(*m)
 )
 {
@@ -301,6 +305,9 @@ PROMISE(
 	m->dead[0] = dc_then_ac(whole_number(dead_dc * scale * dc + 0.5f), offset);
 	m->dead[1] = wasm_i16x8_splat(offset);
 	m->least[0] = m->least[1] = wasm_i32x4_splat(0);
+	m->wide[0] = dc_then_ac(scale * dc, scale * ac);
+	m->wide[1] = wasm_i16x8_splat(scale * ac);
+	m->eighth = wasm_i16x8_splat(eighth);
 	/* With these limits and prices, public pictures had the smallest files at the same quality. */
 	const float step = scale * ac;
 	const int limit = whole_number(0.63f * step);
@@ -474,17 +481,19 @@ PROMISE(
 {
 	const int dc = vp8_dc_steps[clamp(t->step + t->mean, 0, 127)], ac = vp8_ac_steps[t->step];
 	set_scores(s, t, ac);
-	set_matrix(&s->small, dc, ac, 4, t->dead_dc, t->dead_ac);
+	/* A bit costs 0.025 squared steps. With this, public pictures had the smallest files at the same quality. */
+	const int eighth = ac * ac / 5;
+	set_matrix(&s->small, dc, ac, 4, t->dead_dc, t->dead_ac, eighth);
 	set_least(&s->small, ac, 4, t->least, t->least_slope);
 	s->large = s->small;
 	s->large.inverse[0] = wasm_i16x8_replace_lane(s->large.inverse[0], 0, 0);
 	s->large.step[0] = wasm_i16x8_replace_lane(s->large.step[0], 0, 0);
 	const int place = clamp(t->step + t->second, 0, 127), second_ac = vp8_ac_steps[place] * 155 / 100;
 	const int wide = second_ac < 8 ? 8 : second_ac;
-	set_matrix(&s->second, 2 * vp8_dc_steps[place], wide, 1, t->dead_dc, t->dead_dc);
+	set_matrix(&s->second, 2 * vp8_dc_steps[place], wide, 1, t->dead_dc, t->dead_dc, (eighth + 2) / 4); /* An error counts four times there. */
 	s->second_share = whole_number(256.f * (4 * ac) * (4 * ac) / (wide * wide)); /* A level costs the same in both. */
 	set_matrix(&s->chroma, vp8_dc_steps[clamp(t->step + t->chroma_mean, 0, 117)], ac, 4,
-		t->dead_chroma, t->dead_chroma);
+		t->dead_chroma, t->dead_chroma, eighth);
 	s->penalty = whole_number(t->split_penalty * ac * ac);
 	const float waves = least_error(&s->small, 8), means = least_error(&s->second, 4);
 	s->quiet = whole_number(waves < means ? waves : means);
@@ -2329,10 +2338,66 @@ pixels_of(const vec l[2], const Matrix *q, const vec predicted[2])
 	return reconstruct(wasm_i16x8_mul(l[0], q->step[0]), wasm_i16x8_mul(l[1], q->step[1]), predicted[0], predicted[1]);
 }
 
+/* About how many bits the levels of a block take, in eighths of a bit, for each type of block. The bits of a level depend on its size
+ * and on that of the one before it: 0, 1 or more. `first` has those of each such pair for the first place, and `later` for all others.
+ * `sizes` is what sizes from 3 on add. `end` depends on how many places there are until the last level, and has the bits of zeros after
+ * zeros, too. Fitted to the bits that public pictures needed */
+typedef struct { uint8_t first[16], later[16], sizes[16]; int16_t end[17]; } LevelBits;
+static const LevelBits level_bits[4] __attribute__((aligned(16))) = {
+	{ .first = { 0, 26, 92, 0, 3, 7, 58, 0, 1, 0, 46, 0, 0, 0, 0, 0 },
+		.later = { 0, 1, 62, 0, 22, 26, 73, 0, 9, 5, 30, 0, 0, 0, 0, 0 },
+		.sizes = { 0, 0, 0, 24, 49, 66, 64, 99, 99, 99, 98, 133, 133, 131, 129, 126 },
+		.end = { 1, 11, 13, 23, 31, 34, 48, 48, 53, 59, 61, 69, 78, 82, 76, 109, 0 } },
+	{ .first = { 0, 34, 43, 0, 14, 6, 13, 0, 11, 0, 0, 0, 0, 0, 0, 0 },
+		.later = { 0, 5, 51, 0, 9, 13, 54, 0, 0, 0, 19, 0, 0, 0, 0, 0 },
+		.sizes = { 0, 0, 0, 18, 38, 54, 54, 87, 87, 87, 87, 135, 134, 134, 133, 160 },
+		.end = { 18, 16, 34, 37, 48, 58, 67, 66, 75, 82, 89, 92, 98, 103, 107, 94, 110 } },
+	{ .first = { 0, 16, 39, 0, 7, 4, 14, 0, 14, 5, 0, 0, 0, 0, 0, 0 },
+		.later = { 0, 13, 34, 0, 2, 17, 33, 0, 16, 19, 28, 0, 0, 0, 0, 0 },
+		.sizes = { 0, 0, 0, 11, 19, 27, 26, 39, 38, 37, 37, 57, 54, 54, 53, 72 },
+		.end = { 1, 17, 41, 37, 50, 56, 62, 78, 75, 81, 90, 95, 104, 113, 119, 113, 109 } },
+	{ .first = { 0, 13, 29, 0, 9, 8, 10, 0, 15, 12, 0, 0, 0, 0, 0, 0 },
+		.later = { 0, 13, 18, 0, 0, 15, 14, 0, 21, 29, 19, 0, 0, 0, 0, 0 },
+		.sizes = { 0, 0, 0, 10, 17, 26, 23, 38, 36, 36, 35, 58, 56, 55, 54, 76 },
+		.end = { 4, 20, 38, 38, 47, 57, 66, 80, 79, 87, 98, 102, 114, 121, 123, 111, 110 } },
+};
+
+/* About how much a block with these coefficients costs: the squared errors that its levels leave, and their bits. context says how many
+ * of the blocks above and to the left have levels, and `some` gets whether this one does. */
+INLINE unsigned
+cost_of_levels(const vec c[2], const Matrix *q, int type, int context, unsigned *some)
+{
+	const LevelBits *const p = &level_bits[type];
+	const vec x = wasm_i16x8_abs(c[0]), y = wasm_i16x8_abs(c[1]);
+	vec a = times(wasm_i16x8_sub(x, q->dead[0]), q->inverse[0]), b = times(wasm_i16x8_sub(y, q->dead[1]), q->inverse[1]);
+	if (type == 0 || type == 3) {
+		a = wasm_v128_and(a, wasm_i16x8_gt(x, q->least[0]));
+		b = wasm_v128_and(b, wasm_i16x8_gt(y, q->least[1]));
+	}
+	const vec e = wasm_i16x8_sub(x, wasm_i16x8_mul(a, q->wide[0])), f = wasm_i16x8_sub(y, wasm_i16x8_mul(b, q->wide[1]));
+	const vec errors = wasm_i32x4_add(wasm_i32x4_dot_i16x8(e, e), wasm_i32x4_dot_i16x8(f, f));
+	/* The levels in the order of the file. Type 0 has no first one: this is zero, and comes last here. */
+	const vec all = wasm_u8x16_min(wasm_u8x16_narrow_i16x8(a, b), SPLAT8(15));
+	const vec sizes = type == 1 ? pick8(all, ZIGZAG_ROWS) : type ? pick8(all, ZIGZAG_PAIRED) : pick8(all, 2, 1, 8, 3, 4, 6, 5, 10, 9, 11, 12, 7, 14, 13, 15, 0);
+	const unsigned set = (unsigned) wasm_i8x16_bitmask(wasm_i8x16_gt(sizes, SPLAT8(0)));
+	const vec kind = wasm_u8x16_min(sizes, SPLAT8(2));
+	const vec before = wasm_i8x16_shuffle(wasm_i8x16_splat(context), kind, 0, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30);
+	const vec twice = wasm_i8x16_add(before, before), pair = wasm_i8x16_add(kind, wasm_i8x16_add(twice, twice));
+	const vec first = wasm_v128_and(pick(wasm_v128_load(p->first), pair), KEPT8(-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+	const vec later = wasm_v128_and(pick(wasm_v128_load(p->later), pair), KEPT8(0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1));
+	const vec bits = wasm_i8x16_add(wasm_v128_or(first, later), pick(wasm_v128_load(p->sizes), sizes));
+	const vec cost = wasm_i32x4_add(errors, wasm_i32x4_dot_i16x8(wasm_u16x8_extadd_pairwise_u8x16(bits), q->eighth));
+	*some = set != 0;
+	return (unsigned) wasm_i32x4_extract_lane(sum_lanes(cost), 0) + (unsigned) (wasm_i16x8_extract_lane(q->eighth, 0) * p->end[31 - __builtin_clz(set << 1 | 1)]);
+}
+
+/* Which blocks of a row or a column have levels, after one more is known */
+#define WITH(set, i, some) (((set) & ~(1u << (i))) | (some) << (i))
+
 /* About how much these coefficients cost: the squared errors of those without a level, and the bits of all others.
  * Shorter waves have more zeros in front of them, which take bits, too. */
 INLINE unsigned
-cost_of(const vec c[2], const Matrix *q)
+guessed_cost(const vec c[2], const Matrix *q)
 {
 	const vec x = wasm_i16x8_abs(c[0]), y = wasm_i16x8_abs(c[1]);
 	const vec a = wasm_i16x8_gt(x, q->limit[0]), b = wasm_i16x8_gt(y, q->limit[1]);
@@ -2358,7 +2423,8 @@ typedef struct {
 	 * mode to the left of it. */
 	uint8_t modes[25];
 	vec some;                    /* which levels aren't zero */
-	unsigned score;              /* of the modes until now */
+	unsigned score;              /* of the modes until now, or what they cost */
+	unsigned above, left;        /* With costs: which blocks have levels, in the last row and column until now */
 } Split;
 
 /* A block with its mode. The next one waits for its pixels, so this doesn't take the way through m->work. */
@@ -2375,9 +2441,9 @@ INLINE int
 modes_to_try(const Macroblock *m, const Matrix *q, unsigned error, int levels, int most)
 {
 	const unsigned level = 8 * (unsigned) wasm_i32x4_extract_lane(q->price, 0);
-	if (m->effort == BY_ERRORS || error * COST_UNIT <= level * (m->effort >= THOROUGH ? 4 : levels))
+	if (m->effort == BY_ERRORS || error * COST_UNIT <= level * (m->effort >= MORE_GUESSES ? 4 : levels))
 		return 1;
-	return m->effort >= THOROUGH ? most : 2;
+	return m->effort >= MORE_GUESSES ? most : 2;
 }
 
 /* The coefficients of a block with this prediction */
@@ -2389,11 +2455,11 @@ PROMISE(needs(object(m, sizeof(Macroblock)) && i >= 0 && i < 16 && object(c, 2 *
 	residual(source[0], source[1], wasm_u16x8_extend_low_u8x16(prediction), wasm_u16x8_extend_high_u8x16(prediction), c);
 }
 
-/* Of a few modes of a block with the smallest scores, take the one that costs the least. r is the first of them. Its
+/* Of a few modes of a block with the smallest scores, take the one that costs the least, by a guess. r is the first of them. Its
  * coefficients get to m->work.small. Most blocks don't need this, so it isn't a part of choose_mode().
  * Proof: any-loads */
 STEP unsigned
-compare_modes(Macroblock *m, int i, const int32_t bits[12], const vec predictions[16], vec scores[3], unsigned r, int tries)
+guess_modes(Macroblock *m, int i, const int32_t bits[12], const vec predictions[16], vec scores[3], unsigned r, int tries)
 PROMISE(
 	needs(object(m, sizeof(Macroblock)) && i >= 0 && i < 16 && object(bits, 12 * sizeof(int32_t)))
 	needs(object(predictions, 16 * sizeof(vec)) && object(scores, 3 * sizeof(vec)))
@@ -2407,7 +2473,7 @@ PROMISE(
 			r = next_score(scores, r);
 		vec c[2];
 		forward_block(m, i, predictions[r & 15], c);
-		const unsigned cost = cost_of(c, &m->small) + BITS_OF(bits, r & 15);
+		const unsigned cost = guessed_cost(c, &m->small) + BITS_OF(bits, r & 15);
 		if (cost < least) {
 			least = cost;
 			best = r & 15;
@@ -2453,7 +2519,7 @@ PROMISE(
 	const int tries = m->unseen >> i & 1 ? 1 : modes_to_try(m, &m->small, r >> 4, 8, 3);
 	unsigned mode = r & 15;
 	if (tries > 1) {
-		mode = compare_modes(m, i, bits, predictions, scores, r, tries);
+		mode = guess_modes(m, i, bits, predictions, scores, r, tries);
 		c[0] = m->work.small[i][0];
 		c[1] = m->work.small[i][1];
 	}
@@ -2511,6 +2577,92 @@ PROMISE(
 		code_block(m, &s, i, &a);
 		if (j != i)
 			code_block(m, &s, j, &b);
+	}
+	*out = s;
+	return 1;
+}
+
+/* Of the modes of a block with the smallest errors, take the one that costs the least. r is the first of them. Its levels get to
+ * m->work. A mode with twice the error of the first one hardly ever costs less. Proof: any-loads */
+STEP unsigned
+compare_modes(Macroblock *m, Split *s, int i, const int32_t bits[12], const vec predictions[16], vec scores[3], unsigned r, int tries)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(s, sizeof(Split)) && i >= 0 && i < 16 && object(bits, 12 * sizeof(int32_t)))
+	needs(object(predictions, 16 * sizeof(vec)) && object(scores, 3 * sizeof(vec)) && tries >= 1)
+	writes(m->work, *s, whole(scores))
+	gives(returned < 16)
+)
+{
+	const int context = (s->above >> (i & 3) & 1) + (s->left >> (i >> 2) & 1);
+	const unsigned most = m->effort == ALL_COSTS ? ~0u : 2 * r;
+	unsigned least = ~0u, mode[4], some;
+	vec c[4][2];
+	for (int n = 0; n < 4 && n < tries; n++) {
+		if (n) {
+			r = next_score(scores, r);
+			if (r > most)
+				break;
+		}
+		mode[n] = r & 15;
+		forward_block(m, i, predictions[mode[n]], c[n]);
+		/* The number of the mode in the lowest bits, as nobody can predict a branch here. */
+		const unsigned cost = 4 * (cost_of_levels(c[n], &m->small, 3, context, &some) + BITS_OF(bits, mode[n])) + (unsigned) n;
+		least = cost < least ? cost : least;
+	}
+	const int n = least & 3;
+	put_strong_levels(m->work.levels[i], c[n], &m->small);
+	s->score += least >> 2;
+	return mode[n];
+}
+
+/* The same as code_split(), but with the modes that cost the least, as long as all of them cost less than the limit. */
+STEP int
+code_cheapest_split(Macroblock *m, Split *out, unsigned limit)
+PROMISE(
+	needs(BRIGHTNESS(m) && SETTINGS(m) && object(m->above_modes, 4) && object(m->above_set, sizeof(uint16_t)) && object(out, sizeof(Split)))
+	writes(m->work, *out)
+)
+{
+	Split s = { .some = wasm_i32x4_splat(0), .score = m->settings->small_bits, .above = *m->above_set, .left = m->left.set };
+	load_modes(s.modes + 1, m->above_modes);
+	for (int y = 0; y < 4; y++)
+		s.modes[5 * y + 5] = m->left.modes[y] & 15;
+	surround(m);
+	for (int i = 0; i < 16; i++) {
+		const int x = i & 3, y = i >> 2, at = 5 * y + x + 6, unseen = m->unseen >> i & 1;
+		const int above = s.modes[at - 5] & 15, left = s.modes[at - 1] & 15;
+		const int32_t *const bits = m->prices->score[above][left];
+		vec *const near = &NEAR(m, x, y), *const levels = m->work.levels[i];
+		const vec e = edge_of(near), one = pick8(e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+		vec predictions[16], scores[3];
+		unsigned mode;
+		int empty = unseen;
+		/* Between pixels of a single color, all modes predict the same. */
+		if (!wasm_v128_any_true(wasm_v128_xor(e, one))) {
+			const unsigned r = (unsigned) m->prices->least[above][left];
+			mode = r & 15;
+			predictions[mode] = one;
+			empty |= !wasm_v128_any_true(wasm_v128_xor(m->source.luma[i], one));
+			if (!empty)
+				compare_modes(m, &s, i, bits, predictions, scores, r, 1);
+		} else {
+			score_submodes(e, m->source.luma[i], bits, predictions, scores);
+			const unsigned r = least_score(scores);
+			mode = empty ? r & 15 : compare_modes(m, &s, i, bits, predictions, scores, r, 4);
+		}
+		if (empty) {
+			s.score += BITS_OF(bits, mode);
+			levels[0] = levels[1] = wasm_i32x4_splat(0);
+		}
+		if (s.score >= limit)
+			return 0;
+		const vec p = predictions[mode], wide[2] = { wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p) }, both = wasm_v128_or(levels[0], levels[1]);
+		const unsigned some = wasm_v128_any_true(both);
+		*near = some ? pixels_of(levels, &m->small, wide) : p;
+		s.modes[at] = mode;
+		s.some = wasm_v128_or(s.some, both);
+		s.above = WITH(s.above, x, some);
+		s.left = WITH(s.left, y, some);
 	}
 	*out = s;
 	return 1;
@@ -2605,9 +2757,31 @@ PROMISE(needs(object(m, sizeof(Macroblock))) writes(m->work))
 		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], w->predicted[2 * i], w->predicted[2 * i + 1], w->large[i]);
 }
 
+/* About how much the brightness costs with a single mode, after transform_large(). Proof: any-loads */
+STEP unsigned
+cost_of_large(const Macroblock *m, int mode)
+PROMISE(needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(m->above_set, sizeof(uint16_t))) writes())
+{
+	unsigned cost = m->settings->large_bits[mode & 3], above = *m->above_set, left = m->left.set, some;
+	int16_t dc[16], wide[16];
+	for (int i = 0; i < 16; i++) {
+		const int x = i & 3, y = i >> 2;
+		const vec c[2] = { wasm_i16x8_replace_lane(m->work.large[i][0], 0, 0), m->work.large[i][1] };
+		dc[i] = wasm_i16x8_extract_lane(m->work.large[i][0], 0);
+		some = 0;
+		if (!(m->unseen >> i & 1))
+			cost += cost_of_levels(c, &m->large, 0, (above >> x & 1) + (left >> y & 1), &some);
+		above = WITH(above, x, some);
+		left = WITH(left, y, some);
+	}
+	second_forward(dc, wide);
+	const vec averages[2] = { wasm_v128_load(wide), wasm_v128_load(wide + 8) };
+	return cost + 4 * cost_of_levels(averages, &m->second, 1, (*m->above_set >> 8 & 1) + (m->left.set >> 8 & 1), &some);
+}
+
 /* About how much the brightness costs with a mode for each block, after code_split(). Proof: any-loads */
 STEP unsigned
-cost_of_split(const Macroblock *m, const Split *s)
+guessed_split(const Macroblock *m, const Split *s)
 PROMISE(needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(s, sizeof(Split))) writes())
 {
 	const Settings *const v = m->settings;
@@ -2616,14 +2790,14 @@ PROMISE(needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(s, sizeof(S
 		const int at = 5 * (i >> 2) + (i & 3) + 6;
 		cost += BITS_OF(m->prices->score[s->modes[at - 5] & 15][s->modes[at - 1] & 15], s->modes[at]);
 		if (!(m->unseen >> i & 1))
-			cost += cost_of(m->work.small[i], &m->small);
+			cost += guessed_cost(m->work.small[i], &m->small);
 	}
 	return cost;
 }
 
 /* The same with a single mode, after transform_large() */
 STEP unsigned
-cost_of_large(const Macroblock *m, int mode)
+guessed_large(const Macroblock *m, int mode)
 PROMISE(needs(object(m, sizeof(Macroblock)) && SETTINGS(m)) writes())
 {
 	const Settings *const v = m->settings;
@@ -2633,11 +2807,11 @@ PROMISE(needs(object(m, sizeof(Macroblock)) && SETTINGS(m)) writes())
 		const vec c[2] = { wasm_i16x8_replace_lane(m->work.large[i][0], 0, 0), m->work.large[i][1] };
 		dc[i] = wasm_i16x8_extract_lane(m->work.large[i][0], 0);
 		if (!(m->unseen >> i & 1))
-			cost += cost_of(c, &m->small);
+			cost += guessed_cost(c, &m->small);
 	}
 	second_forward(dc, wide);
 	const vec averages[2] = { wasm_v128_load(wide), wasm_v128_load(wide + 8) };
-	return cost + (unsigned) ((uint64_t) cost_of(averages, &m->second) * v->second_share >> 8);
+	return cost + (unsigned) ((uint64_t) guessed_cost(averages, &m->second) * v->second_share >> 8);
 }
 
 /* The last column of the prediction of a square with this mode, from the bottom to the top, and its last row. n is the side of the
@@ -2731,19 +2905,23 @@ PROMISE(
 STEP unsigned
 try_colors(Macroblock *m, int mode, vec c[8][2], unsigned most)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(c, 16 * sizeof(vec)))
+	needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(m->above_set, sizeof(uint16_t)) && object(c, 16 * sizeof(vec)))
 	writes(m->work, bytes(c, 16 * sizeof(vec)))
 )
 {
 	const vec *const p = m->work.predicted;
 	unsigned cost = m->settings->color_bits[mode & 3];
 	for (int plane = 0; plane < 2; plane++) {
+		unsigned above = *m->above_set >> (4 + 2 * plane), left = m->left.set >> (4 + 2 * plane);
 		large_prediction(&m->work.edges[1 + plane], mode, 2, m->work.predicted);
 		for (int i = 0; i < 4; i++) {
 			const vec *const source = m->source.wide_chroma + 8 * plane + 2 * i;
 			residual(source[0], source[1], p[2 * i], p[2 * i + 1], c[4 * plane + i]);
+			unsigned some = 0;
 			if (!(m->unseen & UNSEEN_COLOR << i))
-				cost += cost_of(c[4 * plane + i], &m->chroma);
+				cost += m->effort < MOST_COSTS ? guessed_cost(c[4 * plane + i], &m->chroma) : cost_of_levels(c[4 * plane + i], &m->chroma, 2, (above >> (i & 1) & 1) + (left >> (i >> 1) & 1), &some);
+			above = WITH(above, i & 1, some);
+			left = WITH(left, i >> 1, some);
 		}
 		if (cost >= most)
 			break;
@@ -2751,12 +2929,13 @@ PROMISE(
 	return cost;
 }
 
-/* The colors, with this mode or another one that costs less. So many are tried, those with small scores first.
+/* The colors, with this mode or another one that costs less. So many are tried, those with small scores first. If a score is half as
+ * large again as the first one, the mode hardly ever costs less.
  * Without a try, all levels are zero. Returns the mode. */
 STEP int
 code_chroma(Macroblock *m, int mode, vec scores, int tries)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(m->above_set, sizeof(uint16_t)) && object(m->above_u, 8) && object(m->above_v, 8))
 	writes(m->work, m->left, bytes(m->above_u, 8), bytes(m->above_v, 8))
 )
 {
@@ -2765,11 +2944,17 @@ PROMISE(
 	wasm_v128_store(left, scores);
 	unsigned least = ~0u;
 	int now = 0, i = mode & 3;
+	const int most = m->effort != MOST_COSTS ? INT32_MAX - 1 : left[i] + left[i] / 2;
+	/* Nothing to compare? */
+	if (tries > 1 && (left[0] <= most) + (left[1] <= most) + (left[2] <= most) + (left[3] <= most) == 1)
+		tries = 1;
 	for (int n = 0; tries > 1 && n < 4 && n < tries; n++) {
 		if (n) {
 			i = 0;
 			for (int k = 1; k < 4; k++)
 				i = left[k] < left[i] ? k : i;
+			if (left[i] > most)
+				break;
 		}
 		left[i] = INT32_MAX;
 		const unsigned cost = try_colors(m, i, tried[now], least);
@@ -3031,19 +3216,28 @@ PROMISE(
 		quiet = (int) ((unsigned) score - v->large_score[mode]) < v->quiet;
 		const int limit = (int) ((unsigned) score - v->penalty);
 		Split s;
-		const int by_errors = m->effort == BY_ERRORS, all = m->effort == ALL_COSTS;
-		divided = all ? !quiet && code_split(m, &s, ~0u) : limit > 0 && code_split(m, &s, by_errors ? (unsigned) limit : 2u * limit);
-		/* Far from the limit, the errors are enough to decide. Near it, the costs do. */
-		const int certain = divided && !all && (by_errors || s.score < (unsigned) (limit - limit / 4));
-		const int near = divided && !certain;
-		if (near) {
-			transform_large(m, mode);
-			divided = cost_of_split(m, &s) < cost_of_large(m, mode);
+		int known = 0;
+		if (m->effort < MOST_COSTS) {
+			const int by_errors = m->effort == BY_ERRORS;
+			divided = limit > 0 && code_split(m, &s, by_errors ? (unsigned) limit : 2u * limit);
+			/* Far from the limit, the errors are enough to decide. Near it, the guesses do. */
+			known = divided && !by_errors && s.score >= (unsigned) (limit - limit / 4);
+			if (known) {
+				transform_large(m, mode);
+				divided = guessed_split(m, &s) < guessed_large(m, mode);
+			}
+		}
+		else if (!quiet && !(m->effort == MOST_COSTS && limit <= -v->penalty / 2)) {
+			/* With a large error, a mode for each block costs less nearly always. */
+			known = limit <= v->penalty / 2;
+			if (known)
+				transform_large(m, mode);
+			divided = code_cheapest_split(m, &s, known ? cost_of_large(m, mode) : ~0u);
 		}
 		if (divided)
 			keep_split(m, &s, split);
 		else
-			code_large(m, mode, quiet, near);
+			code_large(m, mode, quiet, known);
 	}
 	else {
 		fill_light(m, has_above, has_left);
@@ -3054,7 +3248,7 @@ PROMISE(
 	int chroma = best_of_four(errors, v->chroma_score, &score);
 	const vec scores = wasm_i32x4_add(errors, wasm_v128_load(v->chroma_score));
 	const int quiet_chroma = (int) ((unsigned) score - v->chroma_score[chroma]) < v->quiet_chroma;
-	const int tries = quiet_chroma ? 0 : modes_to_try(m, &m->chroma, (unsigned) score - v->chroma_score[chroma], 32, 4);
+	const int tries = quiet_chroma ? 0 : m->effort < MOST_COSTS ? modes_to_try(m, &m->chroma, (unsigned) score - v->chroma_score[chroma], 32, 4) : m->effort == ALL_COSTS ? 4 : 3;
 	chroma = code_chroma(m, chroma, scores, tries) & 3;
 	const int skip = !(w->some[0] | w->some[1] | w->some[2] | w->some[3]);
 	if (skip) {
@@ -4176,7 +4370,7 @@ begin_strip(const Picture *s, int row, Strip *out)
 	const size_t columns = (s->width + 15) >> 4, at = columns * row;
 	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
 	const int large = macroblocks > LARGE_PICTURE, wanted = s->effort;
-	const int effort = wanted == EFFORT_SMALL ? ALL_COSTS : wanted == EFFORT_FAST || s->moving || large ? BY_ERRORS : macroblocks <= SMALL_PICTURE ? THOROUGH : BY_COSTS;
+	const int effort = wanted == EFFORT_SMALL ? ALL_COSTS : wanted == EFFORT_FAST || s->moving || large ? BY_ERRORS : MOST_COSTS;
 	*out = (Strip) { .large = large, .complete = s->complete, .moving = s->moving, .allowed = s->allowed, .effort = effort, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
 	if (s->unseen && (at > s->macroblocks || s->macroblocks - at < columns))
 		return 0;
@@ -4265,7 +4459,14 @@ PROMISE(
 {
 	Strip strip;
 	Unseen unseen[COLUMNS];
-	return strip_at(s, row, &strip, unseen) && code_strip(v, &strip, row, r);
+	if (!strip_at(s, row, &strip, unseen))
+		return 0;
+	/* Photos have levels nearly everywhere. Where many macroblocks until now have none, there is time for the others. */
+	const Frame *const f = &v->frames[v->count & (QUEUE - 1)];
+	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
+	if (strip.effort == MOST_COSTS && (!row || 4 * f->skipped < f->macroblocks))
+		strip.effort = macroblocks > SMALL_PICTURE ? GUESSES : MORE_GUESSES;
+	return code_strip(v, &strip, row, r);
 }
 
 /* What is above the first row */

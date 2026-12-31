@@ -675,7 +675,7 @@ lossy_steps(Vp8 *v, int step, int photo, vec (*out)[8])
 	set_quantizers(v, 0);
 	const Settings *const s = &v->settings;
 	/* Only what makes levels. The numbers behind that are for estimates, which choose modes. */
-	_Static_assert(offsetof(Matrix, limit) == sizeof(*out), "those for levels come first");
+	_Static_assert(offsetof(Matrix, wide) == sizeof(*out), "those for levels come first");
 	for (int k = 0; k < 8; k++) {
 		out[0][k] = ((const vec *) &s->small)[k];
 		out[1][k] = ((const vec *) &s->large)[k];

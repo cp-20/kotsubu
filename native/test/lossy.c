@@ -1474,6 +1474,7 @@ check_modes(void)
 	enum { W = 8192 };
 	Vp8Tuning t;
 	vp8_tuning(&t, 90);
+	t.effort = EFFORT_FAST;    /* Others don't look at the modes of blocks without any error. */
 	Vp8 *const v = vp8_new(&t);
 	for (int i = 0; i < 4; i++)
 		v->settings.large_score[i] = 1 << 28;
@@ -1613,6 +1614,7 @@ check_quiet(int count)
 	for (int round = 0; round < count; round++) {
 		Vp8Tuning t;
 		vp8_tuning(&t, 80);
+		t.effort = EFFORT_FAST;    /* The others don't look for modes in quiet squares, so they can get other ones. */
 		t.step = round % 128;
 		const int ac = vp8_ac_steps[t.step];
 		for (int plane = 0; plane < 3; plane++) {
@@ -1646,6 +1648,60 @@ check_quiet(int count)
 	free(b);
 }
 
+/* cost_of_levels() against the same without vectors: its levels, errors and bits */
+static void
+check_costs(int n)
+{
+	Settings s;
+	Vp8Tuning t;
+	for (int i = 0; i < n; i++) {
+		const int type = some(4), context = some(3), strength = 1 << some(15);
+		vp8_tuning(&t, some(101));
+		set_steps(&s, &t);
+		const Matrix *const q = type == 0 ? &s.large : type == 1 ? &s.second : type == 2 ? &s.chroma : &s.small;
+		int16_t c[16];
+		for (int k = 0; k < 16; k++)
+			c[k] = some(3) ? some(2 * strength) - strength : 0;
+		if (type == 0)
+			c[0] = 0;
+		const vec waves[2] = { wasm_v128_load(c), wasm_v128_load(c + 8) };
+		vec levels[2];
+		if (type == 0 || type == 3)
+			put_strong_levels(levels, waves, q);
+		else
+			put_levels(levels, waves, q);
+		int64_t errors = 0, bits = 0;
+		int before = context, end = 0;
+		for (int k = 0; k < 16; k++) {
+			const int e = c[k] - ((const int16_t *) levels)[k] * ((const int16_t *) q->wide)[k];
+			errors += (int64_t) e * e;
+		}
+		/* Type 0 begins with the second place, so an empty one comes last. */
+		for (int k = type == 0; k < 16 + (type == 0); k++) {
+			const int level = k < 16 ? abs(((const int16_t *) levels)[scans[type != 1][k]]) : 0, kind = level < 2 ? level : 2;
+			const LevelBits *const p = &level_bits[type];
+			bits += (k == (type == 0) ? p->first : p->later)[4 * before + kind] + p->sizes[level < 15 ? level : 15];
+			end = level ? k + (type != 0) : end;
+			before = kind;
+		}
+		bits += level_bits[type].end[end];
+		unsigned found;
+		const unsigned cost = cost_of_levels(waves, q, type, context, &found);
+		const int64_t expected = errors + bits * wasm_i16x8_extract_lane(q->eighth, 0);
+		if (cost != expected || found != (end > 0))
+			fail("a block of type %d costs %u and not %lld", type, cost, (long long) expected);
+		if (expected >= 1 << 29)
+			fail("a block of type %d costs so much that 4 times as much could be too much for a number", type);
+	}
+	for (int i = 0; i < 4; i++)
+		for (int k = 0; k < 16; k++)
+			for (int j = 0; j < 16; j++) {
+				const LevelBits *const p = &level_bits[i];
+				if ((k < 3 ? 0 : p->sizes[k]) + (p->first[j] > p->later[j] ? p->first[j] : p->later[j]) > 255)
+					fail("the bits of a level are too much for a byte");
+			}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1677,6 +1733,7 @@ main(int argc, char **argv)
 	check_faint();
 	check_means();
 	check_modes();
+	check_costs(100 * n);
 	check_early();
 	check_bytes(n);
 	check_quiet(4 * n);

@@ -143,8 +143,10 @@ test("damaged files show nothing of a large picture before them", async t => {
         v.HEAPU8.set(bytes, block);
         v._free(block);
     }
-    for (const [name, file] of Object.entries(own)) {
+    for (const [number, [name, file]] of Object.entries(own).entries()) {
         let shown = 0, i = 0;
+        // Else each change of an encoder would also damage all other files in new ways. Some TIFF files need so much memory that the instance goes.
+        state = 1 + number;
         for (; shown < 25 && i < 400; i++) {
             const copy = damaged(file), options = settings[random(settings.length)];
             instances.forEach((v, k) => fill(v, used[k]));

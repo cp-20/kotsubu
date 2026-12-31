@@ -106,6 +106,23 @@ at 360 pixels, and three at 1000:
   instead of 139, besides the runtime itself. We think that Cloudflare could stop a Worker for the second number, before your code gets the error,
   because its limit is 128 MB. But we couldn't try that.
 
+**Small lossy WebP files of screenshots and drawings are up to 1 % smaller with the same look.** The encoder compares the ways to predict each square by the bits and the losses
+that they lead to. That takes time for each square with details, and photos have details nearly everywhere. So it does this below rows where at least a quarter of all squares are
+empty, and only in pictures with up to about 450 × 450 pixels. These are averages of public pictures with a width of 360 pixels and any height up to 544:
+
+| | Screenshots | Drawings | Scanned pages | Photos |
+| --- | ---: | ---: | ---: | ---: |
+| Bytes for the same points of SSIMULACRA2 | -0.9 % | -0.7 % | -0.4 % | -0.2 % |
+| Bytes without `quality` | -0.1 % | -0.1 % | -0.4 % | -0.3 % |
+| Time without `quality`, on an EPYC 9V74 | +0.04 ms | +0.01 ms | +0.08 ms | +0.05 ms |
+
+- With the same settings, a part of this is fewer bytes, and the rest a slightly better picture.
+- Of 777 pictures, 24 are more than 1 % larger for the same points, and 39 more than 3 % smaller. Half stay as they are.
+- `effort: "small"` compares all of this everywhere, in pictures of any size. For the same points, small pictures save 1 % more than with the usual effort, and large ones 3 to 4 %.
+  It takes 10 % longer for small pictures, 20 % for large ones and 30 % for large photos.
+- Larger pictures stay the same with the usual effort, byte for byte.
+- `effort: "fast"` and animations stay the same, byte for byte.
+
 ## 0.12.0
 
 ### Read this before you update

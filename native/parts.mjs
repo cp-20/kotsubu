@@ -57,13 +57,13 @@ const rare = new Set(["draw", "filter", "ink", "marker", "picture", "sheet", "st
  */
 const fast = new Set(words(`add_any_columns add_chunk add_length add_letters add_line add_lines add_one_row add_picture add_route add_rows_chunk
     add_some_rows add_symbol adler_of areas_weight best_filter cheapest_way choose_lengths choose_steps clear_rows code_bits
-    code_chroma code_large code_lengths code_partitions code_split code_strip compare_modes compare_pixels compare_rows
-    convert_row copy_around copy_changed copy_clear copy_indices copy_opaque copy_repeats copy_words costs_for count_branches
+    code_cheapest_split code_chroma code_large code_lengths code_partitions code_split code_strip compare_modes compare_pixels compare_rows
+    convert_row copy_around copy_changed copy_clear copy_indices copy_opaque copy_repeats copy_words cost_of_large costs_for count_branches
     count_bytes count_fresh count_items count_means count_tokens cover_line cover_outline cover_shape curve_range cuts_groups
     distance_code draw_colors draw_edge draw_marked draw_row empty_queue encode_still end_block expand few_steps fill_changes
     fill_costs fill_means fill_rows filter_gradient find_codes find_colors find_groups find_indices find_matches find_name
     find_options find_part find_repeated find_seen_groups find_some_copies find_squares find_tints fine_row finish_clear
-    finish_opaque finish_row first_changes first_groups gif_read gif_row guessed_code import_colors import_large import_plain
+    finish_opaque finish_row first_changes first_groups gif_read gif_row guess_modes guessed_code import_colors import_large import_plain
     import_planes import_rows inverse_1 inverse_2 inverse_row join_indices join_marks join_parts kernel_values lane_event
     lanes_clear lanes_fetch lanes_full lanes_next large_blocks large_edges large_errors last_join less_green_all level_tables
     look_at lossy_add lossy_open lzw_batches lzw_codes_alone make_header make_lengths make_levels make_lossless make_room
