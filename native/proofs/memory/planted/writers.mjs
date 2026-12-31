@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["the DC vector uses an unwritten sentinel after the last block", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "k < xs.length →", "k + 1 < xs.length →"],
+    ["the mean buffer skips the first payload", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "tokens[k]? = some t", "tokens[k + 1]? = some t"],
+    ["a DC observation counts as two copies of its word", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "b.raw = [t]", "b.raw = [t, t]"],
+    ["the DC prefix includes any padding after its real words", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "tokens.take xs.length =", "tokens.take (xs.length + 1) ="],
+    ["the mean buffer must contain a spare marker", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "xs.length ≤ tokens.length", "xs.length < tokens.length"],
+    ["the last real slot is the next group's first block", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "j * (per * per + 2) + i]?", "j * (per * per + 2) + i + 1]?"],
+    ["the observed MCU column is relative to the start of the row", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "some (sourceBlock r per w (x + j) y i)", "some (sourceBlock r per w j y i)"],
+    ["the buffer relation includes the previous row's words", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "linked (MeanChunk.row r per w x y n) tokens", "linked (MeanChunk.row r per w x (y - 1) n) tokens"],
+    ["the number of returned means omits chroma", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "tokens.take (n * (per * per + 2))", "tokens.take (n * (per * per))"],
+    ["the actual returned prefix reverses the groups", "proofs/Spec/JpegMeanBuffer.lean", "Spec.JpegMeanBuffer", "n).flatMap Block.raw := by", "n).reverse.flatMap Block.raw := by"],
     ["a DC check does not cover the final brightness block", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "i < per * per + 2 → range", "i + 1 < per * per + 2 → range"],
     ["the first MCU is allowed an arbitrary previous predictor", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "range old → range current →", "old = 0 → range current →"],
     ["the color observer tests a later predictor", "proofs/Spec/JpegMeanObserved.lean", "Spec.JpegMeanObserved", "base p r per w x y j i\n    let side", "base p r per w x y (j + 1) i\n    let side"],
