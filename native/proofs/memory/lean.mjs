@@ -78,7 +78,7 @@ const programs = [
     { source: "proofs/memory/vp8l-steps.h", uses: "all", target: "Vp8lStepsFollowed.lean", space: "Kotsubu.Spec.Vp8l.StepsFollowed", what: "vp8l-steps.h", functions: /^steps_/ },
     { source: "proofs/memory/vp8l-tiles.h", uses: "all", target: "Vp8lTallyFollowed.lean", space: "Kotsubu.Spec.Vp8l.TallyFollowed", what: "vp8l-tiles.h", functions: /^tile_/ },
     { source: "vp8l.c vp8l-writer.c vp8l-any.c", whole: true, given: ["output_write", "output_space", "output_used"], target: "WriterFollowed.lean", space: "Kotsubu.Spec.Writer.Followed", what: "native/vp8l.c, native/vp8l-writer.c and native/vp8l-any.c",
-        functions: /^(make_lengths|vp8l_(plan|write)_plain|count_items|write_item_codes|write_token_head|write_tokens|write_index_(head|start)|write_last_items)$/ },
+        recordArrays: ["Tile"], functions: /^(write_group_image|make_lengths|vp8l_(plan|write)_plain|count_items|write_item_codes|write_token_head|write_tokens|write_index_(head|start)|write_last_items)$/ },
     { source: "vp8l-any.c", knows: "GROUPS_SAYS", uses: ["items_say_count", "items_say_number"], target: "WriterItemsFollowed.lean", space: "Kotsubu.Spec.Writer.ItemsFollowed", what: "vp8l-items.h", functions: /^items_say_(count|number)$/ },
     { source: "proofs/memory/jpeg-band.h", knows: "KNOWS_BAND", uses: "all", target: "JpegBandFollowed.lean", space: "Kotsubu.Spec.Jpeg.BandFollowed", what: "jpeg-band.h", functions: /^jpeg_band_(skip|left|wave)$/ },
     { source: "tiff-fax.c", knows: "FAX_WORDS_READ", uses: ["fax_word", "fax_run", "fax_entry", "fax_prefix", "fax_action"],
@@ -187,7 +187,11 @@ export function translated(program) {
     const reaches = type => type.id === "array" ? reaches(follow(type.sub[0])) : ["struct", "union"].includes(type.id) ? type.namedSub.components.sub.some(c => reaches(follow(typeOf(c)))) : type.id === "pointer";
     /** Whether a structure has pointers to other structures */
     const isDeep = type => whole && type.namedSub.components.sub.some(c => follow(typeOf(c)).id === "pointer" && !isMemory(typeOf(c)));
-    const isMemory = type => follow(type).id === "pointer" && ["signedbv", "unsignedbv", ...whole ? ["array", "empty"] : []].includes(follow(follow(type).sub[0]).id);
+    // Some read-only parameters point to a row of records. The promises
+    // give the first element of the array, like a row of numbers.
+    const recordArray = element => whole && element.id === "struct_tag" && isConstant(element) &&
+        program.recordArrays?.includes(element.namedSub["#typedef"]?.id) && !reaches(follow(element));
+    const isMemory = type => follow(type).id === "pointer" && (["signedbv", "unsignedbv", ...whole ? ["array", "empty"] : []].includes(follow(follow(type).sub[0]).id) || recordArray(follow(type).sub[0]));
     const isVector = type => type.id === "union" && type.namedSub.components.sub.map(c => c.namedSub.name.id).join("") === "bhwlfd";
     /** Whether something other than an assertion looks at this parameter */
     const looks = (x, name) => !!x && typeof x === "object" && !(isEffect(x, "function_call") && /^__CPROVER_(assert|assume)$/.test(x.sub[0].namedSub?.identifier?.id)) &&
@@ -701,6 +705,15 @@ export function translated(program) {
         }
         if (operation) return [[changed(x.sub[0], value({ id: operation, namedSub: { type: typeOf(x.sub[0]) }, sub: x.sub }))], x.sub[0]];
         const step = { preincrement: "+", postincrement: "+", predecrement: "-", postdecrement: "-" }[x.id === "side_effect" ? statementOf(x) : ""];
+        if (step && current && hasEffect(x.sub[0])) {
+            // For array[f()]++ do the call once, before reading the
+            // selected element. No other operand may see the change.
+            if (inside) fail(x, "an increment with another effect inside");
+            const [first, place] = effects(x.sub[0], true);
+            if (!place || hasEffect(place) || !first.length) fail(x, "unknown effect in an index");
+            const [lines, result] = effects({ ...x, sub: [place] });
+            return [[...first, ...lines], result];
+        }
         if (step) {
             const type = typeOf(x.sub[0]), one = { id: "constant", namedSub: { type: isPointed(x.sub[0]) ? { id: "signedbv", namedSub: { width: { id: "32" } } } : type, value: { id: "1" } } };
             const next = changed(x.sub[0], value({ id: step, namedSub: { type }, sub: [x.sub[0], one] }));
@@ -709,6 +722,17 @@ export function translated(program) {
         }
         if (!x.sub?.length || x.id === "side_effect" && !(current && isEffect(x, "function_call"))) return [[], x];
         if (current) {
+            // A conditional evaluates just one arm. Bring both its value
+            // and the state with the updated output parameter back.
+            if (x.id === "if" && hasEffect(x)) {
+                if (hasEffect(x.sub[0]) || isPointed(x)) fail(x, "an effect in a test or a pointer");
+                const chosen = "«chosen value»", [test, yes, no] = x.sub;
+                const arms = [yes, no].map(y => effects(y, true));
+                if (!arms.every(([lines, v]) => v && (!lines.length || rootsIn(v).length))) fail(x, "unknown effect in a choice");
+                const arm = ([lines, v]) => indented([...lines, `(s, (${value(v)} : ${leanType(typeOf(x))}))`].join("\n"));
+                const line = `let (s, ${chosen}) := if ${value(test)} then\n${arm(arms[0])}\nelse\n${arm(arms[1])}`;
+                return [[line], { id: "before", name: chosen, roots: arms.flatMap(([, v]) => rootsIn(v)), namedSub: { type: typeOf(x) } }];
+            }
             // One effect somewhere in an expression, whose other parts don't look at what it changes
             const all = x.sub.map(y => hasEffect(y) ? effects(y, true) : [[], y]), some = all.filter(([lines]) => lines.length);
             if (!some.length) return [[], x];

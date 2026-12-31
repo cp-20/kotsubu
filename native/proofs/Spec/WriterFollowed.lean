@@ -42,6 +42,16 @@ structure Output where
   behind : Nat
   deriving Inhabited
 
+structure Tile where
+  energy : Nat
+  flat : Nat
+  mode : Nat
+  group : Nat
+  greenRed : Int
+  greenBlue : Int
+  redBlue : Int
+  deriving Inhabited
+
 structure Top where
   out : Pointer
   bits : Nat
@@ -2205,6 +2215,246 @@ def run (others : Given) (fuel : Nat) (s : State) : State :=
         { s with result := 0 }
 
 end Vp8lWritePlain
+
+/-! same_groups() -/
+
+namespace SameGroups
+
+structure State where
+  tiles : Nat → Tile
+  i : Int
+  n : Int
+  distance : Int
+  «end» : Nat → Int
+  result : Int
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  ((decide ((s.«end» 0) < s.n)) && ((s.tiles (s.«end» 0).toNat).group == (s.tiles ((s.«end» 0) - s.distance).toNat).group))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with «end» := fun «array index» => if «array index» = 0 then ((s.«end» 0) + 1) else s.«end» «array index» }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  if (decide (s.i < s.distance)) then
+    { s with result := 0 }
+  else
+    let s := if (decide ((s.«end» 0) < s.i)) then
+        let s := { s with «end» := fun «array index» => if «array index» = 0 then s.i else s.«end» «array index» }
+        s
+      else
+        s
+    let s := if ((s.«end» 0) == s.i) then
+        let s := loop fuel more1 (step1 fuel) s
+        s
+      else
+        s
+    { s with result := ((if (decide (((s.«end» 0) - s.i) < 4096)) then ((s.«end» 0) - s.i) else 4096) : Int) }
+
+end SameGroups
+
+/-! run_of_groups() -/
+
+namespace RunOfGroups
+
+structure State where
+  tiles : Nat → Tile
+  i : Int
+  n : Int
+  across : Int
+  ends : Nat → Int
+  far : Nat → Int
+  above : Int
+  sameGroups : SameGroups.State
+  left : Int
+  run : Int
+  result : Int
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with sameGroups := SameGroups.run fuel { s.sameGroups with tiles := s.tiles, i := s.i, n := s.n, distance := s.across, «end» := (fun _ => (s.ends 0)) } }
+  let s := { s with ends := fun «array index» => if «array index» = 0 then (s.sameGroups.«end» 0) else s.ends «array index» }
+  let s := { s with above := s.sameGroups.result }
+  let s := { s with sameGroups := SameGroups.run fuel { s.sameGroups with tiles := s.tiles, i := s.i, n := s.n, distance := 1, «end» := (fun _ => (s.ends 1)) } }
+  let s := { s with ends := fun «array index» => if «array index» = 1 then (s.sameGroups.«end» 0) else s.ends «array index» }
+  let s := { s with left := s.sameGroups.result }
+  let s := { s with run := ((if (decide (s.above < s.left)) then s.left else s.above) : Int) }
+  let s := { s with far := fun «array index» => if «array index» = 0 then ((decide (s.above < s.left)).toNat : Int) else s.far «array index» }
+  { s with result := ((if (decide (s.run ≥ 8)) then s.run else 0) : Int) }
+
+end RunOfGroups
+
+/-! prefix_of() -/
+
+namespace PrefixOf
+
+structure State where
+  x : Nat
+  more : Nat → Nat
+  bits : Nat
+  result : Nat
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with x := ((s.x + (2 ^ 32 - 1)) % 2 ^ 32) }
+  let s := { s with bits := (((if (decide (s.x < 2)) then 0 else (30 - (31 - Nat.log2 s.x : Int))) : Int) % 2 ^ 32).toNat }
+  let s := { s with more := fun «array index» => if «array index» = 0 then s.bits else s.more «array index» }
+  { s with result := ((if (decide (s.x < 2)) then s.x else ((((2 * s.bits) % 2 ^ 32) + (s.x >>> s.bits)) % 2 ^ 32)) : Nat) }
+
+end PrefixOf
+
+/-! count_group_image() -/
+
+namespace CountGroupImage
+
+structure State where
+  tiles : Nat → Tile
+  n : Int
+  across : Int
+  uses : Nat → Nat
+  fars : Nat → Nat
+  ends : (Nat → Int)
+  i : Int
+  far : Int
+  more : Nat
+  run : Int
+  runOfGroups : RunOfGroups.State
+  prefixOf : PrefixOf.State
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.i < s.n))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with far := 0 }
+  let s := { s with more := 0 }
+  let s := { s with runOfGroups := RunOfGroups.run fuel { s.runOfGroups with tiles := s.tiles, i := s.i, n := s.n, across := s.across, ends := s.ends, far := (fun _ => s.far) } }
+  let s := { s with ends := s.runOfGroups.ends }
+  let s := { s with far := (s.runOfGroups.far 0) }
+  let s := { s with run := s.runOfGroups.result }
+  let (s, «chosen value») := if (s.run != 0) then
+    let s := { s with prefixOf := PrefixOf.run fuel { s.prefixOf with x := (s.run % 2 ^ 32).toNat, more := (fun _ => s.more) } }
+    let s := { s with more := (s.prefixOf.more 0) }
+    (s, (((256 + s.prefixOf.result) % 2 ^ 32) : Nat))
+  else
+    (s, ((s.tiles s.i.toNat).group : Nat))
+  let s := { s with uses := fun «array index» => if «array index» = «chosen value» then (((s.uses «chosen value») + 1) % 2 ^ 32) else s.uses «array index» }
+  let s := { s with fars := fun «array index» => if «array index» = s.far.toNat then (((s.fars s.far.toNat) + (decide (s.run > 0)).toNat) % 2 ^ 32) else s.fars «array index» }
+  let s := { s with i := (s.i + ((if (s.run != 0) then s.run else 1) : Int)) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with ends := fun _ => 0 }
+  let s := { s with i := 0 }
+  let s := loop fuel more1 (step1 fuel) s
+  s
+
+end CountGroupImage
+
+/-! write_group_image() -/
+
+namespace WriteGroupImage
+
+structure State where
+  b : Bits
+  tiles : Nat → Tile
+  n : Int
+  across : Int
+  uses : (Nat → Nat)
+  fars : (Nat → Nat)
+  codes : (Nat → Nat)
+  farCodes : (Nat → Nat)
+  ends : (Nat → Int)
+  countGroupImage : CountGroupImage.State
+  writeTokenCode : WriteTokenCode.State
+  t : Bits
+  i : Int
+  far : Int
+  more : Nat
+  run : Int
+  runOfGroups : RunOfGroups.State
+  symbol : Nat
+  prefixOf : PrefixOf.State
+  code : Nat
+  distance : Nat
+  behind : Nat
+  memory : Memory
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.i < s.n))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with far := 0 }
+  let s := { s with more := 0 }
+  let s := { s with runOfGroups := RunOfGroups.run fuel { s.runOfGroups with tiles := s.tiles, i := s.i, n := s.n, across := s.across, ends := s.ends, far := (fun _ => s.far) } }
+  let s := { s with ends := s.runOfGroups.ends }
+  let s := { s with far := (s.runOfGroups.far 0) }
+  let s := { s with run := s.runOfGroups.result }
+  let (s, «chosen value») := if (s.run != 0) then
+    let s := { s with prefixOf := PrefixOf.run fuel { s.prefixOf with x := (s.run % 2 ^ 32).toNat, more := (fun _ => s.more) } }
+    let s := { s with more := (s.prefixOf.more 0) }
+    (s, (((256 + s.prefixOf.result) % 2 ^ 32) : Nat))
+  else
+    (s, ((s.tiles s.i.toNat).group : Nat))
+  let s := { s with symbol := «chosen value» }
+  let s := { s with code := (codeAt s.codes s.symbol 512 15) }
+  let s := { s with t := (put s.t (s.code &&& 65535) ((s.code >>> 16) &&& 15)) }
+  let s := if (s.run != 0) then
+      let s := { s with distance := (codeAt s.farCodes (s.far % 2 ^ 32).toNat 512 15) }
+      let s := { s with behind := (((s.run - 1) % 2 ^ 32).toNat &&& ((((1 <<< s.more) % 2 ^ 32) + (2 ^ 32 - 1)) % 2 ^ 32)) }
+      let s := { s with t := (put s.t s.behind s.more) }
+      let s := { s with t := (put s.t (s.distance &&& 65535) ((s.distance >>> 16) &&& 15)) }
+      s
+    else
+      s
+  let after := spill s.memory s.t
+  let s := { s with memory := after.1 }
+  let s := { s with t := after.2 }
+  let s := { s with i := (s.i + ((if (s.run != 0) then s.run else 1) : Int)) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with uses := fun _ => 0 }
+  let s := { s with fars := fun _ => 0 }
+  let s := { s with codes := fun _ => 0 }
+  let s := { s with farCodes := fun _ => 0 }
+  let s := { s with ends := fun _ => 0 }
+  let s := { s with countGroupImage := CountGroupImage.run fuel { s.countGroupImage with tiles := s.tiles, n := s.n, across := s.across, uses := s.uses, fars := s.fars } }
+  let s := { s with uses := s.countGroupImage.uses }
+  let s := { s with fars := s.countGroupImage.fars }
+  let s := { s with b := (put s.b 0 1) }
+  let after := spill s.memory s.b
+  let s := { s with memory := after.1 }
+  let s := { s with b := after.2 }
+  let s := { s with writeTokenCode := WriteTokenCode.run fuel { s.writeTokenCode with b := s.b, uses := s.uses, size := 280, codes := s.codes, memory := s.memory } }
+  let s := { s with memory := s.writeTokenCode.memory }
+  let s := { s with b := s.writeTokenCode.b }
+  let s := { s with codes := s.writeTokenCode.codes }
+  let s := { s with b := (putZeros s.b) }
+  let after := spill s.memory s.b
+  let s := { s with memory := after.1 }
+  let s := { s with b := after.2 }
+  let s := if ((((s.fars 0) + (s.fars 1)) % 2 ^ 32) != 0) then
+      let s := { s with writeTokenCode := WriteTokenCode.run fuel { s.writeTokenCode with b := s.b, uses := s.fars, size := 40, codes := s.farCodes, memory := s.memory } }
+      let s := { s with memory := s.writeTokenCode.memory }
+      let s := { s with b := s.writeTokenCode.b }
+      let s := { s with farCodes := s.writeTokenCode.codes }
+      s
+    else
+      let s := { s with b := (put s.b 1 4) }
+      s
+  let after := spill s.memory s.b
+  let s := { s with memory := after.1 }
+  let s := { s with b := after.2 }
+  let s := { s with t := s.b }
+  let s := { s with i := 0 }
+  let s := loop fuel more1 (step1 fuel) s
+  let s := { s with b := s.t }
+  s
+
+end WriteGroupImage
 
 /-! put_eight() -/
 
