@@ -689,6 +689,12 @@ export default [
 ];
 
 export const programs = [
+    ["the byte cursor counts the following packed token", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "consume s.mode s.bits i (PhysicalBytes.packed s ws ++ tail)).flatMap", "consume s.mode s.bits (i + 1) (PhysicalBytes.packed s ws ++ tail)).flatMap"],
+    ["the reconstructed prefix includes one more code", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "(xs.take i).map s.packed", "(xs.take (i + 1)).map s.packed"],
+    ["the bit lookup skips the slot it is to locate", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "= PhysicalAt.start s w xs i", "= PhysicalAt.start s w xs (i + 1)"],
+    ["the following slot loses a bit of its predecessor", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "tail i + (s.stream [t]).length", "tail i + (s.stream [t]).length - 1"],
+    ["the final JPEG cursor omits the held prefix", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "ws.length = (w.bits .jpeg).length + (s.stream xs).length", "ws.length = (s.stream xs).length"],
+    ["the entropy reader advances before using the byte cursor", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "(cursor s ws w tail i) (PhysicalValues.unpack", "(cursor s ws w tail (i + 1)) (PhysicalValues.unpack"],
     ["a JPEG slice consumes the first following token", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "[t] ++ xs.drop (i + 1) = xs", "[t] ++ xs.drop (i + 2) = xs"],
     ["an entropy lookup counts the target as part of its prefix", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "s.stream (xs.take i)", "s.stream (xs.take (i + 1))"],
     ["the one-action reader asks for an extra correction bit", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "[Schedule.action (s.item t) n] =", "[Schedule.action (s.item t) (n + 1)] ="],
