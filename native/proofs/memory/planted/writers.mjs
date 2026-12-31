@@ -665,6 +665,15 @@ export default [
 ];
 
 export const programs = [
+    ["a stored refinement list admits a thirty-third block", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "src.length ≤ 32", "src.length ≤ 33"],
+    ["the observation permits an extra old level", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "n = (levels scan src).length", "n = (levels scan src).length + 1"],
+    ["the stored array is traversed from the end", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "RefinementFold.placed xs (levels scan src)", "RefinementFold.placed xs (levels scan src).reverse"],
+    ["the actual slot count includes a spare end", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "= (RefinementList.slots bs dst).length", "= (RefinementList.slots bs dst).length + 1"],
+    ["the previous run becomes a pending one-bit string", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "= remaining [] dst", "= remaining [true] dst"],
+    ["the run is computed with the first source square removed", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "walk (beginAt run) (notes scan src)", "walk (beginAt run) (notes scan src).tail"],
+    ["the ending index is the length of the entire array", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "(state scan src run).index = ACRank.rank (ACWindow.flags xs) n", "(state scan src run).index = n"],
+    ["records use an incremented incoming run", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "= RefinementChunk.records run dst", "= RefinementChunk.records (run + 1) dst"],
+    ["the split reserves an extra one hundred forty words", "proofs/Spec/JpegRefinementPlaced.lean", "Spec.JpegRefinementPlaced", "≤ 2392 - 2 * 140", "≤ 2392 - 3 * 140"],
     ["a source record is repeated before the matching square", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "Pairs scan (a :: src) (x :: dst)", "Pairs scan (a :: a :: src) (x :: dst)"],
     ["the compacted batch reverses the squares", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "src.flatMap fun a", "src.reverse.flatMap fun a"],
     ["the batch notes do not include the first square", "proofs/Spec/JpegRefinementPairs.lean", "Spec.JpegRefinementPairs", "src.map fun a", "src.tail.map fun a"],
