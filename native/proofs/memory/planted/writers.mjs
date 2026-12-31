@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the close uses the initial scan's shape", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "Events.fits s.mode (RefinementClose.words", "Events.fits 1 (RefinementClose.words"],
+    ["the maximum pending count gains one on a correction flush", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "suffix (mode : s.mode = 2) (small : old.length ≤ 32767)", "suffix (mode : s.mode = 2) (small : old.length ≤ 32768)"],
+    ["the limit silently excludes the last legal counter", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "pending + p.call.src.length ≤ 32767", "pending + p.call.src.length ≤ 32766"],
+    ["the room check uses the earlier count even after a forced close", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "ACNotes.beginAt (RefinementReserve.keep old).length", "ACNotes.beginAt old.length"],
+    ["one more square is claimed to fit", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "pending + p.call.src.length ≤ 32767", "pending + p.call.src.length + 1 ≤ 32767"],
+    ["the intended payload uses the initial code categories", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "Events.fits s.mode (inputs s scan old p)", "Events.fits 1 (inputs s scan old p)"],
+    ["the payload is checked against the unreserved old run", "proofs/Spec/JpegRefinementFields.lean", "Spec.JpegRefinementFields", "(inputs s scan old p)", "(inputs s scan (old ++ old) p)"],
     ["the expansion starts before reserving room for the chunk", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "all (input n) p.squares", "all n p.squares"],
     ["the expansion skips the first stored square", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "all (input n) p.squares", "all (input n) p.squares.tail"],
     ["the final words of the chunk use a cleared counter", "proofs/Spec/JpegRefinementPayload.lean", "Spec.JpegRefinementPayload", "src (input n) p.call.stored", "src 0 p.call.stored"],
