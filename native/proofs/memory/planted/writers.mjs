@@ -550,6 +550,18 @@ export default [
 ];
 
 export const programs = [
+    ["the first-pass level has no word at a zero gap", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(inputs 1 0 (Gaps.coding gap v)).map", "(if gap = 0 then [] else inputs 1 0 (Gaps.coding gap v)).map"],
+    ["a marked level loses its extra words", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "then .level t tail", "then .level t []"],
+    ["a short unmarked level needs a join", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "if marked || !tail.isEmpty", "if true || !tail.isEmpty"],
+    ["a short gap may require a complete zero run", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(near : gap < 16)", "(near : gap ≤ 16)"],
+    ["the short initial amplitude has room for nine bits", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(fits : Signed.width v ≤ 8)", "(fits : Signed.width v ≤ 9)"],
+    ["a negative first amplitude becomes positive", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(pieces (i - k) v)", "(pieces (i - k) (-v))"],
+    ["the first AC gap counts the nonzero coefficient", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(pieces (i - k) v)", "(pieces (i + 1 - k) v)"],
+    ["the initial list begins its next gap at the previous coefficient", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "slots marked (i + 1) xs", "slots marked i xs"],
+    ["a slot remains for every absent level", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(slots marked k xs).length = xs.length", "(slots marked k xs).length = xs.length + 1"],
+    ["a first-pass list uses entries for another table", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(inputs 1 0 (code k xs)).map", "(inputs 1 1 (code k xs)).map"],
+    ["initial levels may start before the band", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "(ok : allows scan k xs)", "(ok : allows scan 0 xs)"],
+    ["a wide initial amplitude needs only a single word", "proofs/Spec/JpegInitialSlots.lean", "Spec.JpegInitialSlots", "≤ 2 * (scan.last + 1 - k)", "≤ scan.last + 1 - k"],
     ["the first block receives no room", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "blocks.length * size", "(blocks.length - 1) * size"],
     ["a first block is costed as a refinement block", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "xs.length ≤ 126", "xs.length ≤ 64"],
     ["a refinement has room only for the signed entries", "proofs/Spec/JpegACReserve.lean", "Spec.JpegACReserve", "xs.length ≤ 64", "xs.length ≤ 63"],
