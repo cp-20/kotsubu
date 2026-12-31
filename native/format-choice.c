@@ -131,11 +131,11 @@ time_for_drawing(uint64_t work, uint64_t rows, Sides result)
 	return (Took) { .ms = 0.09f + (0.135f * work + 177 * rows + 0.96f * result.w * result.h) / 1e6f, .each = 0.00015f };
 }
 
-/* Only for the file. For 580 results of drawings, screenshots and charts */
+/* Only for the file. For 118 results of drawings, screenshots and charts, and 516 on slower machines of the same kind */
 static float
 time_for_avif(int type, int area)
 {
-	return 0.2f + (type == '<' ? 9.5f : 15) * area / 1e6f;
+	return type == '<' ? 0.9f + 12.5f * area / 1e6f : 0.8f + 14 * area / 1e6f;
 }
 
 static float
