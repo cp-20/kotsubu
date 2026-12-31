@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the final signed tail includes the following occupied square", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "identifies scan (prev ++ a :: src) before (RefinementPending.run s scan a.q (targets src))", "identifies scan (prev ++ a :: src) before (RefinementPending.run s scan a.q (targets src ++ [a.q]))"],
+    ["a delayed word is looked up in the next slot", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "(left.length + j) y", "(left.length + j + 1) y"],
+    ["the first block of the final tail is not read", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "ACManyBytes.received s scan data pending i", "ACManyBytes.received s scan data pending.tail i"],
+    ["the reader skips the first correction bit of the final run", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "(w.bits .jpeg).length + (s.stream left).length", "(w.bits .jpeg).length + (s.stream left).length + 1"],
+    ["the final end leaves one further square pending", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "(arrays, i + (s.stream words).length, 0)", "(arrays, i + (s.stream words).length, 1)"],
+    ["the physical run retains the count after sending", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "(sent scan src before o).2 = 0", "(sent scan src before o).2 = 1"],
+    ["the output retains the prior block after a full sign", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "RefinementPending.output scan a.q (targets src)", "RefinementPending.output scan a.q (a.q :: targets src)"],
     ["the final flush checks the slot after the array", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "ACWindow.flags o.cells (o.count - 1)", "ACWindow.flags o.cells o.count"],
     ["the flush permits one extra carried square", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "before ≤ 32735", "before ≤ 32736"],
     ["the run length sent to the writer includes the next block", "proofs/Spec/JpegRefinementDrain.lean", "Spec.JpegRefinementDrain", "o.count (run scan src before) o.words", "o.count (run scan src before + 1) o.words"],
