@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["a marked end is encoded as an ordinary end", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "if marked then RefinementEnd.finish 1 p else p", "if marked then p else RefinementEnd.finish 1 p"],
+    ["an end before the adjacent block spans two squares", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "then RefinementEnd.finish 1 p", "then RefinementEnd.finish 2 p"],
+    ["the adjacent block has an intervening square", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "valid d ∧ d.between = []", "valid d ∧ d.between.length = 1"],
+    ["a new sign at the last position still requires an end", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "d.prior.full = p.tail.isEmpty", "d.prior.full = !p.tail.isEmpty"],
+    ["the correction bits at an ordinary end are reversed", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "checked d v b (Refine.bits p.tail)", "checked d v b (Refine.bits p.tail).reverse"],
+    ["the terminal field carries the first scan's tag", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "(RefineEnd.words 2 (choose", "(RefineEnd.words 1 (choose"],
+    ["the selected branch changes the sign order", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "(choose marked p).ops = p.ops", "(choose marked p).ops = p.ops.reverse"],
+    ["the replacement goes before the preceding signs", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "raw ++ output d v b := by\n  rw", "output d v b ++ raw := by\n  rw"],
+    ["the adjacent band omits the first frequency", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "scan.first (scan.last + 1 - scan.first)", "(scan.first + 1) (scan.last + 1 - scan.first)"],
+    ["the last slot is dropped after the adjacent signs", "proofs/Spec/JpegRefinementAdjacent.lean", "Spec.JpegRefinementAdjacent", "raw ++ output d v b := by\n  obtain", "raw := by\n  obtain"],
     ["a long refinement is copied after the following sign", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "(x :: ys) (xs ++ rest)", "(x :: ys) (rest ++ xs)"],
     ["an empty sign list has a dummy zero", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "| nil : Written [] []", "| nil : Written [] [0]"],
     ["a sequence of signs uses the sequential word format", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "(TokenBuffer.value 2)", "(TokenBuffer.value 3)"],
