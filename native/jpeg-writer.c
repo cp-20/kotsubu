@@ -1646,34 +1646,74 @@ PROMISE(
 	l->count = count;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-notes.h"
+#endif
+
 /* Note the ends of no block, which don't need a token, and those of several
  * ones. `run` blocks ended before the first of these. */
+/* Proof: values; separate; z3 */
 STEP void
 note_ends(List *l, Kinds k, int run)
 PROMISE(
 	needs(object(l, sizeof(List)) && k.some != 0 && RUN(run))
 	writes(ALL(l->ends), l->end_count)
 	gives(l->end_count >= 0 && l->end_count <= CHUNK)
+	NOTE_GIVES(l->end_count == NOTE_COUNT(k, run))
+	NOTE_GIVES(NOTE_INITIAL(l, k, run))
 )
 {
 	const int first = __builtin_ctz(k.some);
 	int number = 0, block = first;
 	l->ends[0] = (uint32_t) (run + first) << 16;
 	l->end_count = run + first != 1;
+	only_proof(
+		int at = NOTE_FIRST(k), tokens = 0;
+		__CPROVER_assert(block == at && l->end_count == (NOTE_TOP(k, run) != 1) && NOTE_INITIAL(l, k, run),
+			"the first run counts the earlier blocks and the empty prefix");
+	)
 	/* The block before these has no level, or the last one. */
 	for (uint32_t left = k.some & (k.some - 1) & ~((k.some & ~k.full) << 1); left; left &= left - 1)
 	LOOP(
-		writes(left, number, block, ALL(l->ends), l->end_count)
+		writes(left, number, block, at, tokens, ALL(l->ends), l->end_count)
 		keeps((left & ~(k.some & (k.some - 1))) == 0 && block >= 0 && block < CHUNK && number >= 0 && number <= SQUARE * block)
 		keeps(l->end_count >= 0 && (left ? l->end_count <= __builtin_ctz(left | 1u << 31) : l->end_count <= CHUNK))
+		keeps(left == (NOTE_NEXT(k) & ~NOTE_THROUGH(block)))
+		keeps(block >= first && at == block && tokens == number && NOTE_INITIAL(l, k, run))
+		keeps(l->end_count + __builtin_popcount(left) == NOTE_COUNT(k, run))
 		lessens(left)
 	)
 	{
 		const int i = __builtin_ctz(left), before = 31 - __builtin_clz(k.some & (((uint32_t) 1 << i) - 1));
+		only_proof(
+			const int record = l->end_count;
+			const uint32_t earlier = l->ends[NOTE_PICK];
+			__CPROVER_assert(i > block && NOTE_FOLLOWS(k, i, before),
+				"the previous block is the last one with a sign before this end");
+		)
 		while (block < i)
-		LOOP(writes(block, number) keeps(block <= CHUNK - 1 && block >= 0 && number >= 0 && number <= SQUARE * block) lessens(i - block))
+		LOOP(
+			writes(block, number, at, tokens)
+			keeps(block <= i && block >= 0 && number >= 0 && number <= SQUARE * block)
+			keeps(at == block && tokens == number)
+			lessens(i - block)
+		)
+		{
 			number += __builtin_popcountll(l->own_mask[block++]);
+			only_proof(
+				__CPROVER_assert(number == tokens + __builtin_popcountll(l->own_mask[at]) && block == at + 1,
+					"each block advances the end index by its number of tokens");
+				tokens = number;
+				at++;
+			)
+		}
 		l->ends[l->end_count++] = (uint32_t) (i - before - (k.full >> before & 1)) << 16 | number;
+		only_proof(
+			__CPROVER_assert(at == i && l->end_count == record + 1 && (l->ends[record] & 65535) == (uint32_t) tokens &&
+				(l->ends[record] >> 16) == (uint32_t) NOTE_BLOCKS(k, i, before),
+				"the record has the right token index and pending blocks");
+			__CPROVER_assert(NOTE_PICK >= record || l->ends[NOTE_PICK] == earlier, "all earlier run records remain in place");
+		)
 	}
 }
 
