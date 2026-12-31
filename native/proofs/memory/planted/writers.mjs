@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["the sequential component uses the other DC book", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "book s side, book s (2 + side)", "book s (1 - side), book s (2 + side)"],
+    ["a sequential block shares the DC book with AC symbols", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "book s side, book s (2 + side)", "book s side, book s side"],
+    ["the DC range admits a difference of positive 2048", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "-1024 ≤ value ∧ value ≤ 1023", "-1024 ≤ value ∧ value ≤ 1024"],
+    ["the sequential predictor difference is limited to ten bits", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "(value - previous).natAbs < 2048", "(value - previous).natAbs < 1024"],
+    ["the baseline DC difference has the opposite sign", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "Events.dc mode side (value - previous)", "Events.dc mode side (previous - value)"],
+    ["the sequential band ends before its last coefficient", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "Trailing.tokens mode side 1 63 1 xs", "Trailing.tokens mode side 1 62 1 xs"],
+    ["the first AC index includes the DC position", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "Trailing.tokens mode side 1 63 1 xs", "Trailing.tokens mode side 1 63 0 xs"],
+    ["the baseline program sends AC before the DC difference", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "Events.dc mode side (value - previous) ++ Trailing.tokens mode side 1 63 1 xs", "Trailing.tokens mode side 1 63 1 xs ++ Events.dc mode side (value - previous)"],
+    ["the predictor returns in the first AC position", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "(blank.setIfInBounds 0 value) xs", "(blank.setIfInBounds 1 value) xs"],
+    ["the sequential square begins at the next bit", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "(Places.sequential [p]).square p file previous ⟨start, 0, 0, blank⟩", "(Places.sequential [p]).square p file previous ⟨start + 1, 0, 0, blank⟩"],
+    ["the coded difference is used as the next predictor", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "endAt 1 xs, levels p value xs⟩ := by", "endAt 1 xs, levels p (value - previous) xs⟩ := by"],
+    ["a sequential square carries an end to its neighbor", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "previous value xs)).length, 0,", "previous value xs)).length, 1,"],
+    ["the ending position forgets one bit in a sequential square", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "previous value xs)).length, 0,", "previous value xs)).length - 1, 0,"],
+    ["the output cursor forgets that the DC was present", "proofs/Spec/JpegSequentialBlock.lean", "Spec.JpegSequentialBlock", "endAt 1 xs, levels p value xs⟩ := by", "endAt 0 xs, levels p value xs⟩ := by"],
     ["a sequential marker also ends the next square", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "mode = 3 ∧ blocks = 1", "mode = 3 ∧ blocks = 2"],
     ["a progressive scan admits an empty end run", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "0 < blocks ∧ blocks ≤ 32767", "0 ≤ blocks ∧ blocks ≤ 32767"],
     ["the first AC scan allows a 32768-block end run", "proofs/Spec/JpegTrailing.lean", "Spec.JpegTrailing", "blocks ≤ 32767", "blocks ≤ 32768"],
