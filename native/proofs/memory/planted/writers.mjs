@@ -689,6 +689,12 @@ export default [
 ];
 
 export const programs = [
+    ["the bit cursor can advance by no more than twenty-nine", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "tail i + 30", "tail i + 29"],
+    ["an ordered scan includes the token after the later bound", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "tail i ≤ cursor s ws w tail j", "tail (i + 1) ≤ cursor s ws w tail j"],
+    ["both adjacent slots claim a common boundary bit", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "∧ b < cursor s ws w tail (i + 1)", "∧ b ≤ cursor s ws w tail (i + 1)"],
+    ["the last slot of the scan is not allowed to own a bit", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "i < ws.length ∧ cursor", "i + 1 < ws.length ∧ cursor"],
+    ["two owners of one position must be consecutive", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "tail b j) : i = j", "tail b j) : i + 1 = j"],
+    ["padding immediately after the entropy bits belongs to a word", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "(back : b < (w.bits .jpeg).length + (s.stream xs).length)", "(back : b ≤ (w.bits .jpeg).length + (s.stream xs).length)"],
     ["a raw JPEG field may need two bits even at its minimum", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "0 < m.plain", "1 < m.plain"],
     ["a merged table turns an ordinary code into a raw field", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "m).code = 4 ↔ m.code = 4", "m).code = 4 ↔ m.code = 3"],
     ["a stored prefix length includes a bit of the code value", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "(s.item t) % 256", "(s.item t) % 512"],
