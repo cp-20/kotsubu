@@ -17,7 +17,18 @@ anything(any_written_level);
 
 typedef struct {
 	int level, previous, first, end, next;
+} Observation;
+
+/* All observations use the same boundaries, one per occupied place.
+ * The last word of the previous interval is followed immediately by
+ * the first word here. An empty AC list starts and ends at zero. */
+typedef struct {
+	Observation selected;
+	uint8_t ends[64];
 } Issued;
+
+#define ISSUE_CHAIN(p, n, v, e) (!(e)[0] && (e)[(p) - 1] == (n) && (!(v).level || \
+	((e)[(v).previous] == (v).first && (e)[(v).level] == (v).end)))
 
 #define ISSUE_HAS(all, p, n) (ISSUE_BY_LEVEL ? ISSUE_LEVEL > 0 && ISSUE_LEVEL < (p) && ISSUE_BIT(all, ISSUE_LEVEL) : ISSUE_TOKEN < (n))
 #define ISSUE_MATCH(k, from, to) (ISSUE_BY_LEVEL ? (k) == ISSUE_LEVEL : (from) <= ISSUE_TOKEN && ISSUE_TOKEN < (to))
@@ -33,6 +44,7 @@ typedef struct {
 #define ISSUE_SO_FAR(t, b, block, set, all, p, n, v) (ISSUE_HAS(all, p, n) ? \
 	ISSUE_SPAN(all, p, n, v) && ISSUE_READ(t, b, block, set, v) : (v).level == 0)
 #define ISSUE_WITHOUT_END(n, all) ((n) - ISSUE_END(all))
-#define ISSUE_FINISHED(t, b, block, set, all, n, v) ((n) > 0 && (!ISSUE_END(all) || (t)[(n) - 1] == ((set) << 7)) && \
+#define ISSUE_FINISHED(t, b, block, set, all, n, v, e) ((n) > 0 && (!ISSUE_END(all) || (t)[(n) - 1] == ((set) << 7)) && \
 	ISSUE_RANGE(all, 0, (v).next, ISSUE_WITHOUT_END(n, all)) && \
-	ISSUE_SO_FAR(t, b, block, set, all, (v).next, ISSUE_WITHOUT_END(n, all), v))
+	ISSUE_SO_FAR(t, b, block, set, all, (v).next, ISSUE_WITHOUT_END(n, all), v) && \
+	ISSUE_CHAIN((v).next, ISSUE_WITHOUT_END(n, all), v, e))

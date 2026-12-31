@@ -2,6 +2,14 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the AC interval starts after an empty token", "jpeg-writer.c", "put_levels", "issued->ends[0] = 0;", "issued->ends[0] = 1;", keeps],
+    ["a direct AC interval uses the previous endpoint", "jpeg-writer.c", "put_levels", ";)\n\t\t\tonly_proof(issued->ends[k] = (uint8_t) n;)", ";)\n\t\t\tonly_proof(issued->ends[k] = (uint8_t) from;)", keeps],
+    ["a direct AC interval leaves a token between consecutive intervals", "jpeg-writer.c", "put_levels", ";)\n\t\t\tonly_proof(issued->ends[k] = (uint8_t) n;)", ";)\n\t\t\tonly_proof(issued->ends[k] = (uint8_t) (n + 1);)", keeps],
+    ["a direct AC interval overwrites the boundary of the preceding level", "jpeg-writer.c", "put_levels", ";)\n\t\t\tonly_proof(issued->ends[k] = (uint8_t) n;)", ";)\n\t\t\tonly_proof(issued->ends[place - 1] = (uint8_t) n;)", keeps],
+    ["a rare AC interval uses the previous endpoint", "jpeg-writer.c", "put_levels", ";)\n\t\tonly_proof(issued->ends[k] = (uint8_t) n;)", ";)\n\t\tonly_proof(issued->ends[k] = (uint8_t) from;)", keeps],
+    ["a rare AC interval leaves a token between consecutive intervals", "jpeg-writer.c", "put_levels", ";)\n\t\tonly_proof(issued->ends[k] = (uint8_t) n;)", ";)\n\t\tonly_proof(issued->ends[k] = (uint8_t) (n + 1);)", keeps],
+    ["a rare AC interval overwrites the boundary of the preceding level", "jpeg-writer.c", "put_levels", ";)\n\t\tonly_proof(issued->ends[k] = (uint8_t) n;)", ";)\n\t\tonly_proof(issued->ends[place - 1] = (uint8_t) n;)", keeps],
+    ["the final interval of AC words grows when the loop ends", "jpeg-writer.c", "put_levels", "issued->selected = which;", "issued->selected = which; issued->ends[place - 1] ^= 1;", gives],
     ["the group finder lists the prior pass instead of the current one", "jpeg-writer.c", "list_levels", "find_groups(l, masks, others, n,", "find_groups(l, others, masks, n,", "the full list finds both masks for every square of this chunk"],
     ["the full band starts one place early", "jpeg-writer.c", "list_levels", "~(uint64_t) 0 << from,", "~(uint64_t) 0 << (from - 1),", "the band runs to the last level with one place just before it"],
     ["the full band moves its end into the first place", "jpeg-writer.c", "list_levels", "(uint64_t) 1 << (from - 1), &k)", "(uint64_t) 1 << from, &k)", "the band runs to the last level with one place just before it"],

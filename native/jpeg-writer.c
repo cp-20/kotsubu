@@ -1456,28 +1456,30 @@ PROMISE(
 	needs(object(issued, sizeof(*issued)))
 	writes(bytes(t, 2 * MOST_TOKENS), *issued)
 	gives(returned >= 0 && returned <= MOST_TOKENS)
-	TOKEN_GIVES(ISSUE_FINISHED(t, b, block, set, ISSUE_ALL(b, block), returned, *issued))
+	TOKEN_GIVES(ISSUE_FINISHED(t, b, block, set, ISSUE_ALL(b, block), returned, issued->selected, issued->ends))
 )
 {
 	uint64_t mask = b->masks[0][block] & ~(uint64_t) 1;
 	const int8_t *const levels = b->levels + SQUARE * block;
 	int place = 1, n = 0;
-	only_proof(const uint64_t all = ISSUE_ALL(b, block); Issued which = { 0 };)
+	only_proof(const uint64_t all = ISSUE_ALL(b, block); Observation which = { 0 }; issued->ends[0] = 0;)
 #define LEFT(mask, place) ((place) >= 1 && (place) <= SQUARE && ((place) == SQUARE ? (mask) == 0 : ((mask) & (((uint64_t) 1 << ((place) & 63)) - 1)) == 0))
 	for (;;)
 	LOOP(
-		writes(mask, place, n, bytes(t, 2 * MOST_TOKENS), which)
+		writes(mask, place, n, bytes(t, 2 * MOST_TOKENS), which, *issued)
 		keeps(LEFT(mask, place) && n >= 0 && n <= 2 * place)
 		keeps(ISSUE_RANGE(all, mask, place, n))
 		keeps(ISSUE_SO_FAR(t, b, block, set, all, place, n, which))
+		keeps(ISSUE_CHAIN(place, n, which, issued->ends))
 		lessens(mask)
 	)
 	{
 		for (; mask; mask &= mask - 1)
 		LOOP(
-			writes(mask, place, n, bytes(t, 2 * MOST_TOKENS), which)
+			writes(mask, place, n, bytes(t, 2 * MOST_TOKENS), which, *issued)
 			keeps(ISSUE_RANGE(all, mask, place, n))
 			keeps(ISSUE_SO_FAR(t, b, block, set, all, place, n, which))
+			keeps(ISSUE_CHAIN(place, n, which, issued->ends))
 			keeps(LEFT(mask, place) && n >= 0 && n <= 2 * place && mask <= entered(mask))
 			lessens(mask)
 		)
@@ -1487,7 +1489,8 @@ PROMISE(
 				break;
 			only_proof(const int from = n;)
 			t[n++] = token + (zeros << (4 + LESS_PLAIN)) + (set << LESS_PLAIN);
-			only_proof(if (ISSUE_MATCH(k, from, n)) which = (Issued) { k, place - 1, from, n, 0 };)
+			only_proof(if (ISSUE_MATCH(k, from, n)) which = (Observation) { k, place - 1, from, n, 0 };)
+			only_proof(issued->ends[k] = (uint8_t) n;)
 			place = k + 1;
 		}
 		if (!mask)
@@ -1496,11 +1499,12 @@ PROMISE(
 		const int k = __builtin_ctzll(mask);
 		only_proof(const int from = n;)
 		n += put_rare_level(t + n, b, SQUARE * block + k, k - place, set);
-		only_proof(if (ISSUE_MATCH(k, from, n)) which = (Issued) { k, place - 1, from, n, 0 };)
+		only_proof(if (ISSUE_MATCH(k, from, n)) which = (Observation) { k, place - 1, from, n, 0 };)
+		only_proof(issued->ends[k] = (uint8_t) n;)
 		place = k + 1;
 		mask &= mask - 1;
 	}
-	only_proof(which.next = place; *issued = which;)
+	only_proof(which.next = place; issued->selected = which;)
 	if (place < SQUARE)
 		t[n++] = set << LESS_PLAIN;
 	return n;
