@@ -8,7 +8,7 @@ import (
 // simple is the smaller one of JPEG and PNG for a picture. The module decides that.
 const simple Format = "simple"
 
-// What a still picture gets with AutoQuality: nearly all look good with that. A WebP or AVIF file gets less if it doesn't need as much.
+// What a still picture gets with AutoQuality: nearly all look good with that. A WebP or AVIF file gets what it needs instead.
 var enough = map[Format]int{WebP: 80, AutoFormat: 80, JPEG: 75, BaselineJPEG: 75, simple: 75, AVIF: 69}
 
 // likeWebP has qualities of WebP, and those of AVIF and JPEG files that look as good. ../src/engine/pick.mjs says where they come from.

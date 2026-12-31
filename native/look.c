@@ -27,7 +27,10 @@ typedef struct {
 /* Sums over the macroblocks of the sample */
 typedef struct {
 	vec waves[STEPS], means[STEPS];
+	vec colors[STEPS];           /* what the waves of both colors lose */
 	vec flat, busy, all, fine, dark;
+	float strong_waves[STEPS];   /* fourth powers of the losses of a macroblock */
+	vec strong_means[STEPS];
 	float rough[2];
 	int count;
 } Sums;
@@ -171,6 +174,18 @@ load_planes(Square *q, const Looks *l, int column, int row)
 	}
 }
 
+/* Each lane of x gets four values of one of these vectors. */
+static inline void
+turn_rows(vec x[4], const vec *a, const vec *b, const vec *c, const vec *d)
+{
+	const vec e = wasm_i32x4_shuffle(*a, *b, 0, 4, 1, 5), f = wasm_i32x4_shuffle(*c, *d, 0, 4, 1, 5);
+	const vec g = wasm_i32x4_shuffle(*a, *b, 2, 6, 3, 7), h = wasm_i32x4_shuffle(*c, *d, 2, 6, 3, 7);
+	x[0] = wasm_i64x2_shuffle(e, f, 0, 2);
+	x[1] = wasm_i64x2_shuffle(e, f, 1, 3);
+	x[2] = wasm_i64x2_shuffle(g, h, 0, 2);
+	x[3] = wasm_i64x2_shuffle(g, h, 1, 3);
+}
+
 /* The sum of the squares that a mean of 2 x 2 colors would lose */
 static float
 roughness(const vec c[8][2])
@@ -191,19 +206,15 @@ static void
 add_square(Sums *s, const Square *q, float mean[4][4])
 {
 	const vec one = all_of(1);
+	vec lost[STEPS] = { 0 };
 	for (int part = 0; part < 4; part++) {
 		vec x[16];
 		for (int i = 0; i < 4; i++) {
 			const vec *const r = q->light[4 * part + i];
-			const vec a = wasm_i32x4_shuffle(r[0], r[1], 0, 4, 1, 5), b = wasm_i32x4_shuffle(r[2], r[3], 0, 4, 1, 5);
-			const vec c = wasm_i32x4_shuffle(r[0], r[1], 2, 6, 3, 7), d = wasm_i32x4_shuffle(r[2], r[3], 2, 6, 3, 7);
-			x[4 * i] = wasm_i64x2_shuffle(a, b, 0, 2);
-			x[4 * i + 1] = wasm_i64x2_shuffle(a, b, 1, 3);
-			x[4 * i + 2] = wasm_i64x2_shuffle(c, d, 0, 2);
-			x[4 * i + 3] = wasm_i64x2_shuffle(c, d, 1, 3);
+			turn_rows(x + 4 * i, r, r + 1, r + 2, r + 3);
 		}
 		const vec all = squares_of_waves(x);
-		add_losses(s->waves, x, all, 9, one);
+		add_losses(lost, x, all, 9, one);
 		s->flat = wasm_f32x4_add(s->flat, wasm_v128_and(one, wasm_f32x4_lt(all, all_of(16))));
 		s->dark = wasm_f32x4_add(s->dark, wasm_v128_and(one, wasm_f32x4_lt(x[0], all_of(160))));
 		s->busy = wasm_f32x4_add(s->busy, logarithm(wasm_f32x4_add(all, all_of(16))));
@@ -211,19 +222,34 @@ add_square(Sums *s, const Square *q, float mean[4][4])
 		s->fine = wasm_f32x4_add(s->fine, wasm_f32x4_add(wasm_f32x4_add(x[10], x[11]), wasm_f32x4_add(x[14], x[15])));
 		wasm_v128_store(mean[part], wasm_f32x4_mul(x[0], all_of(0.25f)));
 	}
-	for (int c = 0; c < 2; c++)
+	for (int i = 0; i < STEPS; i++) {
+		const float mean = sum_of(lost[i]) / 16, square = mean * mean;
+		s->waves[i] = wasm_f32x4_add(s->waves[i], lost[i]);
+		s->strong_waves[i] += square * square;
+	}
+	for (int c = 0; c < 2; c++) {
+		vec x[16];
+		for (int i = 0; i < 4; i++)
+			turn_rows(x + 4 * i, q->colors[c][i], q->colors[c][i] + 1, q->colors[c][i + 4], q->colors[c][i + 4] + 1);
+		add_losses(s->colors, x, squares_of_waves(x), 9, one);
 		s->rough[c] += roughness(q->colors[c]);
+	}
 }
 
 /* The same for the means of blocks, in up to 4 macroblocks at once */
 static void
 add_means(Sums *s, float mean[4][4][4], int count)
 {
-	vec x[16];
+	vec x[16], lost[STEPS] = { 0 };
 	for (int i = 0; i < 16; i++)
 		x[i] = wasm_f32x4_make(mean[0][i / 4][i % 4], mean[1][i / 4][i % 4], mean[2][i / 4][i % 4], mean[3][i / 4][i % 4]);
 	const vec weight = wasm_f32x4_make(1, count > 1, count > 2, count > 3), all = squares_of_waves(x);
-	add_losses(s->means, x, all, 9 / 16.f, weight);
+	add_losses(lost, x, all, 9 / 16.f, weight);
+	for (int i = 0; i < STEPS; i++) {
+		const vec square = wasm_f32x4_mul(lost[i], lost[i]);
+		s->means[i] = wasm_f32x4_add(s->means[i], lost[i]);
+		s->strong_means[i] = wasm_f32x4_add(s->strong_means[i], wasm_f32x4_mul(square, square));
+	}
 }
 
 /* Every so many macroblocks, moved from row to row so that they are spread over the picture. Those that aren't complete don't count. */
@@ -269,11 +295,21 @@ find_look(Look *to, const Looks *l)
 	look_around(l, &s);
 	const float blocks = 16.f * s.count, share = blocks / 6000, colors = 64.f * s.count, area = 256.f * (l->width / 16) * (l->height / 16);
 	*to = (Look) { 1, { sum_of(s.flat) / blocks, sum_of(s.busy) / blocks, logf((sum_of(s.fine) + 100 * share) / (sum_of(s.all) + 1000 * share)),
-		sum_of(s.dark) / blocks, logf(s.rough[0] / colors + 0.3f), logf(s.rough[1] / colors + 0.3f), l->compressed != 0, logf(area / 1e5f) }, { 0 }, { 0 } };
+		sum_of(s.dark) / blocks, logf(s.rough[0] / colors + 0.3f), logf(s.rough[1] / colors + 0.3f), l->compressed != 0, logf(area / 1e5f) }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 } };
 	for (int i = 0; i < STEPS; i++) {
 		to->waves[i] = sum_of(s.waves[i]) / blocks;
 		to->means[i] = sum_of(s.means[i]) / s.count;
+		to->colors[i] = sum_of(s.colors[i]) / (4 * s.count);
+		to->strong_waves[i] = sqrtf(sqrtf(s.strong_waves[i] / s.count));
+		to->strong_means[i] = sqrtf(sqrtf(sum_of(s.strong_means[i]) / s.count));
 	}
+}
+
+static float
+weighted(float weight, const float losses[STEPS], float step)
+{
+	/* SSIMULACRA2 has this exponent, too. */
+	return weight ? weight * powf(loss_at(losses, step), 0.6276f) : 0;
 }
 
 float
@@ -283,27 +319,27 @@ look_points(const Look *l, const LookWeights *w, int quality, float step)
 	float sum = w->first + (w->quality + w->busy * l->facts[1] + w->square * q) * q;
 	for (int i = 0; i < LOOK_FACTS; i++)
 		sum += w->facts[i] * l->facts[i];
-	/* SSIMULACRA2 has this exponent, too. */
-	return sum + w->waves * powf(loss_at(l->waves, step), 0.6276f) + w->means * powf(loss_at(l->means, step), 0.6276f);
+	return sum + weighted(w->waves, l->waves, step) + weighted(w->means, l->means, step) + weighted(w->colors, l->colors, step)
+		+ weighted(w->strong_waves, l->strong_waves, step) + weighted(w->strong_means, l->strong_means, step);
 }
 
 static float
 webp_points(const Look *l, int quality)
 {
-	static const LookWeights weights = { 91.98f, { -3.3518f, -0.26014f, -0.43496f, -4.8805f, -0.20502f, -1.1137f, -2.7344f, -0.97015f }, -50.237f, -151.09f, 2.9578f, 1.3679f, 0.092231f };
+	static const LookWeights weights = { 91.379f, { -3.0655f, -0.42338f, -0.53386f, -3.7486f, -0.32024f, -0.43519f, -1.1572f, -0.72936f }, 9.3591f, -246.06f, 1.7155f, 0.89551f, 0.24956f, -6.9765f, -39.464f, 48.547f };
 	/* A wave of the format is twice as long as here. */
 	return look_points(l, &weights, quality, vp8_step(quality) / 2.f);
 }
 
 int
-webp_quality(const Looks *l, int most)
+webp_quality(const Looks *l, int usual)
 {
 	Look look;
-	if (most <= LEAST_WEBP)
-		return most;
 	find_look(&look, l);
+	if (!look.known)
+		return usual;
 	int quality = LEAST_WEBP;
-	while (look.known && quality < most && webp_points(&look, quality) < LOOK_TARGET) LOOP(lessens(most - quality))
+	while (quality < MOST_WEBP && webp_points(&look, quality) < LOOK_TARGET) LOOP(lessens(MOST_WEBP - quality))
 		quality++;
-	return look.known ? quality : most;
+	return quality;
 }

@@ -19,7 +19,7 @@ function pixels(width, height, noise, flat) {
 }
 const same = (a, b) => Buffer.compare(Buffer.from(a.data), Buffer.from(b.data)) === 0;
 
-for (const [format, least] of [["webp", 50], ["avif", 55]]) test(`quality auto gives a still ${format} picture one of the qualities from ${least} to the usual one`, async () => {
+for (const [format, least, most] of [["webp", 50, 88], ["avif", 55, enough.avif]]) test(`quality auto gives a still ${format} picture one of the qualities from ${least} to ${most}`, async () => {
     // AVIF files never are lossless below Q100.
     const found = new Set(), exactness = format === "webp" ? { lossless: false } : {};
     for (const [noise, flat] of [[0, true], [12, false], [60, false]]) {
@@ -27,8 +27,8 @@ for (const [format, least] of [["webp", 50], ["avif", 55]]) test(`quality auto g
         for (const file of [await picture.clone().png().toBuffer(), await picture.clone().jpeg({ quality: 95 }).toBuffer()]) {
             const auto = await convert(file, { format, quality: "auto", ...exactness });
             let quality = least;
-            while (quality <= enough[format] && !same(auto, await convert(file, { format, quality, ...exactness }))) quality++;
-            assert(quality <= enough[format], "no quality gives this file");
+            while (quality <= most && !same(auto, await convert(file, { format, quality, ...exactness }))) quality++;
+            assert(quality <= most, "no quality gives this file");
             found.add(quality);
             assert(same(auto, await convert(file, { format, quality: "auto", ...exactness })), "the same call gives the same file");
         }

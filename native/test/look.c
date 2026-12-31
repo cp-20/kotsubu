@@ -69,21 +69,21 @@ static void
 compare(const Looks *l)
 {
 	const int across = l->width / 16, down = l->height / 16, all = across * down, apart = all < 200 ? 1 : all / 100, moved = apart < 3 ? 1 : (382 * apart + 500) / 1000;
-	double lost[STEPS] = { 0 }, means[STEPS] = { 0 }, flat = 0, dark = 0, busy = 0, every = 0, fine = 0, rough[2] = { 0 };
+	double lost[STEPS] = { 0 }, means[STEPS] = { 0 }, flat = 0, dark = 0, busy = 0, every = 0, fine = 0, rough[2] = { 0 }, colors[STEPS] = { 0 }, strong_waves[STEPS] = { 0 }, strong_means[STEPS] = { 0 };
 	int count = 0;
 	for (int j = 0; j < down; j++)
 		for (int i = 0; i < across; i++) {
 			if ((i + moved * j) % apart)
 				continue;
 			count++;
-			double mean[16], x[16], e;
+			double mean[16], x[16], own[STEPS] = { 0 }, own_means[STEPS] = { 0 }, e;
 			for (int b = 0; b < 16; b++) {
 				double in[16];
 				mean[b] = 0;
 				for (int k = 0; k < 16; k++)
 					mean[b] += (in[k] = value(l, 0, 16 * i + b % 4 * 4 + k % 4, 16 * j + b / 4 * 4 + k / 4)) / 16;
 				e = waves(x, in);
-				lose(lost, x, e, 9);
+				lose(own, x, e, 9);
 				/* At a limit, both answers are right. */
 				flat += fabs(e - 16) < 1e-3 ? 0.5 : e < 16;
 				dark += fabs(x[0] - 160) < 1e-3 ? 0.5 : x[0] < 160;
@@ -92,7 +92,20 @@ compare(const Looks *l)
 				fine += x[10] + x[11] + x[14] + x[15];
 			}
 			e = waves(x, mean);
-			lose(means, x, e, 9 / 16.);
+			lose(own_means, x, e, 9 / 16.);
+			for (int k = 0; k < STEPS; k++) {
+				lost[k] += own[k];
+				means[k] += own_means[k];
+				strong_waves[k] += pow(own[k] / 16, 4);
+				strong_means[k] += pow(own_means[k], 4);
+			}
+			for (int b = 0; b < 8; b++) {
+				double in[16];
+				for (int k = 0; k < 16; k++)
+					in[k] = value(l, 1 + b / 4, 8 * i + b % 2 * 4 + k % 4, 8 * j + b / 2 % 2 * 4 + k / 4);
+				e = waves(x, in);
+				lose(colors, x, e, 9);
+			}
 			for (int c = 0; c < 2; c++)
 				for (int k = 0; k < 16; k++) {
 					double v[4], m = 0;
@@ -110,6 +123,13 @@ compare(const Looks *l)
 	for (int k = 0; k < STEPS; k++) {
 		near("waves", sum_of(s.waves[k]) / blocks, lost[k] / blocks, 2e-3, l);
 		near("means", sum_of(s.means[k]) / count, means[k] / count, 2e-3, l);
+	}
+	Look look;
+	find_look(&look, l);
+	for (int k = 0; k < STEPS && look.known; k++) {
+		near("colors", look.colors[k], colors[k] / (4 * count), 2e-3, l);
+		near("strong waves", look.strong_waves[k], pow(strong_waves[k] / count, 0.25), 4e-3, l);
+		near("strong means", look.strong_means[k], pow(strong_means[k] / count, 0.25), 4e-3, l);
 	}
 	near("flat", sum_of(s.flat) / blocks, flat / blocks, 0.03, l);
 	near("dark", sum_of(s.dark) / blocks, dark / blocks, 0.03, l);
@@ -151,11 +171,11 @@ main(int argc, char **argv)
 		for (int k = 0; k < 2; k++) {
 			if (w >= 16 && h >= 16)
 				compare(&both[k]);
-			const int most = 1 + some(100), quality = webp_quality(&both[k], most), best = webp_quality(&both[k], 100);
-			if (quality < 1 || quality > most || (most > LEAST_WEBP && quality < LEAST_WEBP) || (w >= 64 && h >= 64 && most > LEAST_WEBP && quality != smaller(best, most)))
-				fail("quality %d of at most %d (%d without that) for %d x %d", quality, most, best, w, h);
-			below += best < 60;
-			more += best > 80 && best < 100;
+			const int usual = 1 + some(100), quality = webp_quality(&both[k], usual), small = w / 16 * (h / 16) < SMALLEST;
+			if (small ? quality != usual : quality < LEAST_WEBP || quality > MOST_WEBP)
+				fail("quality %d for %d x %d, where %d is usual", quality, w, h, usual);
+			below += !small && quality < 60;
+			more += !small && quality > 80;
 		}
 		free(pixels);
 		free(planes);
