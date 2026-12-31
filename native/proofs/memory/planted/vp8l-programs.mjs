@@ -3,6 +3,14 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the tile comparison advances over two positions", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "scan tiles n d fuel (i + 1)", "scan tiles n d fuel (i + 2)"],
+    ["the input offset is advanced by the group search", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "(SameGroups.step1 inner) s).i = s.i := by", "(SameGroups.step1 inner) s).i = s.i + 1 := by"],
+    ["an equal group uses the tile after the intended neighbor", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "if i < n ∧ (tiles i.toNat).group = (tiles (i - d).toNat).group", "if i < n ∧ (tiles i.toNat).group = (tiles (i - d + 1).toNat).group"],
+    ["a long match loses its saved endpoint", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "(e, min (e - i) 4096)", "(min e (i + 4096), min (e - i) 4096)"],
+    ["the writer takes one extra tile at the block limit", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "(e, min (e - i) 4096)", "(e, min (e - i) 4097)"],
+    ["the saved group range extends beyond the first mismatch", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "right : ∀ j, i ≤ j → j < last →", "right : ∀ j, i ≤ j → j ≤ last →"],
+    ["a cached endpoint is still valid before the previous start", "proofs/Spec/WriterGroupSearch.lean", "Spec.WriterGroupSearch", "(next : i ≤ j) : Saved tiles n d j e", "(next : i ≤ j + 1) : Saved tiles n d j e"],
+    ["same_groups compares each tile with itself", "vp8l-any.c", "Spec.WriterGroupSearch", "while (*end < n && tiles[*end].group == tiles[*end - distance].group)", "while (*end < n && tiles[*end].group == tiles[*end].group)"],
     ["the reverse palette lookup skips its last occupied slot", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "∀ i < p.used, ∃ y < h", "∀ i < p.used - 1, ∃ y < h"],
     ["the source of a palette entry can lie in the right padding", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "∃ y < h, ∃ x < w, ∃ offset", "∃ y < h, ∃ x < w + 1, ∃ offset"],
     ["the reverse color lookup advances by the packed width", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "∃ offset, offset = y * stride ∧", "∃ offset, offset = y * w ∧"],
