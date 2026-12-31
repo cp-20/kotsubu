@@ -39,9 +39,12 @@ export function modules(factories) {
     }
     const pool = {
         // Call `work` with instances of these modules. It may not wait for
-        // anything, nor keep them.
-        async use(names, work, refused) {
+        // anything, nor keep them. `refused` gets the names of those that had too little memory. With `again.keeps`, the common module
+        // stays for another attempt if `work` has returned, because its blocks are free then. A new instance next to it could be too
+        // much for a Worker, which only has 128 MB: the memory of the old one stays until the garbage collector finds it.
+        async use(names, work, refused, again = {}) {
             const found = {};
+            let returned = false;
             // In Workers, a factory makes an instance at once, so no request waits
             // for another one that might hit its CPU limit. In Node.js, all wait
             // while a module compiles. A promise only tells when to ask again,
@@ -63,14 +66,20 @@ export function modules(factories) {
                 // Nothing that waits stays next to a module that is too large to stay itself.
                 if (names.some(name => !(name in limits))) for (const name in active) if (!names.includes(name)) delete active[name];
             } while (running || names.some(name => !found[name] || active[name] !== found[name]));
+            if (found.core && again.first !== found.core) again.first = undefined;
             try {
-                return run(() => work(found));
+                const value = run(() => work(found));
+                returned = true;
+                return value;
             } finally {
                 // A later request can run before the caller resumes. Record
                 // memory failures here, even when the codec threw an error.
                 for (const name in found) if (exhausted(found[name])) {
                     refused?.add(name);
-                    delete active[name];
+                    if (again.keeps && returned && name === "core") {
+                        again.first = found.core;
+                        found.core._try_again();
+                    } else delete active[name];
                 }
             }
         },
@@ -83,8 +92,10 @@ export function modules(factories) {
             core.HEAPU8.fill(0, start, start + size);
             core._free(start);
         }),
-        done() {
+        // `used` is an instance that once had too little memory. It doesn't stay.
+        done(used) {
             if (running) reset();
+            if (used && active.core === used) delete active.core;
             for (const name in active) trim(name);
         },
     };

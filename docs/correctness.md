@@ -316,8 +316,11 @@ each frame counts as a whole picture ([`Movies`](../native/proofs/Claims.lean)).
 animation within them can still have a file that is too large.
 
 A conversion first takes the fastest way, which can need more than the plan. If
-that fails, Kotsubu starts again in a new instance, in the way that the plan is
-for. A WebP file can then be lossless, and larger than usual.
+that fails, Kotsubu starts again in the way that the plan is for. A WebP file can
+then be lossless, and larger than usual. This first happens in the same instance,
+because all of its blocks are free again, and the memory of two would be too much for
+a Worker. The plan is proven for a new instance. So if the memory isn't enough in the
+old one, there is a third attempt in a new one.
 
 These things are not covered:
 

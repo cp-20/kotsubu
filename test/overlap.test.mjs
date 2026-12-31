@@ -60,6 +60,7 @@ test("an exhausted instance cannot come back from another pending load", async (
                 return 0;
             };
             v._exhausted = () => refused;
+            v._try_again = () => { refused = false; };
         }
         return v;
     }) });

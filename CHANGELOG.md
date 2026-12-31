@@ -81,6 +81,10 @@ at 360 pixels, and three at 1000:
   time as WebP, with the same bytes.
 - For an AVIF animation as the source, the limits for its pixels are as before, because reading it takes longer. It can have 2000 frames, too.
 - All of this is the same in the Go package.
+- **A conversion that runs out of memory needs less when it starts again.** It happens in the same instance now. Until now, Workers had the memory of two
+  for a while. In workerd, the runtime of Workers, a large WebP animation that ends with `LIMIT_EXCEEDED` after both attempts now takes 91 MiB
+  instead of 139, besides the runtime itself. We think that Cloudflare could stop a Worker for the second number, before your code gets the error,
+  because its limit is 128 MB. But we couldn't try that.
 
 ## 0.12.0
 

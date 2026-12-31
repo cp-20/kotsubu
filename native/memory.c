@@ -35,6 +35,15 @@ PROMISE(needs(1) writes())
 	return refused;
 }
 
+/* The careful attempt can begin in the same instance, because all blocks of the first one are free again. */
+EMSCRIPTEN_KEEPALIVE
+void
+try_again(void)
+PROMISE(needs(1) writes(refused) gives(refused == 0))
+{
+	refused = 0;
+}
+
 /* Libraries ask for variables of the environment. There are none here, and a
  * list of them would take a part of the memory in each instance. */
 char *

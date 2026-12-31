@@ -66,20 +66,23 @@ export function createOptimizer(m, writes) {
         return { ...result, width: fitWidth(w, h, x, y), height: fitHeight(w, h, x, y) };
     }
 
-    async function attempt(work, p) {
+    // `again.first` is the common module of the first attempt, if the careful one can still use it.
+    async function attempt(work, p, again = { keeps: !p.careful }) {
         const refused = new Set();
-        const use = (names, work) => m.use(names, work, refused);
+        const use = (names, work) => m.use(names, work, refused, again);
         let result;
         try {
             result = await work(use, p);
         } catch (cause) {
             result = { status: 500, cause };
         }
-        m.done();
-        if (!refused.size || ![413, 422, 500].includes(result.status)) return result;
+        const failed = [413, 422, 500].includes(result.status), less = failed && refused.has("core");
         // The common module can work with less memory. This is slower.
-        if (refused.has("core") && !p.careful) return attempt(work, { ...p, careful: true });
-        return { ...result, status: 413 };
+        if (less && !p.careful) return attempt(work, { ...p, careful: true }, { first: again.first });
+        m.done(again.first);
+        // Only a new instance surely has all of its memory in one piece. Nothing stays for a fourth attempt.
+        if (less && again.first) return attempt(work, p, {});
+        return failed && refused.size ? { ...result, status: 413 } : result;
     }
 
     // A JPEG source with other scans and codes, but the same pixels: the smaller one of it and `best`, which is the

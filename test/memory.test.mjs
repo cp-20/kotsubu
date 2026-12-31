@@ -130,10 +130,17 @@ for (const [kind, w, h, ...results] of large) for (const options of results) tes
     assert.deepEqual([same.width, same.height, same.frames], [found.width, found.height, found.frames]);
     if (kind.startsWith("pixel") || ["avif", "auto", "simple"].includes(options.format)) return;
     // Both attempts together, and what the first one finds if it has enough memory
-    const instances = [], api = createAPI({ core: () => (instances.push(smaller()), instances.at(-1)) });
+    let instances = 0, tight = false;
+    const api = createAPI({ core: () => {
+        const v = smaller(), again = v._try_again;
+        instances++;
+        v._try_again = () => { tight = true; again(); };
+        return v;
+    } });
     const asked = { quality: 90, ...options }, [result, best] = [await api.convert(file, asked), await unlimited.convert(file, asked)];
     // The simple way has other bytes, but the same pixels if none are lost.
-    if (!instances.some(v => v._exhausted())) assert(Buffer.from(best.data).equals(result.data));
+    if (tight) t.diagnostic(`a careful attempt, with ${instances} instances`);
+    if (!tight) assert(Buffer.from(best.data).equals(result.data));
     else if (options.quality === 100 && !options.format) assert((await pixels(result.data)).equals(await pixels(best.data)));
 });
 

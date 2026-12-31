@@ -799,7 +799,7 @@ new instance, so they do not depend on what the stopped one left in memory.
 
 Conversions that start at the same time share one instance of each module.
 
-A conversion that runs out of memory starts again in a new instance, in a way
+A conversion that runs out of memory starts again, in a way
 that needs less of it. This takes longer, and WebP files can become larger. It
 mostly happens to large images that are hard to compress. If the memory isn't enough
 for that either, `convert` reports `LIMIT_EXCEEDED`.
