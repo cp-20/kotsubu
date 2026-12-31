@@ -2087,21 +2087,44 @@ PROMISE(
 
 /* Tokens after a gap of 16 or more entries are odd. last_kinds() only sees
  * numbers modulo 256, and so it would miss some. */
+/* Proof: values; separate; z3 */
 static void
 mark_gaps(List *l)
 PROMISE(
 	needs(object(l, sizeof(List)) && l->count >= 0 && l->count <= ENTRIES)
 	writes(ALL(l->odd))
+	ODD_GIVES(!ODD_WAS(l, ODD_BIT) || ODD_SET(l, ODD_BIT))
+	ODD_GIVES(ODD_BIT < l->count || ODD_SET(l, ODD_BIT) == ODD_WAS(l, ODD_BIT))
 )
 {
 	int number = 0;
+	only_proof(int word = 0, total = 0, marked = ODD_SET(l, ODD_BIT);)
 	for (int i = 0; 16 * i < l->count; i++)
-	LOOP(writes(i, number, ALL(l->odd)) keeps(i >= 0 && i <= ENTRIES / 16 && number >= 0 && number <= 16 * i) lessens(ENTRIES / 16 - i))
+	LOOP(
+		writes(i, number, word, total, marked, ALL(l->odd))
+		keeps(i >= 0 && i <= ENTRIES / 16 && number >= 0 && number <= 16 * i)
+		keeps(i == word && total == number && 16 * word < l->count + 16)
+		keeps(ODD_SET(l, ODD_BIT) == marked && (!entered(marked) || marked))
+		keeps(ODD_BIT < l->count || marked == entered(marked))
+		lessens(ENTRIES / 16 - i)
+	)
 	{
 		if (!l->is_own[i])
 			set_odd(l, number);
 		number += __builtin_popcount(l->is_own[i]);
+		only_proof(
+			const unsigned mask = l->is_own[word];
+			const int change = !mask && ODD_BIT == total;
+			__CPROVER_assert(ODD_SET(l, ODD_BIT) == (marked || change),
+				"only the next token after an empty group becomes odd");
+			__CPROVER_assert(number == total + __builtin_popcount(mask),
+				"all signs and ends of this group advance the gap position");
+			marked |= change;
+			total = number;
+			word++;
+		)
 	}
+	only_proof(__CPROVER_assert(16 * word >= l->count, "every partial or whole group is checked for a gap");)
 }
 
 /* A token for each of them. It's odd if it had more than MOST_LAST bits, or

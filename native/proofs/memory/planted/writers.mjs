@@ -2,6 +2,16 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the gap scan leaves out the last partial word", "jpeg-writer.c", "mark_gaps", "for (int i = 0; 16 * i < l->count; i++)", "for (int i = 0; 16 * i + 15 < l->count; i++)", "every partial or whole group is checked for a gap"],
+    ["the first word is never checked for an empty mask", "jpeg-writer.c", "mark_gaps", "for (int i = 0; 16 * i < l->count; i++)", "for (int i = 1; 16 * i < l->count; i++)", keeps],
+    ["gaps are checked at every other word only", "jpeg-writer.c", "mark_gaps", "for (int i = 0; 16 * i < l->count; i++)", "for (int i = 0; 16 * i < l->count; i += 2)", keeps],
+    ["gaps mark only nonempty groups", "jpeg-writer.c", "mark_gaps", "if (!l->is_own[i])", "if (l->is_own[i])", "only the next token after an empty group becomes odd"],
+    ["a single sign is mistaken for an empty group", "jpeg-writer.c", "mark_gaps", "if (!l->is_own[i])", "if (l->is_own[i] <= 1)", "only the next token after an empty group becomes odd"],
+    ["the token after the next one gets the gap marker", "jpeg-writer.c", "mark_gaps", "if (!l->is_own[i])\n\t\t\tset_odd(l, number);", "if (!l->is_own[i])\n\t\t\tset_odd(l, number + 1);", "only the next token after an empty group becomes odd"],
+    ["a gap clears an existing mark in the same byte", "jpeg-writer.c", "mark_gaps", "l->odd[i >> 3] |= 1 << (i & 7);", "l->odd[i >> 3] = 1 << (i & 7);", "only the next token after an empty group becomes odd"],
+    ["a repeated gap removes the mark", "jpeg-writer.c", "mark_gaps", "l->odd[i >> 3] |= 1 << (i & 7);", "l->odd[i >> 3] ^= 1 << (i & 7);", "only the next token after an empty group becomes odd"],
+    ["the gap count ignores the first sign of a word", "jpeg-writer.c", "mark_gaps", "number += __builtin_popcount(l->is_own[i]);", "number += __builtin_popcount(l->is_own[i] >> 1);", "all signs and ends of this group advance the gap position"],
+    ["the gap position forgets earlier groups", "jpeg-writer.c", "mark_gaps", "number += __builtin_popcount(l->is_own[i]);", "number = __builtin_popcount(l->is_own[i]);", "all signs and ends of this group advance the gap position"],
     ["the final refinement is sent to the initial scan", "jpeg-writer.c", "end_run", "return use_tokens(s, LAST, &token, 1, g);", "return use_tokens(s, FIRST, &token, 1, g);", "the unfinished run goes to the current scan and leaves no pending blocks"],
     ["a pending initial run is sent as a mean", "jpeg-writer.c", "end_run", "return use_tokens(s, p->type, w->tokens, (int) (put_run", "return use_tokens(s, MEANS, w->tokens, (int) (put_run", "the unfinished run goes to the current scan and leaves no pending blocks"],
     ["the final run stays pending after its tokens are passed on", "jpeg-writer.c", "end_run", "s->run = 0;\n\tif (p->type == LAST)", "s->run = 1;\n\tif (p->type == LAST)", "the unfinished run goes to the current scan and leaves no pending blocks"],
