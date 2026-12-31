@@ -43,6 +43,7 @@ typedef struct {
 	const Search *search;
 	int drawn;                   /* a screenshot, logo or chart, see av1_is_drawn() */
 	int photo;                   /* another still picture */
+	int as_one[5], as_four[5];   /* For the four quarters and the area: the cost of one block there, and that of smaller ones */
 	int least_tried;             /* Blocks that cost more are tried in many ways then. */
 	/* Blocks for which a palette was searched since the last one that had one, for the brightness and for the colors */
 	unsigned misses, misses_of_pairs;
@@ -70,6 +71,21 @@ cost_with_first(const vec *waves, int count, const vec *factors)
 {
 	const vec first = wasm_v128_andnot(waves[0], WITHOUT_FIRST);
 	return cost_of(waves, count, factors) + sum16(pairs_of(costs_of(first, wasm_i16x8_const_splat(0), factors)));
+}
+
+/* Whether a smooth prediction costs less than the one in `m`, whose change becomes that of this one then. `rest` gets the waves that it leaves. */
+STEP int
+is_smooth_better(Straight *m, const Edges *e, const vec *source, int log, const vec *factors, vec *rest)
+{
+	const int count = log == 3 ? 8 : 32;
+	find_smooth_waves(e, m->above, m->left, log, rest);
+	for (int i = 0; i < count; i++)
+		rest[i] = wasm_i16x8_sub(source[i], rest[i]);
+	const int change = cost_with_first(rest, count, factors) + COST_OF_SMOOTH - cost_of(source, count, factors);
+	if (change >= m->change)
+		return 0;
+	m->change = change;
+	return 1;
 }
 
 /* Is a square of the superblock coded before the one at x, y? Both are at multiples of their side. */
@@ -185,6 +201,9 @@ plan8(Plan *p, const uint8_t *at, int number, int x, int y, const Quantizer q[SI
 		load_edges(&e, at, 8, has_above, has_left);
 		find_straight(&m, &e, large, 3, q[1].cost, has_above, has_left);
 		k->mode_of_four = mode_of_split(&e, at, small, q[0].cost + 2, &change);
+		vec rest[8];
+		if (p->search->thorough && has_above && has_left && is_smooth_better(&m, &e, large, 3, q[1].cost, rest))
+			m.mode = SMOOTH;
 		k->mode = m.mode;
 		whole += m.change;
 		parts += change;
@@ -433,6 +452,7 @@ plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top,
 {
 	const uint8_t *const at = planes[LUMA];
 	const Quantizer *const q = quantizers[OF_LUMA];
+	const int thorough = p->search->thorough;
 	int all = 0, large = 0;
 	for (int quarter = 0; quarter < 4; quarter++) {
 		const int x = across_of(4 * quarter), y = down_of(4 * quarter);
@@ -447,15 +467,16 @@ plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top,
 			too_many |= !p->palettes[i].count;
 		}
 		p->has_large[quarter] = 0;
-		if (x + 16 <= width && y + 16 <= height && (small <= MOST_SMALL || with)) {
+		if (x + 16 <= width && y + 16 <= height && (small <= MOST_SMALL || with || thorough)) {
 			const uint8_t *const here = at + y * PITCH + x;
-			int whole = small > MOST_SMALL ? MOST_COST : plan16(p, here, quarter, left + x, top + y, parts, &q[2]);
+			int whole = small > MOST_SMALL && !thorough ? MOST_COST : plan16(p, here, quarter, left + x, top + y, parts, &q[2]);
+			p->as_one[quarter] = whole, p->as_four[quarter] = parts;
 			if (p->drawn)
 				whole += whole * LARGE_IN_DRAWN / 100;
-			const int palette = with && p->drawn && !too_many ? plan_large_palette(&p->large_palettes[quarter], here, q->usual) : MOST_COST;
+			const int palette = with && !too_many && (thorough || p->drawn) ? plan_large_palette(&p->large_palettes[quarter], here, q->usual) : MOST_COST;
 			if (palette < whole) {
 				p->has_large[quarter] = 1;
-				whole = palette;
+				p->as_one[quarter] = whole = palette;
 			}
 			if (whole < parts && !(p->drawn && want_small_blocks(planes, colors, x, y, quantizers[OF_COLORS], parts - whole))) {
 				memset(p->log + 4 * quarter, 4, 4);
@@ -465,9 +486,10 @@ plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top,
 		}
 		all += parts;
 	}
-	if (width < AREA || height < AREA || large < 4)
+	if (width < AREA || height < AREA || !(large == 4 || thorough))
 		return;
-	const int whole = plan32(p, at, left, top, &q[3]);
-	if (p->photo ? whole < all * MOST_OF_LARGEST / 100 : whole < all && (!colors || has_smooth_colors(planes, AREA >> (colors - 1), q[3].smooth)))
+	const int whole = p->as_one[4] = plan32(p, at, left, top, &q[3]);
+	p->as_four[4] = all;
+	if (large == 4 && (p->photo ? whole < all * MOST_OF_LARGEST / 100 : whole < all && (!colors || has_smooth_colors(planes, AREA >> (colors - 1), q[3].smooth))))
 		memset(p->log, 5, 16);
 }

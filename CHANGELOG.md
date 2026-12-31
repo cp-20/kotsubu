@@ -25,6 +25,18 @@ frame needs, and more from there on if a later one needs that. For public record
   pixels, more often. That's the mean of 229 public photos and scans that we didn't tune with. About half of them stay as they are, and
   a few that are nearly empty become much smaller. All bytes together are 0.2 and 0.4 % fewer.
 
+**With `effort: "small"`, AVIF files are 5 to 7 % smaller than with the usual effort of 0.12.0 and the same look.** Until now, that was 2 to 5 %. Where it
+isn't clear if one large block or four small ones are better, the encoder codes an area in both ways, and keeps what costs less. For public pictures that we
+didn't tune with, at the same score of SSIMULACRA2:
+
+| Compared with the usual effort of 0.12.0, without `quality` | Before | Now |
+| --- | ---: | ---: |
+| Photos | -2 to -3 % | -5 to -6 % |
+| Screenshots and charts | -4 to -5 % | -6 to -7 % |
+| Drawings and logos | -3 % | -5 to -7 % |
+
+On an AMD EPYC 9V74, a photo in a JPEG file takes 12.9 ms instead of 11.3 at 360 pixels, and 65 instead of 55 at 1000. With the usual effort, that's 5 and 20 ms.
+
 ## 0.12.0
 
 ### Read this before you update

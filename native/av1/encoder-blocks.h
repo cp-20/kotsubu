@@ -131,30 +131,22 @@ code_rest(Scene *s, Block *b, uint8_t *at, const vec *source, const vec *waves, 
 	}
 }
 
-/* The brightness of a block with one transform. `source` are its waves. */
+/* Predict a block from one side or from the mean, and get the waves of what that leaves. */
 INLINE void
-code_whole(Scene *s, Block *b, uint8_t *at, const vec *source, int log)
+predict_straight(uint8_t *at, const vec *source, const Edges *e, const Straight *m, int log, vec *waves)
 {
-	const int n = 1 << log, side = n < 16 ? n : 16, wide = side / 8, count = side * wide;
-	const Quantizer *const q = &s->quantizers[0][log - 2];
-	Edges e;
-	Straight m;
-	vec waves[32];
-	load_edges(&e, at, n, b->has_above, b->has_left);
-	find_straight(&m, &e, source, log, q->cost, b->has_above, b->has_left);
-	b->mode = m.mode;
-
+	const int side = log < 4 ? 1 << log : 16, wide = side / 8, count = side * wide;
 	/* The waves of the difference: other ones are only in the first row or
 	 * column. */
 	for (int i = 0; i < count; i++)
 		waves[i] = source[i];
-	if (m.mode == FROM_LEFT) {
+	if (m->mode == FROM_LEFT) {
 		for (int k = 0; k < wide; k++)
-			waves[k] = wasm_i16x8_sub(waves[k], m.left[k]);
+			waves[k] = wasm_i16x8_sub(waves[k], m->left[k]);
 	}
-	else if (m.mode == FROM_ABOVE) {
+	else if (m->mode == FROM_ABOVE) {
 #define FIRST_LANE(k, i) wasm_i16x8_sub(waves[(8 * k + i) * wide], \
-	wasm_v128_and(wasm_i8x16_shuffle(m.above[k], m.above[k], 2 * i, 2 * i + 1, 2 * i + 2 & 15, 2 * i + 3 & 15, 2 * i + 4 & 15, \
+	wasm_v128_and(wasm_i8x16_shuffle(m->above[k], m->above[k], 2 * i, 2 * i + 1, 2 * i + 2 & 15, 2 * i + 3 & 15, 2 * i + 4 & 15, \
 		2 * i + 5 & 15, 2 * i + 6 & 15, 2 * i + 7 & 15, 2 * i + 8 & 15, 2 * i + 9 & 15, 2 * i + 10 & 15, 2 * i + 11 & 15, \
 		2 * i + 12 & 15, 2 * i + 13 & 15, 2 * i + 14 & 15, 2 * i + 15 & 15), SPLAT_FIRST))
 #define SPLAT_FIRST KEPT16(-1, 0, 0, 0, 0, 0, 0, 0)
@@ -171,9 +163,29 @@ code_whole(Scene *s, Block *b, uint8_t *at, const vec *source, int log)
 #undef FIRST_LANE
 	}
 	else
-		waves[0] = wasm_i16x8_sub(waves[0], m.first);
+		waves[0] = wasm_i16x8_sub(waves[0], m->first);
 
-	fill_mode(at, n, &e, m.mode, m.flat);
+	fill_mode(at, 1 << log, e, m->mode, m->flat);
+}
+
+/* The brightness of a block with one transform. `source` are its waves. */
+INLINE void
+code_whole(Scene *s, Block *b, uint8_t *at, const vec *source, int log)
+{
+	const int n = 1 << log;
+	const Quantizer *const q = &s->quantizers[0][log - 2];
+	Edges e;
+	Straight m;
+	vec waves[32];
+	load_edges(&e, at, n, b->has_above, b->has_left);
+	find_straight(&m, &e, source, log, q->cost, b->has_above, b->has_left);
+	if (s->plan.search->thorough && b->has_above && b->has_left && is_smooth_better(&m, &e, source, log, q->cost, waves)) {
+		m.mode = SMOOTH;
+		fill_from_both(at, log, SMOOTH, &e, 0);
+	}
+	else
+		predict_straight(at, source, &e, &m, log, waves);
+	b->mode = m.mode;
 	code_rest(s, b, at, source, waves, log);
 }
 
@@ -330,6 +342,7 @@ typedef struct {
 	vec values[2][8];
 	int ends[2];
 	enum Transform transform;
+	int mode;
 } SameMode;
 
 /* The waves of what a prediction leaves of 4 x 4 or 8 x 8 pixels, with sines */
@@ -352,25 +365,29 @@ sines_of_rest(const uint8_t *at, const uint8_t *guess, vec *out, int log, enum T
  * nearly all modes. The others aren't tried, and blocks of 16 x 16 colors only if nothing is left. Returns the cost, or `cost` if this
  * one isn't less. */
 STEP int
-try_same_mode(Scene *s, const Block *b, uint8_t *const at[PLANES], int x, int y, const vec waves[2][32], int cost, SameMode *m)
+try_same_mode(Scene *s, const Block *b, int mode, int angle, uint8_t *const at[PLANES], int x, int y, const vec waves[2][32], int cost, SameMode *m)
 {
 	const int log = b->log - s->halved, n = 1 << log, count = log == 2 ? 2 : log == 3 ? 8 : 32;
 	const Quantizer *const q = &s->quantizers[OF_COLORS][log - 2];
-	m->transform = transform_of_colors(b->mode);
+	m->transform = transform_of_colors(mode);
+	m->mode = mode;
 	int own = COST_OF_SAME_MODE;
 	if (m->transform == COSINES)
 		return cost;
 	for (int k = 0; k < 2; k++) {
 		vec rest[32];
 		uint8_t *const guess = m->guesses[k];
-		if (b->angle) {
+		if (angle) {
 			const Around around = around_color(&s->plan, &b->around, at[BLUE + k], BLUE + k, x, y, s->halved);
-			fill_slanted(guess, at[BLUE + k], n, b->angle, &around);
+			fill_slanted(guess, at[BLUE + k], n, angle, &around);
 		}
 		else {
 			Edges e;
 			load_edges(&e, at[BLUE + k], n, b->has_above, b->has_left);
-			fill_mode(guess, n, &e, b->mode, 0);
+			if (mode >= SMOOTH)
+				fill_from_both(guess, log, mode, &e, x || y ? at[BLUE + k][-PITCH - 1] : s->plan.corner[BLUE + k]);
+			else
+				fill_mode(guess, n, &e, mode, 0);
 		}
 		if (log > 3) {
 			forward16(guess, rest);
@@ -389,7 +406,7 @@ try_same_mode(Scene *s, const Block *b, uint8_t *const at[PLANES], int x, int y,
 				return cost;
 		}
 		else
-			m->ends[k] = log == 2 ? quantize4(rest, q, order4, m->levels[k], m->values[k]) : quantize8(rest, q, order8, m->levels[k], m->values[k]);
+			m->ends[k] = quantize_block(rest, q, log, m->levels[k], m->values[k]);
 		if (m->ends[k] < 0)
 			return cost;
 	}
@@ -415,8 +432,8 @@ use_same_mode(Scene *s, Block *b, uint8_t *const at[PLANES], const SameMode *m)
 			add_rows4(to, first, last);
 		}
 	}
-	b->color_mode = b->mode;
-	b->color_steps = b->steps;
+	b->color_mode = m->mode;
+	b->color_steps = m->mode == b->mode ? b->steps : 0;
 }
 
 /* Both colors of a block at x, y of the superblock, after its brightness */
@@ -431,12 +448,22 @@ code_colors(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y)
 		forward(at[BLUE + k], waves[k], log);
 		cost += cost_of(waves[k], count, q->cost);
 	}
-	SameMode m;
+	SameMode ways[2], *best = &ways[0];
 	int same = 0;
 	if (b->mode != FLAT && log < 5 && cost > s->plan.search->least_colors) {
-		const int own = try_same_mode(s, b, at, x, y, waves, cost, &m);
+		const int own = try_same_mode(s, b, b->mode, b->angle, at, x, y, waves, cost, best);
 		same = own < cost;
 		cost = own;
+	}
+	/* The modes from both sides */
+	for (int mode = SMOOTH; s->plan.search->thorough && mode <= NEAREST && b->has_above && b->has_left && log < 5 && cost > s->plan.search->least_colors; mode += NEAREST - SMOOTH) {
+		SameMode *const next = &ways[best == ways];
+		const int own = mode == b->mode ? cost : try_same_mode(s, b, mode, 0, at, x, y, waves, cost, next);
+		if (own < cost) {
+			same = 1;
+			cost = own;
+			best = next;
+		}
 	}
 	for (int k = 0; k < 2; k++) {
 		flat[k] = flat_color(at[BLUE + k], n, b->has_above, b->has_left);
@@ -457,7 +484,7 @@ code_colors(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y)
 	if (follow)
 		b->palettes[1] = NULL;
 	else if (same)
-		use_same_mode(s, b, at, &m);
+		use_same_mode(s, b, at, best);
 	if (b->palettes[1] || (same && !follow))
 		return;
 	for (int k = 0; k < 2; k++) {

@@ -34,7 +34,8 @@ sines_of(int mode)
 INLINE enum Transform
 transform_of_colors(int mode)
 {
-	static const uint8_t transforms[LAST_DIRECTION + 1] = { COSINES, SINE_DOWN, SINE_ACROSS, COSINES, SINES, SINE_DOWN, SINE_ACROSS, SINE_ACROSS, SINE_DOWN };
+	static const uint8_t transforms[MODES] = { COSINES, SINE_DOWN, SINE_ACROSS, COSINES, SINES, SINE_DOWN, SINE_ACROSS, SINE_ACROSS, SINE_DOWN,
+		SINES, SINE_DOWN, SINE_ACROSS, SINES };
 	return transforms[mode];
 }
 

@@ -33,6 +33,7 @@ static int wild;
 #define COST_OF_FACTORS COST(56)
 #define COST_OF_SLANTED (wild ? (int) some(100) : 70)
 #define COST_OF_SAME_MODE COST(24)
+#define COST_OF_SMOOTH COST(20)
 #define LEAST_FOR_PREDICTION COST(100)
 #define MOST_SMALL (wild ? (int) some(5) : 2)
 #define MOST_MISSES (wild ? some(50) : 24u)
@@ -46,6 +47,12 @@ static int wild;
 #define COLORS_OF_DRAWN (wild ? 1 + (int) some(200) : 50)
 #define LARGE_IN_DRAWN (wild ? (int) some(100) : 25)
 #define MOST_OF_LARGEST (wild ? (int) some(300) : 143)
+#define SURELY_ONE(log) (wild ? (int) some(150) : (log) == 4 ? 80 : 110)
+#define SURELY_FOUR(log, drawn) (wild ? (int) some(400) : (log) == 4 ? 140 - 10 * (drawn) : 200 - 50 * (drawn))
+#define SURELY_FLAT (wild ? (int) some(200) : 100)
+#define PROMISING (wild ? (int) some(200) : 105)
+#define CLOSE_PART (wild ? (int) some(50) : 5)
+#define CLOSE_BITS (wild ? (int) some(100) : 30)
 #define COST_OF_COLOR 40
 #define COST_OF_LIKELY 2
 #define COST_OF_OTHER 44
@@ -76,6 +83,9 @@ static Vector any_vector(Vector found, const void *square, int number);
 struct Av1;
 static void keep(const struct Av1 *a);
 #define AFTER_SUPERBLOCK(a) keep(a)
+/* What is in variables without a value: this one, unless it's negative */
+static int unknown = -1;
+#define UNKNOWN(x) memset(&(x), unknown, unknown < 0 ? 0 : sizeof(x))
 #include "../av1/encoder.c"
 
 /* In wild pictures, squares of 8, 16, 32 or 64 pixels of a superblock have any vector that is possible: with parts of a pixel or without
@@ -292,6 +302,36 @@ same_picture(const char *name, const Av1 *a, const aom_image_t *image, const uin
 			fail("%s: the mean squared error of plane %d is %.1f, with steps of %.1f", name, plane, mean, step);
 	}
 	return 1;
+}
+
+/* A file only depends on the picture and the settings, and not on what was in the memory before. */
+static void
+check_again(void)
+{
+	const int width = 16 + some(120), height = 16 + some(120), kind = some(KINDS);
+	const Av1Settings settings = { .width = width, .height = height, .quality = 10 + some(90), .halved = some(3) > 0, .alpha = !some(8), .effort = some(3) ? EFFORT_SMALL : some(2) };
+	uint8_t *const rgba = malloc((size_t) 4 * width * height);
+	paint(rgba, width, height, kind);
+	/* Without colors, 128 is what these planes have, so nothing hides that an unknown value counts. */
+	for (int i = 0, gray = some(2); i < 4 * width * height && gray; i += 4)
+		rgba[i] = rgba[i + 2] = rgba[i + 1];
+	Output files[2] = { 0 };
+	for (int i = 0; i < 2; i++) {
+		Av1 *const a = av1_new(&settings);
+		unknown = i ? 255 : 128;
+		if (!av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .bottom = height }, &files[i]))
+			fail("no memory for a picture");
+		unknown = -1;
+		av1_free(a);
+	}
+	free(rgba);
+	const Piece *p = files[0].first, *q = files[1].first;
+	for (; p && q && p->size == q->size && !memcmp(p->data, q->data, p->size); p = p->next)
+		q = q->next;
+	if (p || q)
+		fail("%d x %d, quality %d, halved %d, effort %d, kind %d: another file if the memory had something else before", width, height, settings.quality, settings.halved, settings.effort, kind);
+	output_clear(&files[0]);
+	output_clear(&files[1]);
 }
 
 static void
@@ -543,6 +583,8 @@ main(int argc, char **argv)
 		if (i % 100 == 0)
 			check_search(), check_quarters();
 	}
+	for (int i = 0; i < n / 2; i++)
+		check_again();
 	/* The largest changes that there can be */
 	for (int i = 0; i < PATTERNS; i++) {
 		for (int quality = 1; quality <= 100; quality += 33)

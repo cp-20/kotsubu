@@ -77,7 +77,7 @@ returns the original, a repacked JPEG file or a vector.
 | --- | --- | --- |
 | Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about 1.7 times as large as WebP, 1.5 times with `accept`, and twice as JPEG or AVIF |
 | A smaller file | A low `quality`, such as 50 | The look |
-| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 5 % for still AVIF files, 2 to 12 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP, 70 % for drawings as PNG and 100 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
+| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 4 to 7 % for still AVIF files, 2 to 12 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP, 70 % for drawings as PNG and 40 to 230 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 3 to 5 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
@@ -361,7 +361,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/write/webp` | 129 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 110 KB | |
+| `kotsubu/write/avif` | 114 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
@@ -487,8 +487,9 @@ charts. They get other settings than photos, which make their files smaller. Pho
 With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
 the next, and codes each block in the way that seems best at first. Files of photos are then about 4 % larger, those of screenshots
 15 % and those of drawings 30 to 50 %. Pictures that get smaller also have the shorter
-filter. With `"small"`, it tries nearly all ways that it knows for each small block of a still picture. Files are then
-2 to 5 % smaller, and take about twice as long. At Q100, all pixels stay exact. The transparency of an animation always does.
+filter. With `"small"`, it codes many areas of a picture twice, with one large block and with four small ones, and keeps
+what costs less. It also tries more ways for each small block. Still pictures are then 4 to 7 % smaller, and
+take 1.4 to 2.5 times as long, or 3.3 times for photos with 1000 pixels. At Q100, all pixels stay exact. The transparency of an animation always does.
 
 With `effort: "small"`, each part of an animation can move on its own: people, leaves, or a window over another one. A block of 8, 16, 32 or 64 pixels
 then tells how far it went since the last frame, in quarters of a pixel. Otherwise, only the whole picture moves. Animations with a

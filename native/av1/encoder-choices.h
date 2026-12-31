@@ -29,6 +29,10 @@
 #define COST_OF_SAME_MODE 24
 #define COST_OF_FACTORS 56
 #endif
+/* or one from both sides, which only the smallest files get, */
+#ifndef COST_OF_SMOOTH
+#define COST_OF_SMOOTH 20
+#endif
 /* also without a loss. */
 #ifndef COST_OF_EXACT_DIRECTION
 #define COST_OF_EXACT_DIRECTION 16
@@ -142,6 +146,26 @@
 #define MORE_OTHERS 8
 #define MOST_OTHERS 64
 
+/* For the smallest files, most areas with sides of 16 and 32 pixels are coded as one block and as four, and the better way stays. Where the
+ * plan is sure, only one way is coded: one block if it costs less than the first part of four, in %, and four if it costs more than the
+ * second one. In drawn pictures, four blocks are sure sooner, and only areas that cost next to nothing are that sure to be one block. */
+#ifndef SURELY_ONE
+#define SURELY_ONE(log) ((log) == 4 ? 80 : 110)
+#define SURELY_FOUR(log, drawn) ((log) == 4 ? 140 - 10 * (drawn) : 200 - 50 * (drawn))
+#define SURELY_FLAT 100
+#endif
+/* Blocks with sides of 8 are first searched as quickly as in other files. More follows if they cost less than this part of a large one then, in %. */
+#ifndef PROMISING
+#define PROMISING 105
+#endif
+/* The search looks at all predictions and nearly all transforms, but in photos only at four transforms for the predictions that are good for one.
+ * Those get exact prices that seem to cost at most this part more than the best one, in %,
+ * and some 1 / 8 bits. */
+#ifndef CLOSE_PART
+#define CLOSE_PART 5
+#define CLOSE_BITS 30
+#endif
+
 /* How thoroughly to look for better ways, which takes time and saves bytes */
 typedef struct {
 	int least8, least16;         /* Blocks with sides of 8 and 16 have to cost this much for a look at slanted lines, */
@@ -156,7 +180,7 @@ typedef struct {
 	 * with four transforms if the plan doesn't think that one costs so much less, and with one if it doesn't cost so much more. */
 	int least_tried, least_usually, most_for_four, least_for_one;
 	float clear_enough;          /* what `clear` is for a slanted line there */
-	int thorough;                /* 1 to compare all angles, modes and transforms by exact prices */
+	int thorough;                /* 1 to look at all angles, modes and transforms, and to try more than one size of blocks */
 } Search;
 
 static const Search searches[] = {

@@ -8,6 +8,7 @@
 #include "../av1/transforms.h"
 #undef smaller
 #define FROM_LUMA FROM_LUMA_
+#define SMOOTH SMOOTH_
 /* The encoder has more functions than these parts. */
 #pragma clang diagnostic ignored "-Wunused-function"
 #include "../av1/encoder-tries.h"

@@ -5,6 +5,7 @@
 #include "encoder-choices.h"
 #include "encoder-pixels.h"
 #include "encoder-quantizer.h"
+#include "encoder-smooth.h"
 
 #define WITHOUT_FIRST wasm_i16x8_const(0, -1, -1, -1, -1, -1, -1, -1)
 

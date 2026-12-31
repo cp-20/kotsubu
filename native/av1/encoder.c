@@ -10,6 +10,7 @@
 #include "encoder-later.h"
 #include "encoder-vectors.h"
 #include "encoder-levels.h"
+#include "encoder-sizes.h"
 
 /* Tests look at the pixels of a superblock when it is complete. */
 #ifndef AFTER_SUPERBLOCK
@@ -18,6 +19,10 @@
 /* They can also choose what moves. */
 #ifndef SHIFT
 #define SHIFT(found) (found)
+#endif
+/* And they can leave something in variables that have no value yet. */
+#ifndef UNKNOWN
+#define UNKNOWN(x) ((void) 0)
 #endif
 
 enum {
@@ -32,12 +37,6 @@ enum {
 	ROOM_FOR_HEADERS = 160,
 	SIZE_BYTES = 4,
 };
-
-/* What the next blocks need to know about one, for each 8 pixels. In a later frame, blocks of their own kind take `transform` for
- * the side of its transforms, and others `rest`. */
-typedef struct {
-	uint8_t skip, mode, side, transform, rest, palette;
-} Note;
 
 struct Av1 {
 	Av1Settings settings;
@@ -80,6 +79,9 @@ struct Av1 {
 	/* Blocks that were tried in many ways without a transform that leaves out a cosine, and how many more try these */
 	unsigned tried;
 	int others;
+	/* While ways are tried, their symbols stay in `words`. `overfull` says that there wasn't enough room for them. */
+	int trying, overfull;
+	int price;                   /* of the last area if both ways were tried there, or -1 */
 	Exact exact;
 	uint32_t words[MOST_WORDS];
 };
@@ -114,6 +116,10 @@ reserve(Av1 *a, size_t words)
 STEP uint32_t *
 flush(Av1 *a, const uint32_t *to)
 {
+	if (a->trying) {
+		a->overfull = 1;
+		return a->words;
+	}
 	if (reserve(a, to - a->words))
 		a->at = code_symbols(&a->coder, a->tables, a->words, to, a->at);
 	return a->words;
@@ -399,8 +405,8 @@ find_way(Av1 *a, Block *b, uint8_t *at, int x, int y, int number)
 	Scene *const s = &a->scene;
 	const Plan *const p = &s->plan;
 	/* Where the last blocks had only cosines and sines, the other transforms are tried in some of them. */
-	const int thorough = p->search->thorough, others = thorough || a->others > 0 || !(++a->tried & 7);
-	Trial t = { .tables = a->tables, .prices = &a->prices, .q = s->quantizers, .kinds = thorough ? 7 : others ? 5 : 2,
+	const int thorough = p->search->thorough, patient = thorough && a->drawn, others = patient || a->others > 0 || !(++a->tried & 7);
+	Trial t = { .tables = a->tables, .prices = &a->prices, .q = s->quantizers, .kinds = !others ? 2 : thorough ? 7 : 5, .patient = patient,
 		.no_above = !b->has_above, .no_left = !b->has_left };
 	b->around = around_of(p, at, x, y, 8);
 	prepare_price_list(&a->prices, a->tables, t.kinds > 2);
@@ -576,6 +582,128 @@ is_kept(const Av1 *a)
 	return a->number && !~a->later->same && !a->later->moves;
 }
 
+STEP uint32_t *code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number);
+
+/* Keep what coding an area of the superblock changes, or go back to that. */
+STEP void
+keep_area(Av1 *a, Before *k, int x, int y, int log, int back)
+{
+	uint8_t *at[PLANES];
+	find_planes(&a->scene, x, y, at);
+#define KEEP(kept, now, bytes) copy_there_or_back(kept, now, bytes, back)
+	const int places = 1 << (log - 3);
+	KEEP(k->above, a->above + (a->x + x) / 8, places * sizeof(Note));
+	KEEP(k->left, a->left + y / 8, places * sizeof(Note));
+	for (int i = 0; i < 2; i++) {
+		KEEP(k->known_above[i], a->known_above[i] + x / 8, places * sizeof(KnownColors));
+		KEEP(k->known_left[i], a->known_left[i] + y / 8, places * sizeof(KnownColors));
+	}
+	for (int i = 0; i < a->planes; i++) {
+		const int halved = i ? a->scene.halved : 0, n = 1 << log >> halved;
+		KEEP(k->sums_above[i], a->sums_above[i] + ((a->x + x) >> halved) / 4, n / 4);
+		KEEP(k->sums_left[i], a->sums_left[i] + (y >> halved) / 4, n / 4);
+		if (back)
+			copy_square(at[i], PITCH, k->pixels[i], n, n);
+		else
+			copy_square(k->pixels[i], n, at[i], PITCH, n);
+	}
+	KEEP(&k->before, &a->before, sizeof(int));
+#undef KEEP
+	k->side = 1 << log;
+}
+
+/* Code an area of the superblock as one block. */
+STEP uint32_t *
+code_as_one(Av1 *a, uint32_t *to, int x, int y, int log, int number)
+{
+	if (to - a->words > MOST_WORDS - WORDS_FOR_TRANSFORM - WORDS_FOR_HEAD)
+		to = flush(a, to);
+	return code_block(a, put_split(a, to, x, y, log, 0), x, y, log, number);
+}
+
+/* The same as four areas. If `source` isn't NULL, `cost` gets the price of that, and this stops when it is at least `most`. */
+STEP uint32_t *
+code_as_four(Av1 *a, uint32_t *to, int x, int y, int log, int number, const Before *source, int most, int *cost)
+{
+	const int half = 1 << log >> 1, quarter = 1 << 2 * (log - 4);
+	/* The colors of 8 x 8 pixels can be 4 x 4. Then they count all together. */
+	const int together = log == 4 && a->scene.halved && a->planes > 1;
+	uint32_t *next = put_split(a, to, x, y, log, 1), *start = to;
+	int i;
+	*cost = 0;
+	for (i = 0; i < 4 && *cost < most && !a->overfull; i++, start = next) {
+		const int u = x + (i & 1) * half, v = y + (i >> 1) * half;
+		a->price = -1;
+		next = code_area(a, next, u, v, log - 1, number + i * quarter);
+		if (source && !a->overfull)
+			*cost += a->price >= 0 ? a->price : price_of_words(a->tables, start, next) + price_of_errors(&a->scene, source, 0, together ? 1 : a->planes, u, v, log - 1);
+	}
+	if (source && together && i == 4 && !a->overfull)
+		*cost += price_of_errors(&a->scene, source, BLUE, a->planes, x, y, log);
+	return next;
+}
+
+/* Code an area only in one way. */
+STEP uint32_t *
+code_as_planned(Av1 *a, uint32_t *to, int x, int y, int log, int number, int split)
+{
+	int cost;
+	to = split ? code_as_four(a, to, x, y, log, number, NULL, 1, &cost) : code_as_one(a, to, x, y, log, number);
+	a->price = -1;
+	return to;
+}
+
+/* Code an area in both ways, and keep the better one. */
+STEP uint32_t *
+code_both(Av1 *a, uint32_t *to, int x, int y, int log, int number)
+{
+	Plan *const p = &a->scene.plan;
+	const int i = log == 4 ? number / 4 : 4, guess = p->as_one[i], guess4 = p->as_four[i];
+	const float part = 100 * (float) guess / (float) (guess4 + 1);
+	if (part > SURELY_FOUR(log, a->drawn) || part < (guess < SURELY_FLAT ? 30 : a->drawn ? 0 : SURELY_ONE(log)))
+		return code_as_planned(a, to, x, y, log, number, guess >= guess4);
+	int parts;
+	Before before, one;
+	UNKNOWN(before);
+	UNKNOWN(one);
+	if (!a->trying)
+		to = flush(a, to);
+	keep_area(a, &before, x, y, log, 0);
+	a->trying++;
+	uint32_t *const middle = code_as_one(a, to, x, y, log, number);
+	const int whole = a->overfull ? 0 : price_of_words(a->tables, to, middle) + price_of_errors(&a->scene, &before, 0, a->planes, x, y, log);
+	keep_area(a, &one, x, y, log, 0);
+	keep_area(a, &before, x, y, log, 1);
+	/* A quick search first shows if four blocks can be better at all. */
+	int promising = 1;
+	if (log == 4) {
+		const Search *const usual = p->search;
+		const int most = (int) ((float) whole * (PROMISING / 100.0f));
+		p->search = &searches[EFFORT_BALANCED];
+		code_as_four(a, middle, x, y, log, number, &before, most, &parts);
+		p->search = usual;
+		keep_area(a, &before, x, y, log, 1);
+		promising = parts < most;
+	}
+	parts = whole;
+	uint32_t *const end = promising ? code_as_four(a, middle, x, y, log, number, &before, whole, &parts) : middle;
+	a->trying--;
+	if (a->overfull) {
+		if (a->trying)
+			return a->words;
+		a->overfull = 0;
+		keep_area(a, &before, x, y, log, 1);
+		return code_as_planned(a, to, x, y, log, number, p->log[number] < log);
+	}
+	a->price = at_most(whole, parts);
+	if (whole <= parts) {
+		keep_area(a, &one, x, y, log, 1);
+		return middle;
+	}
+	memmove(to, middle, (end - middle) * sizeof(*to));
+	return to + (end - middle);
+}
+
 /* Code an area of the current superblock: the part in the picture. `number` is
  * the one of its first 8 x 8 pixels in the plan. */
 STEP uint32_t *
@@ -598,6 +726,8 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 		else
 			plan_area(plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, x, y, a->right - x, a->bottom - y, a->scene.quantizers);
 	}
+	if ((log == 4 || log == 5) && a->scene.plan.search->thorough && !a->number && !a->lossless && x + (1 << log) <= a->right && y + (1 << log) <= a->bottom)
+		return code_both(a, to, x, y, log, number);
 	const int half = 1 << log >> 1, inside = x + half < a->right && y + half < a->bottom;
 	const int predictions = a->lossless ? a->exact.of[log - 3][y >> log][x >> log] : 0;
 	const int split = log > 3 && (same ? !inside : a->lossless ? !inside || !is_exact(predictions) : log == 6 || a->scene.plan.log[number] < log);

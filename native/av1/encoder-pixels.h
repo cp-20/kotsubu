@@ -112,7 +112,7 @@ flat_color(const uint8_t *at, int n, int has_above, int has_left)
 	return has_above || has_left ? ((has_above ? above : left) + n / 2) / n : 128;
 }
 
-enum Mode { FLAT, FROM_ABOVE, FROM_LEFT, LAST_DIRECTION = 8, MODES = 13, FROM_LUMA = MODES };
+enum Mode { FLAT, FROM_ABOVE, FROM_LEFT, LAST_DIRECTION = 8, SMOOTH = 9, NEAREST = 12, MODES = 13, FROM_LUMA = MODES };
 
 /* Fill a block. The pixels of modes which aren't used are zero in `base`, which
  * is the same in all rows, and in `left`. */

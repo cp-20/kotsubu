@@ -56,7 +56,7 @@ console.log(result.action, result.contentType, result.data.byteLength);
 | 困っていること | 変えるもの |
 | --- | --- |
 | 細部が消えている | `quality: 90`。WebPのファイルは約1.7倍の大きさになる |
-| ファイルが大きい | `effort: "small"` なら同じ見た目で1〜3%小さくなり、時間は延びる。または `quality` を50などに下げる |
+| ファイルが大きい | `effort: "small"` なら同じ見た目で1〜3% (AVIFは4〜7%) 小さくなり、時間は延びる。または `quality` を50などに下げる |
 | Workersの無料プランの10ミリ秒より長く使える | `cpuMs: Infinity`、または上限の数。`accept` でAVIFになる画像と、`optimize` で小さくなるJPEGが増える |
 | 変換に時間がかかる | `width` か `height` を小さくする。PNGなら `effort: "fast"` で7〜17%短くなる |
 | 細い色の線が濁る | `colors: "fine"` (JPEGと、GIFの録画) |
