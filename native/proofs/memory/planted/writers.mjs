@@ -689,6 +689,14 @@ export default [
 ];
 
 export const programs = [
+    ["a JPEG slice consumes the first following token", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "[t] ++ xs.drop (i + 1) = xs", "[t] ++ xs.drop (i + 2) = xs"],
+    ["an entropy lookup counts the target as part of its prefix", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "s.stream (xs.take i)", "s.stream (xs.take (i + 1))"],
+    ["the one-action reader asks for an extra correction bit", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "[Schedule.action (s.item t) n] =", "[Schedule.action (s.item t) (n + 1)] ="],
+    ["reading an individual codeword returns no request", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "([Issued.request (s.item t)], pos", "([], pos"],
+    ["an individual entropy code ends a bit late", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "pos + (s.stream [t]).length", "pos + (s.stream [t]).length + 1"],
+    ["the indexed file read uses the following storage word", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "PhysicalBytes.read s ws tail i = x", "PhysicalBytes.read s ws tail (i + 1) = x"],
+    ["the packed entry is decoded at the preceding token", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "(start s w xs i) (unpack s x j)", "(start s w xs (i - 1)) (unpack s x j)"],
+    ["the chosen code is for the slot after the unique kind", "proofs/Spec/JpegPhysicalAt.lean", "Spec.JpegPhysicalAt", "points s x j ∧ issued s x j", "points s x j ∧ issued s x (j + 1)"],
     ["the slice reader begins one bit beyond the given start", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "tables file start plan", "tables file (start + 1) plan"],
     ["the middle request list omits its first entry", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "xs.map (fun t => Issued.request (s.item t)), start +", "xs.tail.map (fun t => Issued.request (s.item t)), start +"],
     ["the prefix of a JPEG interval trades places with its fields", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "pack .jpeg ((front ++ s.stream xs)", "pack .jpeg ((s.stream xs ++ front)"],
