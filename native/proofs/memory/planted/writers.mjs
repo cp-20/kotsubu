@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the held limit allows an extra square after a chunk", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "old.length ≤ 32735", "old.length ≤ 32736"],
+    ["a flush may read the saved correction masks only when absent", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "flushes o → ACTailWords.saved", "¬ flushes o → ACTailWords.saved"],
+    ["the surviving run drops its first held square", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "then pending else []", "then pending.tail else []"],
+    ["a flushed suffix is left pending", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "then pending else []", "then pending else pending"],
+    ["an undrained suffix emits its run prematurely", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "then [] else ACManyEnd.words m pending", "then ACManyEnd.words m pending else ACManyEnd.words m pending"],
+    ["the no-flush case returns one less held square", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "= ([], (remaining s scan old src).length)", "= ([], (remaining s scan old src).length - 1)"],
+    ["the final words have their payload order reversed", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", "(words s.mode pending).map", "(words s.mode pending).reverse.map"],
+    ["the limit after a batch is one below the largest run", "proofs/Spec/JpegRefinementContinue.lean", "Spec.JpegRefinementContinue", ".length ≤ 32767 := by", ".length ≤ 32766 := by"],
     ["the found run uses the current batch's length as input", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "identifies scan src old.length", "identifies scan src src.length"],
     ["the selection ignores the final old digit", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "ACMany.corrections (remaining s scan old src) ≠ []", "(ACMany.corrections (remaining s scan old src)).dropLast ≠ []"],
     ["the flush checks a suffix from the preceding batch alone", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "ACMany.corrections (remaining s scan old src) ≠ []", "ACMany.corrections old ≠ []"],
