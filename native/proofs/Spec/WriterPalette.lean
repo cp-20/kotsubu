@@ -51,6 +51,54 @@ theorem Selected.kind {actual first : Nat → Nat} (h : Selected actual first)
     Nat.mod_eq_of_lt small] at same
   exact same
 
+/-- One prefix item and at most three six-bit items. -/
+theorem number_items {x : Nat} (lo : 1 ≤ x) (hi : x ≤ 2 ^ 20) :
+    countOf x ≤ 4 ∧ (x = 1 → countOf x = 1) := by
+  have top : x - 1 < 2 ^ 20 := by omega
+  have size : countOf (x - 1 + 1) = _ := count_is ⟨⟩ ⟨⟩ top
+  rw [Nat.sub_add_cancel lo] at size
+  constructor
+  · by_cases tiny : x - 1 < 2
+    · rw [size, followBits, ite_eq_left tiny]
+      decide
+    · have := (highest (by omega) top).1
+      omega
+  · intro first
+    rw [size, first]
+    rfl
+
+/-- A one-byte copy can use the full distance field. Longer copies
+    consume at least two bytes and at most eight items. -/
+theorem Goes.size {item value : Nat → Nat} {w n span : Nat}
+    (goes : Goes item value w n span) : n ≤ 5 * span := by
+  induction goes with
+  | start => exact Nat.le_refl 0
+  | one => omega
+  | @copy i p length code _ long far _ _ _ _ ih =>
+    obtain ⟨few, unit⟩ := number_items long.1 (by omega)
+    have := (number_items far.1 far.2).1
+    by_cases one : length = 1
+    · have := unit one
+      omega
+    · omega
+
+/-- The writer can address the complete list and its four trailing
+    items even for a maximum-size input rectangle. -/
+theorem Goes.fits {item value : Nat → Nat} {w h n colors : Nat}
+    (goes : Goes item value (Vp8l.divRoundUp w (2 ^ widthBits colors)) n
+      (Vp8l.divRoundUp w (2 ^ widthBits colors) * h))
+    (width : w ≤ 8192) (height : h ≤ 8192) : n + 4 < 2 ^ 32 := by
+  have columns : Vp8l.divRoundUp w (2 ^ widthBits colors) ≤ w := by
+    unfold Vp8l.divRoundUp widthBits
+    split
+    · omega
+    split
+    · omega
+    split <;> omega
+  have pixels := Nat.mul_le_mul (Nat.le_trans columns width) height
+  have := goes.size
+  omega
+
 /-- A successful write preserves the intended colors. Indexed follows
     the indices through pairing and sorting, and Notes follows the
     tokens and their frequency counters. -/
@@ -66,7 +114,7 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
     (block' : e.to.block = start''.block) (place' : e.to.place - start''.place = (WriteIndexStart.run fuel c).b.out.place - start'.place)
     (next' : e.b.bits = (WriteIndexStart.run fuel c).b.bits ∧ e.b.used = (WriteIndexStart.run fuel c).b.used)
     (same' : ∀ i : Nat, (i : Int) < (WriteIndexStart.run fuel c).b.out.place - start'.place → e.memory start''.block (start''.place + (i : Int)) = (WriteIndexStart.run fuel c).memory start'.block (start'.place + (i : Int)))
-    (table : Selected e.table (WriteIndexStart.run fuel c).table) (items : ∀ i < e.n, e.items i = 8 * item i) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
+    (table : Selected e.table (WriteIndexStart.run fuel c).table) (items : ∀ i < e.n, e.items i = 8 * item i) (steps : e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     -- What the items, the indices and the colors mean
     (records : Notes item value c.uses (Vp8l.divRoundUp w (2 ^ widthBits n)) h e.n)
     (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255)
@@ -77,6 +125,6 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
   obtain ⟨goes, counts⟩ := records.list small
   exact (table_file enough width height count sizes few words bits (draw.small few.2) bytes before used
     block place next same symbols counts block' place' next' same' table.kind items records.positive
-    number room goes hint small (draw.pixel few.2) words').resolve_left success
+    ⟨goes.fits sizes.2.1 sizes.2.2.2, steps⟩ room goes hint small (draw.pixel few.2) words').resolve_left success
 
 end Kotsubu.Spec.Writer.Followed

@@ -3,6 +3,11 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a WebP distance can never need a third raw item", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", ":\n    countOf x ≤ 4 ∧", ":\n    countOf x ≤ 3 ∧"],
+    ["a one-byte WebP length has a separate raw field", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "x = 1 → countOf x = 1", "x = 1 → countOf x = 2"],
+    ["a single copied index always fits in four items", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", ": n ≤ 5 * span := by", ": n ≤ 4 * span := by"],
+    ["the WebP item counter is bounded by a 27-bit field", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "(height : h ≤ 8192) : n + 4 < 2 ^ 32", "(height : h ≤ 8192) : n + 4 < 2 ^ 27"],
+    ["the WebP item count uses the row width as the whole height", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "(height : h ≤ 8192) : n + 4 < 2 ^ 32", "(height : w ≤ 8192) : n + 4 < 2 ^ 32"],
     ["a palette token needs at least two entries", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(here : there i) : 0 < count i", "(here : there i) : 1 < count i"],
     ["the last copy must stop before the last packed pixel", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(here : there i) : behind i ≤ all", "(here : there i) : behind i < all"],
     ["the final literal misses the byte bound", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(small : ∀ p < all, value p < 256)", "(small : ∀ p < all - 1, value p < 256)"],
