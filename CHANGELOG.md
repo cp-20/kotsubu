@@ -62,14 +62,14 @@ there, also where it would have taken a palette: with letters and thin lines, mu
 | 151 of them, 1000 pixels | -6.3 % | -2.6 % | 85.9 → 86.5 | 0 → 0 |
 
 - With a `quality` of your own from 45 to 75, files are 0.5 to 5 % smaller, and have 0.2 to 1.1 points more.
-- On an AMD EPYC 9V74, a screenshot takes 4.4 ms instead of 4.1 at 360 pixels, and 11.1 instead of 10.2 at 1000. A drawing takes 0.2 and 0.6 ms more.
+- On an AMD EPYC 9V74, a screenshot takes 4.1 ms instead of 3.7 at 360 pixels, and 11.8 instead of 10.4 at 1000. A drawing takes 0.3 and 1.1 ms more.
 - Without `quality`, the guess knows about this, so screenshots get smaller and look as before. Many drawings have the lowest quality that there is already, so
   they also look better.
 
 **AVIF files of photos are 0.7 % smaller with the same look at 360 pixels, and 0.9 % at 1000, and take a little less time.** The encoder uses its largest
 blocks, of 32 × 32 pixels, more often. And it leaves out what hardly ever helps in a photo: palettes in most blocks, and slanted lines in blocks of 16 × 16 pixels.
 That's the mean of 223 public photos and scans that we didn't tune with. A few that are nearly empty become much smaller. All bytes together are 0.2 and
-0.4 % fewer. On an AMD EPYC 9V74, a photo in a JPEG file takes 4.5 ms instead of 4.6 at 360 pixels, and 17.1 instead of 17.8 at 1000.
+0.4 % fewer. On an AMD EPYC 9V74, a photo in a JPEG file takes 4.2 ms instead of 4.4 at 360 pixels, and 18.7 instead of 19.5 at 1000.
 
 **Small drawings, icons and screenshots without `quality` have cleaner edges and take fewer bytes as WebP.** In a lossless file with fewer colors, rare colors at
 edges can now move by up to 16 of 255 levels, and not 6, if a palette can hold the colors after that. More pictures get such a file instead of a lossy one, whose thin red
@@ -109,12 +109,12 @@ The usual effort got better, too, and 4 to 7 % of that are left. All of this tak
 
 | | The usual effort now | `"small"` in 0.12.0 | `"small"` now |
 | --- | ---: | ---: | ---: |
-| A photo in a JPEG file, 360 pixels | 5 ms | 11 ms | 13 ms |
-| 1000 pixels | 20 ms | 55 ms | 65 ms |
-| A screenshot, 360 pixels | 5 ms | 7 ms | 10 ms |
-| 1000 pixels | 13 ms | 22 ms | 32 ms |
-| A drawing in an SVG file, 360 pixels | 3 ms | 4 ms | 6 ms |
-| 1000 pixels | 10 ms | 13 ms | 20 ms |
+| A photo in a JPEG file, 360 pixels | 4.2 ms | 9.7 ms | 10.7 ms |
+| 1000 pixels | 19 ms | 50 ms | 61 ms |
+| A screenshot, 360 pixels | 4.1 ms | 5.4 ms | 9.2 ms |
+| 1000 pixels | 12 ms | 16 ms | 30 ms |
+| A drawing in an SVG file, 360 pixels | 3.2 ms | 3.6 ms | 6.3 ms |
+| 1000 pixels | 7.0 ms | 8.0 ms | 15 ms |
 
 ### Longer animations
 
