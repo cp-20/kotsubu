@@ -302,6 +302,20 @@ export default [
 ];
 
 export const programs = [
+    ["the symbol pass ignores the last slot", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "(List.range n).foldl", "(List.range (n - 1)).foldl"],
+    ["there is no final pass for raw tokens", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "(List.range 5).foldl", "(List.range 4).foldl"],
+    ["the slot is written to the next kind", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "table ∧ kind i = k then", "table ∧ kind i + 1 = k then"],
+    ["a slot from a different table takes this pass", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "(value i).code = table ∧ kind i", "(value i).code + 1 = table ∧ kind i"],
+    ["a slot is encoded with the following width", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "⟨m, 0⟩) m.plain", "⟨m, 0⟩) (m.plain + 1)"],
+    ["an untouched slot is cleared by the next pass", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "else bits k\n", "else 0\n"],
+    ["a DC token has ten bits under its kind", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "scan = 0 then 11", "scan = 0 then 10"],
+    ["a first AC token loses its eighth plain bit", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "scan = 1 then 8", "scan = 1 then 7"],
+    ["a wide kind begins at its sixteenth bit", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "scan = 2 then 23", "scan = 2 then 16"],
+    ["a sequential token receives too much room", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "then 23 else 7", "then 23 else 8"],
+    ["a token uses the next kind after the one counted", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "bits (token / 2 ^ shift scan)", "bits (token / 2 ^ shift scan + 1)"],
+    ["the payload starts one bit inside the token", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "(token % 2 ^ shift scan)", "(token / 2 % 2 ^ shift scan)"],
+    ["a token stores the next payload in its own field", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "k * 2 ^ shift scan + payload)", "k * 2 ^ shift scan + payload + 1)"],
+    ["a field can occupy one more bit than the suffix", "proofs/Spec/JpegPasses.lean", "Spec.JpegPasses", "room : plain ≤ shift scan", "room : plain ≤ shift scan + 1"],
     ["a batch uses a signed half range", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "(y + 2 ^ 32 - x) % 2 ^ 32", "(y + 2 ^ 32 - x) % 2 ^ 31"],
     ["the change of a frequency misses the last increment", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "(y + 2 ^ 32 - x)", "(y + 2 ^ 32 - x - 1)"],
     ["a frequency can count one extra token", "proofs/Spec/JpegTally.lean", "Spec.JpegTally", "(after k) ≤ batch.length ∧", "(after k) ≤ batch.length + 1 ∧"],
