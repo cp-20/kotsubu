@@ -574,6 +574,18 @@ export default [
 ];
 
 export const programs = [
+    ["a correction consumes a sign position as well", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "size (x.signs.flatMap ops) + (Refine.bits x.tail).length ≤ 63", "size (x.signs.flatMap ops) + (Refine.bits x.tail).length ≤ 62"],
+    ["a refinement list omits its first sign", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "(describe x).signs ≤ 63", "(describe x).signs ≤ 62"],
+    ["the end record has a slot even for a block without signs", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "if x.signs.length = 0 then []", "if x.signs.length = 0 then [.plain 0]"],
+    ["one sign uses two physical slots", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", ":: x.signs.map slot", ":: .plain 0 :: x.signs.map slot"],
+    ["the slot cursor restarts after a refinement block", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "one bs x ++ slots (carry bs x) xs", "one bs x ++ slots (carry bs x) xs ++ [.plain 0]"],
+    ["there is no charge for a nonempty refinement run", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "ACCorrections.raw bs)).length ≤ 1 + bs.length", "ACCorrections.raw bs)).length ≤ bs.length"],
+    ["the sign slot emits all pending corrections twice", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "ACCorrections.raw bs) :: x.signs.map", "ACCorrections.raw (bs ++ bs)) :: x.signs.map"],
+    ["corrections already attached to an end remain pending", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "then bs ++ Refine.bits x.tail else Refine.bits x.tail", "then bs ++ Refine.bits x.tail else bs ++ Refine.bits x.tail"],
+    ["the end and all 63 signs fit in 63 words", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "(carry bs x).length ≤ bs.length + 64", "(carry bs x).length ≤ bs.length + 63"],
+    ["the remaining bits contain one extra correction", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "| bs, [] => bs", "| bs, [] => true :: bs"],
+    ["a refinement chunk reserves no words for its end slots", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "bs.length + 64 * xs.length", "bs.length + 63 * xs.length"],
+    ["a refinement list may start at the mean", "proofs/Spec/JpegRefinementList.lean", "Spec.JpegRefinementList", "0 < k ∧ ACLayout.Fits", "0 ≤ k ∧ ACLayout.Fits"],
     ["a refinement sign omits the final new coefficient", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "++ [⟨x.path, .fresh x.positive x.together⟩]", "++ []"],
     ["a zero-run consumes no position in a refinement pass", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "op.path.length + 1 + size xs", "op.path.length + size xs"],
     ["the final refinement sign has the initial layout", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "(RefineProgram.inputs (ops x)).map (TokenBuffer.value 2)", "(RefineProgram.inputs (ops x)).map (TokenBuffer.value 1)"],
