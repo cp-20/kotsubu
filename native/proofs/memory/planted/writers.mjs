@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["a marker is sampled one compacted level late", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "xs n (levels scan left).length a.cell", "xs n ((levels scan left).length + 1) a.cell"],
+    ["only squares with several new signs are observed", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "→ 0 < (RefinementSigns.note scan a.q).signs →", "→ 1 < (RefinementSigns.note scan a.q).signs →"],
+    ["the slot uses the number of squares instead of levels", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "(levels scan left).length a.cell", "left.length a.cell"],
+    ["the marker carries corrections from the following squares", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "accepted scan (RefinementFold.pending (levels scan left) []) a", "accepted scan (RefinementFold.pending (levels scan right) []) a"],
+    ["the prefix accumulator forgets the incoming bits", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "(levels scan before) bs) a", "(levels scan before) []) a"],
+    ["the first marker inherits an extra correction", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "checked scan [] src := by", "checked scan [false] src := by"],
+    ["the watches refer to a reversed list", "proofs/Spec/JpegRefinementMarkers.lean", "Spec.JpegRefinementMarkers", "(slots : watched scan src xs n)", "(slots : watched scan src.reverse xs n)"],
     ["the partial final mask word is not counted", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "(n + 15) / 16", "n / 16"],
     ["the last valid slot is placed beyond its mask", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "stop < 16 * words n", "stop + 1 < 16 * words n"],
     ["the end uses the position preceding the watch", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "(flags xs) stop\n  ACReadEnd.held", "(flags xs) (stop - 1)\n  ACReadEnd.held"],
