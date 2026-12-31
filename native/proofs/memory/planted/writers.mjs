@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["the refinement suffix comes before all the new signs", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "inputs p.ops ++ RefineEnd.words mode p.endKind (Refine.bits p.tail)", "RefineEnd.words mode p.endKind (Refine.bits p.tail) ++ inputs p.ops"],
+    ["the refinement suffix belongs to the next square", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "(Refine.bits p.tail)\n\ndef allowed", "(Refine.bits p.tail).reverse\n\ndef allowed"],
+    ["a pending end is ignored when there are new instructions", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "(c.ends = 0 ∨ p.ops = [])", "(c.ends ≤ 1 ∨ p.ops = [])"],
+    ["the end corrections start with the old coefficient array", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "RefineClose.valid scan (play s scan c p.ops) p.endKind", "RefineClose.valid scan c p.endKind"],
+    ["the final cursor forgets all new levels", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "RefineClose.result scan (play s scan c p.ops) p.endKind", "RefineClose.result scan c p.endKind"],
+    ["the byte count for the band includes the first bit of the following square", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "(c.bit + (s.stream (words s.mode p)).length)", "(c.bit + (s.stream (words s.mode p)).length + 1)"],
+    ["the initial square may be mistaken for refinement", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "(later : scan.high ≠ 0) (small : scan.last < 64)\n    (prog : scan.progressive = true) (previous : Int) (known", "(later : scan.high = 0) (small : scan.last < 64)\n    (prog : scan.progressive = true) (previous : Int) (known"],
+    ["reading the progressive band uses the color table for another component", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "scan.square (SequentialBlock.component s 0 1 1) file previous c", "scan.square (SequentialBlock.component s 1 1 1) file previous c"],
+    ["the final refinement bits start after an extra bit of padding", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "start : c.bit = (b.bits .jpeg).length + (s.stream left).length", "start : c.bit = (b.bits .jpeg).length + (s.stream left).length + 1"],
+    ["the later scan reads stuffed bytes directly", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "unpack .jpeg (SquareBytes.file s (left ++ words s.mode p ++ right) b tail back)", "(Except.ok (SquareBytes.file s (left ++ words s.mode p ++ right) b tail back) : Read File)"],
+    ["the last refinement after a partial byte is read before the prefix", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "left ++ words s.mode p ++ right) b tail back", "words s.mode p ++ left ++ right) b tail back"],
+    ["the byte writer packs a sequential token in the last-band layout", "proofs/Spec/JpegLaterBand.lean", "Spec.JpegLaterBand", "(mode : s.mode = 2) :\n    Events.fits", "(mode : s.mode = 3) :\n    Events.fits"],
     ["marking a refinement end advances one coefficient", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "{ c with ends := RefineEnd.ends c e }", "{ c with ends := RefineEnd.ends c e, k := c.k + 1 }"],
     ["the final path can leave one uncorrected AC position", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "xs).k = scan.last + 1\n\ndef read", "xs).k = scan.last\n\ndef read"],
     ["the final refinement step has no room for its last correction", "proofs/Spec/JpegRefineClose.lean", "Spec.JpegRefineClose", "\n  let done ← scan.correct file 64 64 next", "\n  let done ← scan.correct file 63 64 next"],
