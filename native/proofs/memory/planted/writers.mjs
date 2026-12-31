@@ -689,6 +689,14 @@ export default [
 ];
 
 export const programs = [
+    ["the selected code takes its meaning from the following slot", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "let t := unpack s x j", "let t := unpack s x (j + 1)"],
+    ["the prefix table sees a truncated integer", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "Passes.load s.bits s.mode x =", "Passes.load s.bits s.mode (x / 2) ="],
+    ["the first part uses a different format", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "Separated.first s.mode (s.item t)", "Separated.first 1 (s.item t)"],
+    ["the rejoined field gains a leading zero", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "⟨t.meaning.plain, t.payload⟩", "⟨t.meaning.plain + 1, t.payload⟩"],
+    ["the rejoined plain value is one too large", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "⟨t.meaning.plain, t.payload⟩", "⟨t.meaning.plain, t.payload + 1⟩"],
+    ["the uniquely identified slot issues the next word", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "issued s x j ∧\n      ∀ k", "issued s (x + 1) j ∧\n      ∀ k"],
+    ["the last listed index may be one beyond the table", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "(inside : j < s.n)", "(inside : j ≤ s.n)"],
+    ["the physical word belongs to another input index", "proofs/Spec/JpegPhysicalCodes.lean", "Spec.JpegPhysicalCodes", "PhysicalWords.atWord s xs i x", "PhysicalWords.atWord s xs (i + 1) x"],
     ["the mean traversal resets predictors at every list", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "(MeanList.stream p bs)", "(MeanList.stream MeanFile.initial bs)"],
     ["the initial scan omits the first group", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "gs.flatMap InitialGroups.raw", "gs.tail.flatMap InitialGroups.raw"],
     ["the refinement stream starts with a pending block", "proofs/Spec/JpegPhysicalScans.lean", "Spec.JpegPhysicalScans", "RefinementCalls.actual scan 0 cs", "RefinementCalls.actual scan 1 cs"],
