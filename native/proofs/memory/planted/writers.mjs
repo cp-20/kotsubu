@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["a fresh color row resets all the predictors", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "(last p (color r per w y))", "p"],
+    ["a gray row starts with the previous row's first mean", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "(last p (SequentialFile.plain r w y))", "(last p ((SequentialFile.plain r w y).take 1))"],
+    ["the row list changes columns to rows", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "(fun x => (x, y))", "(fun x => (y, x))"],
+    ["the final group row uses the first source row", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "MeanChunk.row r per w 0 y w", "MeanChunk.row r per w 0 0 w"],
+    ["the gray row starts one block late", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "MeanGray.row r 0 y w", "MeanGray.row r 1 y w"],
+    ["a color group counts only one color", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "w * h * (per * per + 2)", "w * h * (per * per + 1)"],
+    ["a gray scan counts an extra row", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "length = w * h := by", "length = w * (h + 1) := by"],
+    ["the color predictions exclude the bottom row", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "y < h → MeanChunk.all", "y + 1 < h → MeanChunk.all"],
+    ["the gray observations lose the last column", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "r 0 y w\n\nvariable", "r 0 y (w - 1)\n\nvariable"],
+    ["the color checks take the rows backwards", "proofs/Spec/JpegMeanRows.lean", "Spec.JpegMeanRows", "checked p (color r per w h)", "checked p (color r per w h).reverse"],
     ["a DC table symbol counts sign and amplitude separately", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "Signed.width (differenceAt p xs i b)", "Signed.width (differenceAt p xs i b) + 1"],
     ["the eleventh bit of a DC amplitude is lost", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "n ≤ 11", "n ≤ 10"],
     ["the side bit starts at the fifth code bit", "proofs/Spec/JpegMeanDirectory.lean", "Spec.JpegMeanDirectory", "s.kind j = 16 * b.side + n", "s.kind j = 32 * b.side + n"],
