@@ -428,6 +428,21 @@ export default [
 ];
 
 export const programs = [
+    ["a leaf borrows the next leaf's parent", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "up.leaf i = p\n  | .join", "up.leaf (i + 1) = p\n  | .join"],
+    ["a joined pair can be its own parent", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "i < p ∧ up.pair i = p", "i ≤ p ∧ up.pair i = p"],
+    ["the right child can use the preceding parent", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "linked up i a ∧ linked up i b", "linked up i a ∧ linked up (i - 1) b"],
+    ["the reverse walk indexes leaves instead of pairs", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "depth (up.pair i) + 1", "depth (up.leaf i) + 1"],
+    ["a parent contributes two depth increments", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "depth (up.pair i) + 1", "depth (up.pair i) + 2"],
+    ["the depth byte wraps below the proved maximum", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "depth (up.pair i) + 1) % 256", "depth (up.pair i) + 1) % 32"],
+    ["the children of the root start at zero", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "root : depth last = 1", "root : depth last = 0"],
+    ["the leaf uses the other queue's index", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "min (depth (up.leaf i))", "min (depth (up.pair i))"],
+    ["the depth clamp discards the highest row", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "min (depth (up.leaf i)) 63", "min (depth (up.leaf i)) 62"],
+    ["the input list repeats the left subtree", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "indices a ++ indices b", "indices a ++ indices a"],
+    ["a histogram starts with nonzero rows", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "Count whereTo [] (fun _ => 0)", "Count whereTo [] (fun _ => 1)"],
+    ["the watched counter misses a matching leaf", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "r k + mark k (whereTo i)", "r k + mark k (whereTo (i + 1))"],
+    ["a counter has only a single byte", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "mark k (whereTo i)) % 2 ^ 32", "mark k (whereTo i)) % 256"],
+    ["the recording pass visits a shorter list", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "Count (row up depth) (List.range n) r", "Count (row up depth) (List.range (n - 1)) r"],
+    ["the recorded tree ignores its second child", "proofs/Spec/JpegParents.lean", "Spec.JpegParents", "records r (depths (.join (tree a) (tree b)))", "records r (depths (.join (tree a) (tree a)))"],
     ["slot frequencies ignore the selected table", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(current s i).code == c && (current s i).symbol == x", "(current s i).symbol == x"],
     ["a code is counted for its neighboring symbol", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(current s i).symbol == x", "(current s i).symbol == x + 1"],
     ["each slot uses a frequency from the next kind", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(slots.filter (contributesTo s c x)).map s.kind", "(slots.filter (contributesTo s c x)).map (fun i => s.kind i + 1)"],
