@@ -481,6 +481,20 @@ export default [
 ];
 
 export const programs = [
+    ["the final refinement count permits 32768 blocks", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "RunToken.says 2 a n ∧ n ≤ 32767 else", "RunToken.says 2 a n ∧ n ≤ 32768 else"],
+    ["the stored refinement is interpreted as an initial word", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "then RunToken.says 2 a n", "then RunToken.says 1 a n"],
+    ["the final initial pair is read backwards", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "else ACFinal.says a b n", "else ACFinal.says b a n"],
+    ["a refinement has the trailing word instead of its own", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "if m = 2 then [a] else", "if m = 2 then [b] else"],
+    ["a stored initial end repeats the first field", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "else ACFinal.stored a b", "else ACFinal.stored a a"],
+    ["final words enter the byte stream in the opposite order", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "raw.flatMap (TokenBuffer.put s.mode)", "raw.reverse.flatMap (TokenBuffer.put s.mode)"],
+    ["the last run always writes four bytes per word", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "raw.flatMap (TokenBuffer.put s.mode)", "raw.flatMap (TokenBuffer.put 2)"],
+    ["the prefix is stored again after the last run", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "TokenBuffer.buffer s.mode right\n  Entropy.finish", "TokenBuffer.buffer s.mode left\n  Entropy.finish"],
+    ["the last word is left in the token buffer", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "raw.length + right.length) w", "raw.length + right.length - 1) w"],
+    ["one neighbouring end entry is looked up", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "Passes.load s.bits s.mode x =", "Passes.load s.bits s.mode (x + 1) ="],
+    ["the final run is taken from a chroma table", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "scan.firstAc (book s 2) raw cursor", "scan.firstAc (book s 3) raw cursor"],
+    ["the final refinement ignores a leading word", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "scan.laterAc (book s 2) raw cursor", "scan.laterAc (book s 2) raw { cursor with bit := start + 8 }"],
+    ["the last end leaves an additional block pending", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "length, ends := n }", "length, ends := n + 1 }"],
+    ["the last run is decoded before the previous bits", "proofs/Spec/JpegACFinish.lean", "Spec.JpegACFinish", "let cursor := { c with bit := start }", "let cursor := { c with bit := 0 }"],
     ["the final run width includes one plain bit", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "a / 4096", "a / 2048"],
     ["the final run ends the first field at seven bits", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "width a - 8", "width a - 7"],
     ["the high eight bits of a pending run go last", "proofs/Spec/JpegACFinal.lean", "Spec.JpegACFinal", "2 ^ extra a * (a % 256) + b % 256", "2 ^ extra a * (b % 256) + a % 256"],
