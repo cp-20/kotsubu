@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["the pending tail starts one coefficient beyond its cursor", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "⟨c.k, c.levels, xs⟩", "⟨c.k + 1, c.levels, xs⟩"],
+    ["the pending tail begins with an empty array", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "⟨c.k, c.levels, xs⟩", "⟨c.k, #[], xs⟩"],
+    ["the suffix replays the corrections in reverse", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "⟨c.k, c.levels, xs⟩", "⟨c.k, c.levels, xs.reverse⟩"],
+    ["the tail skips the final signed operation", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "(initial scan q 0) p.ops", "(initial scan q 0) p.ops.dropLast"],
+    ["the tail uses an unrelated correction path", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "suffix c p.tail", "suffix c []"],
+    ["the tail output comes from the following array position", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "(RefineClose.result scan c e xs i).levels", "(RefineClose.result scan c e xs i).levels.push 0"],
+    ["the tail is declared valid in an extra position", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "ACMany.valid scan (remaining s scan q n)", "ACMany.valid {scan with last := scan.last + 1} (remaining s scan q n)"],
+    ["the end restores the approximation before refinement", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "array scan q scan.low := by", "array scan q (scan.low + 1) := by"],
+    ["an end is needed even when the last sign filled the square", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", ".first ≤ scan.last ↔", ".first ≤ scan.last + 1 ↔"],
+    ["a nonempty operation list means there is always a tail", "proofs/Spec/JpegRefinementTail.lean", "Spec.JpegRefinementTail", "(ACTarget.layout scan q n).tail ≠ []", "(ACTarget.layout scan q n).ops ≠ []"],
     ["the incoming run omits its last block", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "⟨old.length,", "⟨old.length - 1,"],
     ["the leading notes count the wrong end of the current batch", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "left.map (note scan),", "right.map (note scan),"],
     ["the correction bits of the incoming run follow the current prefix", "proofs/Spec/JpegRefinementPrefix.lean", "Spec.JpegRefinementPrefix", "((old ++ left).flatMap", "((left ++ old).flatMap"],
