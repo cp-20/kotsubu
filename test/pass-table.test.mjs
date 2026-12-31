@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { boundFor, parseTable, readTable } from "../native/test/pass-table.mjs";
-import { FEW, filesOfModule, loopsWithoutMark, markingMacros, unmarkedIn } from "../native/test/unmarked.mjs";
+import { boundFor, NEVER, parseTable, readTable } from "../native/test/pass-table.mjs";
+import { FEW, filesOfModule, loopsWithMark, loopsWithoutMark, markedIn, markingMacros, unmarkedIn } from "../native/test/unmarked.mjs";
 
 test("a new loop in a partly exempt function still needs its own bound", () => {
     const table = "reader.c\n    row 2: 0.5 bytes + 3 frames + 65536\n";
@@ -75,6 +75,21 @@ test("only loops with a constant number of passes need no mark", () => {
     for (const [code, head = code.slice(0, code.lastIndexOf(")") + 1)] of [["for (int i = 0; i < n; i++) x++;"], ["for (;;) x++;"], ["while (n--) x++;"], ["for (; n > 0; n--) x++;"], ["for (int i = n; i >= 0; i--) x++;"],
         ["for (int i = 0; i < 16; i += n) x++;"], ["for (int i = 0; i < 16 || n; i++) x++;"], ["for (int i = 0; i < n; i++) OTHER(n);", "for (int i = 0; i < n; i++)"], ["do {\n\tx++;\n} while (n--);", "do while (n--)"],
         ["do {\n\twhile (n) LOOP() n--;\n} while (x);", "do while (x)"]]) assert.deepEqual(missing(code), [`work: ${head}`], code);
+});
+
+// passes.mjs finds this too, but only after a build that counts, and that takes minutes. In 0.12.0, two new copies had no bound until then.
+test("each function whose loops or copies count is in the table", () => {
+    const bare = name => name.replace(/ \d+$/, ""), table = new Set([...parseTable(readFileSync("native/test/passes.txt", "utf8")).keys(), ...NEVER.keys()].map(bare));
+    const missing = loopsWithMark().filter(name => !table.has(name) && !/^zlib-(codes|says)\.h /.test(name));
+    assert.deepEqual(missing, [], "Give these a bound in native/test/passes.txt, such as \"copy_area: 1 result + 65536\"");
+});
+
+test("a new loop or copy is found, but not one of a constant size", () => {
+    const macros = markingMacros(["#define EACH(n) LOOP(lessens(n - i))\n"]), names = code => [...markedIn("a.c", `static int\nwork(int n)\n{\n${code.replace(/^(?!#)/gm, "\t")}\n}\n`, macros)];
+    for (const code of ["for (int i = 0; i < n; i++)\n\tLOOP(lessens(n - i))\n\tx++;", "while (n--) EACH(n) x++;", "do LOOP() { x++; } while (n--);"]) assert.deepEqual(names(code), ["a.c work"], code);
+    for (const code of ["memcpy(a, b, n);", "memset(a, f(1, 2), 4 * (size_t) n);", "uint8_t *p = try_calloc(n, sizeof(T));"]) assert.deepEqual(names(code), ["a.c work copy"], code);
+    for (const code of ["memcpy(a, b, sizeof(*a));", "memset(a, 0, 4 * MOST);", "try_calloc(1, planned_first(sizeof(T)));", "/* memcpy(a, b, n) */", "#ifdef CBMC\nmemcpy(a, b, n);\n#endif", "for (int i = 0; i < 16; i++) x++;"]) assert.deepEqual(names(code), [], code);
+    assert.deepEqual(names("#ifdef CBMC\nx++;\n#else\nmemcpy(a, b, n);\n#endif"), ["a.c work copy"]);
 });
 
 // The other checks of native/test/prove.sh take many minutes, and this one a moment. A new function with SIMD isn't in its lists.

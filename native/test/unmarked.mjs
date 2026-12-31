@@ -150,3 +150,55 @@ export function loopsWithoutMark(read = file => readFileSync(join(root, file), "
     const files = filesOfModule(read), macros = markingMacros(files.map(read));
     return files.flatMap(file => unmarkedIn(read(file), macros).map(loop => ({ file, ...loop })));
 }
+
+/** C code without what only the proofs, the tests of what a function says, and the sanitizer compile */
+function compiled(text) {
+    const open = [];
+    return text.split("\n").map(line => {
+        const [, word, rest] = line.match(/^\s*#\s*(ifdef|ifndef|if|else|elif|endif)\b(.*)/) ?? [];
+        // 1 for code that only they see, -1 for what they don't see
+        const only = /\b(CBMC|\w+_SAYS|address_sanitizer)\b/.test(rest) ? word === "ifndef" || /!\s*defined/.test(rest) ? -1 : 1 : 0;
+        if (word?.startsWith("if")) open.push(only);
+        if (word === "else" || word === "elif") open.push(-open.pop());
+        if (word === "endif") open.pop();
+        return word || open.includes(1) ? "" : line;
+    }).join("\n");
+}
+
+// Clearing or copying so many bytes always takes the same time: sizes, names for numbers, and what planned.h makes of them
+const always = /^(?:sizeof\s*(?:\((?:[^()]|\([^()]*\))*\)|\w+)|offsetof\s*\([^()]*\)|\bplanned_\w+|\b\d\w*|\b[A-Z][A-Z0-9_]*\b|[-+*/(), ]|<<)*$/;
+
+/** The names that passes.txt needs for a file, without the numbers of loops: "file function" for loops with a mark, and "file function copy" for
+ *  what clears or copies bytes. The compiler can know that some of these are always short, so one that isn't in the table can still be fine. */
+export function markedIn(file, source, macros) {
+    const text = compiled(plain(source)).replace(/^#define(?:[^\n]*\\\n)*[^\n]*/gm, empty), starts = [...text.matchAll(/^(?![A-Z_]+\()(\w+)\(/gm)], names = new Set();
+    for (const { 1: word, index: at } of text.matchAll(/\b(for|while|do|memcpy|memmove|memset|memcmp|calloc|try_calloc)\b/g)) {
+        const place = starts.findLast(m => m.index <= at)?.[1], name = `${file} ${place}`, open = at + word.length;
+        if (!place) continue;
+        if (word === "do") {
+            if (macros.has(text.slice(open).match(/^\s*(\w+)/)?.[1])) names.add(name);
+            continue;
+        }
+        if (!/^\s*\(/.test(text.slice(open, open + 9))) continue;
+        const end = behindBrackets(text, open);
+        if (word === "for" || word === "while") {
+            if (macros.has(text.slice(end, end + 200).match(/^\s*(\w+)/)?.[1])) names.add(name);
+            continue;
+        }
+        // The last argument is the number of bytes. calloc() has two for it.
+        let from = open, depth = 0;
+        for (let i = open; i < end; i++) {
+            if (text[i] === "(" && !depth++) from = i + 1;
+            if (text[i] === ")") depth--;
+            if (text[i] === "," && depth === 1 && !word.endsWith("calloc")) from = i + 1;
+        }
+        if (!always.test(text.slice(from, end - 1).trim())) names.add(name + " copy");
+    }
+    return names;
+}
+
+/** The same for all files that passes.mjs looks at. An SVG file pays for its work, see svg/work.h. */
+export function loopsWithMark(read = file => readFileSync(join(root, file), "utf8")) {
+    const files = filesOfModule(read), macros = markingMacros(files.map(read));
+    return files.filter(file => !/^(svg|proofs)\//.test(file)).flatMap(file => [...markedIn(file, read(file), macros)]);
+}

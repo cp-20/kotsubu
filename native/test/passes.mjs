@@ -19,22 +19,11 @@ import { choices, chosen, fits } from "../../src/engine/options.mjs";
 import { automatic, longAvif } from "../../test/automatic.mjs";
 import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
-import { boundFor, mostPasses, parseTable, readTable, units } from "./pass-table.mjs";
+import { boundFor, mostPasses, NEVER, parseTable, readTable, units } from "./pass-table.mjs";
 import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
 import { rareFiles } from "./rare.mjs";
 import { stretches } from "./stretch.mjs";
 import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
-
-/* ---- Loops that never run ---- */
-
-// Individual counters, and why nothing here reaches them
-const NEVER = new Map([
-    ["vp8l.c vp8l_colors copy", "The encoder clears its table after 2^24 pictures. A conversion has at most 1,000 frames."],
-    ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
-    ["webp-animation.c draw_rows copy", "Only the first frame of an animated WebP file inside of an SVG file. SVG files don't come here. test/svg.test.mjs converts one."],
-    ["jpeg-repack.c choose_scans", "The scans are chosen with about 4,096 blocks or a single row, whose symbols always fit into the memory for all of them. This is only to be safe."],
-    ["marks.c find_squares copy 3", "A lossy animation has no marks if there is no memory for a copy of its last picture. The C test for hidden squares does without them."],
-]);
 
 /* ---- The bounds ---- */
 
@@ -54,8 +43,8 @@ const reading = {
     jpeg: [500, 50, 1000000], png: [120, 8, 100000], gif: [8, 6, 40000, gifFrame], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
 };
 // The same for a result. Even for a picture of 20 × 20 pixels, the lossless WebP encoder compares many ways to group its codes. All of them together
-// take up to 190,000 passes, which is less than half a millisecond. With effort: "small", frames of PNG files took up to about 110 passes for each pixel.
-const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 120, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000], avif: [0, 3, 1000], repacked: [0, 3, 100000] };
+// take up to 190,000 passes, which is less than half a millisecond, and the ways with fewer colors about as many again. With effort: "small", frames of PNG files took up to about 110 passes for each pixel.
+const writing = { webp: [0, 25, 450000, webpFrame], png: [0, 120, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000], avif: [0, 3, 1000], repacked: [0, 3, 100000] };
 // With "auto", a picture can become a WebP file, or go to the module for AVIF after all. "simple" can write both a PNG and a JPEG file.
 const both = (a, b) => a.slice(0, 3).map((n, i) => n + b[i]);
 writing.auto = both(writing.webp, writing.avif);
@@ -156,8 +145,11 @@ function compare(about, from, to, found, sizes) {
     if (all.share > 1) complain(`${about}: ${all.passes} passes, but the bound is ${all.bound}.`);
     for (const [loop, passes] of found) {
         if (!runs.has(loop)) runs.set(loop, []);
-        runs.get(loop).push([passes, ...sizes]);
-        if (write) continue;
+        // All of them together would need gigabytes.
+        if (write) {
+            runs.get(loop).push([passes, ...sizes]);
+            continue;
+        }
         const bound = bounds.get(loop), most = bound ? mostPasses(bound, sizes) : 0;
         if (passes > most) complain(`${about}: ${passes} passes of ${loop}, but the bound is ${most}.`);
     }

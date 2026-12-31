@@ -2056,7 +2056,7 @@ webp-near.c
     restore_square copy: 65536
     simplify_colors 1: 65536
     simplify_colors 2: 65536
-    simplify_colors copy: 262144 frames + 65536
+    simplify_colors copy: 0.25 result + 262144 frames + 65536
 webp-reader.c
     read_planes: 65536
 webp.c

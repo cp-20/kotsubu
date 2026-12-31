@@ -4,6 +4,15 @@ import { stageOfFile } from "../stages.mjs";
 
 export const units = ["bytes", "pixels", "result", "frames", ""];
 
+/** Loops that no input of passes.mjs reaches, and why */
+export const NEVER = new Map([
+    ["vp8l.c vp8l_colors copy", "The encoder clears its table after 2^24 pictures. A conversion has at most 1,000 frames."],
+    ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
+    ["webp-animation.c draw_rows copy", "Only the first frame of an animated WebP file inside of an SVG file. SVG files don't come here. test/svg.test.mjs converts one."],
+    ["jpeg-repack.c choose_scans", "The scans are chosen with about 4,096 blocks or a single row, whose symbols always fit into the memory for all of them. This is only to be safe."],
+    ["marks.c find_squares copy 3", "A lossy animation has no marks if there is no memory for a copy of its last picture. The C test for hidden squares does without them."],
+]);
+
 /** The bound of each loop: a number for each byte, pixel or frame, and one for the start. If nobody knows whether a loop grows, because none of the
  *  inputs from stretch.mjs reach it, its constant bound has a question mark, and `open` here. */
 export function parseTable(text) {
