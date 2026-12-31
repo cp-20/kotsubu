@@ -471,6 +471,18 @@ export default [
 ];
 
 export const programs = [
+    ["the gap in an AC sign is multiplied by eight", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "16 * zeros + (n + 1)", "8 * zeros + (n + 1)"],
+    ["the slot for a new coefficient omits its sign", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "16 * zeros + (n + 1)", "16 * zeros + n"],
+    ["zero corrections select the last literal instead of an end", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "| none => 256 + n", "| none => 255 + n"],
+    ["the length of an end is ignored", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "| none => 256 + n", "| none => 256"],
+    ["the kind of a refinement token moves down one bit", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "kind zeros n sign <<< 23", "kind zeros n sign <<< 22"],
+    ["the packed payload begins at the following entry", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "word (plain xs stop n sign)", "word (plain xs (stop + 1) n sign)"],
+    ["a full correction field is truncated to a byte", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "(word (plain xs stop n sign)).value", "((word (plain xs stop n sign)).value % 256)"],
+    ["the initial sign is shifted too far", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "p.toNat <<< (word bs).size", "p.toNat <<< ((word bs).size + 1)"],
+    ["the stored end word uses the sequential token size", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "TokenBuffer.value 2 (RefineWords.last", "TokenBuffer.value 1 (RefineWords.last"],
+    ["a signed short word has the opposite polarity", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "RefineWords.sign zeros positive (word", "RefineWords.sign zeros (!positive) (word"],
+    ["the joined word is split after the sign", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "let inputs := RefineOp.words ⟨p, .fresh positive true⟩", "let inputs := RefineOp.words ⟨p, .fresh positive false⟩"],
+    ["a refinement word uses the correction count as its run", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "n (zeros p) (some positive)]", "n n (some positive)]"],
     ["the run kind begins at the wrong bit", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "Passes.shift mode + 4", "Passes.shift mode + 3"],
     ["a run of one loses the implicit block", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "2 ^ width mode stored + tail mode stored = blocks", "2 ^ width mode stored + tail mode stored = blocks + 1"],
     ["the excess part can use the leading bit", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "tail mode stored < 2 ^ width mode stored", "tail mode stored ≤ 2 ^ width mode stored"],
