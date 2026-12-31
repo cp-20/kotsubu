@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["a blank enters the compacted level list", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "| .blank => []", "| .blank => [.blank]"],
+    ["a retained level is stored twice", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "| c => [c]", "| c => [c, c]"],
+    ["compacting uses the level after each selected position", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "retain (xs i) ++ collect", "retain (xs (i + 1)) ++ collect"],
+    ["the level list omits its first position", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "owned (collect xs i n)", "owned (collect xs (i + 1) n)"],
+    ["the count includes the end slot of the following block", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "= RefinementOrder.count xs i n", "= RefinementOrder.count xs i n + 1"],
+    ["the old corrections are dropped even without a later sign", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "upcoming xs i n = true", "upcoming xs i n = false"],
+    ["a sign keeps the string it replaced", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "pending later [] := by", "pending later bs := by"],
+    ["a retained correction is read backwards", "proofs/Spec/JpegRefinementKept.lean", "Spec.JpegRefinementKept", "pending later (bs ++ [b])", "pending later (b :: bs)"],
     ["a new sign leaves the preceding corrections intact", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "if token c then []", "if token c then bs"],
     ["the next old correction is prepended", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "bs ++ [bit c]", "bit c :: bs"],
     ["a correction bit is inverted as it enters the pending list", "proofs/Spec/JpegRefinementFold.lean", "Spec.JpegRefinementFold", "bs ++ [bit c]", "bs ++ [!(bit c)]"],
