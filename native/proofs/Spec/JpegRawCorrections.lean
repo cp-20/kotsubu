@@ -75,7 +75,9 @@ theorem ordered {s : HeaderNames.Scan} {t string : Nat → Nat} {start stop : Na
       Last.checked t start stop i = (string (i / 16)).testBit (15 - i % 16)) :
     s.stream (words t (stop - start) ((stop - start + 15) / 16)) = source string start stop := by
   rw [streamed known]
-  exact Last.sequence _ string start stop fun i lo hi => (low lo hi).trans (matchesBits i lo hi)/-- info: 'Kotsubu.Spec.Jpeg.RawCorrections.stored' depends on axioms: [propext, Quot.sound] -/
+  exact Last.sequence _ string start stop fun i lo hi => (low lo hi).trans (matchesBits i lo hi)
+
+/-- info: 'Kotsubu.Spec.Jpeg.RawCorrections.stored' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms stored
 
 /-- info: 'Kotsubu.Spec.Jpeg.RawCorrections.encoded' depends on axioms: [propext, Classical.choice, Quot.sound] -/

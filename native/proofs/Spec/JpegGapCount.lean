@@ -86,7 +86,9 @@ theorem carry {place : Nat → Nat} {n i} (h : ordered place i n)
   rcases done with full | _
   · rw [full] at sum ⊢
     omega
-  · omega/-- info: 'Kotsubu.Spec.Jpeg.GapCount.small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+  · omega
+
+/-- info: 'Kotsubu.Spec.Jpeg.GapCount.small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms small
 
 /-- info: 'Kotsubu.Spec.Jpeg.GapCount.gap' depends on axioms: [propext, Classical.choice, Quot.sound] -/

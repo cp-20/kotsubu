@@ -92,7 +92,9 @@ theorem restored (p : Part) (q : Nat → Int) :
     have inside : i < 64 := by rw [all.1] at hi; exact hi
     have cell := all.2 i inside
     rw [Array.getElem?_eq_getElem hi, ite_eq_left inside] at cell
-    simpa [array] using Option.some.inj cell/-- info: 'Kotsubu.Spec.Jpeg.Dense.earlier' does not depend on any axioms -/
+    simpa [array] using Option.some.inj cell
+
+/-- info: 'Kotsubu.Spec.Jpeg.Dense.earlier' does not depend on any axioms -/
 #guard_msgs in #print axioms earlier
 
 /-- info: 'Kotsubu.Spec.Jpeg.Dense.allowed' depends on axioms: [propext, Classical.choice, Quot.sound] -/

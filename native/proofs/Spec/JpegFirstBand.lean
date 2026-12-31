@@ -78,7 +78,9 @@ theorem bytes {s : HeaderNames.Scan} {scan : Scan} {blocks xs left right}
     (Events.append (Events.append before fit) after) b clean tail back
   dsimp only
   rw [got, read_bind]
-  exact read a previous mode first ok pos bound known feed/-- info: 'Kotsubu.Spec.Jpeg.FirstBand.encoded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+  exact read a previous mode first ok pos bound known feed
+
+/-- info: 'Kotsubu.Spec.Jpeg.FirstBand.encoded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms encoded
 
 /-- info: 'Kotsubu.Spec.Jpeg.FirstBand.read' depends on axioms: [propext, Classical.choice, Quot.sound] -/

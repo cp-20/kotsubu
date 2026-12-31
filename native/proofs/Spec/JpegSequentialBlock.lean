@@ -77,7 +77,9 @@ theorem read {s : HeaderNames.Scan} {side across down : Nat} {previous value : I
   have ended : (if endAt 1 xs ≤ 63 then 1 else 0) - 1 = 0 := by split <;> rfl
   simp only [Scan.square, ite_eq_right noAcOnly, ite_eq_left initial, dc, read_bind, ac,
     read_pure, ended, BandProgram.emitted, List.length_append, ← Nat.add_assoc]
-  rfl/-- info: 'Kotsubu.Spec.Jpeg.SequentialBlock.difference' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+  rfl
+
+/-- info: 'Kotsubu.Spec.Jpeg.SequentialBlock.difference' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms difference
 
 /-- info: 'Kotsubu.Spec.Jpeg.SequentialBlock.encoded' depends on axioms: [propext, Classical.choice, Quot.sound] -/

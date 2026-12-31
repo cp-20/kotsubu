@@ -82,7 +82,9 @@ theorem read {s : HeaderNames.Scan} {side : Nat} (across down : Nat) {previous :
   rw [restored] at result
   unfold square
   rw [got, read_bind]
-  simp only [layout, result]/-- info: 'Kotsubu.Spec.Jpeg.SquareBytes.accounted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+  simp only [layout, result]
+
+/-- info: 'Kotsubu.Spec.Jpeg.SquareBytes.accounted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms accounted
 
 /-- info: 'Kotsubu.Spec.Jpeg.SquareBytes.bits' depends on axioms: [propext, Classical.choice, Quot.sound] -/

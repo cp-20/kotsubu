@@ -80,7 +80,9 @@ theorem rest {scan : Scan} {c : Cursor} {xs : Path} {file i}
   have eq := count xs
   have done := read (z := 64 - zeros xs) ok (.inl (by omega)) (by omega) small feed
   rw [show zeros xs + (64 - zeros xs) = 64 by omega] at done
-  simp only [done]/-- info: 'Kotsubu.Spec.Jpeg.WalkBits.shift' depends on axioms: [propext] -/
+  simp only [done]
+
+/-- info: 'Kotsubu.Spec.Jpeg.WalkBits.shift' depends on axioms: [propext] -/
 #guard_msgs in #print axioms shift
 
 /-- info: 'Kotsubu.Spec.Jpeg.WalkBits.same' does not depend on any axioms -/

@@ -73,7 +73,9 @@ theorem skipped {s : HeaderNames.Scan} {scan : Scan} {c : Cursor} {xs : Path} {f
   unfold atBit at corrected
   have more := Nat.le_of_lt inside
   simp [Scan.laterAc, got, read_bind, rule, highBits, Jpeg.extend, corrected,
-    inside, more, read_pure, after, atBit]/-- info: 'Kotsubu.Spec.Jpeg.RefineStep.skipValue' does not depend on any axioms -/
+    inside, more, read_pure, after, atBit]
+
+/-- info: 'Kotsubu.Spec.Jpeg.RefineStep.skipValue' does not depend on any axioms -/
 #guard_msgs in #print axioms skipValue
 
 /-- info: 'Kotsubu.Spec.Jpeg.RefineStep.fresh' depends on axioms: [propext] -/

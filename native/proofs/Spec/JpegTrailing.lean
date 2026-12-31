@@ -70,7 +70,9 @@ theorem read {s : HeaderNames.Scan} {scan : Scan} {side blocks : Nat} {c : Curso
   rw [BandProgram.block which bound valid known feed]
   have b := bits s scan side c (program s.mode blocks scan.last c.k xs)
   unfold tokens
-  rw [← n, ← b, ← k, ← a]/-- info: 'Kotsubu.Spec.Jpeg.Trailing.finalStep' depends on axioms: [propext, Classical.choice] -/
+  rw [← n, ← b, ← k, ← a]
+
+/-- info: 'Kotsubu.Spec.Jpeg.Trailing.finalStep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms finalStep
 
 /-- info: 'Kotsubu.Spec.Jpeg.Trailing.complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/

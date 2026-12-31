@@ -84,7 +84,9 @@ theorem bits {s : HeaderNames.Scan} (n : Nat) (bs : List Bool) (room : bs.length
 
 theorem whole {s : HeaderNames.Scan} {bs : List Bool} (known : ready s (tokens bs)) :
     s.stream (tokens bs) = bs :=
-  bits _ bs (by omega) known/-- info: 'Kotsubu.Spec.Jpeg.CorrectionString.size' depends on axioms: [propext, Classical.choice] -/
+  bits _ bs (by omega) known
+
+/-- info: 'Kotsubu.Spec.Jpeg.CorrectionString.size' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms size
 
 /-- info: 'Kotsubu.Spec.Jpeg.CorrectionString.value' depends on axioms: [propext, Classical.choice, Quot.sound] -/

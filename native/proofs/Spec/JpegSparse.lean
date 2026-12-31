@@ -64,7 +64,9 @@ theorem written (s : HeaderNames.Scan) (scan : Scan) (side : Nat) (c : Cursor) (
     dsimp only at step ⊢
     rw [k, levels] at step
     rw [code, join, write, endAt]
-    exact ⟨step.1, step.2.1, step.2.2.1, chain before step.2.2.2⟩/-- info: 'Kotsubu.Spec.Jpeg.Sparse.join' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+    exact ⟨step.1, step.2.1, step.2.2.1, chain before step.2.2.2⟩
+
+/-- info: 'Kotsubu.Spec.Jpeg.Sparse.join' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms join
 
 /-- info: 'Kotsubu.Spec.Jpeg.Sparse.chain' depends on axioms: [propext, Classical.choice, Quot.sound] -/

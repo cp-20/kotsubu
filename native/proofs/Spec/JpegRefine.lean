@@ -90,7 +90,9 @@ theorem read {scan : Scan} {c : Cursor} {xs : Path} {file left}
       change highBit file c.bit = .ok b.toNat at one
       rw [zeros, Scan.correct, ite_eq_right (Nat.not_lt_of_ge inside), ite_eq_left nz,
         one, read_bind]
-      exact ih done after fuel (by simpa using room)/-- info: 'Kotsubu.Spec.Jpeg.Refine.count' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+      exact ih done after fuel (by simpa using room)
+
+/-- info: 'Kotsubu.Spec.Jpeg.Refine.count' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms count
 
 /-- info: 'Kotsubu.Spec.Jpeg.Refine.position' depends on axioms: [propext, Classical.choice, Quot.sound] -/

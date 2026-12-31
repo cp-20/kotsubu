@@ -84,7 +84,9 @@ theorem lastRead {s : HeaderNames.Scan} {scan : Scan} {w : Word} {file c tail}
   unfold last at known feed ⊢
   obtain ⟨j, got, rest, stop⟩ := field known feed
   refine ⟨j, ?_, rest, stop⟩
-  simp [Scan.laterAc, got, read_bind, Scan.endOfBand, rule, highBits, read_pure]/-- info: 'Kotsubu.Spec.Jpeg.RefineWords.single' depends on axioms: [propext, Classical.choice] -/
+  simp [Scan.laterAc, got, read_bind, Scan.endOfBand, rule, highBits, read_pure]
+
+/-- info: 'Kotsubu.Spec.Jpeg.RefineWords.single' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms single
 
 /-- info: 'Kotsubu.Spec.Jpeg.RefineWords.signFits' depends on axioms: [propext, Classical.choice, Quot.sound] -/

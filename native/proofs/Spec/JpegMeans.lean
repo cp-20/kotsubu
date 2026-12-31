@@ -97,7 +97,9 @@ theorem bytes {s : HeaderNames.Scan} {side : Nat} (across down : Nat) {previous 
     (Events.append (Events.append before fit) after) b clean tail back
   dsimp only
   rw [got, read_bind]
-  exact read across down a small old now known feed mean/-- info: 'Kotsubu.Spec.Jpeg.Means.one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+  exact read across down a small old now known feed mean
+
+/-- info: 'Kotsubu.Spec.Jpeg.Means.one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms one
 
 /-- info: 'Kotsubu.Spec.Jpeg.Means.corrected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
