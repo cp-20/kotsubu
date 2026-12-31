@@ -615,6 +615,17 @@ export default [
 ];
 
 export const programs = [
+    ["a full coefficient uses the next square's first place", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "else (64 * square + k) % 256", "else (64 * square + k + 1) % 256"],
+    ["a full square uses only five bits of position", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "else byte % 64", "else byte % 32"],
+    ["a compact position includes its mean", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "byte % 8 + 1", "byte % 8"],
+    ["an initial compact lookup divides by the width of a full square", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "if low then byte / 8 else kept", "if low then byte / 64 else kept"],
+    ["a compact lookup accepts a thirty-third square", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "(room : i < 32)", "(room : i ≤ 32)"],
+    ["the short sentinel is the first coefficient", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "place true 0 0 = 255", "place true 0 0 = 0"],
+    ["the preceding short square ends one place too early", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "place true (i + 1) 0 = place true i 8", "place true (i + 1) 0 = place true i 7"],
+    ["the place distance includes the following coefficient", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "(b + 255 - a) % 256", "(b + 256 - a) % 256"],
+    ["the exceptional initial level masks away bit five of its gap", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "gap (place low i k) (place low i next) % 64 = next", "gap (place low i k) (place low i next) % 32 = next"],
+    ["the initial gap is counted backwards", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "let zeros := gap (place low i k) (place low i next) % 64", "let zeros := gap (place low i next) (place low i k) % 64"],
+    ["the gap preceding a level begins on the previous level", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "InitialSlots.pieces (next - (k + 1)) v", "InitialSlots.pieces (next - k) v"],
     ["the smallest amplitude of a category is omitted", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "2 ^ (n - 1) ≤ v.natAbs", "2 ^ (n - 1) < v.natAbs"],
     ["the read amplitude must fit one fewer bit", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "v.natAbs < 2 ^ n := by", "v.natAbs < 2 ^ (n - 1) := by"],
     ["the category uses the following power of two", "proofs/Spec/JpegAmplitude.lean", "Spec.JpegAmplitude", "Signed.width v = n := by", "Signed.width v = n + 1 := by"],
