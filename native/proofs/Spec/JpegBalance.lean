@@ -37,7 +37,7 @@ private theorem perm_sum {ds es : List Nat} (p : ds.Perm es) : ds.sum = es.sum :
 private theorem same {ds es} (p : List.Perm ds es) : space63 ds = space63 es :=
   perm_sum (p.map _)
 
-private theorem moved {ds es} (tree : Tree ds) (p : ds.Perm es) : Tree es :=
+theorem moved {ds es} (tree : Tree ds) (p : ds.Perm es) : Tree es :=
   ⟨p.length_eq ▸ tree.few, fun d h => tree.range d (p.mem_iff.mpr h), (same p).symm.trans tree.full⟩
 
 theorem preserves {ds es} (tree : Tree ds) (c : Change ds es) :
@@ -205,6 +205,9 @@ theorem shortened {ds t d} (tree : Tree ds) (steps : Changes ds (d :: t))
   refine ⟨⟨(result.range d (by simp)).1, small, ?_, ?_⟩, count⟩
   · exact fun k hk => ⟨(result.range k (List.mem_cons_of_mem _ hk)).1, top _ hk⟩
   · omega
+
+/-- info: 'Kotsubu.Spec.Jpeg.Balance.moved' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms moved
 
 /-- info: 'Kotsubu.Spec.Jpeg.Balance.preserves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms preserves

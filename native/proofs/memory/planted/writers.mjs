@@ -376,6 +376,22 @@ export default [
 ];
 
 export const programs = [
+    ["the parent counts only the first child's weight", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "mass a + mass b\n\ndef child", "mass a\n\ndef child"],
+    ["the smaller child sets the lower bound for later joins", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "max (mass a) (mass b)", "min (mass a) (mass b)"],
+    ["a direct leaf begins one level below the root", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "| .leaf _ => [0]", "| .leaf _ => [1]"],
+    ["a merge uses the first group of leaves twice", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "depths a ++ depths b).map", "depths a ++ depths a).map"],
+    ["two empty subtrees may be joined", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "0 < mass a + mass b →", "0 ≤ mass a + mass b →"],
+    ["the sibling need not dominate the earlier left pair", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "child a ≤ mass b →", "child a ≤ mass b + 1 →"],
+    ["a right pair can use a sibling lighter than its first child", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "child b ≤ mass a →", "child b ≤ mass a + 1 →"],
+    ["the minimum combined weight counts the preceding child twice", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "max 1 (p.1 + p.2)", "max 1 (p.1 + 2 * p.2)"],
+    ["weight growth is strict at every step", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "(least a).1 ≤ (least b).1", "(least a).1 < (least b).1"],
+    ["a 64-bit sum still guarantees this temporary depth", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "bound : mass t < 2 ^ 32", "bound : mass t < 2 ^ 64"],
+    ["every path saves an additional level", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "here : d ∈ depths t) : d ≤ 47", "here : d ∈ depths t) : d ≤ 46"],
+    ["the two children occupy the same half of the code space", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "Balance.space63 (depths t) = 2 ^ 63", "Balance.space63 (depths t) = 2 ^ 62"],
+    ["a spare symbol can accompany 257 ordinary leaves", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "(few : (depths (.join a b)).length ≤ 257) :", "(few : (depths (.join a b)).length ≤ 258) :"],
+    ["the spare length is missing from the final histogram", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "rows : es.Perm (d :: t.map Prod.snd)", "rows : es.Perm (t.map Prod.snd)"],
+    ["a header may exchange symbols with the following alphabet", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "kept : HeaderNames.tracked names (t.map Prod.fst)", "kept : HeaderNames.tracked names (t.map Prod.snd)"],
+    ["a final count can be one level longer than its spare", "proofs/Spec/JpegTreeBound.lean", "Spec.JpegTreeBound", "top : ∀ k ∈ t.map Prod.snd, k ≤ d", "top : ∀ k ∈ t.map Prod.snd, k ≤ d + 1"],
     ["the new parent takes its children's length", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "es.Perm ((i - 1) ::", "es.Perm (i ::"],
     ["one of the split leaves is two levels lower", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "(j + 1) :: (j + 1) :: rest", "(j + 1) :: (j + 2) :: rest"],
     ["the split yields only one leaf", "proofs/Spec/JpegBalance.lean", "Spec.JpegBalance", "(j + 1) :: (j + 1) :: rest", "(j + 1) :: rest"],
