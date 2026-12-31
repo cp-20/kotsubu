@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the source square is paired with a cell of the wrong parity", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "x.cell = a.cell", "x.cell = {a.cell with odd := !a.cell.odd}"],
+    ["a matching slot list contains its operations in reverse order", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "x.signs.flatMap RefinementSlots.ops", "x.signs.reverse.flatMap RefinementSlots.ops"],
+    ["the number of slots includes a reserved end twice", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "x.signs.length = (note scan a.q).signs", "x.signs.length = (note scan a.q).signs + 1"],
+    ["the matched path excludes its final digit", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "x.tail = p.tail", "x.tail = p.tail.dropLast"],
+    ["the comparison marks all blocks as having full bands", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "describe x = note scan a.q", "describe x = {note scan a.q with full := true}"],
+    ["the next end starts with a cleared correction buffer", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "RefinementList.carry bs x", "RefinementList.carry [] x"],
+    ["the physical slot count is the list length before compaction", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "owned (entries scan a.q)", "(entries scan a.q).length"],
+    ["the reserved end records its corrections backwards", "proofs/Spec/JpegRefinementMatch.lean", "Spec.JpegRefinementMatch", "(.refinement a.cell (ACCorrections.raw bs))", "(.refinement a.cell (ACCorrections.raw bs.reverse))"],
     ["the compacted tail advances past the first unchecked level", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "collect xs (k + early.length) n", "collect xs (k + early.length + 1) n"],
     ["the tail starts with the old bits in reverse", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "n) (bits early) =", "n) (bits early).reverse ="],
     ["a refinement body starts one position late", "proofs/Spec/JpegRefinementSuffix.lean", "Spec.JpegRefinementSuffix", "scan.first (RefinementSource.length scan)", "(scan.first + 1) (RefinementSource.length scan)"],
