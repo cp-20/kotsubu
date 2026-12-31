@@ -102,7 +102,7 @@ func (s *settings) pick(exactly bool) {
 	other, movie := as(moving), as(AVIF)
 	*s = as(still)
 	s.moving = &other
-	// Files of AVIF animations are much smaller, but Safari doesn't know which pixels are transparent.
+	// Files of AVIF animations are much smaller, but Safari on older iPhones and Macs doesn't know which pixels are transparent.
 	if s.shown[AVIF] && !exactly && moving != AVIF {
 		movie.instead = &other
 		s.moving = &movie
