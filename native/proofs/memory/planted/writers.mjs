@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["the fresh sign replaces an old value in the gap", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "xs j = .first p", "xs j = .old 1 p"],
+    ["the sixteenth zero is turned into a positive sign", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "xs j = .blank", "xs j = .first true"],
+    ["a full skip reaches exactly the last frequency", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "j < scan.last ∧", "j ≤ scan.last ∧"],
+    ["a sign is allowed beyond the end of the band", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "j ≤ scan.last ∧ xs j", "j ≤ scan.last + 1 ∧ xs j"],
+    ["only fourteen zeros precede a full skip", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "zeros op.path = 15", "zeros op.path = 14"],
+    ["a sign uses a four-bit count for sixteen zeros", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "zeros op.path < 16", "zeros op.path ≤ 16"],
+    ["fourteen corrections are put after a sign", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "(bits op.path).length ≤ 13", "(bits op.path).length ≤ 14"],
+    ["the gap leaves the current frequency behind", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "follows xs k op.path", "follows xs (k + 1) op.path"],
+    ["the coefficient inserted by the sign has the wrong scale", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "after scan.low (xs j) = level scan op.kind", "after (scan.low + 1) (xs j) = level scan op.kind"],
+    ["the emitted instruction omits its final frequency", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "out.k = c.k + op.path.length + 1", "out.k = c.k + op.path.length"],
+    ["the low bit can exceed the AC precision", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "1 + scan.low ≤ scan.bits + 2", "1 + scan.low ≤ scan.bits + 3"],
+    ["reading a sign also advances past the following level", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "Through scan.low xs out ∧ out.k", "Through scan.low xs { out with k := out.k + 1 } ∧ out.k"],
     ["the gap starts at the previous sign", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "follows xs (k + path.length) rest", "follows xs (k + path.length - 1) rest"],
     ["gap concatenation reverses the two halves", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "follows xs k (path ++ rest)", "follows xs k (rest ++ path)"],
     ["an empty frequency hides a negative sign", "proofs/Spec/JpegACGap.lean", "Spec.JpegACGap", "xs k = .blank ∧ follows xs", "xs k = .first false ∧ follows xs"],
