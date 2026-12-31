@@ -56,6 +56,8 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 - **JPEG files take less time where a result is about 4 or 8 times smaller,** up to 10 %, for example 11.4 → 10.5 ms. Photos of some cameras are faster, too:
   those with a restart marker behind every 16 blocks, such as from an Olympus TG-4 or TG-6 or a Kodak DC290. At 360 pixels, eight of them took 4 to 23 % less, for example
   28 → 21.5 ms. Every pixel is the same as before.
+- **No color profile of 3 KB in results for scans from Canon devices.** `sRGB v1.31 (Canon)` says the same as sRGB, like the profiles that Kotsubu already left out. Two
+  scans have 24 and 29 % fewer bytes as WebP with 360 pixels, with the same pixels.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of
