@@ -635,6 +635,16 @@ export default [
 ];
 
 export const programs = [
+    ["the last scan counts old levels as fresh signs", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "| .first _ => 1 + count", "| .old _ _ => 1 + count"],
+    ["a new sign takes a second place", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "=> 1 + count xs (i + 1)", "=> 2 + count xs (i + 1)"],
+    ["the empty refinement interval reserves one sign", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "| _, 0 => 0", "| _, 0 => 1"],
+    ["the skip keeps the first correction only", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "⟨p, .skip⟩", "⟨p.take 1, .skip⟩"],
+    ["a sign after a skip still packs its field", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "x.skips = [] ∧", "x.skips.length ≤ 1 ∧"],
+    ["the compact sign can hold fourteen corrections", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "x.path).length ≤ 13", "x.path).length ≤ 14"],
+    ["a skip goes before the earlier ones", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "waiting ps ++ [⟨path, .skip⟩]", "[⟨path, .skip⟩] ++ waiting ps"],
+    ["the incoming skips follow the current plan", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "waiting ps ++ p.ops", "p.ops ++ waiting ps"],
+    ["the refinement layout ignores its last frequency", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "(scan.last + 1 - scan.first)", "(scan.last - scan.first)"],
+    ["the new sign count starts at DC", "proofs/Spec/JpegRefinementOrder.lean", "Spec.JpegRefinementOrder", "count xs scan.first (scan.last", "count xs 0 (scan.last"],
     ["the sequential file begins with stale mean values", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "State := fun _ => 0", "State := fun _ => 1"],
     ["the inverse reads sequential blocks from right to left", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "(bs.flatMap Block.raw).flatMap", "(bs.reverse.flatMap Block.raw).flatMap"],
     ["sequential storage uses refinement strides", "proofs/Spec/JpegSequentialFile.lean", "Spec.JpegSequentialFile", "(TokenBuffer.put 3)", "(TokenBuffer.put 2)"],
