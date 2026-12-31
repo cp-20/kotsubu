@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["a pending tail starts with the next square's approximation", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "RefinementTail.remaining s scan q 1", "RefinementTail.remaining s scan (fun i => q (i + 1)) 1"],
+    ["a full signed square includes itself in the pending list", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "then blocks scan qs else first", "then first s scan q :: blocks scan qs else first"],
+    ["the end run reverses the following quiet positions", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", ":: blocks scan qs\n", ":: blocks scan qs.reverse\n"],
+    ["a pending tail restores the old approximation", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "ACSource.array scan q scan.low ::", "ACSource.array scan q (scan.low + 1) ::"],
+    ["the end run leaves off the final correction", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "then later else Refine.bits", "then later.dropLast else Refine.bits"],
+    ["the correction suffix follows all intervening blocks", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "Refine.bits (ACTarget.layout scan q 1).tail ++ later", "later ++ Refine.bits (ACTarget.layout scan q 1).tail"],
+    ["the end span includes the next signed block", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "(note scan q).full qs.length", "(note scan q).full (qs.length + 1)"],
+    ["the remaining square cannot start at the last position", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "a.first ≤ scan.last", "a.first < scan.last"],
+    ["the pending stream begins at the first quiet block", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "ACMany.corrections (run s scan q qs)", "ACMany.corrections (blocks scan qs)"],
+    ["the end returns an extra quiet square", "proofs/Spec/JpegRefinementPending.lean", "Spec.JpegRefinementPending", "= output scan q qs := by", "= output scan q (qs ++ [q]) := by"],
     ["the suffix observes the following coefficient", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "xs (k + early.length + n)", "xs (k + early.length + n + 1)"],
     ["the previous coefficient tells if a path is empty", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "write xs blocks (n + 1) k early", "write xs blocks n k early"],
     ["an old level with a correction counts as a final sign", "proofs/Spec/JpegRefinementFull.lean", "Spec.JpegRefinementFull", "= .first p := by", "= .old 1 p := by"],
