@@ -451,6 +451,21 @@ export default [
 ];
 
 export const programs = [
+    ["the long path tries to store corrections in a split word", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "short && decide", "short || decide"],
+    ["the largest inline correction is needlessly split", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "decide ((bits path).length ≤ 13)", "decide ((bits path).length < 13)"],
+    ["the zero-length suffix loses all pending corrections", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "| 0, _, path, _ => finish path blocks", "| 0, _, path, _ => finish [] blocks"],
+    ["the current frequency is taken from the next position", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "let i := k + path.length", "let i := k + path.length + 1"],
+    ["all emitted new AC values are positive", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "⟨path, .fresh p (join short path)⟩", "⟨path, .fresh true (join short path)⟩"],
+    ["the writer returns to the start of the sign", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "write xs blocks n (i + 1) [] true", "write xs blocks n i [] true"],
+    ["an old level is lost from the running correction list", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "write xs blocks n k (path ++ [some b]) short", "write xs blocks n k path short"],
+    ["the carried correction value is inverted", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "write xs blocks n k (path ++ [some b]) short", "write xs blocks n k (path ++ [some (!b)]) short"],
+    ["the writer emits a full skip at the fifteenth zero", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "if zeros path = 15 ∧", "if zeros path = 14 ∧"],
+    ["a trailing skip may be the final position", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "upcoming xs (i + 1) n = true then", "upcoming xs (i + 1) (n + 1) = true then"],
+    ["a new gap overlaps the last skipped zero", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "write xs blocks n (i + 1) [] false", "write xs blocks n i [] false"],
+    ["a zero becomes a false bit instead of an empty frequency", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "write xs blocks n k (path ++ [none]) short", "write xs blocks n k (path ++ [some false]) short"],
+    ["the run counter is allowed to carry a sixteenth zero", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "n = true → zeros path < 16", "n = true → zeros path ≤ 16"],
+    ["the program leaves out the last AC coefficient", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "write xs blocks (scan.last + 1 - scan.first)", "write xs blocks (scan.last - scan.first)"],
+    ["the first frequency in the scan is encoded twice", "proofs/Spec/JpegACChoose.lean", "Spec.JpegACChoose", "scan.first [] true", "scan.first [none] true"],
     ["a blank suffix still needs a new sign", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "| _, 0 => false", "| _, 0 => true"],
     ["the last new level is skipped by the lookahead", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "| .first _ => true", "| .first _ => false"],
     ["the lookahead jumps over a coefficient", "proofs/Spec/JpegACEnd.lean", "Spec.JpegACEnd", "| _ => upcoming xs (i + 1) n", "| _ => upcoming xs (i + 2) n"],
