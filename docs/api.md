@@ -409,7 +409,7 @@ and in Safari 27.2 on macOS 15, it stops at the last frame.
 
 **On slow devices, Safari can play long WebP and AVIF animations too slowly,** also those of libwebp and libaom. It needs more time for each frame, the more frames
 there are before it. We saw this with Safari 27.2 on a virtual Mac, which is far slower than a real one: a recording of a screen with 602 frames, 1000 pixels
-wide, should take 12 seconds. It took 13 as a GIF file, 79 as WebP and 109 as AVIF. By [a report about Safari](https://bugs.webkit.org/show_bug.cgi?id=285487), a real Mac is about 17 times
+wide, should take 12 seconds. It took 13 as a GIF file, 79 as WebP and 109 as AVIF. By [a report about Safari](https://bugs.webkit.org/show_bug.cgi?id=285487), a real Mac is at least 17 times
 as fast as this one. Of the five heaviest AVIF animations that we tried, only one would be late there, by 8 %. We haven't measured iPhones. If each frame
 has to be in time everywhere, keep a long GIF file as it is.
 
