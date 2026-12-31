@@ -2529,7 +2529,7 @@ PROMISE(
 	}
 }
 
-/* How much the first coefficients of n blocks change, by the sums in the lists. Proof: values; z3; separate */
+/* How much the first coefficients of n blocks change, by the sums in the lists. Proof: values; tables; separate */
 INLINE void
 sum_changes(uint32_t from, int n, int16_t *out)
 PROMISE(
