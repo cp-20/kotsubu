@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the green boundary lookup masks away the top slot bit", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "- 280) &&& 2047", "- 280) &&& 1023"],
+    ["a repeated green hit reads slot zero", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "1 + ((280 + k - 280)", "0 + ((280 + k - 280)"],
+    ["a repeated green hit uses the alpha component", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "channel (cache (site k)) 1", "channel (cache (site k)) 3"],
+    ["the repeated lookup rewrites one pixel past the segment", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "(bytes cache v).take n = replay", "(bytes cache v).take (n + 1) = replay"],
+    ["the single-pixel pass restores a different fixed color", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "(replay cache ks).map (restore fixed)", "(replay cache ks).map (restore (fixed + 1))"],
+    ["the group boundary loses one byte after replay", "proofs/Spec/Vp8lGreenReplay.lean", "Spec.Vp8lGreenReplay", "((bytes cache v ++ later).drop n)", "((bytes cache v ++ later).drop (n + 1))"],
     ["a crossing green lookup rewinds only one pixel", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "out - count tag", "out - 1"],
     ["the next segment repeats a bit at the boundary", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "last - used tag", "last - used tag - 1"],
     ["a green boundary replay consumes one speculative key", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "Symbols c f pos i (ks.take n) j", "Symbols c f pos i (ks.take (n + 1)) j"],
