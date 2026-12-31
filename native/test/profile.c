@@ -176,12 +176,12 @@ add_curve(int kind, double far, int entries)
 	return at;
 }
 
-static const char *const names[] = { "rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC", "desc", "cprt", "wtpt", "chad", "dmnd", "meas", "tech", "vued",
+static const char *const names[] = { "rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC", "desc", "cprt", "wtpt", "chad", "dmnd", "meas", "tech", "vued", "ucmI",
 	/* These are only for screens. */
 	"vcgt", "mmod", "aagg",
 	/* These can change colors, or nobody knows them. */
 	"A2B0", "B2A0", "A2B1", "cicp", "gamt", "MS00", "zzzz" };
-enum { NAMES = sizeof(names) / sizeof(*names), FOR_SCREENS = 14, FIRST_ODD = 17 };
+enum { NAMES = sizeof(names) / sizeof(*names), FOR_SCREENS = 15, FIRST_ODD = 18 };
 
 /* Is there one of the tags from `first` on, or are there two with the same name? */
 static int

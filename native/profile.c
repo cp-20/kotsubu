@@ -21,12 +21,14 @@ static const uint32_t tags[] = {
 	TAG('d', 'e', 's', 'c'), TAG('c', 'p', 'r', 't'), TAG('w', 't', 'p', 't'), TAG('b', 'k', 'p', 't'), TAG('c', 'h', 'a', 'd'), TAG('c', 'h', 'r', 'm'),
 	TAG('d', 'm', 'n', 'd'), TAG('d', 'm', 'd', 'd'), TAG('v', 'u', 'e', 'd'), TAG('v', 'i', 'e', 'w'), TAG('l', 'u', 'm', 'i'), TAG('m', 'e', 'a', 's'),
 	TAG('t', 'e', 'c', 'h'), TAG('d', 's', 'c', 'm'), TAG('m', 'e', 't', 'a'),
+	/* A note of 308 bytes in sRGB v1.31 (Canon). Nothing says what it means, but most of it is empty, and it's too short for a table of colors. */
+	TAG('u', 'c', 'm', 'I'),
 	/* macOS writes these about a screen. They are for its hardware, such as the table of the graphics card, and not for pictures. */
 	TAG('v', 'c', 'g', 't'), TAG('v', 'c', 'g', 'p'), TAG('n', 'd', 'i', 'n'), TAG('m', 'm', 'o', 'd'),
 	TAG('a', 'a', 'r', 'g'), TAG('a', 'a', 'g', 'g'), TAG('a', 'a', 'b', 'g'), TAG('f', 'l', 'u', 'x'),
 };
 /* Those of sRGB, and with those of a screen */
-enum { TAGS = 21, ALL_TAGS = sizeof(tags) / sizeof(*tags) };
+enum { TAGS = 22, ALL_TAGS = sizeof(tags) / sizeof(*tags) };
 
 typedef struct {
 	const char *name;

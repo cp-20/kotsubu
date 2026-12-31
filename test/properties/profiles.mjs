@@ -41,7 +41,7 @@ export function profileWith({ space = "srgb", curve = "table", change = [], vers
 
 /** Those that say the same as sRGB, and those that don't */
 export const same = { "with a table": {}, "with a small table": { curve: "small" }, "with a formula": { curve: "formula", version: 4 }, "with the longer formula": { curve: "longer", version: 4 },
-    "with other rounding": { curve: "formula", change: [-14, -7, 0, 12, 11, 4, -3, -1, -17] } };
+    "with the note of Canon": { more: ["ucmI"] }, "with other rounding": { curve: "formula", change: [-14, -7, 0, 12, 11, 4, -3, -1, -17] } };
 export const others = { "Display P3": { space: "p3", curve: "formula", version: 4 }, "Adobe RGB": { space: "adobe", curve: "gamma" }, "ProPhoto RGB": { space: "prophoto", curve: "power", version: 4 }, "Rec. 2020": { space: "rec2020", curve: "table" },
     "sRGB with a gamma of 2.2": { curve: "gamma" }, "sRGB with a power of 2.2": { curve: "power", version: 4 }, "sRGB with a table of colors": { version: 4, curve: "formula", more: ["A2B0"] }, "sRGB with an unknown tag": { more: ["zzzz"] },
     "sRGB with a red that is 2 % brighter": { change: [572, 292, 18] }, "a screen of a Mac": { space: "p3", change: [-235, 91, 1, 357, 846, 45, -122, -756, -46], more: ["vcgt", "ndin", "mmod", "vcgp", "aarg", "aagg", "aabg"] } };
@@ -51,7 +51,7 @@ export const all = { ...same, ...others };
 /** What a profile with a curve for each channel says: its primary colors, and the light of 256 samples. Or undefined for one with something else in it */
 export function meaningOf(file) {
     const tags = new Map(Array.from({ length: file.readUInt32BE(128) }, (_, i) => 132 + 12 * i).map(at => [file.toString("latin1", at, at + 4), file.readUInt32BE(at + 4)]));
-    const known = ("rXYZ gXYZ bXYZ rTRC gTRC bTRC desc cprt wtpt bkpt chad chrm dmnd dmdd vued view lumi meas tech dscm meta " +
+    const known = ("rXYZ gXYZ bXYZ rTRC gTRC bTRC desc cprt wtpt bkpt chad chrm dmnd dmdd vued view lumi meas tech dscm meta ucmI " +
         "vcgt vcgp ndin mmod aarg aagg aabg flux").split(" ");
     if (!known.slice(0, 6).every(name => tags.has(name)) || [...tags.keys()].some(name => !known.includes(name))) return;
     const fixed = at => file.readInt32BE(at) / 65536;

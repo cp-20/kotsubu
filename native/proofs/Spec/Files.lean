@@ -307,7 +307,7 @@ def curveLights (profile : File) (at' size : Nat) : Option (List Float) := do
 
 /-- Tags that say nothing about colors: texts, and facts about the device and its white -/
 def harmlessTags : List String :=
-  ["desc", "cprt", "wtpt", "bkpt", "chad", "chrm", "dmnd", "dmdd", "vued", "view", "lumi", "meas", "tech", "dscm", "meta"]
+  ["desc", "cprt", "wtpt", "bkpt", "chad", "chrm", "dmnd", "dmdd", "vued", "view", "lumi", "meas", "tech", "dscm", "meta", "ucmI"]
 
 /-- What macOS writes about a screen, for its hardware and not for pictures, such as the table of the graphics card -/
 def screenTags : List String := ["vcgt", "vcgp", "ndin", "mmod", "aarg", "aagg", "aabg", "flux"]
