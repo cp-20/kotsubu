@@ -152,7 +152,7 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
     -- The items, perhaps at another place again
     (block' : out'.block = start''.block) (place' : out'.place - start''.place = (WriteIndexCodes.run fuel c).b.out.place - start'.place) (top : e.to = topOf (WriteIndexCodes.run fuel c).b out')
     (same' : ∀ i : Nat, (i : Int) < (WriteIndexCodes.run fuel c).b.out.place - start'.place → e.memory start''.block (start''.place + (i : Int)) = (WriteIndexCodes.run fuel c).memory start'.block (start'.place + (i : Int)))
-    (table : e.table = (FillRaw.run fuel r).table) (items : ∀ i < e.n, e.items i = 8 * item i) (some : 0 < e.n) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
+    (table : ∀ j, Kind j → e.table j = (FillRaw.run fuel r).table j) (items : ∀ i < e.n, e.items i = 8 * item i) (some : 0 < e.n) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     (counted : ∀ i < e.n, item i < 280 → c.uses (item i) ≠ 0) (counted' : ∀ i < e.n, 2072 ≤ item i → item i < 2112 → c.fars (item i - 2072) ≠ 0)
     -- What the items and the colors mean
     (goes : Goes item value (Vp8l.divRoundUp w (2 ^ widthBits n)) e.n (Vp8l.divRoundUp w (2 ^ widthBits n) * h)) (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255)
@@ -165,18 +165,18 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
   obtain ⟨v2, stop1, g, there⟩ := WriteIndexCodes.written (a := c) (fuel := fuel) (fun i _ => symbols i) weight weight' wrote (by omega) enough
   generalize WriteIndexCodes.run fuel c = u at entries place' top same' there
   -- The table has an entry for each item
-  have filled : ∀ j, e.table j = if 2113 ≤ j ∧ j < 2240 then entry (rawCode (j - 2112)) else u.table j := fun j => by
-    rw [table, FillRaw.filled (by omega) j, entries]
+  have filled : ∀ j, Kind j → e.table j = if 2113 ≤ j ∧ j < 2240 then entry (rawCode (j - 2112)) else u.table j := fun j kind => by
+    rw [table j kind, FillRaw.filled (by omega) j, entries]
   have covers : Covers e.table item c.symbols g e.n := by
     refine ⟨fun i hi l => ?_, fun i hi l l' => ?_, fun i hi l l' => ?_, fun y one less => ?_⟩
-    · exact (there.index _ l (counted i hi (by omega))).other (by rw [filled, if_neg (by omega)])
+    · exact (there.index _ l (counted i hi (by omega))).other (by rw [filled (item i) (.inl (by omega)), if_neg (by omega)])
     · have := there.length (item i - 256) (by omega) (by rw [show 256 + (item i - 256) = item i by omega]; exact counted i hi l')
       rw [show 256 + (item i - 256) = item i by omega] at this
-      exact this.other (by rw [filled, if_neg (by omega)])
+      exact this.other (by rw [filled (item i) (.inl l'), if_neg (by omega)])
     · have := there.far (item i - 2072) (by omega) (counted' i hi l l')
       rw [show 2072 + (item i - 2072) = item i by omega] at this
-      exact this.other (by rw [filled, if_neg (by omega)])
-    · rw [filled, if_pos (by omega), show 2112 + y - 2112 = y by omega]
+      exact this.other (by rw [filled (item i) (.inr (.inl ⟨l, l'⟩)), if_neg (by omega)])
+    · rw [filled (2112 + y) (.inr (.inr ⟨by omega, by omega⟩)), if_pos (by omega), show 2112 + y - 2112 = y by omega]
   have kinds := goes.kinds
   have each : ∀ i, ∃ p : Nat × (Nat → Bool), (i < e.n → Entry (e.table (item i)) p.1 p.2) ∧ (e.n ≤ i → p.1 = 0) := fun i => by
     by_cases hi : i < e.n
@@ -189,7 +189,7 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
         · have small : ∀ y < 128, 1 ≤ y → ∃ d y', Entry (entry (rawCode y)) d y' := fun y less one => by
             obtain ⟨b1, b2, b3, b4⟩ := rawCode_is y less one
             exact ⟨_, _, entry_code (by rw [b1]; omega) (by rw [b1, b2]; exact b4)⟩
-          rw [filled, if_pos ⟨l, l'⟩]; exact small _ (by omega) (by omega)
+          rw [filled (item i) (.inr (.inr ⟨l, l'⟩)), if_pos ⟨l, l'⟩]; exact small _ (by omega) (by omega)
       obtain ⟨d, y, h⟩ := this
       exact ⟨(d, y), fun _ => h, fun no => absurd no (by omega)⟩
     · exact ⟨(0, fun _ => false), fun no => absurd no hi, fun _ => rfl⟩
@@ -199,7 +199,7 @@ theorem table_lossless {a : WriteTableHead.State} {c : WriteIndexCodes.State} {r
   have at' : topOf { u.b with out := out' } { u.b with out := out' }.out = e.to := by rw [top]; rfl
   rw [at'] at moved
   have nothing : Entry (atOffset e.table 16904) 0 fun _ => false := by
-    rw [show (16904 : Nat) = 8 * 2113 from rfl, offset_is, filled, if_pos (by decide)]
+    rw [show (16904 : Nat) = 8 * 2113 from rfl, offset_is, filled 2113 (.inr (.inr ⟨by decide, by decide⟩)), if_pos (by decide)]
     exact (raw_entry (n := 0) (v := 0) (by decide) (by decide)).empty
   rcases WriteItems.written (a := e) (fuel := fuel) (c := fun i => (p i).1) (x := fun i => (p i).2) moved (by rw [top]; exact there.used) (fun i hi => by rw [items i hi]; rcases kinds i hi with l | l | l <;> omega)
     (fun i hi => by rw [items i hi, offset_is]; exact (each i).1 hi) (fun i hi => (each i).2 hi) nothing room number.1 number.2 with ⟨zero, -⟩ | ⟨one, used', ready', end', v3, all⟩

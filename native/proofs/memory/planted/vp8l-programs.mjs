@@ -3,6 +3,14 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["the prefix of a distance names the following table entry", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "e.table j = (FillRaw.run fuel r).table j", "e.table j = (FillRaw.run fuel r).table (if 2072 ≤ j ∧ j < 2112 then j + 1 else j)"],
+    ["the empty item takes its bits from the first nonempty code", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "e.table j = (FillRaw.run fuel r).table j", "e.table j = (FillRaw.run fuel r).table (if j = 2113 then 2114 else j)"],
+    ["the last raw field has no entry after reallocation", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "Kind j → e.table j = (FillRaw.run fuel r).table j", "Kind j → e.table j = (FillRaw.run fuel r).table (if j = 2239 then 0 else j)"],
+    ["the last item table loses the first length code", "proofs/Spec/WriterTableFile.lean", "Spec.WriterTableFile", "e.table j = (WriteIndexStart.run fuel c).table j", "e.table j = (WriteIndexStart.run fuel c).table (if j = 256 then 0 else j)"],
+    ["a relocated palette reads each index code eight places too far", "proofs/Spec/WriterTableFile.lean", "Spec.WriterTableFile", "Kind j → e.table j = (WriteIndexStart.run fuel c).table j", "Kind j → e.table (j + 8) = (WriteIndexStart.run fuel c).table j"],
+    ["a palette observer loses the bit selecting raw and distance fields", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "actual (word &&& 4095) = first (word &&& 4095)", "actual (word &&& 2047) = first (word &&& 2047)"],
+    ["a palette observer compares adjacent code entries", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "first (word &&& 4095)", "first ((word + 1) &&& 4095)"],
+    ["the outcome only checks entries before the header", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "Selected e.table (WriteIndexStart.run fuel c).table", "Selected e.table c.table"],
     ["the watched word in an uncached strip is one slot late", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "restore (b.note i)}", "restore (b.note (i + 1))}"],
     ["a later whole strip only compares its last pixel", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "restore (b.note i) = picture i", "restore (b.note b.done) = picture i"],
     ["the whole strip starts at the next packed color", "proofs/Spec/Vp8lWholeRows.lean", "Spec.Vp8lWholeRows", "(logical b).word (start + k)", "(logical b).word (start + k + 1)"],

@@ -193,7 +193,7 @@ theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : W
     (block' : e.to.block = start''.block) (place' : e.to.place - start''.place = (WriteIndexStart.run fuel c).b.out.place - start'.place)
     (next' : e.b.bits = (WriteIndexStart.run fuel c).b.bits ∧ e.b.used = (WriteIndexStart.run fuel c).b.used)
     (same' : ∀ i : Nat, (i : Int) < (WriteIndexStart.run fuel c).b.out.place - start'.place → e.memory start''.block (start''.place + (i : Int)) = (WriteIndexStart.run fuel c).memory start'.block (start'.place + (i : Int)))
-    (table : e.table = (WriteIndexStart.run fuel c).table) (items : ∀ i < e.n, e.items i = 8 * item i) (some : 0 < e.n) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
+    (table : ∀ j, Kind j → e.table j = (WriteIndexStart.run fuel c).table j) (items : ∀ i < e.n, e.items i = 8 * item i) (some : 0 < e.n) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     -- What the items, the indices and the colors mean
     (goes : Goes item value (Vp8l.divRoundUp w (2 ^ widthBits n)) e.n (Vp8l.divRoundUp w (2 ^ widthBits n) * h)) (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : ∀ k, value k < 256)
     (says : ∀ y < h, ∀ x < w, a.ranks (indexAt n w value x y) < n ∧ a.colors (a.ranks (indexAt n w value x y)) = pixels (y * stride + x)) (words' : ∀ j, pixels j < 2 ^ 32) :

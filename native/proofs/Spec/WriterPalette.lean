@@ -44,6 +44,19 @@ theorem Notes.list {item value uses : Nat → Nat} {w h n : Nat} (r : Notes item
     Goes item value w n (w * h) ∧ ∀ j < 4096, uses j = timesOf item n j :=
   ⟨r.said.goes r.positive small, counted_all r.none r.one r.last⟩
 
+/-- The file writer compares one arbitrary slot before and after the
+    buffer can move. INDEX_ENTRY masks the observer to twelve bits. -/
+def Selected (actual first : Nat → Nat) : Prop :=
+  ∀ word : Nat, actual (word &&& 4095) = first (word &&& 4095)
+
+theorem Selected.kind {actual first : Nat → Nat} (h : Selected actual first)
+    (j : Nat) (used : Kind j) : actual j = first j := by
+  have small : j < 2 ^ 12 := by rcases used with r | r | r <;> omega
+  have same := h j
+  rw [show (4095 : Nat) = 2 ^ 12 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+    Nat.mod_eq_of_lt small] at same
+  exact same
+
 /-- A successful write preserves the intended colors. Indexed follows
     the indices through pairing and sorting, and Notes follows the
     tokens and their frequency counters. -/
@@ -59,7 +72,7 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
     (block' : e.to.block = start''.block) (place' : e.to.place - start''.place = (WriteIndexStart.run fuel c).b.out.place - start'.place)
     (next' : e.b.bits = (WriteIndexStart.run fuel c).b.bits ∧ e.b.used = (WriteIndexStart.run fuel c).b.used)
     (same' : ∀ i : Nat, (i : Int) < (WriteIndexStart.run fuel c).b.out.place - start'.place → e.memory start''.block (start''.place + (i : Int)) = (WriteIndexStart.run fuel c).memory start'.block (start'.place + (i : Int)))
-    (table : e.table = (WriteIndexStart.run fuel c).table) (items : ∀ i < e.n, e.items i = 8 * item i) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
+    (table : Selected e.table (WriteIndexStart.run fuel c).table) (items : ∀ i < e.n, e.items i = 8 * item i) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     -- What the items, the indices and the colors mean
     (records : Notes item value c.uses (Vp8l.divRoundUp w (2 ^ widthBits n)) h e.n)
     (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : ∀ k, value k < 256)
@@ -68,7 +81,7 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
       Holding (pictureOf pixels stride w h) (fileOf (fun i => (WriteLastItems.run fuel e).memory start''.block (start''.place + (i : Int))) ((e.to.place - start''.place).toNat + (WriteLastItems.run fuel e).result)) := by
   obtain ⟨goes, counts⟩ := records.list small
   exact (table_file enough width height count sizes few words bits (draw.small few.2) bytes before used
-    block place next same symbols counts block' place' next' same' table items records.positive
+    block place next same symbols counts block' place' next' same' table.kind items records.positive
     number room goes hint small (draw.pixel few.2) words').resolve_left success
 
 end Kotsubu.Spec.Writer.Followed
