@@ -283,6 +283,15 @@ export default [
 ];
 
 export const programs = [
+    ["a JPEG prefix is shifted by one extra bit", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "code.value * 2 ^ n) * 256", "code.value * 2 ^ (n + 1)) * 256"],
+    ["the counted field only measures the prefix", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "* 256 + (code.size + n)", "* 256 + code.size"],
+    ["a JPEG entry uses a seven-bit length field", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "* 256 + (code.size + n)", "* 128 + (code.size + n)"],
+    ["a scalar append keeps only four width bits", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "⟨e % 64, e / 256", "⟨e % 16, e / 256"],
+    ["a bit of the coded word is discarded", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "e / 256 ||| suffix", "e / 512 ||| suffix"],
+    ["the payload never reaches the end of the prefix", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "e / 256 ||| suffix", "e / 256 ||| (suffix <<< 1)"],
+    ["a token sequence replaces each payload with zero", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "field.size) field.value).bits", "field.size) 0).bits"],
+    ["the token uses the field width of the code", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "entry code field.size", "entry code code.size"],
+    ["a stream of JPEG tokens puts the low bit first", "proofs/Spec/JpegSent.lean", "Spec.JpegSent", "field.value).bits .jpeg", "field.value).bits .webp"],
     ["a copy uses the preceding distance", "proofs/Spec/WriterCuts.lean", "Spec.WriterCuts", "r.pos + j - r.distance]?", "r.pos + j - (r.distance - 1)]?"],
     ["the match can cross the end of the source by one", "proofs/Spec/WriterCuts.lean", "Spec.WriterCuts", "room : r.pos + r.length ≤ input.length", "room : r.pos + r.length ≤ input.length + 1"],
     ["the length is coded in the distance alphabet", "proofs/Spec/WriterCuts.lean", "Spec.WriterCuts", "⟨some (0, r.symbol), r.lengthBits⟩", "⟨some (1, r.symbol), r.lengthBits⟩"],
