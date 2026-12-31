@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["the first brightness prediction uses the following column", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "0 < i ∧ i < per * per", "0 ≤ i ∧ i < per * per"],
+    ["the last brightness block instead uses a color predictor", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "i < per * per then", "i + 1 < per * per then"],
+    ["the lower row begins with the upper left mean", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "offset per w x (i - 1)", "offset per w x (i - 2)"],
+    ["both colors use the original brightness predictor", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "else p (channel per i)", "else p 0"],
+    ["the MCU saves the first three items as predictors", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "per * per - 1 + c", "c"],
+    ["the saved DC means start at the second MCU", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "after r per w x y c", "after r per w (x + 1) y c"],
+    ["the prediction includes the block being checked", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "xs.take i", "xs.take (i + 1)"],
+    ["the first color uses a separate red table", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "if channel per i = 0 then 0 else 1", "channel per i"],
+    ["the color mean field uses the following row", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "r.raw y a = [t]", "r.raw (y + 1) a = [t]"],
+    ["the last chroma item needs no check", "proofs/Spec/JpegMeanOrder.lean", "Spec.JpegMeanOrder", "∀ i, i < per * per + 2 → field", "∀ i, i + 1 < per * per + 2 → field"],
     ["the progressive mean scan reverses its word buffer", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "(bs.flatMap Block.raw) out", "(bs.flatMap Block.raw).reverse out"],
     ["the preceding DC blocks are visited in reverse", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "left.map (scanBlock r per w)", "left.reverse.map (scanBlock r per w)"],
     ["a color DC scan uses the brightness grid for both colors", "proofs/Spec/JpegMeanScan.lean", "Spec.JpegMeanScan", "if q.part = 0 then per else 1\n    let prev", "if q.part = 0 then 1 else per\n    let prev"],
