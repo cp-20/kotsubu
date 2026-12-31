@@ -4,18 +4,18 @@
 
 ### Read this before you update
 
-**Without `quality`, each picture now gets the quality that it needs, and not 90 any more.** Files are about half as large, and small details can be
+**Without `quality`, each picture now gets the quality that it needs, and not 90 any more.** Files are a third to a half smaller, and small details can be
 missing. Nearly all pictures still look good, which is 71 points of SSIMULACRA2 or more. The new default is the same as `quality: "auto"`,
 in all formats and in the Go package.
 
-| 593 public still pictures, 360 pixels | Bytes, all together | Points, on average | Below 71 points |
+| 1,278 public still pictures, 360 pixels | Bytes, all together | Points, on average | Below 71 points |
 | --- | ---: | ---: | ---: |
-| WebP, the usual format | -46 % | 89.8 → 80.5 | 0 → 31 |
-| `accept` with AVIF and WebP | -33 % | 89.7 → 82.6 | 0 → 4 |
-| `format: "jpeg"` | -47 % | 90.1 → 80.6 | 0 → 13 |
-| `format: "avif"` | -48 % | 90.6 → 80.9 | 0 → 2 |
+| WebP, the usual format | -40 % | 90.0 → 81.8 | 3 → 47 |
+| `accept` with AVIF and WebP | -33 % | 89.7 → 82.6 | 0 → 27 |
+| `format: "jpeg"` | -49 % | 89.7 → 78.6 | 0 → 28 |
+| `format: "avif"` | -48 % | 90.3 → 79.6 | 0 → 26 |
 
-With 1000 pixels, it's about the same: 44 % and 33 % fewer bytes for the first two, and 7 and 6 points less. Photos lose the most, 11 points as WebP. 57 public
+With 1000 pixels, it's about the same: 38 % and 33 % fewer bytes for the first two, and 6 points less. Photos lose more, about 9 points as WebP and 12 as AVIF. 57 public
 recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 
 - **To get the files of before, write `quality: 90`,** or `Quality: 90` in Go. If you set a number already, nothing changes. PNG files, `lossless: true` and
@@ -29,8 +29,8 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 
 **`cpuMs` says how long a conversion should take.** Until now, Kotsubu always tried to stay within the 10 ms of a free Cloudflare Worker, and left out what
 would probably take longer. On the paid plan or on a server of your own, write `cpuMs: Infinity`, or `CPUTime: kotsubu.Unlimited` in Go. Then, public recordings of
-screens take 11 % fewer bytes with `accept`, screenshots and drawings with 1000 pixels 8 %, and photos with 360 pixels 3 %. `optimize` repacks JPEG files of any size,
-which saves 6 % without any loss.
+screens take 12 % fewer bytes with `accept`, screenshots and drawings with 1000 pixels 9 %, and photos with 360 pixels 2 %. `optimize` repacks JPEG files of any size,
+which saves 8 % without any loss.
 
 - Any other number is a limit of your own. [What it changes](docs/api.md#how-long-a-conversion-should-take)
 - 10 is the default and changes nothing. A conversion never fails because of this number, and the same options always give the same file.
