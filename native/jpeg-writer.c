@@ -1247,8 +1247,16 @@ typedef struct {
 	int colored;                   /* only in the place GRAY: the file needs colors, see is_gray_smaller() */
 } Scan;
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-kinds.h"
+#endif
+
 static Meaning
 meaning_of(int kind, int type)
+PROMISE(
+	needs(kind >= 0 && kind < KINDS) writes()
+	gives(KIND_MATCH(kind, type, returned))
+)
 {
 	const int set = kind >> 8, high = kind >> 4 & 15, low = kind & 15;
 	const int plain = type == EVERYTHING ? LESS_PLAIN : type == LAST ? MORE_PLAIN : PLAIN;
@@ -2475,20 +2483,25 @@ typedef struct {
 } Used;
 
 /* Find them, the rare ones first, so there is less to sort. Returns their number. */
-/* Proof: unwind find_kinds.0:5 */
+/* Proof: values; separate; unwind find_kinds.0:5 */
 static int
-find_kinds(Used *used, const uint32_t *counts, int type)
+find_kinds(Used *used, const uint32_t *counts, int type only_proof(, int *where))
 PROMISE(
 	needs(object(used, sizeof(Used) * KINDS) && object(counts, 4 * KINDS))
-	writes(whole(used))
+	needs(object(where, sizeof(*where)))
+	writes(bytes(used, KINDS * sizeof(*used)), *where)
 	gives(returned >= 0 && returned <= KINDS)
+	KIND_GIVES(KIND_ALL(used, counts, 0, 0, type, returned, *where))
 )
 {
 	int n = 0;
+	only_proof(int at = -1;)
 	for (int from = KINDS - 16; from >= 0; from -= 16)
 	LOOP(
-		writes(from, n, whole(used))
-		keeps(from >= -16 && from % 16 == 0 && from <= KINDS - 16 && n >= 0 && n <= KINDS - 16 - from && n <= KINDS)
+		writes(from, n, at, bytes(used, KINDS * sizeof(*used)))
+		keeps(from % 16 == 0 && from >= -16 && from <= KINDS - 16 && n >= 0 && n <= KINDS)
+		keeps(KIND_ALL(used, counts, from + 16, 0, type, n, at))
+		keeps(n <= KINDS - 16 - from)
 		lessens(from + 16)
 	)
 	{
@@ -2498,16 +2511,19 @@ PROMISE(
 		const vec all = wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(zero[0], zero[1]), wasm_i16x8_narrow_i32x4(zero[2], zero[3]));
 		for (unsigned some = wasm_i8x16_bitmask(all) ^ 0xffff; some;)
 		LOOP(
-			writes(some, n, whole(used))
+			writes(some, n, at, bytes(used, KINDS * sizeof(*used)))
 			keeps(some <= 0xffff && n >= 0 && n <= KINDS && n + __builtin_popcount(some) <= KINDS - from)
+			keeps(KIND_ALL(used, counts, from, some, type, n, at))
 			lessens(some)
 		)
 		{
 			const int highest = bit_length(some) - 1;
 			some ^= 1 << highest;
 			used[n++] = (Used) { from + highest, meaning_of(from + highest, type) };
+			only_proof(if (from + highest == KIND_WATCH) at = n - 1;)
 		}
 	}
+	only_proof(*where = at;)
 	return n;
 }
 
@@ -2600,7 +2616,8 @@ PROMISE(
 )
 {
 	Used used[KINDS];
-	const int n = find_kinds(used, counts, type);
+	only_proof(int where;)
+	const int n = find_kinds(used, counts, type only_proof(, &where));
 	memset(t->codes, 0, sizeof(t->codes));
 	for (int c = 0; c < CODES; c++)
 		use_code(&t->codes[c], c, used, n, counts, t->bits);
