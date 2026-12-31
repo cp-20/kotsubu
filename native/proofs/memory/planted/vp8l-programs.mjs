@@ -3,6 +3,16 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["one WebP table is inaccessible to the tile line", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "(names ks).length ≤ slots ∧", "(names ks).length < slots ∧"],
+    ["every distinct group adds one extra reread", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "reads + (names ks).length ≤ budget", "reads + (names ks).length + 1 ≤ budget"],
+    ["the picture records all requests as misses", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "final (reads + t.misses.length)", "final (reads + xs.length)"],
+    ["the next line overwrites the earlier picture total", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "final (reads + t.misses.length)", "final t.misses.length"],
+    ["the next tally discards all preceding tile lines", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "(ks :: rows) final", "[ks] final"],
+    ["the group budget is available again before charging the current line", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "budget - final.count.all", "budget - checked.count.all"],
+    ["the actual miss count is charged twice", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "reads + t.misses.length + (budget", "reads + 2 * t.misses.length + (budget"],
+    ["the next table request skips a valid position", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "∧ t.hand < slots ∧", "∧ t.hand + 1 < slots ∧"],
+    ["the last line retains the table for an adjoining tile", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "t.bank (t.dir.slot k) = build", "t.bank (t.dir.slot (k + 1)) = build"],
+    ["a repeated group creates another charged table read", "proofs/Spec/Vp8lSlotCharge.lean", "Spec.Vp8lSlotCharge", "SlotLine.charge t k = t.misses", "SlotLine.charge t k = k :: t.misses"],
     ["a relocated WebP group starts one bit late", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "readGroup bits f (atBit k) with", "readGroup bits f (atBit k + 1) with"],
     ["a relocated group supplies the next group's saved bit offset", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "readGroup bits f (atBit k) with", "readGroup bits f (atBit (k + 1)) with"],
     ["the second read clears the color cache size", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "readGroup bits f (atBit k) with", "readGroup 0 f (atBit k) with"],
