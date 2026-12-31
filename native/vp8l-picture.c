@@ -998,7 +998,7 @@ PROMISE(
 		if (copied && FOLLOWS)
 			follow_pixel(p, i, count);
 #endif
-		cache[(pixels[i] * 0x1e35a7bdu) >> shift] = pixels[i];
+		cache[HASH_PLACE(pixels[i], shift)] = pixels[i];
 	}
 }
 
@@ -1265,14 +1265,15 @@ PROMISE(
 		follow_codeword(b, next, DISTANCE, group);
 }
 
-/* The program begins with the first pixel of a picture, when the cache is still empty. */
+/* The program begins with the first pixel of a picture, when the cache is still empty. A loop has UNWRITTEN there, or the color 0 where it belongs. */
 /* Proof: separate */
 static void
 follow_picture(const Vp8lBits *b, const Vp8lPicture *p)
 PROMISE(
-	needs(STEPS_NEED(b, p) && p->done == 0 && (!IN_CACHE(p) || p->cache[any_place] == 0))
+	needs(STEPS_NEED(b, p) && p->done == 0 && IS_TOLD(p->style) && (!IN_CACHE(p) || (p->style == SIMPLE ? p->cache[any_place] == 0 : p->cache[1 + any_place] == UNWRITTEN || (any_place == 0 && p->cache[1] == 0))))
+	needs(p->style == SIMPLE || (CACHED(p->style) == (p->cache_bits > 0) && p->at == 0 && p->symbols.fresh == 0 && p->symbols.cache_shift == 32 - p->cache_bits))
 	writes(followed, STEPS_CHANGE)
-	gives(followed && !steps.wrong && FOLLOWED(b, p))
+	gives(followed && !steps.wrong && PICTURE_FOLLOWED(b, p))
 )
 {
 	begin_following(b->at, p->w, p->all, p->cache_bits);
@@ -1573,8 +1574,8 @@ PROMISE(
 	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments) && heap_can_fail)
 	gives(!returned || LOOP_NUMBERS(p))
 	/* Nobody has written to the cache. The color 0 belongs to the first place, unless no pixel can have it. */
-	gives(!returned || !p->cache || any_place < 1 || any_place > CACHED_COLORS(p) || \
-		p->cache[any_place] == (any_place == 1 && !p->never_zero && !(HAS_GREEN(p) && p->constant) ? 0 : UNWRITTEN))
+	gives(!returned || !p->cache || !IN_CACHE(p) || p->cache[1 + any_place] == (any_place == 0 && !p->never_zero && !(HAS_GREEN(p) && p->constant) ? 0 : UNWRITTEN))
+	gives(!returned || p->symbols.fresh == 0)
 	gives(!returned || (p->line == -1 && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
 	gives(TABLE_STAYS(p) && its_group == before(its_group) && its_byte == before(its_byte) && tables_lost == before(tables_lost))
 )
@@ -1588,7 +1589,7 @@ PROMISE(
 		for (int i = 1; i <= count; i++)
 		LOOP(
 			writes(i, whole(cache))
-			keeps(i >= 1 && i <= count + 1 && (any_place < 1 || any_place >= i || cache[any_place] == UNWRITTEN))
+			keeps(i >= 1 && i <= count + 1 && (any_place < 0 || any_place >= i - 1 || cache[1 + any_place] == UNWRITTEN))
 			lessens(count + 1 - i)
 		)
 			cache[i] = UNWRITTEN;
@@ -1831,13 +1832,23 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && CACHED(p->style) && p->room <= 1 << 26 && p->at <= p->room)
 	needs(object(p->pixels, 4 * p->room) && object(p->cache, 4 * CACHE_ENTRIES))
 	needs(PROGRESS_RIGHT(p) && PLACES_RIGHT(p) && PIXELS_STAY(p))
-	writes(p->style, p->repeats, whole(p->pixels), whole(p->cache) PIXEL_NOTE ALSO(slot_loops))
+	needs(!FOLLOWS || (p->style == COLORS_AND_CACHE && p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && p->symbols.cache_shift == 32 - p->cache_bits && steps.cache_bits == p->cache_bits && PLACES_HAVE(p->cache)))
+	writes(p->style, p->repeats, whole(p->pixels), whole(p->cache), its_color CACHE_CHANGES ALSO(slot_loops))
 	gives(p->style == SIMPLE && PIXELS_STAY(p) && COLOR_SAME(p))
+	gives(!FOLLOWS || CACHE_FOLLOWED(p))
 )
 {
 	uint32_t *const cache = p->cache;
+#ifdef CBMC
+#define PLACE (any_place & 2047)
+	const uint32_t there = cache[1 + PLACE];
+#endif
 	for (int i = 0; i < 1 << MOST_CACHE_BITS; i++)
-	COUNTS(i, 1 << MOST_CACHE_BITS, whole(cache))
+	LOOP(
+		writes(i, whole(cache))
+		keeps(i >= 0 && i <= 1 << MOST_CACHE_BITS && (PLACE < i ? cache[PLACE] == (there == UNWRITTEN ? 0 : there) : cache[1 + PLACE] == there))
+		lessens((1 << MOST_CACHE_BITS) - i)
+	)
 		cache[i] = cache[i + 1] == UNWRITTEN ? 0 : cache[i + 1];
 	if (p->style == GREEN_AND_CACHE) {
 		/* From the end on, so that no byte is lost. The last lap can still be needed. */
@@ -1855,6 +1866,7 @@ PROMISE(
 #ifdef CBMC
 		its_color = whole_color;
 #undef MADE
+#undef PLACE
 #endif
 	}
 	p->repeats.from = p->repeats.to = 0;
@@ -1867,8 +1879,9 @@ PROMISE(
 	GONE_RIGHT((p)->style, (p)->symbols.gone, (p)->symbols.lap, (p)->symbols.out))
 #define LOOP_KNOWN(p) STAYS_KNOWN(&(p)->symbols, (p)->pixels, (p)->style, (p)->symbols.out, (p)->symbols.out)
 /* The program is at the same bit, and at the pixel that the loop reads next. */
-#define LOOP_IS_FOLLOWED(b, p) (!FOLLOWS || ((p)->style == ONLY_GREEN && steps.at == (b)->at && steps.done == (p)->symbols.gone + (p)->symbols.out && steps.w == (p)->symbols.w && \
-	steps.all == (p)->symbols.all && steps.cache_bits == 0 && steps.part == STEP_GREEN && NOTED_SAME(&(p)->symbols, ONLY_GREEN, (p)->symbols.out)))
+#define LOOP_IS_FOLLOWED(b, p) (!FOLLOWS || (IS_TOLD((p)->style) && (p)->symbols.cache_shift == 32 - (p)->cache_bits && steps.at == (b)->at && steps.done == (p)->symbols.gone + (p)->symbols.out / PIXEL_SIZE((p)->style) && steps.w == (p)->symbols.w && \
+	steps.all == (p)->symbols.all && steps.cache_bits == (p)->cache_bits && steps.part == STEP_GREEN && NOTED_SAME(&(p)->symbols, (p)->style, (p)->symbols.out) && \
+	CACHE_FITS(&(p)->symbols, (p)->style, (p)->cache, (p)->symbols.fresh, (p)->symbols.out)))
 
 #ifdef CBMC
 /* The tables of each tile of the line say what the codes of its group do. This follows from what is true about the slots. */
@@ -1907,7 +1920,7 @@ PROMISE(
 #endif
 /* Let the loop read until the byte `goal`. Returns what it returns, but the bits at the end
  * of the data continue in the copy with zeros behind them. */
-/* Proof: separate; cases OPAQUE:1 */
+/* Proof: separate; z3; cases OPAQUE:1 */
 static int
 read_with_loop(Vp8lBits *b, Vp8lPicture *p, uint32_t goal)
 PROMISE(
@@ -1915,6 +1928,8 @@ PROMISE(
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(TILES_READ(&p->symbols, p->segments, goal, p->style) && SEGMENTS_RIGHT(p) && (p->groups.tiles == 0 || p->line >= 0))
+	/* The picture bound proved by below_limit in read_part also applies to the loop's pixel count. */
+	needs(p->symbols.all == p->all && p->symbols.all <= 1u << 28)
 	needs(LOOP_IS_FOLLOWED(b, p))
 	needs(LOOP_STATE(p) && LOOP_KNOWN(p) && goal <= p->symbols.end && (p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0))
 	writes(b->at, p->symbols, p->repeats, whole(p->pixels) PIXEL_NOTE ALSO(segments_say); p->cache != NULL: whole(p->cache))
@@ -1926,6 +1941,7 @@ PROMISE(
 	gives(any_old < 0 || (uint32_t) any_old >= p->symbols.gone + before(p->symbols.out) / PIXEL_SIZE(p->style) || its_color == before(its_color))
 	gives(returned != FINISHED || p->symbols.out >= goal)
 	gives(returned != UNUSUAL || CACHED(p->style))
+	gives(returned == DAMAGED || p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0)
 	gives(returned == DAMAGED || (p->symbols.out >= BYTES_KEPT(p->style, before(p->symbols.out)) && p->symbols.out <= p->symbols.end))
 	gives(returned >= FINISHED && returned <= UNUSUAL && returned != OUT_OF_BITS)
 	gives(LOOP_NUMBERS(p) && p->symbols.end == before(p->symbols.end) && p->symbols.count == before(p->symbols.count))
@@ -1967,7 +1983,7 @@ PROMISE(
 }
 
 /* Let the loop read the picture to the end of this line of tiles, or until there are so many pixels. Returns what it returns. */
-/* Proof: cases OPAQUE:1; separate; closed-tables */
+/* Proof: cases OPAQUE:1; separate; closed-tables; z3 */
 INLINE int
 read_part(Vp8lBits *b, Vp8lPicture *p, uint32_t until, uint32_t each, uint32_t w only_proof(, uint32_t first_row))
 PROMISE(
@@ -1997,6 +2013,7 @@ PROMISE(
 #ifdef CBMC
 	s->gone = GONE(p);
 	s->all = p->all;
+	below_limit(p->h, w);
 	s->low = 0;
 	s->high = p->h;
 	(void) product(0, w);
@@ -2064,8 +2081,6 @@ PROMISE(
 			return 0;
 		if (status == UNUSUAL) {
 			leave_loop(p);
-			/* The loops with a cache don't tell the program what they read. */
-			only_proof(stop_following();)
 			return read_simple(b, p, until);
 		}
 	}
@@ -2095,7 +2110,7 @@ PROMISE(
 	needs(!!p->narrow == (p->style == ONLY_GREEN) && object(p->pixels, PIXEL_BYTES(p) + BYTES_BEHIND) && PIXELS_STAY(p))
 	needs(p->lap && p->at >= p->lap + LONGEST_COPY && each == PIXEL_SIZE(p->style))
 	writes(p->at, p->symbols.fresh, p->repeats, whole(p->pixels))
-	gives(p->at == before(p->at) - p->lap && PIXELS_STAY(p))
+	gives(p->at == before(p->at) - p->lap && p->symbols.fresh == before(p->symbols.fresh) - each * p->lap && PIXELS_STAY(p))
 )
 {
 	p->at -= p->lap;
@@ -2247,6 +2262,8 @@ PROMISE(
 	gives(returned && p->style != SIMPLE ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments))
 	gives(!returned || (PLACES_RIGHT(p) && !!p->narrow == (p->style == ONLY_GREEN) && PIXELS_STAY(p)))
 	gives(!returned || p->style == SIMPLE || (LOOP_NUMBERS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
+	gives(!returned || p->style == SIMPLE || !IN_CACHE(p) || p->cache[1 + any_place] == UNWRITTEN || (any_place == 0 && p->cache[1] == 0))
+	gives(!returned || p->style == SIMPLE || p->symbols.fresh == 0)
 	gives(TABLE_STAYS(p) && SINGLE_RIGHT(p) && its_group == before(its_group) && its_byte == before(its_byte) && tables_lost == before(tables_lost))
 )
 {

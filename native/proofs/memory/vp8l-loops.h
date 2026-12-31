@@ -1,5 +1,5 @@
 /* The same as vp8l-follow.h for the loops of ../../vp8l-symbols.c, which includes this in its middle: the program takes each codeword that a
- * loop reads. So far, that is only true for ONLY_GREEN. Before other loops, the program stops. */
+ * loop reads. So far, that is only true for ONLY_GREEN and COLORS_AND_CACHE. Before other loops, the program stops. */
 #pragma once
 
 /* This codeword begins at the bit `from` of the data of a loop. It has this symbol, and ends at `to`. */
@@ -8,13 +8,8 @@
 /* The data has the bits of a codeword from there on, and of a number behind it. */
 #define LOOP_BITS(b, size, at) ((size) <= 1 << 30 && object((b)->data, size) && (at) <= (1u << 31) + 512 && ((at) >> 3) + 32 <= (size))
 #define LOOP_DATA(b, size, at) (object(b, sizeof(Buffers)) && LOOP_BITS(b, size, at))
-/* The color of a pixel in the memory of a loop */
-#define LOOP_COLOR(s, style, pixels, i) ((s)->constant | (uint32_t) (pixels)[i] << 8)
-/* Any pixel from the byte `noted` up to `out` has the color of the picture, see NOTED_SAME() for those in front of it. */
-#define NEW_SAME(s, style, pixels, noted, out) (any_old < 0 || (uint32_t) any_old < (s)->gone + (noted) / PIXEL_SIZE(style) || (uint32_t) any_old >= (s)->gone + (out) / PIXEL_SIZE(style) || \
-	LOOP_COLOR(s, style, pixels, (uint32_t) any_old - (s)->gone) == picture[any_old])
-#define LOOP_FOLLOWED(s, b, l, style, bit, out) (!FOLLOWS || ((style) == ONLY_GREEN && !tables_lost && (s)->green_room == GREEN_ROOM && LOOP_AT(s, style, bit, out) && steps.part == STEP_GREEN && \
-	NOTED_SAME(s, style, (l)->noted) && NEW_SAME(s, style, (b)->pixels, (l)->noted, out)))
+#define LOOP_FOLLOWED(s, b, l, style, bit, out) (!FOLLOWS || (LOOP_TELLS(s, style) && LOOP_AT(s, style, bit, out) && steps.part == STEP_GREEN && \
+	NOTED_SAME(s, style, (l)->noted) && NEW_SAME(s, style, (b)->pixels, (l)->noted, out) && CACHE_FITS(s, style, (b)->cache, (l)->fresh, out)))
 
 /* After the look-ups of a segment, the program has only taken what belongs to it. The last look-up can have begun in front of its end and end behind it. */
 #define LOOKED_TOO_FAR(l, style) (ONE_BYTE(style) && (l)->out > (l)->stop)
@@ -31,7 +26,7 @@ loop_part(const Buffers *b, uint32_t size, uint32_t group, uint32_t at, int part
 PROMISE(
 	needs(LOOP_DATA(b, size, at) && part >= GREEN && part <= BLUE && symbol < LITERALS)
 	needs(!FOLLOWS || (steps.at == bits_before + at && steps.part == part && LOOP_TAKES(b->data, group, part, at, symbol, to)))
-	writes(STEPS_CHANGE)
+	writes(steps CACHE_CHANGES)
 	gives(STEPS_KEPT && (!FOLLOWS || (steps.at == bits_before + to && steps.part == part + 1 && steps.done == before(steps.done))))
 	gives(!FOLLOWS || steps.color == (part == GREEN ? symbol << 8 : before(steps.color) | symbol << (part == RED ? 16 : 0)))
 )
@@ -239,7 +234,7 @@ loop_length(const Buffers *b, uint32_t size, uint32_t group, uint32_t begin, uin
 PROMISE(
 	needs(LOOP_DATA(b, size, begin) && (more >> 3) + 16 <= size && length < LENGTHS && count == LOOP_NUMBER(b->data, length, more) && next == more + EXTRA_OF(length))
 	needs(!FOLLOWS || (steps.at == bits_before + begin && steps.part == STEP_GREEN && LOOP_TAKES(b->data, group, GREEN, begin, LITERALS + length, more)))
-	writes(STEPS_CHANGE)
+	writes(steps.at, steps.part, steps.copied, steps.count)
 	gives(STEPS_KEPT && count >= 1 && count <= LONGEST_COPY)
 	gives(!FOLLOWS || (steps.at == bits_before + next && steps.done == before(steps.done) && steps.part == STEP_DISTANCE && steps.copied == 0 && steps.count == count))
 )
@@ -255,60 +250,13 @@ PROMISE(
 	needs(LOOP_DATA(b, size, next) && (last >> 3) + 16 <= size && prefix < DISTANCES && number == LOOP_NUMBER(b->data, prefix, last) && end == last + EXTRA_OF(prefix))
 	needs(w >= 1 && w <= 1 << 14 && distance == (uint32_t) DISTANCE_OF(number, w))
 	needs(!FOLLOWS || (steps.at == bits_before + next && steps.part == STEP_DISTANCE && steps.w == w && LOOP_TAKES(b->data, group, DISTANCE, next, prefix, last)))
-	writes(STEPS_CHANGE)
+	writes(steps.at, steps.part, steps.distance, steps.wrong)
 	gives(STEPS_KEPT && distance >= 1 && distance <= FARTHEST && steps.copied == before(steps.copied) && steps.count == before(steps.count))
 	gives(!FOLLOWS || (steps.at == bits_before + end && steps.done == before(steps.done) && steps.part == STEP_COPY && steps.distance == distance && distance <= steps.done))
 )
 {
 	if (FOLLOWS)
 		follow_entry(bits_before + next, DISTANCE, CODEWORD(CODE_OF(group, DISTANCE), bits_at(b->data, next)), bits_at(b->data, last));
-}
-
-/* A copy was put at `out`, and nothing was new in front of it. Each byte is the one of its source: an old pixel, or one of the same copy. */
-#define LOOP_COPIED(s, b, l, style, out, count, distance) (object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && ONE_BYTE(style) && \
-	object((b)->pixels, PIXELS_ROOM(s) + BYTES_BEHIND) && GONE_RIGHT(style, (s)->gone, (s)->lap, out) && (s)->end <= 1 << 28 && (s)->lap <= 1 << 24 && (l)->noted == (out) && \
-	(count) >= 1 && (count) <= LONGEST_COPY && (out) <= (s)->end && (count) <= (s)->end - (out) && (distance) >= 1 && (distance) <= FARTHEST && (distance) <= (s)->gone + (out) && \
-	COPIES_OLD(style, (b)->pixels, (s)->gone, (s)->lap, out, out, count, distance) && \
-	((distance) > (out) || any_pixel < 0 || any_source < 0 || (uint32_t) any_pixel < (out) || (uint32_t) any_pixel - (out) >= (count) || (uint32_t) any_source != (uint32_t) any_pixel - (distance) || \
-		(b)->pixels[any_pixel] == (b)->pixels[any_source]))
-/* So the i-th one has the color of the picture where the copy comes from. */
-/* Proof: choose; separate */
-static void
-loop_copy_known(const Symbols *s, const Buffers *b, const Place *l, Style style, uint32_t out, uint32_t i, uint32_t count, uint32_t distance)
-PROMISE(
-	needs(LOOP_COPIED(s, b, l, style, out, count, distance) && i < count)
-	needs(choose(any_old, s->gone + out + i - distance) && choose(any_channel, 0) && choose(any_pixel, out + i) && choose(any_source, out + i - distance + (distance > out ? s->lap : 0)))
-	needs(NOTED_SAME(s, style, out) && NEW_SAME(s, style, b->pixels, out, out + i))
-	writes()
-	gives(LOOP_COLOR(s, style, b->pixels, out + i) == picture[s->gone + out + i - distance])
-)
-{
-	(void) s, (void) b, (void) l, (void) style, (void) out, (void) i, (void) count, (void) distance;
-}
-
-/* The program takes all pixels of the copy. */
-/* Proof: separate */
-static void
-loop_copy(const Symbols *s, const Buffers *b, const Place *l, Style style, uint32_t out, uint32_t count, uint32_t distance)
-PROMISE(
-	needs(!FOLLOWS || (LOOP_COPIED(s, b, l, style, out, count, distance) && NOTED_SAME(s, style, out)))
-	needs(!FOLLOWS || (steps.cache_bits == 0 && steps.done == s->gone + out && steps.part == STEP_COPY && steps.copied == 0 && steps.count == count && steps.distance == distance))
-	writes(STEPS_CHANGE)
-	gives(STEPS_KEPT && (!FOLLOWS || (steps.at == before(steps.at) && steps.done == s->gone + out + count && steps.part == STEP_GREEN && NEW_SAME(s, style, b->pixels, out, out + count))))
-)
-{
-	for (uint32_t i = 0; i < count && FOLLOWS; i++)
-	LOOP(
-		writes(i, STEPS_CHANGE)
-		keeps(i <= count && steps.w == entered(steps.w) && steps.all == entered(steps.all) && steps.cache_bits == entered(steps.cache_bits) && (!entered(steps.wrong) || steps.wrong))
-		keeps(!FOLLOWS || (steps.at == entered(steps.at) && steps.done == s->gone + out + i && steps.part == (i < count ? STEP_COPY : STEP_GREEN) && steps.count == count && steps.distance == distance && \
-			(i == count || steps.copied == i) && NEW_SAME(s, style, b->pixels, out, out + i)))
-		lessens(count - i)
-	)
-	{
-		loop_copy_known(s, b, l, style, out, i, count, distance);
-		follow_copied();
-	}
 }
 
 /* What is true for any near pixel is true for this one. */

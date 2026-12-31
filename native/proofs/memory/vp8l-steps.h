@@ -63,6 +63,12 @@ steps_begin(uint32_t at, uint32_t w, uint32_t all, int cache_bits)
 	steps.wrong = 0;
 }
 
+/* The place of a color in a cache with so many bits. The proofs of a reader can put any function there, see HASH_PLACE() in ../../vp8l-symbols.h. */
+#define FILE_PLACE(color, bits) (color * 0x1e35a7bdu >> (32 - bits))
+#ifndef STEP_PLACE
+#define STEP_PLACE(color, bits) FILE_PLACE(color, bits)
+#endif
+
 /* The next pixel has this color. The picture has the color `there`. */
 static void
 steps_push(uint32_t color, uint32_t there)
@@ -70,7 +76,7 @@ steps_push(uint32_t color, uint32_t there)
 	if (color != there || steps.done >= steps.all)
 		steps.wrong = 1;
 	if (steps.cache_bits)
-		steps_cache[STEP_CACHED + (color * 0x1e35a7bdu >> (32 - steps.cache_bits))] = color;
+		steps_cache[STEP_CACHED + STEP_PLACE(color, steps.cache_bits)] = color;
 	steps.done++;
 	steps.x++;
 	if (steps.x == steps.w) {

@@ -456,19 +456,32 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 /* In promises: nothing gets lost. But colors without a cache are read in parts, and a
  * look-up can start at the first one again. */
 #define BYTES_KEPT(style, out) ((style) == WHOLE_COLORS ? (out) & ~3u : (out))
+/* The place of a color in the cache. Two different colors can have the same. */
+#define REAL_PLACE(color, shift) ((uint32_t) (color) * 0x1e35a7bdu >> (shift))
+#if defined CBMC && defined KNOWS_STEPS && !defined FOR_LANE
+/* A solver takes much too long to see that two such products are the same. So in the proofs of the readers, this is any function with numbers of so
+ * many bits that maps zero to zero, for them and for the program that runs next to them. What is true for each such function is also true for the real one.
+ * real_places() proves that this is one, and the one of the program. missing_colors() calculates it with vectors. Only its own proof, which defines
+ * FOR_LANE, has the real one. */
+static uint32_t any_hashes[__CPROVER_constant_infinity_uint];
+#define HASH_PLACE(color, shift) (!(uint32_t) (color) ? 0u : any_hashes[(uint64_t) (32 - (shift)) << 32 | (uint32_t) (color)] & ((1u << (32 - (shift))) - 1))
+#define STEP_PLACE(color, bits) HASH_PLACE(color, 32 - (bits))
+#else
+#define HASH_PLACE(color, shift) REAL_PLACE(color, shift)
+#endif
 /* A file that defines KNOWS_STEPS also knows the program that runs next to a loop, see vp8l-follow.h. */
 #if defined CBMC && defined KNOWS_STEPS
 #include "proofs/memory/vp8l-follow.h"
 #define LOOP_STEPS , STEPS_CHANGE
 #else
 #define LOOP_STEPS
-#define LOOP_STATE_FOLLOWED(s, style, bit) 1
+#define LOOP_STATE_FOLLOWED(s, cache, style, bit) 1
 #endif
 /* Read until there are so many bytes. A copy can add more. */
 #define LOOP_PROMISE(s, b, until, style, bits) PROMISE( \
 	READS(needs, s, b, until, style, bits) \
 	needs(CACHED(style) ? object((b)->cache, 4 * CACHE_ENTRIES) : missing((b)->cache)) \
-	needs(STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, style, (s)->at)) \
+	needs(STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, (b)->cache, style, (s)->at)) \
 	/* The segments lead to the tables of the tile that has the next pixel. */ \
 	needs(TILES_READ(s, (b)->segments, until, style)) \
 	/* And these say what the codes of its group do. */ \
@@ -481,7 +494,7 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 	gives((s)->next >= 0 && (s)->next < (s)->count) \
 	gives(returned == DAMAGED || ROW_KNOWN(s, s, until, style)) \
 	/* No old pixel changes, and the new ones stay, too. */ \
-	gives(returned == DAMAGED || (STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, style, (s)->at))) \
+	gives(returned == DAMAGED || (STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, (b)->cache, style, (s)->at))) \
 	gives(!(any_old >= 0 && (uint32_t) any_old < (s)->gone + before((s)->out) / PIXEL_SIZE(style)) || its_color == before(its_color)) \
 )
 /* Proof: separate; cases OPAQUE:1 */

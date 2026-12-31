@@ -11,8 +11,9 @@ static uint32_t picture[__CPROVER_constant_infinity_uint];
 static _Bool followed;
 /* A loop counts its bits from another place on, which is this one. */
 static uint32_t bits_before;
-/* Any place in the cache */
+/* Any place in the cache, and any pixel that came not long ago */
 anything(any_place);
+anything(any_recent);
 
 #define FOLLOWS (followed && !steps.wrong)
 /* The program is at this bit of this picture, and `count` pixels are there. */
@@ -21,10 +22,10 @@ anything(any_place);
 #define OLD_FOLLOWED(count) (any_old < 0 || (uint32_t) any_old >= (count) || its_color == picture[any_old])
 #define IN_CACHE(p) (any_place >= 0 && any_place < CACHED_COLORS(p))
 /* The caches are the same. After a single new pixel, the reader doesn't have that one in its cache yet. */
-extern _Bool cache_says, one_says;
+extern _Bool cache_says, one_says, places_say, ahead_says;
 #define CACHE_FOLLOWED(p) CLOSED(cache_says, !IN_CACHE(p) || (p)->cache[any_place] == steps_cache[STEP_CACHED + any_place])
 #define NEW_COLOR picture[steps.done - 1]
-#define HASHED(color, bits) ((uint32_t) (color) * 0x1e35a7bdu >> (32 - (bits)))
+#define HASHED(color, bits) HASH_PLACE(color, 32 - (bits))
 #define CACHE_WITHOUT_ONE(p) CLOSED(one_says, !IN_CACHE(p) || steps_cache[STEP_CACHED + any_place] == ((uint32_t) any_place == HASHED(NEW_COLOR, (p)->cache_bits) ? NEW_COLOR : (p)->cache[any_place]))
 #define FOLLOWED(b, p) (!FOLLOWS || (STEPS_AT(p, (b)->at, (p)->done) && steps.part == STEP_GREEN && OLD_FOLLOWED((p)->done) && CACHE_FOLLOWED(p)))
 /* The same after a single new pixel, before the reader writes it to its cache */
@@ -40,7 +41,7 @@ extern _Bool cache_says, one_says;
 /* What is needed to follow the reader to the next pixel, and what else doesn't change then */
 #define STEPS_NEED(b, p) (object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && (p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
 	(p)->w >= 1 && (p)->w <= VP8L_MOST_SIDE && (p)->all <= 1 << 30 && (p)->done < (p)->all && ((p)->cache_bits == 0 || object((p)->cache, 4 * CACHE_ENTRIES)))
-#define CACHE_CHANGES ALSO(cache_says) ALSO(one_says)
+#define CACHE_CHANGES ALSO(cache_says) ALSO(one_says) ALSO(places_say) ALSO(ahead_says)
 #define STEPS_CHANGE steps HIDDEN(whole(steps_cache)) CACHE_CHANGES
 /* The next pixel has this color, like the picture. */
 #define NEXT_FOLLOWED(b, p, color) (!FOLLOWS || (STEPS_AT(p, (b)->at, (p)->done + 1) && steps.part == STEP_GREEN && (color) == picture[(p)->done] && CACHE_WITHOUT_ONE(p) && ((p)->cache_bits || CACHE_FOLLOWED(p))))
@@ -48,8 +49,8 @@ extern _Bool cache_says, one_says;
 #define SYMBOL_FOLLOWS(b, p, symbol, group, begin) (!FOLLOWS || (STEPS_BEGIN(p, begin) && \
 	(symbol) < (uint32_t) ALPHABET(GREEN, CACHED_COLORS(p)) && TAKES(b, group, GREEN, begin, symbol, (b)->at)))
 /* The same after a copy to the last `count` pixels in memory, when the program has taken i of them and the cache has these */
-#define COPY_FOLLOWED(b, p, i, count) (!FOLLOWS || (STEPS_AT(p, (b)->at, (p)->done - (count) + (i)) && steps.part == ((i) < (count) ? STEP_COPY : STEP_GREEN) && \
-	((i) == (count) || (steps.copied == (i) && steps.count == (count))) && OLD_FOLLOWED(steps.done) && CACHE_FOLLOWED(p)))
+#define COPY_FOLLOWED(b, p, i, count_) (!FOLLOWS || (STEPS_AT(p, (b)->at, (p)->done - (count_) + (i)) && steps.part == ((i) < (count_) ? STEP_COPY : STEP_GREEN) && \
+	((i) == (count_) || (steps.copied == (i) && steps.count == (count_))) && OLD_FOLLOWED(steps.done) && CACHE_FOLLOWED(p)))
 /* What is known about the copy itself, which came from so many pixels before: each byte is the one of its source, and any_old has its_color, also as a whole. */
 #define COPY_THERE(p, count, distance) (COPIES_OLD(SIMPLE, (p)->pixels, GONE(p), LAP_NOW(p), 4 * ((p)->at - (count)), 4 * ((p)->at - (count)), 4 * (count), 4 * (distance)) && \
 	((p)->at - (count) < (distance) || !IS_COPIED(4 * ((p)->at - (count)), 4 * ((p)->at - (count) - (distance)), 4 * (count)) || (p)->pixels[any_pixel] == (p)->pixels[any_source]))
@@ -61,18 +62,46 @@ extern _Bool cache_says, one_says;
 
 /* What no step changes */
 #define STEPS_KEPT (steps.w == before(steps.w) && steps.all == before(steps.all) && steps.cache_bits == before(steps.cache_bits) && (!before(steps.wrong) || steps.wrong))
+/* Nothing changes at all. */
+#define STEPS_SAME (steps.done == before(steps.done) && steps.part == before(steps.part) && steps.copied == before(steps.copied) && steps.count == before(steps.count) && \
+	steps.distance == before(steps.distance) && steps.wrong == before(steps.wrong))
 /* The color of any_old, if it's in front of the byte `noted`. Loops for green pixels only note that part. */
 #define NOTED_COLOR(s, style) (ONE_BYTE(style) ? (s)->constant | (its_color & 255) << 8 : its_color)
 #define NOTED_SAME(s, style, noted) (any_old < 0 || (uint32_t) any_old >= (s)->gone + (noted) / PIXEL_SIZE(style) || NOTED_COLOR(s, style) == picture[any_old])
 /* The program is at this bit, and at the pixel that belongs to the byte `out`. */
-#define LOOP_AT(s, style, bit, out) (steps.at == bits_before + (bit) && steps.done == (s)->gone + (out) / PIXEL_SIZE(style) && steps.w == (s)->w && steps.all == (s)->all && steps.cache_bits == 0)
-/* Between two calls of a loop, nothing is new. So far, only the loop for green pixels without a cache tells the program what it reads. */
-#define LOOP_STATE_FOLLOWED(s, style, bit) (!FOLLOWS || ((style) == ONLY_GREEN && !tables_lost && (s)->green_room == GREEN_ROOM && LOOP_AT(s, style, bit, (s)->out) && steps.part == STEP_GREEN && NOTED_SAME(s, style, (s)->out)))
+#define LOOP_AT(s, style, bit, out) (steps.at == bits_before + (bit) && steps.done == (s)->gone + (out) / PIXEL_SIZE(style) && steps.w == (s)->w && steps.all == (s)->all && steps.cache_bits == (CACHED(style) ? HASH_BITS(s) : 0))
+/* The cache of a loop. Its first place is behind another one, and a place where nobody has written has UNWRITTEN. The program has the color 0 there.
+ * Any other color is where it belongs. The program has a cache of the same size: these facts stay closed when a function changes other numbers of the loop. */
+#define HASH_BITS(s) (32 - (s)->cache_shift)
+#define PLACE_HAS(cache, i) ((cache)[1 + (i)] == UNWRITTEN ? steps_cache[STEP_CACHED + (i)] == 0 : \
+	steps_cache[STEP_CACHED + (i)] == (cache)[1 + (i)] && HASHED((cache)[1 + (i)], steps.cache_bits) == (uint32_t) (i))
+#define ANY_IS_PLACE (any_place >= 0 && steps.cache_bits >= 0 && steps.cache_bits <= MOST_CACHE_BITS && any_place < 1 << steps.cache_bits)
+#define PLACES_HAVE(cache) CLOSED(places_say, !ANY_IS_PLACE || PLACE_HAS(cache, any_place))
+/* The same after the program has put a color into its cache, but the loop hasn't yet */
+#define PLACES_AHEAD(cache, color) CLOSED(ahead_says, !ANY_IS_PLACE || ((uint32_t) any_place == HASHED(color, steps.cache_bits) ? steps_cache[STEP_CACHED + any_place] == (color) : PLACE_HAS(cache, any_place)))
+/* Pixels from `fresh` on are still there. A copy of these changes nothing. */
+#define IS_RECENT(back, count) (any_recent >= 0 && (uint32_t) any_recent < (count) && (count) - (uint32_t) any_recent <= (back))
+#define THESE_HAVE(s, cache, back, count) (!IS_RECENT(back, count) || (picture[any_recent] != UNWRITTEN && (cache)[1 + HASHED(picture[any_recent], HASH_BITS(s))] == picture[any_recent]))
+/* There is at least one, if there are `count` pixels at all. After a lap, the first one can be in front of the memory. */
+#define BACK_RIGHT(each, back, count) ((count) <= 1 << 28 && (back) % (each) == 0 && (back) / (each) <= (count) && ((count) == 0 || (back) / (each) >= 1))
+#define RECENT_RIGHT(s, style, fresh, out) BACK_RIGHT(PIXEL_SIZE(style), (out) - (fresh), (s)->gone + (out) / PIXEL_SIZE(style))
+#define RECENT_HAVE(s, style, cache, fresh, out) THESE_HAVE(s, cache, ((out) - (fresh)) / PIXEL_SIZE(style), (s)->gone + (out) / PIXEL_SIZE(style))
+/* No pixel has the color UNWRITTEN itself. */
+#define NONE_UNWRITTEN(count) (any_old < 0 || (uint32_t) any_old >= (count) || picture[any_old] != UNWRITTEN)
+#define CACHE_FITS(s, style, cache, fresh, out) (!CACHED(style) || (PLACES_HAVE(cache) && RECENT_RIGHT(s, style, fresh, out) && RECENT_HAVE(s, style, cache, fresh, out) && NONE_UNWRITTEN((s)->gone + (out) / PIXEL_SIZE(style))))
+/* These loops tell the program what they read. */
+#define LOOP_TELLS(s, style) (!tables_lost && ((style) == ONLY_GREEN ? (s)->green_room == GREEN_ROOM : (style) == COLORS_AND_CACHE && (s)->all <= 1 << 28 && (s)->cache_shift < 32 && (s)->cache_shift >= 32 - MOST_CACHE_BITS && \
+	(s)->green_room == GREEN_ROOM + (1 << HASH_BITS(s))))
+/* Between two calls of a loop, nothing is new. */
+#define LOOP_STATE_FOLLOWED(s, cache, style, bit) (!FOLLOWS || (LOOP_TELLS(s, style) && LOOP_AT(s, style, bit, (s)->out) && steps.part == STEP_GREEN && NOTED_SAME(s, style, (s)->out) && CACHE_FITS(s, style, cache, (s)->fresh, (s)->out)))
 
 /* A large picture is read with a loop, or with the simple function. These are the ones that tell the program what they read. */
-#define IS_TOLD(style) ((style) == SIMPLE || (style) == ONLY_GREEN)
-#define GREEN_FOLLOWED(p) (any_old < 0 || (uint32_t) any_old >= (p)->done || ((p)->constant | (its_color & 255) << 8) == picture[any_old])
-#define PICTURE_FOLLOWED(b, p) ((p)->style == SIMPLE ? FOLLOWED(b, p) : !FOLLOWS || ((p)->style == ONLY_GREEN && STEPS_AT(p, (b)->at, (p)->done) && steps.part == STEP_GREEN && GREEN_FOLLOWED(p)))
+#define IS_TOLD(style) ((style) == SIMPLE || (style) == ONLY_GREEN || (style) == COLORS_AND_CACHE)
+#define LARGE_COLOR(p) (HAS_GREEN(p) ? (p)->constant | (its_color & 255) << 8 : its_color)
+#define LARGE_FITS(p) (!CACHED((p)->style) || ((p)->symbols.cache_shift == 32 - (p)->cache_bits && PLACES_HAVE((p)->cache) && BACK_RIGHT(PIXEL_SIZE((p)->style), PIXEL_SIZE((p)->style) * (p)->at - (p)->symbols.fresh, (p)->done) && \
+	THESE_HAVE(&(p)->symbols, (p)->cache, (PIXEL_SIZE((p)->style) * (p)->at - (p)->symbols.fresh) / PIXEL_SIZE((p)->style), (p)->done) && NONE_UNWRITTEN((p)->done)))
+#define PICTURE_FOLLOWED(b, p) ((p)->style == SIMPLE ? FOLLOWED(b, p) : !FOLLOWS || (IS_TOLD((p)->style) && STEPS_AT(p, (b)->at, (p)->done) && steps.part == STEP_GREEN && \
+	(any_old < 0 || (uint32_t) any_old >= (p)->done || LARGE_COLOR(p) == picture[any_old]) && LARGE_FITS(p)))
 
 /* The program begins with the first pixel. */
 static inline void
@@ -116,9 +145,16 @@ follow_codeword(const Vp8lBits *b, uint32_t at, int part, uint32_t group)
 	follow_entry(at, part, entry, part == GREEN || part == DISTANCE ? bits_from(b, at + (entry & 15)) : 0);
 }
 
-/* And the next pixel of a copy */
+/* And the next pixel of a copy. This is the color of the picture where it comes from. */
+static inline void
+follow_copied_color(uint32_t color)
+{
+	__CPROVER_assert(color == picture[steps.done - steps.distance], "the color comes from the picture");
+	steps_copy(color, picture[steps.done]);
+}
+
 static inline void
 follow_copied(void)
 {
-	steps_copy(picture[steps.done - steps.distance], picture[steps.done]);
+	follow_copied_color(picture[steps.done - steps.distance]);
 }
