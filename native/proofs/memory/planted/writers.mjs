@@ -689,6 +689,15 @@ export default [
 ];
 
 export const programs = [
+    ["a JPEG flush advances by the word count in bytes", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "data.drop (n * size mode)", "data.drop n"],
+    ["two batches lose the last word of the second", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "consume mode book (n + m) data", "consume mode book (n + m - 1) data"],
+    ["the next call starts one word too far", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "skip s.mode n data", "skip s.mode (n + 1) data"],
+    ["a flush ignores the pending bits of the previous one", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "(Entropy.send s data n w)", "w"],
+    ["the combined call counts flushes instead of words", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "data ns.sum w", "data ns.length w"],
+    ["the last flush restarts with trailing bytes", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "ns (packed s ws ++ tail) w", "ns (tail ++ packed s ws) w"],
+    ["the file comparison reverses the bits after the batches", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "PhysicalFile.file s ws w tail back", "PhysicalFile.file s ws w tail back.reverse"],
+    ["the final batch drops a token request", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "xs.map (fun t =>", "xs.tail.map (fun t =>"],
+    ["the next JPEG scan starts one bit early after a flush", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "(s.stream xs).length)", "(s.stream xs).length - 1)"],
     ["the entropy pass counts bytes instead of words", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "tail) ws.length w", "tail) (packed s ws).length w"],
     ["the scan reads padding before the packed words", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "packed s ws ++ tail", "tail ++ packed s ws"],
     ["the file loses its leading suffix bit", "proofs/Spec/JpegPhysicalFile.lean", "Spec.JpegPhysicalFile", "(send s ws w tail) back", "(send s ws w tail) back.tail"],
