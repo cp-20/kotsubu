@@ -432,6 +432,19 @@ export default [
 ];
 
 export const programs = [
+    ["the DC table is chosen with the AC merge flag", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "if s.dc && table == 1 then 0", "if s.ac && table == 1 then 0"],
+    ["the second AC book survives an accepted merge", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "else if s.ac && table == 3 then 2 else table", "else if s.ac && table == 3 then 3 else table"],
+    ["the chroma DC symbol is routed to an AC book", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "if s.dc && table == 1 then 0", "if s.dc && table == 1 then 2"],
+    ["a raw slot may count as a coded book", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "(h : table < 4) : selected s table < 4", "(h : table ≤ 4) : selected s table < 4"],
+    ["the prefix is read with an off-by-one start", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "(dht a.table).decode file i = .ok (symbol, i + pre.length)", "(dht a.table).decode file (i + 1) = .ok (symbol, i + pre.length)"],
+    ["the DHT prefix consumes one amplitude bit", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "symbol, i + pre.length)", "symbol, i + pre.length + 1)"],
+    ["the packed symbol is followed by a zero bit", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "pre ++ (Word.mk t.meaning.plain t.payload).bits", "pre ++ false :: (Word.mk t.meaning.plain t.payload).bits"],
+    ["the raw suffix is reversed before appending", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "(s.packed (raw w)).bits .jpeg = w.bits .jpeg", "(s.packed (raw w)).bits .jpeg = (w.bits .jpeg).reverse"],
+    ["the prefix follows the field after token splitting", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "= pre ++ w.bits .jpeg := by", "= w.bits .jpeg ++ pre := by"],
+    ["the scan cursor uses the adjacent Huffman symbol", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "(dht a.table).decode file i = .ok (symbol, j)", "(dht a.table).decode file i = .ok (symbol + 1, j)"],
+    ["only the first token's payload is read as the amplitude", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "highBits file j w.size = .ok w.value", "highBits file j (min p w.size) = .ok w.value"],
+    ["a low suffix bit is omitted at the cursor", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "highBits file j w.size = .ok w.value", "highBits file j (w.size - 1) = .ok w.value"],
+    ["the interval ends before the last amplitude bit", "proofs/Spec/JpegPrefixField.lean", "Spec.JpegPrefixField", "j + w.size = i + (s.stream", "j + w.size + 1 = i + (s.stream"],
     ["a split shifts away one extra magnitude bit", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "w.value >>> (w.size - p)⟩", "w.value >>> (w.size - p + 1)⟩"],
     ["a short prefix always fills the token", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "⟨min w.size p, w.value >>>", "⟨p, w.value >>>"],
     ["the split suffix counts an extra field bit", "proofs/Spec/JpegFragments.lean", "Spec.JpegFragments", "⟨w.size - p, w.value &&&", "⟨w.size - p + 1, w.value &&&"],
