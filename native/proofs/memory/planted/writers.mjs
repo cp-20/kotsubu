@@ -432,6 +432,22 @@ export default [
 ];
 
 export const programs = [
+    ["a single correction bit is treated as absent", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "if w.size = 0 then [] else", "if w.size ≤ 1 then [] else"],
+    ["correction bits are emitted twice", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "then [] else [⟨none, w⟩]", "then [] else [⟨none, w⟩, ⟨none, w⟩]"],
+    ["a correction word is given a Huffman prefix", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "then [] else [⟨none, w⟩]", "then [] else [⟨some (2, 0), w⟩]"],
+    ["the first field is emitted without the corrections", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", ":: plain (Separated.rest mode t)", ":: []"],
+    ["the corrections repeat the symbol suffix", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "plain (Separated.rest mode t)", "plain (Separated.first mode t).extra"],
+    ["a following mode supplies the symbol length", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "Separated.first mode t :: plain", "Separated.first (mode + 1) t :: plain"],
+    ["the first input kind is skipped during decoding", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "items.flatMap fun t", "items.tail.flatMap fun t"],
+    ["the kind counters belong to the previous prefix", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "Weights.Counted (items.map Input.kind)", "Weights.Counted (items.tail.map Input.kind)"],
+    ["the counter may already have wrapped once", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "room : items.length < 2 ^ 32", "room : items.length ≤ 2 ^ 32"],
+    ["the used list has one unchecked entry at its end", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "Kinds.enumerated s.mode s.n s.count", "Kinds.enumerated s.mode (s.n - 1) s.count"],
+    ["the first input can have a dirty payload", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "input : ∀ t ∈ items, t.payload <", "input : ∀ t ∈ items.tail, t.payload <"],
+    ["one bit above the payload is allowed", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "input : ∀ t ∈ items, t.payload <", "input : ∀ t ∈ items, t.payload ≤"],
+    ["the input is classified by a later scan", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "∃ n, Fields.Shape s.mode t.kind", "∃ n, Fields.Shape (s.mode + 1) t.kind"],
+    ["the scan reader is called one bit early", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "s.tables) file start ((tokens", "s.tables) file (start - 1) ((tokens"],
+    ["the last decoded symbol is lost", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "      .ok (tokens s items, start +", "      .ok ((tokens s items).dropLast, start +"],
+    ["the decoder stops one bit after the last correction", "proofs/Spec/JpegDecoded.lean", "Spec.JpegDecoded", "start + (s.stream items).length) := by", "start + (s.stream items).length + 1) := by"],
     ["the AC table reads the next table's field rule", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "{ a with more := Fields.more mode k }", "{ a with more := Fields.more mode (k + 1) }"],
     ["field lengths are assigned for the next scan mode", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "tables.mapIdx (withLengths mode)", "tables.mapIdx (withLengths (mode + 1))"],
     ["the first part keeps the correction bits as well", "proofs/Spec/JpegSeparated.lean", "Spec.JpegSeparated", "(field t).part .jpeg 0 (width mode t)", "(field t).part .jpeg 0 t.meaning.plain"],
