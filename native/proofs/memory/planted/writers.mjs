@@ -657,6 +657,15 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement skip already contains all sixteen zeros", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "zeros op.path = 15", "zeros op.path = 16"],
+    ["a fresh sign cannot use a gap of fifteen", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "zeros op.path < 16", "zeros op.path < 15"],
+    ["the final path of a sign also has fifteen empty places", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "zeros x.path < 16", "zeros x.path = 15"],
+    ["the new sign can have only a single skip", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "x.skips.length ≤ 3", "x.skips.length ≤ 1"],
+    ["a correction in a preceding skip is forgotten", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "16 * ps.length + (ps.flatMap bits).length", "16 * ps.length"],
+    ["the preceding skips omit their final zero", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "16 * ps.length +", "15 * ps.length +"],
+    ["distances omit the sign itself", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "= skipped x + (corrections x + 1)", "= skipped x + corrections x"],
+    ["only the first sign takes any space", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "size (ops x) ≤ size (ys.flatMap ops)", "size (ops x) = size (ys.flatMap ops)"],
+    ["the level distance may never reach the last coefficient", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "size (ops x) < 64 := by", "size (ops x) < 63 := by"],
     ["the replacement records the last bits before its symbol", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "firstWord :: ACRebuild.physical t first stop", "ACRebuild.physical t first stop ++ [firstWord]"],
     ["the replacement appends the preceding correction word", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "firstWord :: ACRebuild.physical t first stop", "firstWord :: ACRebuild.physical t (first - 16) stop"],
     ["the last refinement part uses a skip", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "if part < gap / 16", "if part ≤ gap / 16"],
