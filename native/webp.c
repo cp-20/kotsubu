@@ -794,18 +794,21 @@ PROMISE(
 	gives(BUFFER_AFTER(file))
 )
 {
-	int longer = 0;
 	/* The rules for these guesses were found when lossy files had about 2 % more bytes at the same look. */
 	const size_t usual = lossy + lossy / 50;
 	if (!file->data && lossless_pays(guess, usual))
-		longer = make_lossless(img, file);
-	/* If the lossy file would be taken, one with fewer colors can be smaller, and has sharper edges. */
-	if (!(file->size && lossless_wins(usual_size(file->size, longer), lossy)) && fewer_colors_pay(guess, usual, file->size)) {
+		(void) make_lossless(img, file);
+	/* One with fewer colors can be smaller than both, and has sharper edges than the lossy one. */
+	if (fewer_colors_pay(guess, usual, file->size)) {
 		exchanged(img->width, img->height);
 		if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality)) {
-			free(file->data);
-			*file = (Buffer) { 0 };
-			make_lossless(img, file);
+			Buffer fewer = { 0 };
+			(void) make_lossless(img, &fewer);
+			if (fewer.size && (!file->size || fewer.size < file->size)) {
+				free(file->data);
+				*file = fewer;
+			} else
+				free(fewer.data);
 		}
 	}
 	free_frame(img);

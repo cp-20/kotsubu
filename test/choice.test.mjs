@@ -67,7 +67,8 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]])
     });
 }
 
-test("a lossless file with fewer colors replaces a lossy one if it's smaller", async () => {
+test("a lossless file with fewer colors replaces a larger one, with losses or without", async () => {
+    let shorter = 0;
     // Lines and discs with soft edges, each in its own color
     const hash = (a, b) => (Math.imul(a * 374761393 + b * 668265263 | 0, 1274126177) >>> 8) % 256, side = 40;
     const draw = (x, y) => {
@@ -79,8 +80,9 @@ test("a lossless file with fewer colors replaces a lossy one if it's smaller", a
         const file = picture(w, h, draw), make = async lossless => Buffer.from((await convert(file, { quality, lossless })).data);
         const [chosen, lossy, exact] = await Promise.all(["auto", false, true].map(make)), name = `${w} x ${h}, quality ${quality}`;
         assert.equal(kind(chosen), "lossless", name);
-        if (quality > 80 && exact.length < lossy.length) { assert.ok(chosen.length <= exact.length, name); continue; }
-        assert.ok(chosen.length < lossy.length && lossy.length < exact.length, `${name}: ${chosen.length} bytes, ${lossy.length} with losses and ${exact.length} without`);
+        assert.ok(chosen.length < lossy.length && chosen.length <= exact.length, `${name}: ${chosen.length} bytes, ${lossy.length} with losses and ${exact.length} without`);
+        if (chosen.length === exact.length) continue;
+        shorter += exact.length < lossy.length;
         // No pixel moves by more than 6 levels, as one sees it, and alpha stays the same.
         const a = await pixels(exact), b = await pixels(chosen);
         let changed = 0;
@@ -93,6 +95,7 @@ test("a lossless file with fewer colors replaces a lossy one if it's smaller", a
         // Quality 100 is a promise.
         assert.deepEqual(await pixels(await encode(file, 100)), a);
     }
+    assert.ok(shorter > 0, "no file without losses was shorter than the lossy one");
 });
 
 test("small pictures with tiles or noise don't take more bytes than without losses", async () => {
