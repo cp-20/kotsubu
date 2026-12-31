@@ -195,7 +195,7 @@ theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : W
     (same' : ∀ i : Nat, (i : Int) < (WriteIndexStart.run fuel c).b.out.place - start'.place → e.memory start''.block (start''.place + (i : Int)) = (WriteIndexStart.run fuel c).memory start'.block (start'.place + (i : Int)))
     (table : ∀ j, Kind j → e.table j = (WriteIndexStart.run fuel c).table j) (items : ∀ i < e.n, e.items i = 8 * item i) (some : 0 < e.n) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     -- What the items, the indices and the colors mean
-    (goes : Goes item value (Vp8l.divRoundUp w (2 ^ widthBits n)) e.n (Vp8l.divRoundUp w (2 ^ widthBits n) * h)) (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : ∀ k, value k < 256)
+    (goes : Goes item value (Vp8l.divRoundUp w (2 ^ widthBits n)) e.n (Vp8l.divRoundUp w (2 ^ widthBits n) * h)) (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : ∀ k < Vp8l.divRoundUp w (2 ^ widthBits n) * h, value k < 256)
     (says : ∀ y < h, ∀ x < w, a.ranks (indexAt n w value x y) < n ∧ a.colors (a.ranks (indexAt n w value x y)) = pixels (y * stride + x)) (words' : ∀ j, pixels j < 2 ^ 32) :
     (WriteLastItems.run fuel e).result = 2 ^ 32 - 1 ∨
       Holding (pictureOf pixels stride w h) (fileOf (fun i => (WriteLastItems.run fuel e).memory start''.block (start''.place + (i : Int))) ((e.to.place - start''.place).toNat + (WriteLastItems.run fuel e).result)) := by
@@ -217,9 +217,22 @@ theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : W
   have less : ∀ i < e.n, item i < 4096 := fun i hi => by rcases kinds i hi with l | l | l <;> omega
   have weight : ∀ m ≤ 4096, sumTo c.uses m ≤ e.n := fun m hm => by rw [sumTo_same fun j hj => counted j (by omega)]; exact times_sum item e.n m
   have used' : ∀ i < e.n, c.uses (item i) ≠ 0 := fun i hi => by rw [counted _ (less i hi)]; have := times_some (key := item) hi; omega
-  have index : ∀ y < h, ∀ x < w, indexAt n w (fun k => c.symbols (value k)) x y = a.ranks (indexAt n w value x y) := fun y _ x _ => by
+  have index : ∀ y < h, ∀ x < w, indexAt n w (fun k => c.symbols (value k)) x y = a.ranks (indexAt n w value x y) := fun y hy x hx => by
     unfold indexAt
-    obtain ⟨z, join, is⟩ := joined _ (small (y * Vp8l.divRoundUp w (2 ^ widthBits n) + x / 2 ^ widthBits n))
+    let row := Vp8l.divRoundUp w (2 ^ widthBits n)
+    have column : x / 2 ^ widthBits n < row := by
+      unfold row Vp8l.divRoundUp widthBits
+      split
+      · omega
+      split
+      · omega
+      split <;> omega
+    have inside : y * row + x / 2 ^ widthBits n < row * h := calc
+      _ < (y + 1) * row := by rw [Nat.succ_mul]; omega
+      _ ≤ h * row := Nat.mul_le_mul_right _ hy
+      _ = row * h := Nat.mul_comm _ _
+    obtain ⟨z, join, is⟩ := joined _ (small _ inside)
+    dsimp only [row] at is join
     simp only [is]
     exact parts_join which ranks join (by rw [together]; exact Nat.mod_lt _ (Nat.two_pow_pos _))
   have short : (WriteIndexCodes.run fuel (WriteIndexStart.codesOf c)).b.used ≤ 7 := by

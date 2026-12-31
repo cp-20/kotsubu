@@ -3,6 +3,14 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a palette token needs at least two entries", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(here : there i) : 0 < count i", "(here : there i) : 1 < count i"],
+    ["the last copy must stop before the last packed pixel", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(here : there i) : behind i ≤ all", "(here : there i) : behind i < all"],
+    ["the final literal misses the byte bound", "proofs/Spec/WriterSaid.lean", "Spec.WriterSaid", "(small : ∀ p < all, value p < 256)", "(small : ∀ p < all - 1, value p < 256)"],
+    ["a pair of packed bytes loses the high bit", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "Fits 8 row h b := by", "Fits 7 row h b := by"],
+    ["the byte claim covers the first entry past the plane", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "∀ i < divRoundUp w (2 ^ widthBits n) * h, value i < 256", "∀ i < divRoundUp w (2 ^ widthBits n) * h + 1, value i < 256"],
+    ["a packed byte cannot hold the largest index", "proofs/Spec/WriterPacked.lean", "Spec.WriterPacked", "* h, value i < 256 := by", "* h, value i < 255 := by"],
+    ["a palette header receives no guarantee for the last byte", "proofs/Spec/WriterTableFile.lean", "Spec.WriterTableFile", "(small : ∀ k < Vp8l.divRoundUp w (2 ^ widthBits n) * h, value k < 256)", "(small : ∀ k < Vp8l.divRoundUp w (2 ^ widthBits n) * h - 1, value k < 256)"],
+    ["the palette search rounds a partial last byte down", "proofs/Spec/WriterPalette.lean", "Spec.WriterPalette", "Notes item value c.uses (Vp8l.divRoundUp w (2 ^ widthBits n)) h e.n", "Notes item value c.uses (w / 2 ^ widthBits n) h e.n"],
     ["the prefix of a distance names the following table entry", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "e.table j = (FillRaw.run fuel r).table j", "e.table j = (FillRaw.run fuel r).table (if 2072 ≤ j ∧ j < 2112 then j + 1 else j)"],
     ["the empty item takes its bits from the first nonempty code", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "e.table j = (FillRaw.run fuel r).table j", "e.table j = (FillRaw.run fuel r).table (if j = 2113 then 2114 else j)"],
     ["the last raw field has no entry after reallocation", "proofs/Spec/WriterTableWhole.lean", "Spec.WriterTableWhole", "Kind j → e.table j = (FillRaw.run fuel r).table j", "Kind j → e.table j = (FillRaw.run fuel r).table (if j = 2239 then 0 else j)"],

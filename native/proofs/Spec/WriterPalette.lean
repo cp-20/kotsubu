@@ -28,19 +28,13 @@ theorem Notes.positive {item value uses : Nat → Nat} {w h n : Nat} (r : Notes 
     0 < n := by
   have start := r.said.start.1
   have bound := (r.said.inside 0 start).2
-  by_cases plain : r.distance 0 = 0
-  · have first := (r.said.new 0 start plain).2.1
-    omega
-  · obtain ⟨_, far, _, length, _⟩ := r.said.copy 0 start plain
-    have within : r.code 0 - 1 < 2 ^ 20 := by omega
-    have positive : countOf (r.code 0 - 1 + 1) = _ := count_is ⟨⟩ ⟨⟩ within
-    rw [Nat.sub_add_cancel far.1] at positive
-    omega
+  have more := r.said.nonempty 0 start
+  omega
 
 /-- The end of the list accounts for both the rectangular image and all
     frequency counters, including those of symbols that were never used. -/
 theorem Notes.list {item value uses : Nat → Nat} {w h n : Nat} (r : Notes item value uses w h n)
-    (small : ∀ k, value k < 256) :
+    (small : ∀ k < w * h, value k < 256) :
     Goes item value w n (w * h) ∧ ∀ j < 4096, uses j = timesOf item n j :=
   ⟨r.said.goes r.positive small, counted_all r.none r.one r.last⟩
 
@@ -75,10 +69,11 @@ theorem palette_written {a : WriteIndexHead.State} {c : WriteIndexStart.State} {
     (table : Selected e.table (WriteIndexStart.run fuel c).table) (items : ∀ i < e.n, e.items i = 8 * item i) (number : e.n + 4 < 2 ^ 32 ∧ e.n ≤ fuel) (room : 40 ≤ e.room ∧ e.room < 2 ^ 32)
     -- What the items, the indices and the colors mean
     (records : Notes item value c.uses (Vp8l.divRoundUp w (2 ^ widthBits n)) h e.n)
-    (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255) (small : ∀ k, value k < 256)
+    (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixels (r * stride + x) >>> 24 = 255)
     (draw : Indexed n w h stride pixels a.colors a.ranks value) (words' : ∀ j, pixels j < 2 ^ 32)
     (success : (WriteLastItems.run fuel e).result ≠ 2 ^ 32 - 1) :
       Holding (pictureOf pixels stride w h) (fileOf (fun i => (WriteLastItems.run fuel e).memory start''.block (start''.place + (i : Int))) ((e.to.place - start''.place).toNat + (WriteLastItems.run fuel e).result)) := by
+  have small := draw.bytes few.2
   obtain ⟨goes, counts⟩ := records.list small
   exact (table_file enough width height count sizes few words bits (draw.small few.2) bytes before used
     block place next same symbols counts block' place' next' same' table.kind items records.positive

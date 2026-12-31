@@ -92,6 +92,15 @@ theorem Packed.width (p : Packed h bits w a row b) :
     unfold half divRoundUp
     rcases few with rfl | rfl | rfl <;> omega
 
+theorem Packed.fits (p : Packed h bits w a row b) (fit : Fits bits w h a) :
+    Fits 8 row h b := by
+  induction p with
+  | full copy =>
+    intro y hy x hx
+    rw [copy y hy x hx]
+    exact fit y hy x hx
+  | next few joined _ ih => exact ih (joined.fits few fit)
+
 theorem Packed.read (p : Packed h bits w a row b) (fit : Fits bits w h a)
     (hy : y < h) (hx : x < w) :
     atByte (b (y * row + x / (8 / bits))) bits x = a (y * w + x) := by
@@ -142,6 +151,31 @@ theorem Indexed.small (p : Indexed n w h stride pixels colors ranks value) (few 
   have := p.all i (by omega)
   have := p.enough
   omega
+
+/-- Every byte in the packed rectangle fits, including the partial
+    byte at the right edge. No bytes beyond the rectangle are read. -/
+theorem Indexed.bytes (p : Indexed n w h stride pixels colors ranks value) (few : n ≤ 256) :
+    ∀ i < divRoundUp w (2 ^ widthBits n) * h, value i < 256 := by
+  have fit : Packing.Fits (8 / 2 ^ widthBits n) w h p.plane := by
+    intro y hy x hx
+    exact Nat.lt_of_lt_of_le (p.index y hy x hx).1 (Nat.le_trans p.enough (capacity few).1)
+  have shape : 8 / (8 / 2 ^ widthBits n) = 2 ^ widthBits n := by
+    unfold widthBits
+    split
+    · decide
+    split
+    · decide
+    split <;> decide
+  have row := p.packed.width
+  rw [shape] at row
+  rw [← row]
+  intro i inside
+  rw [Nat.mul_comm] at inside
+  have pos : 0 < p.row := Nat.pos_of_ne_zero (by intro e; rw [e, Nat.mul_zero] at inside; omega)
+  have sample := p.packed.fits fit (i / p.row) ((Nat.div_lt_iff_lt_mul pos).mpr inside)
+    (i % p.row) (Nat.mod_lt _ pos)
+  rw [Nat.mul_comm (i / p.row), Nat.div_add_mod] at sample
+  exact sample
 
 theorem Indexed.read (p : Indexed n w h stride pixels colors ranks value) (few : n ≤ 256) :
     ∀ y < h, ∀ x < w, indexAt n w value x y = p.plane (y * w + x) := by

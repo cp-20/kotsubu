@@ -28,14 +28,53 @@ structure Said (item value : Nat → Nat) (w n all : Nat) (there : Nat → Prop)
   /-- The last token ends behind the last pixel, and otherwise the next one begins there. -/
   next : ∀ i, there i → if i + count i = n then behind i = all else there (i + count i) ∧ first (i + count i) = behind i
 
+theorem Said.nonempty {item value : Nat → Nat} {w n all : Nat} {there : Nat → Prop}
+    {first behind count distance code : Nat → Nat}
+    (said : Said item value w n all there first behind count distance code)
+    (i : Nat) (here : there i) : 0 < count i := by
+  by_cases plain : distance i = 0
+  · rw [(said.new i here plain).2.1]
+    decide
+  · obtain ⟨_, far, _, length, _⟩ := said.copy i here plain
+    have within : code i - 1 < 2 ^ 20 := by omega
+    have positive : countOf (code i - 1 + 1) = _ := count_is ⟨⟩ ⟨⟩ within
+    rw [Nat.sub_add_cancel far.1] at positive
+    omega
+
+/-- Every recorded token reaches the end of the same rectangle.
+    The number of items left strictly decreases along the chain. -/
+theorem Said.bound {item value : Nat → Nat} {w n all : Nat} {there : Nat → Prop}
+    {first behind count distance code : Nat → Nat}
+    (said : Said item value w n all there first behind count distance code)
+    (i : Nat) (here : there i) : behind i ≤ all := by
+  have finish : ∀ left j, n - j ≤ left → there j → behind j ≤ all := by
+    intro left
+    induction left with
+    | zero =>
+      intro j few token
+      have := said.nonempty j token
+      have := (said.inside j token).2
+      omega
+    | succ left ih =>
+      intro j few token
+      have more := said.nonempty j token
+      have following := said.next j token
+      split at following
+      · exact Nat.le_of_eq following
+      · obtain ⟨later, start⟩ := following
+        have := ih _ (by omega) later
+        have := (said.inside _ later).1
+        omega
+  exact finish n i (by omega) here
+
 /-- **What is said about any token is enough**: the items stand for all pixels. -/
 theorem Said.goes {item value : Nat → Nat} {w n all : Nat} {there : Nat → Prop} {first behind count distance code : Nat → Nat} (said : Said item value w n all there first behind count distance code)
-    (some : 0 < n) (small : ∀ p, value p < 256) : Goes item value w n all := by
+    (some : 0 < n) (small : ∀ p < all, value p < 256) : Goes item value w n all := by
   refine goes_of_steps (start := there) (pixel := first) some said.start fun i _ is => ⟨i + count i, behind i, ?_, ?_⟩
   · have more := (said.inside i is).1
     by_cases z : distance i = 0
     · obtain ⟨one, few, same⟩ := said.new i is z
-      exact Or.inl ⟨same, small _, by rw [few], one⟩
+      exact Or.inl ⟨same, small _ (Nat.lt_of_lt_of_le more (said.bound i is)), by rw [few], one⟩
     · obtain ⟨long, far, far', many, items, pixels⟩ := said.copy i is z
       refine Or.inr ⟨behind i - first i, code i, ⟨by omega, long⟩, far, fun k hk => ?_, fun k hk => ?_, ?_, fun k hk => ?_, by omega, by omega⟩
       · rw [items k (by omega), ite_eq_left hk]
