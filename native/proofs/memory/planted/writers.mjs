@@ -459,6 +459,20 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement cursor starts in word one", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "def first : Cursor := ⟨0, 0⟩", "def first : Cursor := ⟨1, 0⟩"],
+    ["the initial base already counts a sign", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "def first : Cursor := ⟨0, 0⟩", "def first : Cursor := ⟨0, 1⟩"],
+    ["the population starts in the second byte", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "population own (16 * c.word) 16", "population own (16 * c.word + 8) 16"],
+    ["one lane is missing when a group is skipped", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "population own (16 * c.word) 16", "population own (16 * c.word) 15"],
+    ["the selector goes to the word after the next", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "⟨c.word + 1, c.base + count own c⟩", "⟨c.word + 2, c.base + count own c⟩"],
+    ["a saved cursor loses the preceding populations", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "⟨c.word + 1, c.base + count own c⟩", "⟨c.word + 1, count own c⟩"],
+    ["a request for the first sign of the next word stays here", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "if c.base + count own c ≤ k then", "if c.base + count own c < k then"],
+    ["the final sign of a word is skipped", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "if c.base + count own c ≤ k then", "if c.base + count own c ≤ k + 1 then"],
+    ["a stale cursor is reused after a complete word", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "walk own k left (advance own c)", "walk own k left c"],
+    ["a successful search can fall back on the initial lane", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "if k < c.base + count own c then", "if k + 1 < c.base + count own c then"],
+    ["the selected word omits its sixteenth entry", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "select own 16 (16 * c.word) (k - c.base)", "select own 15 (16 * c.word) (k - c.base)"],
+    ["the selector decrements the local rank twice", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "select own 16 (16 * c.word) (k - c.base)", "select own 16 (16 * c.word) (k - c.base - 1)"],
+    ["reusing a cursor is allowed before its saved rank", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "(later : k ≤ nextRank)", "(later : nextRank ≤ k)"],
+    ["an owned entry past the array can be looked up", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "(small : i < 2048)", "(small : i ≤ 2048)"],
     ["an end gets no refinement token", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", ".blank | .first _ => true", ".blank | .first _ => false"],
     ["a previously known coefficient consumes a new sign", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", ".old _ _ => false", ".old _ _ => true"],
     ["the first old magnitude gets a token too", "proofs/Spec/JpegACRank.lean", "Spec.JpegACRank", "= true ↔ n < 2", "= true ↔ n ≤ 2"],
