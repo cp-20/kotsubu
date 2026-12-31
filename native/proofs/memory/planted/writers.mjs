@@ -689,6 +689,13 @@ export default [
 ];
 
 export const programs = [
+    ["the slice reader begins one bit beyond the given start", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "tables file start plan", "tables file (start + 1) plan"],
+    ["the middle request list omits its first entry", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "xs.map (fun t => Issued.request (s.item t)), start +", "xs.tail.map (fun t => Issued.request (s.item t)), start +"],
+    ["the prefix of a JPEG interval trades places with its fields", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "pack .jpeg ((front ++ s.stream xs)", "pack .jpeg ((s.stream xs ++ front)"],
+    ["the slice counts its suffix in its final position", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "front.length + (s.stream xs).length)", "front.length + (s.stream xs).length + back.length)"],
+    ["the bit stream puts the later slice first", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "s.stream a ++ s.stream b", "s.stream b ++ s.stream a"],
+    ["the reader uses the number of earlier words as a bit offset", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "(s.stream left).length) plan", "left.length) plan"],
+    ["the returned position includes the remaining JPEG fields", "proofs/Spec/JpegPhysicalSlice.lean", "Spec.JpegPhysicalSlice", "(s.stream left).length + (s.stream xs).length)", "(s.stream left).length + (s.stream xs).length + (s.stream right).length)"],
     ["a JPEG flush advances by the word count in bytes", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "data.drop (n * size mode)", "data.drop n"],
     ["two batches lose the last word of the second", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "consume mode book (n + m) data", "consume mode book (n + m - 1) data"],
     ["the next call starts one word too far", "proofs/Spec/JpegPhysicalChunks.lean", "Spec.JpegPhysicalChunks", "skip s.mode n data", "skip s.mode (n + 1) data"],
