@@ -420,6 +420,22 @@ export default [
 ];
 
 export const programs = [
+    ["the search starts at a seventeenth length", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "limit : d ≤ 16", "limit : d ≤ 17"],
+    ["the search can stop on an empty one-bit counter", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "stopped : d = 0", "stopped : d ≤ 1"],
+    ["an occupied row just above the last word can be skipped", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "skipped : ∀ k, d < k", "skipped : ∀ k, d + 1 < k"],
+    ["the spare word is kept in its row", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "((r k + 2 ^ 32 - mark k d)", "((r k + 2 ^ 32 - 0 * mark k d)"],
+    ["the byte comes from a seven-bit counter", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "% 2 ^ 32) % 256", "% 2 ^ 32) % 128"],
+    ["the header decrements all counters", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "((r k + 2 ^ 32 - mark k d)", "((r k + 2 ^ 32 - 1)"],
+    ["an additional long code can hide outside the byte array", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "fits : ∀ k ∈ lengths, k ≤ 16", "fits : ∀ k ∈ lengths, k ≤ 17"],
+    ["the header omits its last byte", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "row : ∀ k, k ≤ 16", "row : ∀ k, k < 16"],
+    ["the following counter supplies each header count", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "lengths.count k = copied r d k", "lengths.count k = copied r d (k + 1)"],
+    ["the spare word occupies two positions", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "lengths.length + 1 = ds.length", "lengths.length + 2 = ds.length"],
+    ["a second spare is taken from each pair of leaves", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "ds.Perm (d :: lengths) ∧", "ds.Perm (d :: d :: lengths) ∧"],
+    ["the header sorts codes by name alone", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "increasing : (table.map Prod.snd).Pairwise", "increasing : (table.map Prod.fst).Pairwise"],
+    ["the tree counts only the first of two final subtrees", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "records r (depths (.join a b))", "records r (depths a)"],
+    ["the header takes its names in forward order", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "table.map Prod.fst = Insertion.symbols words", "table.map Prod.fst = (Insertion.symbols words).reverse"],
+    ["an extra nonzero symbol is permitted beside the 256", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "(few : rows.length ≤ 256)", "(few : rows.length ≤ 257)"],
+    ["a 255-symbol alphabet can still use all byte values", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "valid .jpeg 256 table ∧", "valid .jpeg 255 table ∧"],
     ["a length histogram starts with an extra leaf", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "r k = ds.count k", "r k = ds.count k + 1"],
     ["a replacement removes only one of two deepest entries", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "  (r k + 2 ^ 32 - 2 * mark k i + mark k (i - 1) + 2 * mark k (j + 1) - mark k j) % 2 ^ 32", "  (r k + 2 ^ 32 - mark k i + mark k (i - 1) + 2 * mark k (j + 1) - mark k j) % 2 ^ 32"],
     ["a replacement writes the parent at the child depth", "proofs/Spec/JpegHistogram.lean", "Spec.JpegHistogram", "  (r k + 2 ^ 32 - 2 * mark k i + mark k (i - 1) + 2 * mark k (j + 1) - mark k j) % 2 ^ 32", "  (r k + 2 ^ 32 - 2 * mark k i + mark k i + 2 * mark k (j + 1) - mark k j) % 2 ^ 32"],
