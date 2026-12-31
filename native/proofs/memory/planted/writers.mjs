@@ -432,6 +432,21 @@ export default [
 ];
 
 export const programs = [
+    ["the sender leaves its last token unconsumed", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "consume s.mode s.bits n data", "consume s.mode s.bits (n - 1) data"],
+    ["the sender swaps its first two input bytes", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "consume s.mode s.bits n data", "consume s.mode s.bits n ((data.take 2).reverse ++ data.drop 2)"],
+    ["the sender reads every scan as a DC scan", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "consume s.mode s.bits n data", "consume 0 s.bits n data"],
+    ["the last partial byte is filled in the opposite direction", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "pack .jpeg (b.bits .jpeg ++ back)", "pack .deflate (b.bits .jpeg ++ back)"],
+    ["a zero bit appears before the entropy data", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "pack .jpeg (b.bits .jpeg ++ back)", "pack .jpeg (false :: (b.bits .jpeg ++ back))"],
+    ["the following interval is written first", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "pack .jpeg (b.bits .jpeg ++ back)", "pack .jpeg (back ++ b.bits .jpeg)"],
+    ["the entropy reader omits JPEG byte unstuffing", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "unpack .jpeg file >>= fun data =>", "(pure file : Read File) >>= fun data =>"],
+    ["the reader starts its code search one bit late", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "s.tables data start plan", "s.tables data (start + 1) plan"],
+    ["the outer decoder skips the first scheduled token", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "s.tables data start plan", "s.tables data start (plan.drop 1)"],
+    ["the stop position includes an extra fill bit", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "front.length + (s.stream xs).length", "front.length + (s.stream xs).length + 1"],
+    ["the appender must flush an incomplete final byte", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "after.held.Clean ∧ after.held.size < 8", "after.held.Clean ∧ after.held.size = 0"],
+    ["the recovered tokens are returned in reverse order", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "(s.item t)), (after.bits .jpeg).length", "(s.item t)) |>.reverse, (after.bits .jpeg).length"],
+    ["the second batch repeats the first list of tokens", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "send s (buffer s.mode right ++ tail) right.length", "send s (buffer s.mode left ++ tail) right.length"],
+    ["the first batch consumes an extra token from the next one", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "++ tail) left.length b", "++ tail) (left.length + 1) b"],
+    ["a split is allowed to clear all held bits", "proofs/Spec/JpegEntropy.lean", "Spec.JpegEntropy", "++ tail) left.length b", "++ tail) left.length { b with held := ⟨0, 0⟩ }"],
     ["the token kind is shifted one extra bit", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "t.kind * 2 ^ Passes.shift mode + t.payload", "t.kind * 2 ^ (Passes.shift mode + 1) + t.payload"],
     ["the payload can carry into the kind field", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "t.kind * 2 ^ Passes.shift mode + t.payload", "t.kind * 2 ^ Passes.shift mode + t.payload + 256"],
     ["a first scan can use a ninth kind bit", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "mode = 1 → ∀ t ∈ xs, t.kind < 256", "mode = 1 → ∀ t ∈ xs, t.kind < 512"],
