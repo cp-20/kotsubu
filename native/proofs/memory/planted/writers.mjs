@@ -451,6 +451,18 @@ export default [
 ];
 
 export const programs = [
+    ["a new level is inserted behind all later signs", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "ops := op :: p.ops", "ops := p.ops ++ [op]"],
+    ["the first instruction is repeated", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "ops := op :: p.ops", "ops := op :: op :: p.ops"],
+    ["the program ignores a covered final frequency", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "last < k ∨ 0 < pending", "last ≤ k ∨ 0 < pending"],
+    ["pending zero is counted as a live end", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "last < k ∨ 0 < pending", "last < k ∨ 0 ≤ pending"],
+    ["a packed end cancels the run from the previous square", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "k ≤ last ∧ pending = 0 ∧ (bits path)", "k ≤ last ∧ pending ≤ 1 ∧ (bits path)"],
+    ["a fourteenth bit enters a packed end", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "(bits path).length ≤ 13", "(bits path).length ≤ 14"],
+    ["the end count can exclude this square", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "0 < n ∧ n ≤ 32767", "0 ≤ n ∧ n ≤ 32767"],
+    ["the end count overflows its fourteen extra bits", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "0 < n ∧ n ≤ 32767", "0 < n ∧ n ≤ 32768"],
+    ["the schedule omits the last correction", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "follows xs k path → k + path.length = scan.last + 1", "follows xs k path → k + path.length = scan.last"],
+    ["a schedule resumes at its own sign", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "Fits scan xs (k + op.path.length + 1)", "Fits scan xs (k + op.path.length)"],
+    ["a sign is inserted in a square covered by an earlier run", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "Fits scan xs k 0 (prepend op p)", "Fits scan xs k 1 (prepend op p)"],
+    ["the scheduled square returns the next coarser scale", "proofs/Spec/JpegACLayout.lean", "Spec.JpegACLayout", "some (after scan.low (xs i))", "some (after (scan.low + 1) (xs i))"],
     ["the fresh sign replaces an old value in the gap", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "xs j = .first p", "xs j = .old 1 p"],
     ["the sixteenth zero is turned into a positive sign", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "xs j = .blank", "xs j = .first true"],
     ["a full skip reaches exactly the last frequency", "proofs/Spec/JpegACEmit.lean", "Spec.JpegACEmit", "j < scan.last ∧", "j ≤ scan.last ∧"],
