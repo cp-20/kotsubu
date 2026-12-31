@@ -657,6 +657,15 @@ export default [
 ];
 
 export const programs = [
+    ["a long refinement is copied after the following sign", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "(x :: ys) (xs ++ rest)", "(x :: ys) (rest ++ xs)"],
+    ["an empty sign list has a dummy zero", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "| nil : Written [] []", "| nil : Written [] [0]"],
+    ["a sequence of signs uses the sequential word format", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "(TokenBuffer.value 2)", "(TokenBuffer.value 3)"],
+    ["a sign occupies the whole square as well as its mean", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "size (ops x) < 64", "size (ops x) < 63"],
+    ["the refinement scan has no compact signs", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "∧ RefinementOrder.compact x", "∧ ¬ RefinementOrder.compact x"],
+    ["the physical count includes an extra end slot", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "signs.length = n ∧", "signs.length = n + 1 ∧"],
+    ["the signs appear in descending frequency order", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "signs.flatMap ops = plan.ops", "signs.reverse.flatMap ops = plan.ops"],
+    ["the last correction words precede the refinement signs", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "raw ++ last blocks b plan.tail", "last blocks b plan.tail ++ raw"],
+    ["a final run forgets the selected square", "proofs/Spec/JpegRefinementRead.lean", "Spec.JpegRefinementRead", "last blocks b plan.tail", "last (blocks - 1) b plan.tail"],
     ["a mean call always covers a full vector", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "min (w - start step k) step", "step"],
     ["a partial mean call discards its last column", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "w - start step k", "w - start step k - 1"],
     ["the first mean call starts one item late", "proofs/Spec/JpegMeanPartition.lean", "Spec.JpegMeanPartition", "(step k : Nat) := step * k", "(step k : Nat) := step * k + 1"],
