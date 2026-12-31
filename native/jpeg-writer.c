@@ -1990,24 +1990,33 @@ PROMISE(
 	return block;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-first-join.h"
+#endif
+
 /* Copy the tokens to a room with 2 * TOKENS numbers, with those of odd entries.
  * `first` is the number of the first block. Returns the number of tokens. */
+/* Proof: separate; z3 */
 STEP int
-first_join(const List *l, const Blocks *b, int first, const Plan *p, uint16_t *room)
+first_join(const List *l, const Blocks *b, int first, const Plan *p, uint16_t *room only_proof(, int *length))
 PROMISE(
 	needs(object(l, sizeof(List)) && l->count >= 0 && l->count <= ENTRIES && l->end_count >= 0 && l->end_count <= CHUNK)
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && LARGE_ONES(b) && first >= 0 && first < b->count)
 	needs(object(p, sizeof(Plan)) && PLAN(p) && object(room, 4 * TOKENS))
-	writes(whole(room))
+	needs(object(length, sizeof(int)))
+	writes(whole(room), *length)
+	gives(returned == *length)
 	gives(returned >= 0 && returned <= 2 * TOKENS)
 )
 {
 	const uint16_t *const tokens = (const uint16_t *) l->tokens;
 	const int front = p->from - 1, low = p->to == SIDE;
+	only_proof(int written = 0, consumed = 0, finished = 1;)
 	int n = 0, done = 0, end = 0, block = 0, last = __builtin_popcountll(l->mask[0]);
 	for (int i; (i = next_odd(l, done, l->count)) < l->count;)
 	LOOP(
-		writes(i, n, done, end, block, last, whole(room))
+		writes(i, n, done, end, block, last, written, consumed, finished, whole(room))
+		keeps(n == written && done == consumed && finished == 1)
 		keeps(done >= 0 && done <= l->count && end >= 0 && end <= CHUNK && block >= 0 && block < CHUNK && last >= 0 && last <= SQUARE * (block + 1))
 		keeps(done >= 0 && done <= l->count && n >= 0 && n <= 2 * TOKENS && n + (l->count - done) <= 2 * TOKENS - AT_MOST + 5)
 		lessens(l->count - done)
@@ -2016,12 +2025,20 @@ PROMISE(
 		/* This never happens. */
 		if (n + l->count - done > 2 * TOKENS - AT_MOST)
 			break;
+		only_proof(
+			const int until = i, small = p->to == 8, code = l->place[FRONT + i];
+			const int position = small ? (code & 7) + 1 : code & 63;
+			const int level_here = l->level[i] != 0 && position + 1 != p->from;
+			int located = small ? code >> 3 : -1, pending = -1;
+			finished = 0;
+		)
 		memcpy(room + n, tokens + done, (i - done) * sizeof(*room));
 		n += i - done;
 		done = i + 1;
 		const int place = l->place[FRONT + i], k = low ? place % SIDE + 1 : place % SQUARE;
 		if (!low)
 			block = block_with(l, i, block, &last);
+		only_proof(__CPROVER_assert(located >= 0 && (small || located == block), "the block cursor describes the current initial slot");)
 		if (l->level[i] && k != front)
 			n += put_odd_level(room + n, l, i, b, first + (low ? place / SIDE : block), k, p->low);
 		else {
@@ -2030,9 +2047,20 @@ PROMISE(
 				n += (int) (put_run(room + n, blocks) - (room + n));
 		}
 	}
+	only_proof(const int until = l->count;)
 	memcpy(room + n, tokens + done, (l->count - done) * sizeof(*room));
+	only_proof(*length = written;)
 	return n + l->count - done;
 }
+
+#ifdef CBMC
+#undef put_run
+#undef blocks_of
+#undef put_odd_level
+#undef block_with
+#undef memcpy
+#undef next_odd
+#endif
 
 /* The first bits of the levels in a band, for n blocks */
 STEP Tokens
@@ -2049,7 +2077,8 @@ SCAN_TOKENS(s, p, b, from, n, l, room, FIRST)
 	const int odd = first_kinds(l, p->low, p->from > 1 ? p->from - 1 : NO_FRONT);
 	if (!(first_ends(l) | odd))
 		return (Tokens) { l->count, 0 };
-	return (Tokens) { first_join(l, b, from, p, room), 1 };
+	only_proof(int length;)
+	return (Tokens) { first_join(l, b, from, p, room only_proof(, &length)), 1 };
 }
 
 /* ---- Last bits ----
