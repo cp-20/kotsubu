@@ -428,6 +428,23 @@ export default [
 ];
 
 export const programs = [
+    ["slot frequencies ignore the selected table", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(current s i).code == c && (current s i).symbol == x", "(current s i).symbol == x"],
+    ["a code is counted for its neighboring symbol", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(current s i).symbol == x", "(current s i).symbol == x + 1"],
+    ["each slot uses a frequency from the next kind", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(slots.filter (contributesTo s c x)).map s.kind", "(slots.filter (contributesTo s c x)).map (fun i => s.kind i + 1)"],
+    ["the final slot contributes even when it is unlisted", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "subtotal s c (List.range s.n)", "subtotal s c (List.range (s.n + 1))"],
+    ["a matching slot adds an extra occurrence", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "if (current s i).code = c ∧ (current s i).symbol ∈ rows then s.count (s.kind i) else 0", "if (current s i).code = c ∧ (current s i).symbol ∈ rows then s.count (s.kind i) + 1 else 0"],
+    ["a duplicate header name can count the same slot twice", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(js rows : List Nat) (once : rows.Nodup)", "(js rows : List Nat) (once : rows.tail.Nodup)"],
+    ["all assigned symbols must use fewer tokens than the scan", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "sum ≤ tokens.length := by\n  have whole", "sum < tokens.length := by\n  have whole"],
+    ["the occurrence field has only 31 bits", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "occurrences s c x % 2 ^ 32", "occurrences s c x % 2 ^ 31"],
+    ["the name of a slot may come from a different table", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "i < s.n ∧ (current s i).code = c ∧ (current s i).symbol = x", "i < s.n ∧ (current s i).code = c + 1 ∧ (current s i).symbol = x"],
+    ["the origin of a row can be an unused slot", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "source : ∀ x ∈ rows, ∃ i, i < s.n", "source : ∀ x ∈ rows, ∃ i, i ≤ s.n"],
+    ["the capacity check can discard a 256th symbol", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(current s i).symbol ∈ rows ∨ rows.length = 256", "(current s i).symbol ∈ rows ∨ rows.length = 255"],
+    ["a missing raw bit is allowed in the selected table", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "if m.code = 4 then m.plain ≤ 16", "if m.code = 4 then m.plain ≤ 17"],
+    ["the candidate alphabet omits the last symbol value", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "a.size = 256", "a.size = 255"],
+    ["the frequency list is built from the adjacent table", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "Lengths.Built rows (frequency s m.code)", "Lengths.Built rows (frequency s (m.code + 1))"],
+    ["the output word comes from the neighboring table", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "Assigned .jpeg a.table (s.output m.code)", "Assigned .jpeg a.table (s.output (m.code + 1))"],
+    ["the token layout permits a payload one bit too long", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "t.payload < 2 ^ t.meaning.plain", "t.payload < 2 ^ (t.meaning.plain + 1)"],
+    ["the processing order discards the first input kind", "proofs/Spec/JpegAlphabetMass.lean", "Spec.JpegAlphabetMass", "(h : Counted (items.map Input.kind)", "(h : Counted (items.tail.map Input.kind)"],
     ["the search starts at a seventeenth length", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "limit : d ≤ 16", "limit : d ≤ 17"],
     ["the search can stop on an empty one-bit counter", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "stopped : d = 0", "stopped : d ≤ 1"],
     ["an occupied row just above the last word can be skipped", "proofs/Spec/JpegLengths.lean", "Spec.JpegLengths", "skipped : ∀ k, d < k", "skipped : ∀ k, d + 1 < k"],
