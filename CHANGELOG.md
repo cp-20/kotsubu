@@ -72,7 +72,7 @@ The worst frame of each file improved about as much. Seven of the 82 files grew 
 for all files of these sets that fit. They are about 1.4 times those of the default.
 
 - Nothing changes with the default `effort: "balanced"`. Its files have the same bytes.
-- `kotsubu/avif` and the whole package are 13 KB larger, or 7 KB with gzip.
+- `kotsubu/avif` and the whole package are 10 KB larger, or 6.5 KB with gzip.
 
 ## 0.11.0
 

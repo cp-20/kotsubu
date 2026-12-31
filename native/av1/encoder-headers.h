@@ -13,7 +13,8 @@ typedef struct {
 	int count;                   /* of bits */
 } Bits;
 
-static void
+/* About a hundred places call it for each frame. Copies of it there would take 4 KB. */
+STEP void
 add_bits(Bits *b, unsigned value, int n)
 {
 	while (--n >= 0) {
@@ -228,7 +229,7 @@ add_segments(Bits *b, const Moves *m)
 }
 
 /* A number from -256 to 256 that is probably close to another one, section 5.9.26 */
-static void
+STEP void
 add_near(Bits *b, int x, int near)
 {
 	enum { MOST = 256, COUNT = 2 * MOST + 1 };
