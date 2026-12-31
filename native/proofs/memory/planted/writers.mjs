@@ -574,6 +574,18 @@ export default [
 ];
 
 export const programs = [
+    ["each initial list gets one extra block of words", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "(writtenBlocks scan s xs).length = xs.length", "(writtenBlocks scan s xs).length = xs.length + 1"],
+    ["the preceding end is charged only once per chunk", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "ACReserve.fits 128", "ACReserve.fits 126"],
+    ["an initial square with 64 levels is counted as fitting", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "b.signs ≤ 63)\n    (start : run", "b.signs ≤ 64)\n    (start : run"],
+    ["the state used to write an initial block is one ahead", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "=> words scan s x ::", "=> words scan (step s (describe scan x)) x ::"],
+    ["a complete block is repeated in the initial token list", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", ":: writtenBlocks scan (step s (describe scan x)) xs", ":: words scan s x :: writtenBlocks scan (step s (describe scan x)) xs"],
+    ["the accumulated count is reset between occupied blocks", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", ":: writtenBlocks scan (step s (describe scan x)) xs", ":: writtenBlocks scan (beginAt 0) xs"],
+    ["a physical suffix searches only its own end records", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "let ws := ACRecord.notes (beginAt run) (left ++ xs.map (describe scan))", "let ws := ACRecord.notes (beginAt run) (xs.map (describe scan))"],
+    ["the expansion of every suffix starts at the first slot", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "(expand ws s.index (xs.flatMap", "(expand ws 0 (xs.flatMap"],
+    ["an initial capacity test exchanges prefix and suffix", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "(parts : left ++ right = xs.flatMap", "(parts : right ++ left = xs.flatMap"],
+    ["an initial chunk may contain an extra block", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "(few : xs.length ≤ 32)", "(few : xs.length ≤ 33)"],
+    ["the initial join has room for only one word per position", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "≤ 2 * 2392 - 140", "≤ 2392 - 140"],
+    ["the initial join discards the pending run on entry", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "(ACRecord.notes (beginAt run) (xs.map (describe scan))) left right ≤ 2", "(ACRecord.notes (beginAt 0) (xs.map (describe scan))) left right ≤ 2"],
     ["a square with one level is treated as empty", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "if x.levels.length = 0 then []\n  else .initial", "if x.levels.length ≤ 1 then []\n  else .initial"],
     ["a level count includes its own initial end", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", "⟨x.levels.length, decide", "⟨x.levels.length + 1, decide"],
     ["the initial list repeats the end slot", "proofs/Spec/JpegInitialList.lean", "Spec.JpegInitialList", ".initial x.markedEnd :: InitialSlots.slots", ".initial x.markedEnd :: .initial false :: InitialSlots.slots"],
