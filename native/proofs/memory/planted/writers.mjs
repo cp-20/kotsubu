@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the row takes the rank after its end marker", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "(ACWindow.flags o.cells) stop", "(ACWindow.flags o.cells) (stop + 1)"],
+    ["a square with one new sign is silent", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "if x.signs.length = 0 then []", "if x.signs.length ≤ 1 then []"],
+    ["the merged row places the end after all signs", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "emit o.cells r.extra stop ws (index o stop) x.cell ++ r.signs", "r.signs ++ emit o.cells r.extra stop ws (index o stop) x.cell"],
+    ["the row signs lose their first physical word", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "x.cell ++ r.signs", "x.cell ++ r.signs.tail"],
+    ["the copied data belong to the next compacted level", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "o.string r.extra stop ws", "o.string r.extra (stop + 1) ws"],
+    ["the observed words belong to reversed signs", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "RefinementRead.Written x.signs r.signs ∧", "RefinementRead.Written x.signs.reverse r.signs ∧"],
+    ["the sign expansion starts at the second physical sign", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "(x.signs.map RefinementSlots.slot)", "(x.signs.tail.map RefinementSlots.slot)"],
+    ["the end marker is expanded using the following correction prefix", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "let bs := RefinementFold.pending l []", "let bs := RefinementFold.pending (levels scan right) []"],
     ["the visit updates the next end marker", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(ACRunUpdate.change 2) i v ws", "(ACRunUpdate.change 2) (i + 1) v ws"],
     ["the marker visits all records in reverse order", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(ACRunUpdate.change 2) i v ws", "(ACRunUpdate.change 2) i v ws.reverse"],
     ["the raw copy includes the previous owner", "proofs/Spec/JpegRefinementCopied.lean", "Spec.JpegRefinementCopied", "(ACTail.first (flags xs) stop) stop", "(ACTail.first (flags xs) stop - 1) stop"],
