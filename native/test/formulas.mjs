@@ -1983,21 +1983,28 @@ function* jpegEnds(execute) {
 //
 // A new level needs 16 times the zeros in front of it plus its number of last bits plus 1, then its sign and these last bits. An
 // end has 256 plus the number of last bits.
-proof("MAKE_JPEG", [[0], [1], [8], [11], [8, "ends"]], relies("jpeg-writer.c", "END = 256, MOST_LAST = 13,"), relies("jpeg-writer.c", "MORE_KIND = 23,"), MEANING, function* jpeg_last(execute, n, mode) {
+proof("MAKE_JPEG", [[0], [1], [8], [11], [16], [8, "ends"], ...range(1, 16).filter(n => n !== 8).map(n => [n, "tail"])], relies("jpeg-writer.c", "END = 256, MOST_LAST = 13,"), relies("jpeg-writer.c", "MORE_KIND = 23,"), MEANING, function* jpeg_last(execute, n, mode) {
     if (mode === "ends") return yield* jpegEnds(execute);
-    const all = n + upTo(n, 8);
+    const all = n + upTo(n, 8), used = mode === "tail" ? n : all;
     const prepare = m => {
         m.own = samples(m, "own", IN, all + 1, 16);
         m.bits = samples(m, "bits", ABOVE, all, 16);
         // What list_own() makes sure of: the last bit of the entry before is 1. A new level isn't further away than a block is long.
         m.steps = many(all, i => [0, 8].map(at => whole(Extract(at + 7, at, m.own[i + 1]).sub(Extract(at + 7, at, m.own[i])))));
-        m.assumed = m.steps.flatMap(([places, numbers], i) => [numbers.ge(1), Or(numbers.gt(14), LShR(whole(m.bits[i]), numbers.sub(1)).and(1).eq(1)),
+        m.assumed = m.steps.slice(0, used).flatMap(([places, numbers], i) => [numbers.ge(1), Or(numbers.gt(14), LShR(whole(m.bits[i]), numbers.sub(1)).and(1).eq(1)),
             Or(isEndOf(m.bits[i]), And(places.lt(64), numbers.lt(64), places.ge(numbers)))]);
+        let run = 0;
         m.choose = () => {
-            const chosen = { own0: 0xff00 };
+            // Exercise an ordinary token at every position in the first rehearsal.
+            const ordinary = run++ === 0, chosen = { own0: 0xff00 };
             for (let i = 0, place = 0, number = 0xff; i < all; i++) {
-                const isEnd = random.often(30), step = isEnd ? random.between(1, 20) : random.between(1, random.one([3, 16, 40])), last = random.between(0, 0x3fff);
-                place += isEnd ? random.some(256) : step + random.some(Math.min(20, 64 - step));
+                if (i >= used) {
+                    chosen[`own${i + 1}`] = random.some(65536);
+                    chosen[`bits${i}`] = random.some(65536) | (i === all - 1 ? 0x4000 : 0);
+                    continue;
+                }
+                const isEnd = random.often(30), step = ordinary ? random.between(1, 14) : isEnd ? random.between(1, 20) : random.between(1, random.one([3, 16, 40])), last = random.between(0, 0x3fff);
+                place += isEnd ? random.some(256) : step + random.some(Math.min(ordinary ? 16 : 20, 64 - step));
                 number += step;
                 chosen[`own${i + 1}`] = number % 256 << 8 | place % 256;
                 chosen[`bits${i}`] = isEnd << 14 | random.some(2) << 15 | last | (step < 15 ? 1 << step - 1 : 0);
@@ -2011,6 +2018,19 @@ proof("MAKE_JPEG", [[0], [1], [8], [11], [8, "ends"]], relies("jpeg-writer.c", "
     for (const m of execute(prepare)) {
         const tokens = m.read(OUT, n, 32), odd = m.read(MORE, all / 8), odds = [];
         for (let i = 0; i < all; i++) {
+            // Unused entries can have arbitrary places and numbers. In particular the relaxed dot product
+            // can give any result for them. Their flags may request a join, but never cancel a real one.
+            if (i >= used) {
+                const [places, numbers] = m.steps[i], end = isEndOf(m.bits[i]), long = numbers.gt(14);
+                const mark = Extract(i % 8, i % 8, odd[i >> 3]).eq(1);
+                // Entries with a long run or an end do not depend on the dot product. Otherwise both
+                // operands of each lane are unambiguous for a place distance below 128.
+                const exact = Or(long, end, places.lt(128));
+                const far = places.mul(16).gt(numbers.mul(15).add(255));
+                yield Implies(exact, mark.eq(Or(long, And(Not(end), far))));
+                odds.push(mark);
+                continue;
+            }
             const isEnd = isEndOf(m.bits[i]), [places, numbers] = m.steps[i], last = numbers.sub(1), zeros = places.sub(numbers);
             const isOdd = Or(last.gt(13), And(Not(isEnd), zeros.gt(15))), isNegative = Extract(15, 15, m.bits[i]).eq(1);
             const own = whole(m.bits[i]).and(word(1).shl(last).sub(1));

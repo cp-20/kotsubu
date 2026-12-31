@@ -4,6 +4,15 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["a refinement flag is assigned to the preceding sign", "jpeg-writer.c", "jpeg_last", "l->odd[i / 8] = (uint8_t) wasm_i16x8_bitmask(odd);", "l->odd[i / 8] = (uint8_t) (wasm_i16x8_bitmask(odd) >> 1);", wrong, "jpeg_last(1, 'tail')"],
+    ["the last partial refinement group loses its odd flags", "jpeg-writer.c", "jpeg_last", "l->odd[i / 8] = (uint8_t) wasm_i16x8_bitmask(odd);", "l->odd[i / 8] = i + 8 <= n ? (uint8_t) wasm_i16x8_bitmask(odd) : 0;", wrong, "jpeg_last(13, 'tail')"],
+    ["a padded refinement group cancels an earlier join", "jpeg-writer.c", "jpeg_last", "any = wasm_v128_or(any, odd);\n\t}\n\treturn wasm_v128_any_true(any);", "any = odd;\n\t}\n\treturn wasm_v128_any_true(any);", wrong, "jpeg_last(9, 'tail')"],
+    ["a padding flag cannot request a refinement join", "jpeg-writer.c", "jpeg_last", "any = wasm_v128_or(any, odd);\n\t}\n\treturn wasm_v128_any_true(any);", "any = wasm_v128_or(any, odd);\n\t}\n\treturn wasm_v128_any_true(any) && (l->odd[0] & 1);", wrong, "jpeg_last(1, 'tail')"],
+    ["the upper refinement signs repeat the low half", "jpeg-writer.c", "jpeg_last", "l->tokens + i + 4, zip_high16(plain, kinds)", "l->tokens + i + 4, zip_low16(plain, kinds)", wrong, "jpeg_last(15, 'tail')"],
+    ["a partial sign counts the position of the next symbol", "jpeg-writer.c", "jpeg_last", "steps = wasm_i8x16_sub(now, before), used", "steps = wasm_i8x16_sub(before, now), used", wrong, "jpeg_last(2, 'tail')"],
+    ["the high half of the correction mask starts one position early", "jpeg-writer.c", "jpeg_last", "KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 15, 31, 63, 127), used", "KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 15, 31, 63, 127, -1), used", wrong, "jpeg_last(7, 'tail')"],
+    ["the second group of refinement signs replaces the first", "jpeg-writer.c", "jpeg_last", "l->tokens + i, zip_low16(plain, kinds));\n\t\tconst vec odd", "l->tokens, zip_low16(plain, kinds));\n\t\tconst vec odd", wrong, "jpeg_last(16)"],
+    ["the last refinement kind gets its sign from the following bit", "jpeg-writer.c", "jpeg_last", "negative = wasm_i16x8_shr(bits, 15), end", "negative = wasm_i16x8_shr(wasm_i16x8_shl(bits, 1), 15), end", wrong, "jpeg_last(5, 'tail')"],
     ["the level at the first place of a late band becomes an end", "jpeg-writer.c", "jpeg_first", "wasm_v128_and(place, SPLAT8(SQUARE - 1)), front", "wasm_v128_and(place, SPLAT8(SQUARE - 1)), wasm_i8x16_add(front, SPLAT8(1))", wrong, "jpeg_first(1, 0, 8)"],
     ["a leading end keeps the coefficient from the preceding band", "jpeg-writer.c", "jpeg_first", "level = wasm_v128_andnot(level, end);", "level = wasm_v128_andnot(level, zero);", wrong, "jpeg_first(4, 1, 8)"],
     ["the distance in an initial band includes the preceding place", "jpeg-writer.c", "jpeg_first", "wasm_i8x16_sub(place, before), SPLAT8(-1)", "wasm_i8x16_sub(place, before), SPLAT8(0)", wrong, "jpeg_first(4, 0, 255)"],
