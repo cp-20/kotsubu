@@ -67,8 +67,9 @@ Files at the same score of SSIMULACRA2, against `effort: "small"` of 0.11.0:
 | With a camera or drawn scenes | 19 | -12 % | -8 % | -46 % to 0 % | 246 → 306 ms |
 | Recordings of screens | 44 | -5.5 % | -2 % | -31 % to +1.5 % | 49 → 63 ms |
 | Recordings of screens, not used for tuning | 19 | -2 % | -0.3 % | -24 % to +2.4 % | 31 → 40 ms |
+| 18 newer public recordings, only looked at when all was done | 18 | -9 % | -8 % | -38 % to +3.8 % | not measured |
 
-The worst frame of each file improved about as much. Seven of the 82 files grew by more than 0.5 %. The times are means on an AMD EPYC 9V74,
+The worst frame of each file improved about as much. Eight of the 100 files grew by more than 0.5 %. The times are means on an AMD EPYC 9V74,
 for all files of these sets that fit. They are about 1.4 times those of the default.
 
 - Nothing changes with the default `effort: "balanced"`. Its files have the same bytes.

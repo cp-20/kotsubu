@@ -490,7 +490,7 @@ filter. With `"small"`, it tries nearly all ways that it knows for each small bl
 With `effort: "small"`, each part of an animation can move on its own: people, leaves, or a window over another one. A block of 8, 16, 32 or 64 pixels
 then tells how far it went since the last frame, in quarters of a pixel. Otherwise, only the whole picture moves. Animations with a
 camera or drawn scenes are 12 % smaller at the same look, and some almost by half. For recordings of screens, it's 2 to 7 %, mostly from those
-with something that moves. A few get up to 2 % larger. It takes about
+with something that moves. A few get up to 4 % larger. It takes about
 1.4 times as long as the default, and at most twice.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
