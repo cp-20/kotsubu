@@ -432,6 +432,20 @@ export default [
 ];
 
 export const programs = [
+    ["the token kind is shifted one extra bit", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "t.kind * 2 ^ Passes.shift mode + t.payload", "t.kind * 2 ^ (Passes.shift mode + 1) + t.payload"],
+    ["the payload can carry into the kind field", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "t.kind * 2 ^ Passes.shift mode + t.payload", "t.kind * 2 ^ Passes.shift mode + t.payload + 256"],
+    ["a first scan can use a ninth kind bit", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "mode = 1 → ∀ t ∈ xs, t.kind < 256", "mode = 1 → ∀ t ∈ xs, t.kind < 512"],
+    ["the refinement input has only two bytes", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "if mode = 2 then 4 else 2", "if mode = 2 then 2 else 2"],
+    ["the high byte of a short token is stored first", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "x.toUInt8 :: (x / 256).toUInt8 ::", "(x / 256).toUInt8 :: x.toUInt8 ::"],
+    ["the third byte comes from the next position", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "(x / 65536).toUInt8", "(x / 16777216).toUInt8"],
+    ["the fourth byte drops its high bit", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "(x / 16777216).toUInt8", "(x / 33554432).toUInt8"],
+    ["the same input byte is read twice", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "256 * (b[1]?.getD 0)", "256 * (b[0]?.getD 0)"],
+    ["the high half begins one byte too early", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "65536 * two (b.drop 2)", "65536 * two (b.drop 1)"],
+    ["the first stored byte of the following token disappears", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "(put mode x ++ tail).drop (size mode)", "(put mode x ++ tail).drop (size mode + 1)"],
+    ["a word comes from the previous token mode", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "Passes.load entries mode (load mode b)", "Passes.load entries (mode + 1) (load mode b)"],
+    ["the second input token is skipped", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", ":: consume mode entries n (b.drop (size mode))", ":: consume mode entries n (b.drop (size mode + 1))"],
+    ["the appender is given its arguments in reverse", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "(b.run .jpeg words).bits", "(b.run .jpeg words.reverse).bits"],
+    ["the buffer loses the bits held before the scan", "proofs/Spec/JpegTokenBuffer.lean", "Spec.JpegTokenBuffer", "b.bits .jpeg ++ s.stream xs", "s.stream xs"],
     ["the schedule adds a correction even when there is none", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "a.corrections = 0 then []", "a.corrections = 0 then [.plain 1]"],
     ["the schedule is missing the final correction bit", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "else [.plain a.corrections]", "else [.plain (a.corrections - 1)]"],
     ["the reader expects the wrong raw length", "proofs/Spec/JpegSchedule.lean", "Spec.JpegSchedule", "then .plain t.meaning.plain", "then .plain (t.meaning.plain + 1)"],
