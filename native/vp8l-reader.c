@@ -6,6 +6,7 @@
 #include "vp8l-reader.h"
 #include <stdlib.h>
 #include <string.h>
+#include "planned.h"
 #include "simd.h"
 #include "vp8l-predict.h"
 
@@ -423,8 +424,8 @@ PROMISE(
 Vp8lReader *
 vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_t *again, int *status)
 {
-	Vp8lReader *const r = calloc(1, sizeof(*r));
-	Vp8lPicture *const main = calloc(1, sizeof(*main));
+	Vp8lReader *const r = calloc(1, planned_constant(sizeof(*r), PLAN_VP8L_READER));
+	Vp8lPicture *const main = calloc(1, planned_constant(sizeof(*main), PLAN_VP8L_READER));
 	*status = 413;
 	if (!r || !main) {
 		free(r);

@@ -11,6 +11,7 @@ static int shown;
 #include "color-table.h"
 #include "deflate.h"
 #include "geometry.h"
+#include "planned.h"
 #include "png-chunks.h"
 #include "simd.h"
 
@@ -1376,8 +1377,8 @@ int
 png_write(const PngPicture *p, Output *out)
 {
 	Writer w = { .from = *p, .stride = 4 * (size_t) p->w, .out = out, .most = SIZE_MAX, .patient = 1 };
-	w.palette = malloc(sizeof(Palette));
-	w.indices = malloc(INDICES);
+	w.palette = malloc(planned_constant(sizeof(Palette), PLAN_PNG_PALETTE));
+	w.indices = malloc(planned_constant(INDICES, PLAN_PNG_INDICES));
 	w.deflater = deflate_new();
 	(void) picture_size(p->w, p->h);
 	const int good = w.palette && w.indices && w.deflater && write_file(&w);
@@ -1460,7 +1461,7 @@ PROMISE(
 PngMovie *
 png_movie_new(const PngPicture *canvas)
 {
-	PngMovie *const m = calloc(1, sizeof(PngMovie));
+	PngMovie *const m = calloc(1, planned_constant(sizeof(PngMovie), PLAN_VP8L));
 	if (!m)
 		return NULL;
 	m->canvas = m->writer.from = *canvas;

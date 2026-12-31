@@ -3,6 +3,7 @@
 #include <string.h>
 #include "changes.h"
 #include "lines.h"
+#include "planned.h"
 #include "simd.h"
 #include "vp8l-writer.h"
 
@@ -55,7 +56,7 @@ buffer_reserve(Buffer *b, size_t more)
 Vp8l *
 vp8l_new(int ignore_hidden, enum Effort effort)
 {
-	Vp8l *const v = calloc(1, sizeof(Vp8l));
+	Vp8l *const v = calloc(1, planned_constant(sizeof(Vp8l), PLAN_VP8L));
 	if (v) {
 		v->effort = effort;
 		v->clear_below = ignore_hidden ? 1u << 24 : 0;

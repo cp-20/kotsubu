@@ -5,6 +5,7 @@
 #include "checksums.h"
 #include "deflate-parts.h"
 #include "deflate-paths.h"
+#include "planned.h"
 #include "proofs/memory/finish.h"
 
 enum {
@@ -1656,15 +1657,15 @@ STEP void choose_4(Deflater *d, size_t count, size_t stop, size_t end) CHOOSES {
 Deflater *
 deflate_new(void)
 {
-	Deflater *const d = calloc(1, sizeof(Deflater));
+	Deflater *const d = calloc(1, planned_constant(sizeof(Deflater), PLAN_DEFLATER));
 	if (!d)
 		return NULL;
-	d->window = malloc(WINDOW + BEHIND);
-	d->tables = malloc(sizeof(Tables));
-	d->found = malloc(4 * FOUND);
-	d->block.literals = malloc(LITERAL_ROOM + VECTOR);
-	d->block.list = malloc((SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence));
-	d->block.bits.packed = malloc(PACKED + SPARE);
+	d->window = malloc(planned_constant(WINDOW + BEHIND, PLAN_DEFLATE_WINDOW));
+	d->tables = malloc(planned_constant(sizeof(Tables), PLAN_DEFLATE_TABLES));
+	d->found = malloc(planned_constant(4 * FOUND, PLAN_DEFLATE_WINDOW));
+	d->block.literals = malloc(planned_constant(LITERAL_ROOM + VECTOR, PLAN_DEFLATE_BLOCK));
+	d->block.list = malloc(planned_constant((SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence), PLAN_DEFLATE_BLOCK));
+	d->block.bits.packed = malloc(planned_constant(PACKED + SPARE, PLAN_DEFLATE_OUTPUT));
 	if (d->window && d->tables && d->found && d->block.literals && d->block.list && d->block.bits.packed)
 		return d;
 	deflate_free(d);

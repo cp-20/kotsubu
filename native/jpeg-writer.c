@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lines.h"
+#include "planned.h"
 #include "sharp-colors.h"
 #include "simd.h"
 #include "proofs/memory/clean.h"
@@ -4426,7 +4427,7 @@ PROMISE(
 	gives(returned == NULL || SCAN_BUFFER(returned))
 )
 {
-	Writer *const w = calloc(1, sizeof(*w));
+	Writer *const w = calloc(1, planned_constant(sizeof(*w), PLAN_JPEG_WRITER));
 	if (!w)
 		return NULL;
 	w->set = *s;
@@ -4453,9 +4454,9 @@ PROMISE(
 		b->masks[i] = malloc((blocks + 1) * sizeof(uint64_t));
 	b->means = malloc((blocks + 8) * sizeof(int16_t));
 	b->large = malloc((blocks + CHUNK) * SQUARE * sizeof(int16_t));
-	w->tokens = malloc(TOKENS * sizeof(uint32_t));
-	w->list = malloc(sizeof(*w->list));
-	w->scan = malloc(MOST_SCANS * sizeof(*w->scan));
+	w->tokens = malloc(planned_constant(TOKENS * sizeof(uint32_t), PLAN_JPEG_TOKENS));
+	w->list = malloc(planned_constant(sizeof(*w->list), PLAN_JPEG_LIST));
+	w->scan = malloc(planned_constant(MOST_SCANS * sizeof(*w->scan), PLAN_JPEG_SCANS));
 	if (w->scan)
 		start_scans(w->scan);
 	if ((planes || (w->strip[0] && w->strip[1] && w->strip[2])) && b->levels && b->masks[0] && b->masks[1] && b->masks[2] &&

@@ -304,11 +304,21 @@ end Plan
 /-- save_profile() copies a profile that was joined or decompressed before. -/
 def profiles : List (Blocks α) := [⟨2, named "PROFILE" (num mostProfile + 400)⟩]
 
+namespace Plan
+/-- png_reader_new() -/
+@[plan_entries] def pngReader : α := named "PNG_READER" 1500
+/-- jpeg_reader_new(): a JpegReader, its Scan and its codes, and the last bytes of the input -/
+@[plan_entries] def jpegReader : α := named "JPEG_READER" 4500
+@[plan_entries] def jpegInput : α := named "JPEG_INPUT" 21504
+/-- vp8l_open(): the reader and its picture -/
+@[plan_entries] def vp8lReader : α := named "VP8L_READER" 1000
+end Plan
+
 /-- The structures of png-reader.c and zlib-reader.c, and what zlib_read() has written.
     Each stream (the pixels and, for a still picture, the profile) has a ZlibReader and
     a second block for the end of the last piece of the file. -/
 def pngReader (w streams : α) : List (Blocks α) :=
-  [⟨1, 1500⟩,                                               -- a PngReader
+  [⟨1, Plan.pngReader⟩,
    ⟨2 * streams, Plan.zlib⟩,
    ⟨1, 65536 + larger (8 * w + 1) 32768 + 400⟩,             -- window: start_rows()
    ⟨1, 4 * w + 16⟩,                                         -- zeros
@@ -365,7 +375,7 @@ def planeTables (w h outW outH : α) : List (Blocks α) :=
     frame at the end. -/
 def readJpegWith (coefficients : α) (kept : List (Blocks α)) (n w h outW outH : α) : Stage α :=
   let s := larger w h
-  ⟨[], [⟨[⟨1, n⟩, ⟨3, 4500⟩, ⟨1, 21504⟩] ++ profiles ++     -- jpeg_reader_new()
+  ⟨[], [⟨[⟨1, n⟩, ⟨3, Plan.jpegReader⟩, ⟨1, Plan.jpegInput⟩] ++ profiles ++
       [⟨1, 6 * (w + 32)⟩, ⟨1, 4 * (w + 32)⟩] ++             -- wide and sums: start_pixels()
       resizer w h outW outH ++                              -- prepare()
       [⟨1, named "FRAME PLANES" (larger (frame outW outH) (planes outW outH))⟩], -- prepare() or prepare_planes()
@@ -392,7 +402,7 @@ end Plan
 /-- jpeg-reader.c for the rows of samples of a TIFF file: jpeg_samples_start(). There are up to
     five readers for one component each, or a single one for up to four together. -/
 def jpegSamples (w : α) : List (Blocks α) :=
-  [⟨20, Plan.tiffJpeg⟩, ⟨5, 21504⟩,                         -- tiff_jpeg_new() and jpeg_reader_new()
+  [⟨5, Plan.tiffJpeg⟩, ⟨15, Plan.jpegReader⟩, ⟨5, Plan.jpegInput⟩,
    ⟨5, 1048576⟩, ⟨1, 272 * (w + 88)⟩,                       -- coefficients, at least those of a row of MCUs: allocate_rows()
    ⟨5, 18 * (w + 120)⟩, ⟨1, 264 * (w + 120)⟩,               -- samples: allocate_rows()
    ⟨1, 6 * (w + 32)⟩, ⟨1, 4 * (w + 32)⟩, ⟨1, 4 * w⟩,        -- wide, sums and pixels: start_samples()
@@ -404,7 +414,7 @@ def lastPixels (w h : α) : α := pick (w * h) (1064960 + 16 * w) (w * h) (10649
 /-- vp8l-reader.c and vp8l-picture.c. Up to three small pictures have a pixel for each tile of
     at least 4 × 4 pixels, and the table of colors has up to 256. -/
 def lossless (w h : α) : List (Blocks α) :=
-  [⟨2, 1000⟩,                                               -- vp8l_open()
+  [⟨2, Plan.vp8lReader⟩,
    ⟨3, (w + 3) * (h + 3) / 4 + 64⟩, ⟨1, 1100⟩,              -- read_small_picture()
    ⟨4, 10100⟩, ⟨5, 8196⟩, ⟨12, 4⟩,                          -- their codes, and all caches
    ⟨1, (w + 3) * (h + 3) / 2⟩, ⟨1, 1024⟩,                   -- keep_factors(), keep_table()
@@ -530,7 +540,7 @@ def tiffDecoders (n w h depth : α) : List (List (Blocks α)) :=
    -- LZW
    tiffCopy n ++ [⟨1, Plan.lzw⟩, ⟨1, Plan.lzwStrings⟩, ⟨1, Plan.lzwOutput (depth * (w * h)) (depth * w)⟩],
    -- JPEG data by jpeg-reader.c: tiff_jpeg_part()
-   [⟨5, Plan.tiffJpeg⟩, ⟨1, Plan.tiffFile n⟩, ⟨1, 31000⟩, ⟨2, 4 * (w + 40)⟩, ⟨1, named "FRAME" (4 * (w * h))⟩, ⟨8, 0⟩, ⟨1, 4194304⟩,
+   [⟨2, Plan.tiffJpeg⟩, ⟨3, Plan.jpegReader⟩, ⟨1, Plan.tiffFile n⟩, ⟨1, named "JPEG_INPUT" 31000⟩, ⟨2, 4 * (w + 40)⟩, ⟨1, named "FRAME" (4 * (w * h))⟩, ⟨8, 0⟩, ⟨1, 4194304⟩,
      ⟨4, 96 * (s + 96) + 2 * ((s / 8 + 35) * (s / 8 + 97))⟩, ⟨128, 31000⟩],
    -- The same by rows: tiff_jpeg_start(). Old files are joined before, or it makes one from each tile.
    [⟨1, Plan.tiffFile n⟩] ++ jpegSamples w,
@@ -602,13 +612,32 @@ def mostJpegFile := 38000000
 def writeWebp (outW outH bytes : α) : Stage α :=
   ⟨result outW outH, [⟨pieces bytes ++ [⟨1, num mostProfile + 100⟩], []⟩]⟩
 
+namespace Plan
 /-- deflate_new(): the window and what the search found, the tables, literals and matches,
     the output, and the Deflater -/
-def deflater : List (Blocks α) := [⟨2, 131200⟩, ⟨1, 82000⟩, ⟨2, 67600⟩, ⟨1, 17000⟩, ⟨1, 4600⟩]
+@[plan_entries] def deflateWindow : α := named "DEFLATE_WINDOW" 131200
+@[plan_entries] def deflateTables : α := named "DEFLATE_TABLES" 82000
+@[plan_entries] def deflateBlock : α := named "DEFLATE_BLOCK" 67600
+@[plan_entries] def deflateOutput : α := named "DEFLATE_OUTPUT" 17000
+@[plan_entries] def deflater : α := named "DEFLATER" 5000
+/-- png_write() -/
+@[plan_entries] def pngPalette : α := named "PNG_PALETTE" 6200
+@[plan_entries] def pngIndices : α := named "PNG_INDICES" 8300
+/-- deflate_thoroughly(): the Paths and all five tables of make_paths() together -/
+@[plan_entries] def paths : α := named "PATHS" 1272000
+/-- new_writer() in jpeg-writer.c: the Writer, tokens, a list and the scans -/
+@[plan_entries] def jpegWriter : α := named "JPEG_WRITER" 2200
+@[plan_entries] def jpegTokens : α := named "JPEG_TOKENS" 9568
+@[plan_entries] def jpegList : α := named "JPEG_LIST" 23000
+@[plan_entries] def jpegScans : α := named "JPEG_SCANS" 21000
+end Plan
+
+def deflater : List (Blocks α) :=
+  [⟨2, Plan.deflateWindow⟩, ⟨1, Plan.deflateTables⟩, ⟨2, Plan.deflateBlock⟩, ⟨1, Plan.deflateOutput⟩, ⟨1, Plan.deflater⟩]
 
 /-- png_write() has a palette and a row of indices, too, and the Paths for a small result. -/
 def writePng (outW outH bytes : α) : Stage α :=
-  ⟨result outW outH, [⟨pieces bytes ++ [⟨1, 6200⟩, ⟨1, 8300⟩, ⟨1, 1272000⟩] ++ deflater, []⟩]⟩
+  ⟨result outW outH, [⟨pieces bytes ++ [⟨1, Plan.pngPalette⟩, ⟨1, Plan.pngIndices⟩, ⟨1, Plan.paths⟩] ++ deflater, []⟩]⟩
 
 /-- jpeg-writer.c has the levels of one row of MCUs. With colors at half the size, an MCU has
     16 pixels in each direction and 6 blocks. Otherwise it has 8 pixels and 3 blocks, so this
@@ -620,12 +649,13 @@ def rowOfBlocks (outW : α) : α := 3 * ((outW + 15) / 8)
     bytes, and the five segments of a profile don't share theirs, see add_reversed(). -/
 def writeJpeg (outW outH bytes : α) : Stage α :=
   ⟨[⟨1, larger (frame outW outH + 64) (planes outW outH)⟩, ⟨1, num mostProfile⟩],
-   [⟨[⟨1, 1700⟩, ⟨1, 16 * (outW + 15)⟩, ⟨2, 8 * (outW + 15)⟩, -- the Writer, and strip: new_writer()
+   [⟨[⟨1, Plan.jpegWriter⟩,
+      ⟨1, 16 * (outW + 15)⟩, ⟨2, 8 * (outW + 15)⟩,          -- strip: place_samples()
       ⟨1, 64 * (rowOfBlocks outW + 32)⟩,                    -- levels
       ⟨1, 128 * (rowOfBlocks outW + 32)⟩,                   -- large
       ⟨3, 8 * (rowOfBlocks outW + 1)⟩,                      -- masks
       ⟨1, 2 * (rowOfBlocks outW + 8)⟩,                      -- means
-      ⟨1, 9568⟩, ⟨1, 23000⟩, ⟨1, 18700⟩,                    -- tokens, list and scan
+      ⟨1, Plan.jpegTokens⟩, ⟨1, Plan.jpegList⟩, ⟨1, Plan.jpegScans⟩,
       ⟨bytes / 65000 + 8, num mostPiece⟩], []⟩]⟩
 
 /-- RGBA pixels or planes for another module: output_take() -/
@@ -636,13 +666,14 @@ def writePixels (outW outH : α) : Stage α :=
 
 /-- movie_new() in webp.c: a Movie, with 16 bytes for each frame that an animation may have -/
 @[plan_entries] def Plan.movie : α := named "MOVIE" 35000
+/-- vp8l_new(), or png_movie_new(), which needs less -/
+@[plan_entries] def Plan.vp8l : α := named "VP8L" 26000
 
 /-- movie_new() and begin() in webp.c: the Movie, copies of recent pictures if they are
-    small, the state of the lossless encoder, and one place for the whole output. For a PNG
-    file, png_movie_new() needs less than that encoder. -/
+    small, the state of the lossless encoder, and one place for the whole output. -/
 def movie (outW outH : α) : List (Blocks α) :=
   [⟨1, Plan.frame outW outH⟩, ⟨1, Plan.movie⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
-   ⟨1, 26000⟩, ⟨1, num mostMovie + 88⟩, ⟨1, num mostPiece⟩]
+   ⟨1, Plan.vp8l⟩, ⟨1, num mostMovie + 88⟩, ⟨1, num mostPiece⟩]
 
 /-- gif_new() and gif_reserve(): the canvas and a row of it, a bit for each of its pixels,
     and a copy of the canvas -/

@@ -191,6 +191,23 @@ def entryMacros : String :=
   define [] Plan.profile ++
   define [] Plan.sequence ++
   define [] Plan.movie ++
+  define [] Plan.pngReader ++
+  define [] Plan.jpegReader ++
+  define [] Plan.jpegInput ++
+  define [] Plan.vp8lReader ++
+  define [] Plan.deflateWindow ++
+  define [] Plan.deflateTables ++
+  define [] Plan.deflateBlock ++
+  define [] Plan.deflateOutput ++
+  define [] Plan.deflater ++
+  define [] Plan.pngPalette ++
+  define [] Plan.pngIndices ++
+  define [] Plan.paths ++
+  define [] Plan.jpegWriter ++
+  define [] Plan.jpegTokens ++
+  define [] Plan.jpegList ++
+  define [] Plan.jpegScans ++
+  define [] Plan.vp8l ++
   define ["size"] (Plan.stillFile size) ++
   define [] Plan.gif ++
   define ["all"] (Plan.gifIndices all) ++

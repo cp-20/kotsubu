@@ -34,6 +34,7 @@ static uint8_t bit_list[256][8];
 #include <stdlib.h>
 #include "geometry.h"
 #include "jpeg-wide.h"
+#include "planned.h"
 #include "vp8/encoder.h"
 
 enum {
@@ -4819,7 +4820,7 @@ jpeg_reader_new(void)
 			LOOP(writes(j, n, whole(bit_list)) keeps(j >= 0 && j <= 8 && n >= 0 && n <= j) lessens(8 - j))
 				if (i >> j & 1)
 					bit_list[i][n++] = j;
-	JpegReader *const r = calloc(1, sizeof(*r));
+	JpegReader *const r = calloc(1, planned_constant(sizeof(*r), PLAN_JPEG_READER));
 	if (!r)
 		return NULL;
 	r->memory = MOST_COEFFICIENTS;
@@ -4829,9 +4830,9 @@ jpeg_reader_new(void)
 		r->most[i] = 1;
 		r->low[i] = 5;
 	}
-	r->scan = calloc(1, sizeof(Scan));
-	r->codes = calloc(MOST_CODES, sizeof(Codes));
-	r->input = malloc(INPUT_ROOM);
+	r->scan = calloc(1, planned_constant(sizeof(Scan), PLAN_JPEG_READER));
+	r->codes = calloc(1, planned_constant(MOST_CODES * sizeof(Codes), PLAN_JPEG_READER));
+	r->input = malloc(planned_constant(INPUT_ROOM, PLAN_JPEG_INPUT));
 	if (r->scan && r->codes && r->input)
 		return r;
 	jpeg_reader_free(r);

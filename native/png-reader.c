@@ -24,6 +24,7 @@ static _Bool drawn;
 #include <string.h>
 #include "bytes.h"
 #include "geometry.h"
+#include "planned.h"
 #include "png-chunks.h"
 
 enum {
@@ -76,7 +77,7 @@ PROMISE(
 	gives(returned != NULL || heap_can_fail)
 )
 {
-	PngReader *const r = calloc(1, sizeof(PngReader));
+	PngReader *const r = calloc(1, planned_constant(sizeof(PngReader), PLAN_PNG_READER));
 	if (r)
 		r->pos = 8;            /* behind the signature */
 #ifdef CBMC

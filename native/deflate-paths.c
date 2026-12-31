@@ -1,5 +1,6 @@
 #include "deflate-paths.h"
 #include <stdlib.h>
+#include "planned.h"
 
 /* First, find everything that could be a match. Then go from the end of the data to its start:
  * the cheapest way from one place is its own cheapest step and the cheapest way from there.
@@ -23,6 +24,9 @@ enum {
 _Static_assert(LITERAL / 8 >= PATH_OPTIONS && CHOICES / 8 <= OPTION_ROOM - MOST_OPTIONS, "A literal is no option, and all choices can be loaded.");
 _Static_assert(MOST_PRICE < NEVER, "NEVER is more than any way costs.");
 _Static_assert(NEVER + (int64_t) MOST_PRICE + 64 * SHARE * CHOICES < INT32_MAX, "All sums fit into a lane.");
+/* What deflate_thoroughly() and make_paths() ask for. Each of the six blocks counts with 40 bytes more, but the plan has them as one. */
+_Static_assert(sizeof(void *) != 4 || sizeof(Paths) + (PATH_ROOM + OPTION_ROOM) * sizeof(Step) + PATH_ROOM + 4 * BEST_ROOM + sizeof(Seen) + 5 * 40
+	<= PLAN_PATHS, "The plan has no room for the paths.");
 
 typedef struct {
 	uint32_t literals[LITERALS], distances[DISTANCES + 2];
