@@ -354,19 +354,19 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 
 | Part | After gzip | Also needs |
 | --- | ---: | --- |
-| `kotsubu/custom`, always there, reads BMP files | 85 KB | |
+| `kotsubu/custom`, always there, reads BMP files | 86 KB | |
 | `kotsubu/read/jpeg` | 53 KB | |
-| `kotsubu/read/png`, with animated PNG files | 24 KB | |
+| `kotsubu/read/png`, with animated PNG files | 25 KB | |
 | `kotsubu/read/gif` | 23 KB | |
-| `kotsubu/read/webp` | 37 KB | |
+| `kotsubu/read/webp` | 38 KB | |
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
 | `kotsubu/read/svg` | 114 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
 | `kotsubu/read/heic` | 291 KB | |
-| `kotsubu/write/webp` | 129 KB | |
+| `kotsubu/write/webp` | 133 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 115 KB | |
+| `kotsubu/write/avif` | 116 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.

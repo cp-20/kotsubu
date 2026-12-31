@@ -116,6 +116,9 @@ The usual effort got better, too, and 4 to 7 % of that are left. All of this tak
 | A drawing in an SVG file, 360 pixels | 3.2 ms | 3.6 ms | 6.3 ms |
 | 1000 pixels | 7.0 ms | 8.0 ms | 15 ms |
 
+**A Worker gets 1 to 2 % larger for all of this.** With `kotsubu/webp`, it has 359 KB after gzip instead of 354, with `kotsubu/avif` 319 instead of 312, and with everything 1,149
+instead of 1,139.
+
 ### Longer animations
 
 **Long animations convert now, instead of ending with `LIMIT_EXCEEDED`.** An animation can have 2000 frames instead of 1000, and all of them together
