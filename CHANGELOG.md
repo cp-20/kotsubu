@@ -21,9 +21,25 @@ frame needs, and more from there on if a later one needs that. For public record
 - 31 and 37 of the files are more than 1 % larger, because Q80 was too little: up to 1.6 times at 360 pixels, and 2.2 times at 1000. All bytes together are 11.6 % and 3.3 % less.
 - It takes 0.3 ms longer at 360 pixels and 0.1 at 1000 (medians, of 17 and 22 ms). Animations that get larger take 11 % longer on average.
 - With a `quality`, animations stay the same, byte for byte. `quality: 80` gives the files of before.
-- **AVIF files of photos are 0.5 % smaller with the same look at 360 pixels, and 1 % at 1000,** for no more time. The encoder uses its largest blocks, of 32 × 32
-  pixels, more often. That's the mean of 229 public photos and scans that we didn't tune with. About half of them stay as they are, and
-  a few that are nearly empty become much smaller. All bytes together are 0.2 and 0.4 % fewer.
+
+**AVIF files of screenshots, charts and drawings are 5 to 6 % smaller with the same look.** For small blocks, the encoder compares more predictions
+there, also where it would have taken a palette: with letters and thin lines, much depends on the right one. Of 443 public pictures that we didn't tune with:
+
+| Without `quality` | At the same points of SSIMULACRA2 | As they are now | Points | Below 71 points |
+| --- | ---: | ---: | ---: | ---: |
+| 244 screenshots and charts, 360 pixels | -4.8 % | -5.1 % | 80.1 → 80.0 | 5 → 4 |
+| 211 of them, 1000 pixels | -6.1 % | -4.9 % | 78.7 → 78.8 | 4 → 4 |
+| 199 drawings and logos, 360 pixels | -5.0 % | -2.1 % | 84.8 → 85.2 | 2 → 1 |
+| 151 of them, 1000 pixels | -6.3 % | -2.6 % | 85.9 → 86.5 | 0 → 0 |
+
+- With a `quality` of your own from 45 to 75, files are 0.5 to 5 % smaller, and have 0.2 to 1.1 points more.
+- On an AMD EPYC 9V74, a screenshot takes 4.4 ms instead of 4.1 at 360 pixels, and 11.1 instead of 10.2 at 1000. A drawing takes 0.2 and 0.6 ms more.
+- Without `quality`, the guess knows about this, so screenshots get smaller and look as before. Many drawings have the lowest quality that there is already, so
+  they also look better.
+
+**AVIF files of photos are 0.5 % smaller with the same look at 360 pixels, and 1 % at 1000,** for no more time. The encoder uses its largest blocks, of 32 × 32
+pixels, more often. That's the mean of 229 public photos and scans that we didn't tune with. About half of them stay as they are, and
+a few that are nearly empty become much smaller. All bytes together are 0.2 and 0.4 % fewer.
 
 **With `effort: "small"`, AVIF files are 5 to 7 % smaller than with the usual effort of 0.12.0 and the same look.** Until now, that was 2 to 5 %. Where it
 isn't clear if one large block or four small ones are better, the encoder codes an area in both ways, and keeps what costs less. For public pictures that we

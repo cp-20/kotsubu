@@ -6,6 +6,8 @@
 /* So many points more than the target are wanted for animations with the color of each pixel, because those of drawings have smaller steps than still
  * ones, and the guess for them has the steps of still photos. */
 #define MORE_FOR_ANIMATED 3
+/* and for drawings with EFFORT_FAST: the weights fit the usual effort, which looks for better predictions in them. */
+#define MORE_FOR_FAST 1.5f
 /* In drawings and screenshots with fewer macroblocks, some lines of text decide about the points, which is hard to guess. Their files are small. */
 #define SMALL_DRAWING 80
 
@@ -25,7 +27,7 @@ avif_points(const Look *l, int halved, int animated, int drawn, int quality)
 	static const AvifWeights all[3] = {
 		{ { 88.829f, { -7.4607f, 0.23051f, -1.3366f, -2.4257f, -0.30247f, -0.18279f, 0.60935f, -0.57216f }, 45.889f, -201.05f, -6.1363f, -0.78664f, 1.6846f, 0.4537f, -71.935f, 72.228f, -27.34f },
 			{ 0.46499f, 0.8337f }, -0.13908f, -0.3237f },
-		{ { 89.929f, { 2.72f, -0.4739f, -0.56484f, -3.1261f, 0.019077f, -0.34588f, 0, -0.83134f }, 75.064f, -378.37f, -3.6368f, -1.4973f, 1.6354f, -11.102f, -71.708f, 75.565f, 0 },
+		{ { 91.429f, { 2.72f, -0.4739f, -0.56484f, -3.1261f, 0.019077f, -0.34588f, 0, -0.83134f }, 75.064f, -378.37f, -3.6368f, -1.4973f, 1.6354f, -11.102f, -71.708f, 75.565f, 0 },
 			{ -0.40073f, 0.27619f }, 0, 0 },
 		{ { 97.567f, { 0.41989f, -1.6995f, -1.084f, -2.5506f, -0.53374f, 0.12658f, -1.1697f, -1.0625f }, -52.789f, -195.85f, -6.0407f, -2.0612f, 1.5591f, 0, 0, 0, 0 },
 			{ -1.1369f, 1.1996f }, 0, 0 },
@@ -45,14 +47,14 @@ is_drawn(const Looks *l)
 }
 
 int
-avif_quality(const Looks *l, int halved, int animated, int usual)
+avif_quality(const Looks *l, int halved, int animated, enum Effort effort, int usual)
 {
 	Look look;
 	find_look(&look, l);
 	if (!look.known)
 		return usual;
 	const int drawn = !animated && is_drawn(l), most = animated ? usual : halved ? MOST_HALVED_AVIF : MOST_AVIF;
-	const float target = LOOK_TARGET + (animated && !halved ? MORE_FOR_ANIMATED : 0);
+	const float target = LOOK_TARGET + (animated && !halved ? MORE_FOR_ANIMATED : drawn && effort == EFFORT_FAST ? MORE_FOR_FAST : 0);
 	int quality = drawn && (l->width >> 4) * (l->height >> 4) >= SMALL_DRAWING ? LEAST_DRAWN_AVIF : LEAST_AVIF;
 	while (quality < most && avif_points(&look, halved, animated, drawn, quality) < target) LOOP(lessens(most - quality))
 		quality++;

@@ -16,12 +16,13 @@ check(void)
 	const int noise = 1 << some(8), busy = 1 + some(100);
 	for (size_t i = 0; i < size; i++)
 		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
+	const enum Effort effort = some(3);
 	const Looks l = { data, input, width, height, input != LOOK_RGBA, { NULL } };
-	const int quality = avif_quality(&l, halved, animated, usual);
+	const int quality = avif_quality(&l, halved, animated, effort, usual);
 	Look look;
 	find_look(&look, &l);
 	const int drawn = !animated && av1_is_drawn(&(Av1Picture) { .rgba = input == LOOK_RGBA ? data : NULL, .planes = { data }, .stride = input == LOOK_RGBA ? 4 * width : (width + 15) & ~15 }, width, height, 0);
-	const float target = 75 + (animated && !halved ? 3 : 0);
+	const float target = 75 + (animated && !halved ? 3 : drawn && effort == EFFORT_FAST ? 1.5f : 0);
 	const int first = drawn && (width / 16) * (height / 16) >= 80 ? 45 : 55, most = animated ? usual : halved ? 74 : 80;
 	if (!look.known || most <= first) {
 		if (quality != usual)
