@@ -459,6 +459,19 @@ export default [
 ];
 
 export const programs = [
+    ["a gap is ignored unless two words follow it", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "w < words ∧ population", "w + 2 < words ∧ population"],
+    ["a group checks only its first fifteen entries", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "population own (16 * w) 16 = 0", "population own (16 * w) 15 = 0"],
+    ["a singleton is taken as a correction gap", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "population own (16 * w) 16 = 0", "population own (16 * w) 16 = 1"],
+    ["the gap belongs to the next token after the right one", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "rank own (16 * w) = k", "rank own (16 * w) + 1 = k"],
+    ["a byte subtraction reads one lower lane", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "stop % 256 + 256", "stop % 256 + 255"],
+    ["the position before the first token is zero", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "start + 255", "start + 256"],
+    ["an index loses its high bit before subtraction", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "stop % 256 + 256", "stop % 128 + 256"],
+    ["fourteen corrections still go through the short form", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "14 < distance start stop", "15 < distance start stop"],
+    ["the last short correction count gets marked", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "14 < distance start stop", "13 < distance start stop"],
+    ["a wrapped distance ignores the gap scan", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "∨ gap own words (rank own stop)", "∨ False"],
+    ["wide gaps require both tests to fire", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "14 < distance start stop ∨ gap", "14 < distance start stop ∧ gap"],
+    ["an empty group is sought before thirty entries", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "(long : start + 31 ≤ stop)", "(long : start + 30 ≤ stop)"],
+    ["the correction bound counts the token itself", "proofs/Spec/JpegACWrap.lean", "Spec.JpegACWrap", "stop - start ≤ 13 ∧ distance", "stop - start ≤ 12 ∧ distance"],
     ["a refinement cursor starts in word one", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "def first : Cursor := ⟨0, 0⟩", "def first : Cursor := ⟨1, 0⟩"],
     ["the initial base already counts a sign", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "def first : Cursor := ⟨0, 0⟩", "def first : Cursor := ⟨0, 1⟩"],
     ["the population starts in the second byte", "proofs/Spec/JpegACCursor.lean", "Spec.JpegACCursor", "population own (16 * c.word) 16", "population own (16 * c.word + 8) 16"],
