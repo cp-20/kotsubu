@@ -171,9 +171,23 @@ main(int argc, char **argv)
 		for (int k = 0; k < 2; k++) {
 			if (w >= 16 && h >= 16)
 				compare(&both[k]);
-			const int usual = 1 + some(100), quality = webp_quality(&both[k], usual), small = w / 16 * (h / 16) < SMALLEST;
+			const int usual = 1 + some(100), quality = webp_quality(&both[k], usual, some(2)), small = w / 16 * (h / 16) < SMALLEST;
 			if (small ? quality != usual : quality < LEAST_WEBP || quality > MOST_WEBP)
 				fail("quality %d for %d x %d, where %d is usual", quality, w, h, usual);
+			/* The canvas of an animation has its colors somewhere else. */
+			if (k && both[1].input == LOOK_WEBP_PLANES) {
+				const int half = stride / 2, lines = (h + 1) / 2;
+				uint8_t *const apart[2] = { malloc(half * lines), malloc(half * lines) };
+				for (int c = 0; c < 2; c++)
+					memcpy(apart[c], planes + stride * rows + c * (half * (rows / 2)), half * lines);
+				Looks other = both[1];
+				other.colors[0] = apart[0], other.colors[1] = apart[1];
+				Look here, there;
+				find_look(&here, &both[1]), find_look(&there, &other);
+				if (memcmp(&here, &there, sizeof(here)))
+					fail("other facts for %d x %d if the colors are apart", w, h);
+				free(apart[0]), free(apart[1]);
+			}
 			below += !small && quality < 60;
 			more += !small && quality > 80;
 		}

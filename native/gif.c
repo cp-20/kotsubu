@@ -502,8 +502,6 @@ PROMISE(
 	if (g->kind != GIF_COLORS && !d->pixels && !d->shrink && !d->video) {
 		d->planes = planes_new(w, h, img->width, img->height);
 		d->video = d->planes != NULL;
-		if (d->video)
-			planes_slack(d->planes, vp8_step(config->quality));
 		status = d->video ? 0 : 413;
 	}
 	else if (!d->video && !d->shrink && (img->width != w || img->height != h)) {
@@ -571,7 +569,7 @@ PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(d->video)
 	writes(READS_FRAME(d) PALETTE_VARIABLES)
-	INSIDE_PROGRESS(writes(whole(d->movie), whole(d->planes->y), whole(d->planes->marks); IF_ANY(d->planes->sums)))
+	INSIDE_PROGRESS(writes(whole(d->movie), whole(d->planes->y), whole(d->planes->marks), d->planes->slack, d->planes->partial; IF_ANY(d->planes->sums)))
 	gives(d->index == before(d->index))
 	gives(REFUSES(returned))
 )
@@ -580,6 +578,8 @@ PROMISE(
 	const Gif *const g = d->gif;
 	view_facts(d->planes);
 	(void) product(g->height, g->width);
+	/* The first frame can change the quality. */
+	planes_slack(d->planes, movie_step(d->movie));
 	const Rect changed = planes_update(d->planes, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame->changed, g->marks);
 	const Vp8Planes canvas = planes_view(d->planes);
 	const int status = movie_add_planes(d->movie, img, frame->delay * 10, changed, &canvas, planes_marks(d->planes));
@@ -647,10 +647,10 @@ PROMISE(
 
 /* Go on with planes. The movie already has the frames before. */
 static int
-change_to_planes(Image *img, GifProgress *d, const Settings *config)
+change_to_planes(Image *img, GifProgress *d)
 PROMISE(
 	PROGRESS_NEEDS(img, d)
-	needs(object(config, sizeof(Settings)) && d->index > 0 && d->begun)
+	needs(d->index > 0 && d->begun)
 	writes(NEW_FRAME(img, d))
 	INSIDE_PROGRESS(writes(whole(d->gif), whole(d->movie)) RELEASE_SHRINK(d))
 	gives(d->index == before(d->index) && d->begun && missing(img->frame) && NEEDS_PIXELS(img, d))
@@ -674,7 +674,7 @@ PROMISE(
 	if (!status) {
 		(void) product(h, w);
 		exchanged(img->width, img->height);
-		planes_slack(d->planes, vp8_step(config->quality));
+		planes_slack(d->planes, movie_step(d->movie));
 		(void) planes_update(d->planes, d->gif->canvas, d->gif->words, (Rect) { 0, 0, w, h }, marks);
 		const uint32_t *const shown = movie_screen(d->movie, img);
 		if (shown)
@@ -731,7 +731,7 @@ PROMISE(
 		if (!status && d->index == d->asks && d->index < d->scan.count)
 			status = ask_movie(img, d, &losses);
 		if (!status && losses)
-			status = change_to_planes(img, d, config);
+			status = change_to_planes(img, d);
 		if (status)
 			return status;
 	}

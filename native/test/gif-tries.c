@@ -45,6 +45,7 @@ Movie *movie_new(const Image *img, const Settings *config) { (void) img, (void) 
 void movie_free(Movie *m) { free(m); }
 int movie_add(Movie *m, const Image *img, unsigned duration, Rect changed, const uint16_t *marks, Rect squares) { (void) m, (void) img, (void) duration, (void) changed, (void) marks, (void) squares; return 0; }
 int movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect changed, const Vp8Planes *canvas, const uint16_t *marks) { (void) m, (void) img, (void) duration, (void) changed, (void) canvas, (void) marks; return 0; }
+int movie_step(const Movie *m) { (void) m; return 20; }
 int movie_losses(Movie *m, int *losses) { *losses = m->losses; return 0; }
 const uint32_t *movie_screen(Movie *m, const Image *img) { (void) m, (void) img; return NULL; }
 int movie_finish(Movie *m, unsigned loops, Output *out) { (void) m, (void) loops, (void) out; return 0; }

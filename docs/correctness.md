@@ -76,7 +76,8 @@ pictures if `time_for_file` or `time_for_drawing` in [format-choice.c](../native
 factors between the colors: `survey_all`, `survey_quarters`, `predict_view`, `refine_factors`, `write_quarters`, `hide_colors`, `clear_hidden`, `way_for_all`, `is_late` and the functions that they call are new,
 and `copy_view`, `view`, `predict_band`, `count_noisy`, `relate_all`, `write_photo_head`, `write_drawing_tokens`, `write_photo`, `write_gradient`, `write_from_left`, `write_predicted`, `write_smaller`,
 `write_best`, `write_steady`, `write_chosen`, `write_as`, `write_checked`, `try_part`, `photo_begin` and `vp8l_any` have changed for that. [One test](../native/test/predict.c) compares them with plain code. The
-code that chooses the quality, [look.c](../native/look.c), [jpeg-look.c](../native/jpeg-look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c), and `write_jpeg` in codec.c has changed for it.
+code that chooses the quality, [look.c](../native/look.c), [jpeg-look.c](../native/jpeg-look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c), and `write_jpeg` in codec.c has changed for it. For WebP animations, `choose_quality`
+in webp.c calls it, and `movie_add`, `movie_add_planes` there and `send_planes` in [gif.c](../native/gif.c) have changed.
 In [webp-near.c](../native/webp-near.c), colors can move farther with `quality: "auto"`: `move_colors`, `may_change` and `change_less` are new, and `side_of`, `nearest`, `keep_shade`,
 `most_power`, `change_row`, `change_rows` and `simplify_colors` have changed, like `make_simpler` and `try_simpler` in webp.c, which call it. The [test](../native/test/webp-near.c) knows both ways.
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is

@@ -16,7 +16,7 @@ check(void)
 	const int noise = 1 << some(8), busy = 1 + some(100);
 	for (size_t i = 0; i < size; i++)
 		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
-	const Looks l = { data, input, width, height, input != LOOK_RGBA };
+	const Looks l = { data, input, width, height, input != LOOK_RGBA, { NULL } };
 	const int quality = avif_quality(&l, halved, animated, usual);
 	Look look;
 	find_look(&look, &l);

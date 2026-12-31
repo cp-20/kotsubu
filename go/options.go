@@ -36,8 +36,8 @@ var contentTypes = map[Format]string{
 	TIFF: "image/tiff", BMP: "image/bmp", AVIF: "image/avif", HEIC: "image/heic",
 }
 
-// AutoQuality is the default of Options.Quality, like 0. It looks at a still picture first, or at the first frame of an AVIF animation, and gives the
-// file the quality that this picture needs: WebP from 50 to 88, AVIF from 45 to 80, and JPEG from 60 to 88. Other files get a fixed one, which is enough for nearly all pictures.
+// AutoQuality is the default of Options.Quality, like 0. It looks at a still picture first, or at the first frame of an animation, and gives the
+// file the quality that this picture needs: WebP from 50 to 88, AVIF from 45 to 80, and JPEG from 60 to 88. If a later frame of a WebP animation needs more, the rest gets that.
 const AutoQuality = -1
 
 // Effort weighs time against bytes, for about the same look.

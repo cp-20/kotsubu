@@ -9,6 +9,19 @@ fewer bytes on average, or 1.0 % with `accept` for AVIF and WebP, and 0.6 % and 
 0.3 % on average. None of the changed files has less than 78 points of SSIMULACRA2, and 6 are more than 1 % larger, by up to 66 bytes. It takes no more time.
 Files with a `quality` or with `lossless: true` stay the same, byte for byte.
 
+**WebP animations without `quality` get the quality that they need, too.** Until now, all of them had Q80. Now it's between Q50 and Q88, as for still pictures: what the first
+frame needs, and more from there on if a later one needs that. For public recordings, stickers and other animations, with up to 12 frames of each:
+
+| | Animations | Bytes, on average | Frames below 71 points | With one quality for all and the same bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 360 pixels | 238 | -11.8 % | 133 → 157 of 2,624 | 221 |
+| 1000 pixels | 160 | -8.4 % | 148 → 120 of 1,782 | 195 |
+
+- These frames have 80 points on average instead of 82, and 79 instead of 81.
+- 31 and 37 of the files are more than 1 % larger, because Q80 was too little: up to 1.6 times at 360 pixels, and 2.2 times at 1000. All bytes together are 11.6 % and 3.3 % less.
+- It takes 0.3 ms longer at 360 pixels and 0.1 at 1000 (medians, of 17 and 22 ms). Animations that get larger take 11 % longer on average.
+- With a `quality`, animations stay the same, byte for byte. `quality: 80` gives the files of before.
+
 ## 0.12.0
 
 ### Read this before you update

@@ -40,6 +40,9 @@ PROMISE(
  * transparent pixels have to be zero, as always. */
 int movie_compares(const Movie *m)
 PROMISE(needs(MOVIE(m)) writes() gives(returned == 0 || returned == 1));
+/* The step of the waves of brightness for the quality until now. Changes that are too small for it can stay out of the next canvas. */
+int movie_step(const Movie *m)
+PROMISE(needs(MOVIE(m)) writes() gives(returned >= 0 && returned <= 1000));
 /* Add the canvas in img->frame. A lossy frame can need the colors around
  * the changed rectangle. marks tells which of its pixels changed, see
  * marks.h, or is NULL. A word follows the last one. If the pixels come from a

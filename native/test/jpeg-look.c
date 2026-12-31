@@ -17,7 +17,7 @@ check(void)
 	const int noise = 1 << some(9), busy = 1 + some(100);
 	for (size_t i = 0; i < size; i++)
 		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
-	const Looks l = { data, input, width, height, input != LOOK_BGRA };
+	const Looks l = { data, input, width, height, input != LOOK_BGRA, { NULL } };
 	int halved = shared != 0;
 	const int before = halved, quality = jpeg_quality(&l, &halved, may_change, usual);
 	Look look;

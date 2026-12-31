@@ -165,8 +165,9 @@ load_planes(Square *q, const Looks *l, int column, int row)
 	const int stride = (l->width + 15) & ~15, narrow = l->input == LOOK_WEBP_PLANES, side = l->input == LOOK_WHOLE ? 16 : 8;
 	const size_t all = LOOKS_BLOCKS(l);
 	load_plane(q->light[0], l->data + (size_t) row * 16 * stride + 16 * column, stride, 16, narrow ? 16 : 0, narrow ? 255 / 219.f : 1);
-	const uint8_t *p = l->data + all + (size_t) row * side * (stride / 16 * side) + side * column;
-	for (int c = 0; c < 2; c++, p += all / 256 * side * side) {
+	for (int c = 0; c < 2; c++) {
+		const uint8_t *const from = l->colors[0] ? l->colors[c] : l->data + all + c * (all / 256 * side * side);
+		const uint8_t *const p = from + (size_t) row * side * (stride / 16 * side) + side * column;
 		vec whole[16][4];
 		load_plane(side == 16 ? whole[0] : q->colors[c][0], p, stride / 16 * side, side, 128, narrow ? 255 / 224.f : 1);
 		if (side == 16)
@@ -332,14 +333,15 @@ webp_points(const Look *l, int quality)
 }
 
 int
-webp_quality(const Looks *l, int usual)
+webp_quality(const Looks *l, int usual, int moving)
 {
 	Look look;
 	find_look(&look, l);
 	if (!look.known)
 		return usual;
+	const float target = LOOK_TARGET + (moving ? MORE_FOR_FRAMES : 0);
 	int quality = LEAST_WEBP;
-	while (quality < MOST_WEBP && webp_points(&look, quality) < LOOK_TARGET) LOOP(lessens(MOST_WEBP - quality))
+	while (quality < MOST_WEBP && webp_points(&look, quality) < target) LOOP(writes(quality) keeps(quality >= LEAST_WEBP && quality <= MOST_WEBP) lessens(MOST_WEBP - quality))
 		quality++;
 	return quality;
 }

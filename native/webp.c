@@ -938,7 +938,7 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 	const Settings *const config = &own;
 	/* A file from a JPEG picture starts with this byte. */
 	if (own.look && !own.lossless && !img->careful)
-		own.quality = webp_quality(&(Looks) { img->planes ? img->planes : img->frame, img->planes ? LOOK_WEBP_PLANES : LOOK_BGRA, img->width, img->height, img->type == 0xff }, own.quality);
+		own.quality = webp_quality(&(Looks) { img->planes ? img->planes : img->frame, img->planes ? LOOK_WEBP_PLANES : LOOK_BGRA, img->width, img->height, img->type == 0xff }, own.quality, 0);
 	img->effort = config->effort;
 	img->smooth = 0;
 	if (!img->careful) {
@@ -1207,6 +1207,8 @@ struct Movie {
 	uint32_t *screen;
 	uint16_t *seen;
 	int step;                    /* of waves of brightness */
+	/* How often choose_quality() has looked at a canvas, and how much changed since the last time, in 64ths of the canvas */
+	int looks, changed;
 	/* The bytes of the first frame if it has losses, or 0, those of the later ones, and how many more these would need if all of them had
 	 * losses, too */
 	size_t first, later, spared;
@@ -2220,7 +2222,10 @@ enum { LEAST_SHARE = 80, MOST_SHARE = 170, MOST_EXACT = 1 << 19, MOST_WORK = 8 *
 	(m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && SLOTS_OF(m) && ONE_OR_NONE((m)->begun) && ONE_OR_NONE((m)->remembers) && \
 	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && ONE_OR_NONE((m)->leaves) && ONE_OR_NONE((m)->mixes) && ((m)->leaves || !(m)->mixes) && ONE_OR_NONE((m)->has_png) && \
 	(!(m)->begun || !(m)->config.lossless || ((m)->codes && (m)->waiting == 0)) && (!(m)->careful || (m)->waiting == 0) && \
-	((m)->begun ? !(m)->is_png : (m)->waiting == 0) && (m)->step >= 0 && (m)->step <= 1000)
+	((m)->begun ? !(m)->is_png : (m)->waiting == 0) && (m)->step >= 0 && (m)->step <= 1000 && \
+	(m)->looks >= 0 && (m)->looks <= MOST_LOOKS && (m)->changed >= 0 && (m)->changed <= MOST_CHANGED)
+/* After so many looks, the quality of an animation stays. */
+enum { MOST_LOOKS = 12, LOOK_AGAIN = 13, MOST_CHANGED = LOOK_AGAIN << MOST_LOOKS };
 #define ONE_OR_NONE(flag) ((flag) == 0 || (flag) == 1)
 #define VISIBLE_SIZE(m) PRODUCT((m)->height, (m)->width)
 #define SCREEN_BYTES(m) (4 * PRODUCT((m)->height, (m)->width))
@@ -4097,10 +4102,58 @@ PROMISE(
 	return r;
 }
 
+/* Choose the quality for this canvas and those after it: what the first one needs, or a higher one if a later canvas needs that. A part that didn't
+ * change since the last look can't tell anything new, so the second look is after a fifth of the canvas changed. Each one after that waits for twice as
+ * much as the one before, because a look takes about 0.1 ms. Returns an HTTP status, or 0. */
+static int
+choose_quality(Movie *m, const Image *img, const Looks *look, Rect r)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && VP8L_SIDES(img->width, img->height) && IN_CANVAS(r, img->width, img->height))
+	needs(object(look, sizeof(Looks)) && look->width == img->width && look->height == img->height && LOOKS_FIT(look))
+	NEXT_MOVIE(m, BETWEEN_CALLS)
+	SHOW_CANVAS
+	INSIDE_MOVIE(writes(m->begun: bytes(m->head + 20, 1)) CLOSE_ENCODERS(m))
+	writes(whole(m), heap)
+	gives(m->width == before(m->width) && m->height == before(m->height) && ONE_OR_NONE(m->leaves))
+	gives(m->leaves == before(m->leaves))
+	gives(before(m->leaves) ? stayed(m->screen) : missing(m->screen))
+	gives(before(m->leaves) ? stayed(m->seen) : missing(m->seen))
+)
+{
+	open_movie(BETWEEN_CALLS, m);
+	int status = 0;
+	const int w = m->width, h = m->height;
+	if (m->config.look && !m->is_png && !m->config.lossless && !m->careful && m->looks < MOST_LOOKS && w == img->width && h == img->height) {
+		exchanged(w, h);
+		m->changed = between(0, m->changed + (int) (((uint64_t) product(r.h, r.w) << 6) / product(h, w)), MOST_CHANGED);
+		if (!m->looks || m->changed >= LOOK_AGAIN << (m->looks - 1)) {
+			const int quality = webp_quality(look, between(1, m->config.quality, 100), 1);
+			if (!m->looks || quality > m->config.quality) {
+				/* The encoder has one quality. */
+				if (m->begun && m->lossy.open)
+					status = flush(m, m->frames - m->waiting);
+				close_encoders(m);
+				m->config.quality = quality;
+				m->step = vp8_step(quality);
+			}
+			m->looks++;
+			m->changed = 0;
+		}
+	}
+	check_movie(BETWEEN_CALLS, m);
+	return status;
+}
+
 int
 movie_compares(const Movie *m)
 {
 	return m->leaves && !m->is_png;
+}
+
+int
+movie_step(const Movie *m)
+{
+	return vp8_step(m->config.quality);
 }
 
 /* Proof: closed-tables */
@@ -4109,7 +4162,9 @@ movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t 
 {
 	if (m->is_png)
 		return add_png(m, img, duration, r, marks ? marks : png_marks(m, img, r));
-	const int status = prepare_frame(m, img);
+	int status = choose_quality(m, img, &(Looks) { img->frame, LOOK_BGRA, img->width, img->height }, r);
+	if (!status)
+		status = prepare_frame(m, img);
 	exchanged(img->width, img->height);
 	if (status || !m->leaves)
 		return status ? status : add_picture(m, img, duration, r, marks, squares);
@@ -4254,7 +4309,10 @@ PROMISE(
 int
 movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect r, const Vp8Planes *planes, const uint16_t *marks)
 {
-	int status = prepare_frame(m, img);
+	int status = planes->stride != ((img->width + 15) & ~15) ? 0 :
+		choose_quality(m, img, &(Looks) { planes->y, LOOK_WEBP_PLANES, img->width, img->height, 0, { planes->u, planes->v } }, r);
+	if (!status)
+		status = prepare_frame(m, img);
 	/* Frames of planes always have losses. */
 	if (!status && m->config.lossless)
 		status = 500;
