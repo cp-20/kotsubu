@@ -2088,7 +2088,7 @@ PROMISE(
 
 /* The tokens for the level of entry i, which has place k in this block. Returns
  * how many there are. */
-/* Proof: values; separate; unwind put_odd_level.0:4 */
+/* Proof: values; separate; no-tables; unwind put_odd_level.0:4 */
 static int
 put_odd_level(uint16_t *t, const List *l, int i, const Blocks *b, int block, int k, int low)
 PROMISE(
