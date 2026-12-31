@@ -115,8 +115,14 @@ function textsOf(folder, name, texts = new Map()) {
     return texts;
 }
 
+// The successful check without a mistake leaves an immutable copy of
+// its sources. A change to a Lean theorem in that copy has exactly the
+// same C input. A change to a C file still needs a fresh translation.
+let checked;
+const generated = new Set();
+
 /** The same with Lean. The mistake has to be in this proof, and not in the translation. */
-async function definitions(folder, names, mistake) {
+async function definitions(folder, names, mistake, sameInput) {
     const cwd = join(folder, "native/proofs");
     // Claims.lean belongs to check.sh. Only a failed proof in Pieces.lean counts.
     // A failure to read the changed definition or to build the allocator does not.
@@ -136,8 +142,11 @@ async function definitions(folder, names, mistake) {
     const followed = [...new Set(modules.filter(name => /^Spec\.\w+Followed$/.test(name)).map(name => name.slice(5)))];
     const inputOf = name => "proofs/" + name.replaceAll(".", "/") + ".lean";
     if (followed.length) {
-        const written = await run("node", [join(cwd, "memory/lean.mjs"), "--write", ...followed]);
-        if (!written.good) return { text: written.text };
+        if (!sameInput || followed.some(name => !generated.has(name))) {
+            const written = await run("node", [join(cwd, "memory/lean.mjs"), "--write", ...followed]);
+            if (!written.good) return { text: written.text };
+            if (!mistake) for (const name of followed) generated.add(name);
+        }
     } else if (names.some(name => !programs.some(([, source, proof]) => proof === name && source === inputOf(name)))) {
         return { text: `No program is a part of ${names.join(", ")}.` };
     }
@@ -191,16 +200,22 @@ async function proven(folder, names, mistake, env = {}) {
 async function check(names, mistake, last, ...options) {
     const folder = mkdtempSync(join(build, "planted-")), begin = Date.now();
     try {
-        cpSync(native, join(folder, "native"), { recursive: true, filter: file => !["node_modules", ".lake"].includes(basename(file)) });
-        if (mistake) writeFileSync(join(folder, "native", mistake[1]), planted(native, mistake));
-        const { accepted, reasons, text, again } = lean ? await definitions(folder, names, mistake) : compiled ? await results(folder, names, mistake) : await proofs(folder, names, mistake, ...mistake ? ["--results", known] : [], ...options);
+        const sameInput = lean && checked && mistake?.[1].endsWith(".lean") && !names.includes("Pieces") && !mistake[1].endsWith("Followed.lean");
+        const source = sameInput ? join(checked, "native") : native;
+        cpSync(source, join(folder, "native"), { recursive: true, filter: file => !["node_modules", ".lake"].includes(basename(file)) });
+        if (mistake) writeFileSync(join(folder, "native", mistake[1]), planted(source, mistake));
+        const { accepted, reasons, text, again } = lean ? await definitions(folder, names, mistake, sameInput) : compiled ? await results(folder, names, mistake) : await proofs(folder, names, mistake, ...mistake ? ["--results", known] : [], ...options);
         const right = mistake ? Boolean(reasons) : accepted, answer = mistake ? "refused" : "accepted", time = mistake && again ? "as before" : `${Math.round((Date.now() - begin) / 1000)} s`;
         const about = `${mistake?.[0] ?? "no mistake"} (${names.join(", ")}, ${time})`;
         if (!right && !accepted && !last) return undefined;
         console.log(right ? `${answer}: ${about}${reasons ? `\n${reasons.trimEnd()}` : ""}` : `NOT ${answer.toUpperCase()}: ${about}\n${text.slice(-3000).trimEnd()}`);
+        if (lean && !mistake && right && generated.size) {
+            checked = folder;
+            process.once("exit", () => rmSync(folder, { recursive: true, force: true }));
+        }
         return right;
     } finally {
-        rmSync(folder, { recursive: true, force: true });
+        if (folder !== checked) rmSync(folder, { recursive: true, force: true });
     }
 }
 
