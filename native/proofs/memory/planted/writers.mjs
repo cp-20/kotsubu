@@ -439,6 +439,20 @@ export default [
 ];
 
 export const programs = [
+    ["raw corrections retain one bit of their kind", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "t i % 2 ^ 23", "t i % 2 ^ 24"],
+    ["one correction word has fifteen positions", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "min 16 (n - 16 * i)", "min 15 (n - 16 * i)"],
+    ["adjacent groups share one correction bit", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "min 16 (n - 16 * i)", "min 16 (n - 15 * i)"],
+    ["raw correction tokens take the next word's payload", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "⟨width n i, payload t i⟩", "⟨width n i, payload t (i + 1)⟩"],
+    ["raw correction words appear in reverse order", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "(List.range k).map fun i => Fragments.raw", "(List.range k).reverse.map fun i => Fragments.raw"],
+    ["the code of a raw correction word can end in fourteen", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "t i / 2 ^ 23 = 15 + 16", "t i / 2 ^ 23 = 14 + 16"],
+    ["a raw correction word can contain no digit", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "0 < width n i ∧ t i", "0 ≤ width n i ∧ t i"],
+    ["the first unavailable bit of a raw correction is accepted", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "payload t i < 2 ^ width n i", "payload t i ≤ 2 ^ width n i"],
+    ["the entropy writer emits an extra raw group", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "Last.bits (payload t) n k := by", "Last.bits (payload t) n (k + 1) := by"],
+    ["the last correction starts a word earlier", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "Last.checked t start stop i := by", "Last.checked t start stop (i - 16) := by"],
+    ["a correction source omits its first bit", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "(List.range (stop - start)).map fun j =>", "(List.range (stop - start)).drop 1 |>.map fun j =>"],
+    ["the source bit index drops the partial word before it", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "(string ((start + j) / 16)).testBit", "(string (j / 16)).testBit"],
+    ["the raw source is read least significant digit first", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "(15 - (start + j) % 16)", "((start + j) % 16)"],
+    ["a short final raw word is never written", "proofs/Spec/JpegRawCorrections.lean", "Spec.JpegRawCorrections", "s.stream (words t (stop - start) ((stop - start + 15) / 16)) =", "s.stream (words t (stop - start) ((stop - start) / 16)) ="],
     ["a refinement sign has the opposite value", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "⟨1, positive.toNat⟩", "⟨1, (!positive).toNat⟩"],
     ["the refinement digit takes two bits", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "⟨1, positive.toNat⟩", "⟨2, positive.toNat⟩"],
     ["the sign token includes a correction in the run", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "Kinds.token 0 z (1 + w.size)", "Kinds.token 0 (z + 1) (1 + w.size)"],
