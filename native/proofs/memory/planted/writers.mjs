@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the partial final mask word is not counted", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "(n + 15) / 16", "n / 16"],
+    ["the last valid slot is placed beyond its mask", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "stop < 16 * words n", "stop + 1 < 16 * words n"],
+    ["the end uses the position preceding the watch", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "(flags xs) stop\n  ACReadEnd.held", "(flags xs) (stop - 1)\n  ACReadEnd.held"],
+    ["the gap contains its own ending marker", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "(stop - first) (words n) v", "(stop - first + 1) (words n) v"],
+    ["the end reads a correction bit from the next position", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "ACTailWords.corrections xs stop)", "ACTailWords.corrections xs (stop + 1))"],
+    ["the selected slot is the one after the prefix", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "held xs n left.length v", "held xs n (left.length + 1) v"],
+    ["the correction state starts with an invented bit", "proofs/Spec/JpegRefinementWatch.lean", "Spec.JpegRefinementWatch", "(pending left [])", "(pending left [true])"],
     ["the entropy writer skips the first byte", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "(packed scan ps ++ tail)", "((packed scan ps).tail ++ tail)"],
     ["the entropy writer reads one extra token", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "(written scan 0 ps).length w", "((written scan 0 ps).length + 1) w"],
     ["the input tail comes before the token bytes", "proofs/Spec/JpegRefinementFile.lean", "Spec.JpegRefinementFile", "packed scan ps ++ tail", "tail ++ packed scan ps"],
