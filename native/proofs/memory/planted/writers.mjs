@@ -439,6 +439,21 @@ export default [
 ];
 
 export const programs = [
+    ["the correction path reverses the known bits", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "xs.filterMap id", "(xs.filterMap id).reverse"],
+    ["a zero in the path takes a correction bit", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "xs.filterMap id", "xs.map (fun v => v.getD false)"],
+    ["a vacant refinement position counts twice", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "none :: xs => zeros xs + 1", "none :: xs => zeros xs + 2"],
+    ["a known level also counts against the zero run", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "some _ :: xs => zeros xs", "some _ :: xs => zeros xs + 1"],
+    ["one correction bit moves a value toward zero", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "v + v.sign *", "v - v.sign *"],
+    ["a negative coefficient receives the adjustment of a positive one", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "v + v.sign *", "v + 1 *"],
+    ["the lowest refinement digit is doubled", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "(b.toNat : Int) * 2 ^ low", "(b.toNat : Int) * 2 ^ (low + 1)"],
+    ["the correction cursor consumes one bit for a zero", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "none => { c with k := c.k + 1 }", "none => { c with k := c.k + 1, bit := c.bit + 1 }"],
+    ["an occupied refinement position consumes two bits", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "some b => { c with bit := c.bit + 1 }", "some b => { c with bit := c.bit + 2 }"],
+    ["the carried end is reset while crossing a zero", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "none => { c with k := c.k + 1 }", "none => { c with k := c.k + 1, ends := 0 }"],
+    ["the path may skip an occupied position as a zero", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "c.k ≤ scan.last → c.levels[c.k]! = 0 →", "c.k ≤ scan.last → c.levels[c.k]! ≠ 0 →"],
+    ["the correction path may read one place beyond the band", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "c.k ≤ scan.last → c.levels[c.k]! ≠ 0 →", "c.k ≤ scan.last + 1 → c.levels[c.k]! ≠ 0 →"],
+    ["one pending zero can terminate the correction path", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "\n  scan.last < c.k ∨ left = 0 ∧", "\n  scan.last < c.k ∨ left ≤ 1 ∧"],
+    ["the path stops on the last position before reading it", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "\n  scan.last < c.k ∨ left = 0 ∧", "\n  scan.last ≤ c.k ∨ left = 0 ∧"],
+    ["the correction scan may run out of steps one level early", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "room : xs.length ≤ fuel", "room : xs.length ≤ fuel + 1"],
     ["the refinement gap treats a byte as seven bits", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "1 0 % 256).toNat", "1 0 % 128).toNat"],
     ["the entry counts its own position in the list of zeros", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "1 0 % 256).toNat", "0 0 % 256).toNat"],
     ["the correction pass uses the position after the next entry", "proofs/Spec/JpegGapCount.lean", "Spec.JpegGapCount", "(place (i + 1) % 256 : Nat)", "(place (i + 2) % 256 : Nat)"],
