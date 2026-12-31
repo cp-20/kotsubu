@@ -605,6 +605,54 @@ exec "${real}" "$@"
     assert.ok(ordinary.length >= 4 && ordinary.every(s => /^0 [12]$/.test(s)), calls.join(", "));
 });
 
+// Report a memory limit to the driver without exhausting the machine. All
+// questions below the limit still go to the real CBMC.
+function limitedBatches(t, files, limit) {
+    const prove = tree(t, files), path = process.env.PATH;
+    const real = spawnSync("sh", ["-c", "command -v cbmc"], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(join(prove.root, "cbmc"), `#!/bin/sh
+n=0; next=0
+for x; do case "$x" in --property) n=$((n + 1)) ;; next.*) next=1 ;; esac; done
+if [ "$next" = 1 ] && [ "$n" -gt ${limit} ]; then
+    echo "out of memory" >&2
+    exit 6
+fi
+exec "${real}" "$@"
+`, { mode: 0o755 });
+    process.env.PATH = `${prove.root}:${path}`;
+    t.after(() => { process.env.PATH = path; });
+    return prove;
+}
+
+test("a large batch is divided without skipping a check", cbmc, t => {
+    const files = next("no-tables; batch 500");
+    const all = tree(t, files)("next");
+    assert.equal(all.status, 0, all.stdout);
+    const prove = limitedBatches(t, files, 2);
+    const { status, stdout } = prove("next");
+    assert.equal(status, 0, stdout);
+    const count = text => text.match(/^proven next .*: (\d+) checks /m)[1];
+    assert.equal(count(stdout), count(all.stdout));
+});
+
+test("a false promise in a large batch still fails in a search for a particular mistake", cbmc, t => {
+    const files = next("no-tables; batch 500");
+    files["next.c"] = files["next.c"].replace("gives(returned == 1)", "gives(returned == 1) gives(n[1] == 2)");
+    const prove = limitedBatches(t, files, 1);
+    for (const args of [[], ["--expect", "gives"]]) {
+        const { status, stdout } = prove("next", "", "", ...args);
+        assert.equal(status, 1, stdout);
+        assert.match(stdout, /this gives\(\) isn't true at the end/);
+    }
+});
+
+test("a single check that needs more memory has no proof", cbmc, t => {
+    const prove = limitedBatches(t, next("no-tables; batch 2"), 0);
+    const { status, stdout } = prove("next");
+    assert.equal(status, 1, stdout);
+    assert.match(stdout, /needs more than .* GB/);
+});
+
 test("z3 gets a question again if it doesn't answer", cbmc, t => {
     const prove = tree(t, next("z3")), path = process.env.PATH, real = spawnSync("sh", ["-c", "command -v z3"], { encoding: "utf8" }).stdout.trim(), first = join(prove.root, "first");
     // The first question to this z3 never has an answer.

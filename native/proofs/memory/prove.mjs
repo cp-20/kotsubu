@@ -78,6 +78,7 @@
 //   these promises have to say themselves which kind they are for.
 // - "batch 32" asks CBMC about at most 32 ordinary checks at once within each part, for large tables. It does not
 //   change which checks belong to the part. Those about reaching the end still go together.
+//   If a batch needs too much memory, CBMC tries the same checks in smaller batches.
 // - "separate" gives CBMC each condition of a promise on its own: "x || (a && b)" as "x || a" and
 //   "x || b". That is much faster for some functions with many conditions, and slower for others.
 // - "parts 3" makes three proofs, each for a third of the checks. That is for functions that take
@@ -618,6 +619,17 @@ function batches(group, size) {
     return result;
 }
 
+/** A large group can fail before the solver starts. With a batch limit,
+ *  retry smaller groups without changing the checks or the overall time.
+ *  Reachability stays together, even when it is the only thing left. */
+function divide(todo, group) {
+    if (group.length < 2) return false;
+    const split = batches(group, Math.ceil(group.length / 2));
+    if (split.length < 2) return false;
+    todo.unshift(...split);
+    return true;
+}
+
 /** z3 gets what is about calculations with pointers apart from what is about accesses, and what the called functions need apart from the rest. For
  *  read_prefix_code() (vp8l-codes.c), the first two take 20 s, but more than 400 s together. For deflate_push() (deflate.c), the other two take less than two
  *  minutes, and more than 15 together. This doesn't change what a part has, so older results still count. */
@@ -772,10 +784,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         const todo = matching.flatMap(group => batches(group, batch));
         while (todo.length) {
             const group = todo.shift(), together = "z3" in extra && group.length > 1, done = await solve(["--stop-on-fail", ...group.flatMap(check => ["--property", check])], together);
-            if (together && done.late) {
-                todo.unshift(group.slice(0, group.length >> 1), group.slice(group.length >> 1));
-                continue;
-            }
+            if (((together && done.late) || (batch && done.large)) && divide(todo, group)) continue;
             const [found] = listed(done.text.slice(done.text.lastIndexOf("\nViolated property:") + 1)), same = like.filter(({ check, text }) => group.includes(check) && text === found?.text);
             // CBMC can write the condition in a simpler form here. Then it's one of the checks at this place.
             const digest = found && createHash("sha256").update(found.condition).digest("hex");
@@ -799,10 +808,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
     for (const todo = asked.flatMap(group => batches(group, batch)); todo.length;) {
         const group = todo.shift(), together = "z3" in extra && group.length > 1 && !group[0].startsWith("harness.");
         const done = await solve(group.flatMap(check => ["--property", check]), together, ieee && !group[0].startsWith("harness."));
-        if (together && done.late) {
-            todo.unshift(group.slice(0, group.length >> 1), group.slice(group.length >> 1));
-            continue;
-        }
+        if (((together && done.late) || (batch && done.large)) && divide(todo, group)) continue;
         const { code, text } = done, [, count, all] = text.match(/^\*\* (\d+) of (\d+) failed/m) ?? [];
         const now = failures(text), good = text.match(/: SUCCESS$/gm)?.length ?? 0;
         // CBMC ends with 10 if any check fails. After most failures it doesn't know the result of some other checks.
