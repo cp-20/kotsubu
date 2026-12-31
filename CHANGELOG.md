@@ -34,7 +34,7 @@ other: these need other settings than photos. Compared with files of 0.10.0 for 
 | --- | ---: | ---: | ---: |
 | 244 screenshots and charts | -11 % | -12 % | 3.2 → 3.5 ms |
 | 199 drawings and logos | -14 % | -19 % | 3.1 → 3.2 ms |
-| 180 photos | -2 % | 0 % | 5.6 → 5.9 ms |
+| 180 photos | -1.4 % | -0.5 % | 5.6 → 5.9 ms |
 | 49 scans and comics | -2 % | -3 % | 7.4 → 7.7 ms |
 
 By butteraugli, another measure, it's 9 to 14 % for the first two. The times are means on an AMD EPYC 9V74, for some of the pictures.
