@@ -615,6 +615,16 @@ export default [
 ];
 
 export const programs = [
+    ["a short count of two blocks is still implicit", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "if 1 < n then change", "if 2 < n then change"],
+    ["the selected count is read out of the next short slot", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "ACEndSlot.write 1 marked k ws", "ACEndSlot.write 1 marked (k + 1) ws"],
+    ["a short count is sent as an extra correction token", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "(portion 1 n).map (TokenBuffer.value 1)", "(portion 2 n).map (TokenBuffer.value 1)"],
+    ["a short count is encoded relative to the following square", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "(portion 1 s.pending).map", "(portion 1 (s.pending + 1)).map"],
+    ["the short initial list omits the first coefficient", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "InitialSlots.slots x.marked scan.first x.levels", "InitialSlots.slots x.marked (scan.first + 1) x.levels"],
+    ["a single short end disappears before its own levels", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "if front s (describe scan x) then ACJoined", "if extra s (describe scan x) then ACJoined"],
+    ["a short square starts one slot behind its previous position", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "s.index + (slots scan s x).length", "s.index + 1 + (slots scan s x).length"],
+    ["the physical list starts from the preceding square", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "(ACJoined.expand ws s.index", "(ACJoined.expand ws 0"],
+    ["the short list reads its records from the following squares", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "(ACJoined.expand ws s.index (slots", "(ACJoined.expand ws.tail s.index (slots"],
+    ["the input level list takes the ending state instead of the initial one", "proofs/Spec/JpegShortEnd.lean", "Spec.JpegShortEnd", "= words scan s x := by", "= words scan (advance s (describe scan x)) x := by"],
     ["a short end is searched one place too late", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "((query k ws).1, visit", "((query (k + 1) ws).1, visit"],
     ["the update slips to the next short-band token", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "visit (change 1) k v ws", "visit (change 1) (k + 1) v ws"],
     ["a record at the requested slot is passed over", "proofs/Spec/JpegShortLookup.lean", "Spec.JpegShortLookup", "(earlier : s.index < k)", "(earlier : s.index ≤ k)"],
