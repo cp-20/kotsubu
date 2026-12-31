@@ -12,6 +12,9 @@ static struct { unsigned last, shared; } numbers;
 static Few *lane_few;
 /* The bits that are set in a byte */
 static uint8_t bit_list[256][8];
+#ifdef CBMC
+#include "proofs/memory/jpeg-zeros.h"
+#endif
 
 /* In promises: what changes with the tables and what they are used for. All of these, for the header */
 #define TABLES_WRITTEN numbers.shared, whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES, TABLES_SAID
@@ -1773,10 +1776,15 @@ typedef struct {
 } Fine;
 
 /* List the coefficients that are still zero up to the last one that is known, and 16 behind it.
- * This writes up to 32 bytes behind the last one that counts. */
+ * This writes up to 32 bytes behind the last one that counts. Proof: values; separate; no-tables; bytewise */
 INLINE void
 list_zeros(uint8_t *out, uint64_t zeros, int last_known)
-PROMISE(needs(object(out, 64 + 32) && last_known >= 0 && last_known <= 63) writes(whole(out)))
+PROMISE(
+	needs(object(out, 64 + 32) && last_known >= 0 && last_known <= 63)
+	writes(whole(out))
+	tells(ZERO_PREFIX(before(out), before(zeros), ZERO_FIRST(last_known)))
+	tells(ZERO_SUFFIX(before(out), before(zeros), ZERO_FIRST(last_known)))
+)
 {
 	static const uint8_t next[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 	uint8_t *const start = out;
@@ -1785,6 +1793,9 @@ PROMISE(needs(object(out, 64 + 32) && last_known >= 0 && last_known <= 63) write
 	do
 	LOOP(
 		writes(i, zeros, out, whole(start))
+		keeps(zeros == entered(zeros) >> (i & 63) && moved(out, start) == ZERO_WRITTEN(entered(zeros), i))
+		keeps(next[ZERO_AFTER & 15] == (ZERO_AFTER & 15))
+		keeps(ZERO_PREFIX(start, entered(zeros), i))
 		keeps(i >= 0 && i <= last_known && !(i & 7) && together(out, start) && moved(out, start) >= 0 && moved(out, start) <= i)
 		lessens(64 - i)
 	)
@@ -6063,13 +6074,25 @@ jpeg_reader_read(JpegReader *r, Image *img)
 JpegReader *
 jpeg_reader_new(void)
 {
+	only_proof(const int fill = !bit_list[2][0]; const uint8_t kept = bit_list[ZERO_BYTE][ZERO_SLOT];)
 	if (!bit_list[2][0])
 		for (int i = 0; i < 256; i++)
-		COUNTS(i, 256, whole(bit_list))
+		LOOP(
+			writes(i, whole(bit_list))
+			keeps(i >= 0 && i <= 256 && ZERO_BEFORE(i))
+			lessens(256 - i)
+		)
 			for (int j = 0, n = 0; j < 8; j++)
-			LOOP(writes(j, n, whole(bit_list)) keeps(j >= 0 && j <= 8 && n >= 0 && n <= j) lessens(8 - j))
+			LOOP(
+				writes(j, n, whole(bit_list))
+				keeps(j >= 0 && j <= 8 && n >= 0 && n <= j && n == ZERO_COUNT(i, j))
+				keeps(ZERO_BEFORE(i) && (i != ZERO_BYTE || ZERO_SAYS(ZERO_BYTE, j, n)))
+				lessens(8 - j)
+			)
 				if (i >> j & 1)
 					bit_list[i][n++] = j;
+	only_proof(__CPROVER_assert(fill ? ZERO_BEFORE(256) : bit_list[ZERO_BYTE][ZERO_SLOT] == kept,
+		"each bit comes after all the lower bits in its byte");)
 	JpegReader *const r = calloc(1, sizeof(*r));
 	if (!r)
 		return NULL;

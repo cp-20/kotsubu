@@ -4,6 +4,14 @@ import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
 export default [
+    ["the byte table lists the next bit in place of each set bit", reader, "jpeg_reader_new", "bit_list[i][n++] = j;", "bit_list[i][n++] = j + 1;", keeps],
+    ["the last pattern of eight bits has no row", reader, "jpeg_reader_new", "for (int i = 0; i < 256; i++)\n\t\tLOOP(\n\t\t\twrites(i, whole(bit_list))", "for (int i = 0; i < 255; i++)\n\t\tLOOP(\n\t\t\twrites(i, whole(bit_list))", "each bit comes after all the lower bits in its byte"],
+    ["one selected bit erases the previous position", reader, "jpeg_reader_new", "bit_list[i][n++] = j;", "bit_list[i][n ? n++ - 1 : n++] = j;", keeps],
+    ["the positions of a zero group begin at one", reader, "list_zeros", " + i * 0x0101010101010101;", " + (i + 1) * 0x0101010101010101;", value],
+    ["a second octet begins on the last written position", reader, "list_zeros", "out += __builtin_popcount(zeros & 255);", "out += __builtin_popcount(zeros & 254);", keeps],
+    ["the last zero byte is missing at an octet boundary", reader, "list_zeros", "} while (i <= last_known);", "} while (i < last_known);", gives],
+    ["the first position following known coefficients repeats its predecessor", reader, "list_zeros", "wasm_v128_load(next), wasm_i8x16_splat(i)", "wasm_v128_load(next), wasm_i8x16_splat(i - 1)", gives],
+    ["the last sixteen spare positions repeat the first sixteen", reader, "list_zeros", "wasm_v128_store(out + 16, wasm_i8x16_add(more, wasm_i8x16_const_splat(16)));", "wasm_v128_store(out + 16, more);", gives],
     ["a later scan lists its occupied positions as free", reader, "codes_between", "list_zeros(zeros, ~known &", "list_zeros(zeros, known &", "the zero list starts at the first level and reaches the last one already known"],
     ["the final occupied position is counted as a zero", reader, "codes_between", "const int in_front = last_known - first - (all - 1);", "const int in_front = last_known - first - (all - 2);", "each occupied level removes one place from the run"],
     ["a common end allows one last code", reader, "codes_between", "f->next = 64;\n\t\t\tonly_proof", "f->next = 63;\n\t\t\tonly_proof", "the end leaves no codes behind the last known level"],

@@ -354,7 +354,7 @@ struct JpegReader {
 
 /* ---- Functions ---- */
 
-/* Proof: any-tables */
+/* Proof: any-tables; no-tables */
 JpegReader *jpeg_reader_new(void)
 PROMISE(
 	writes(JPEG_TABLES) writes(heap)
