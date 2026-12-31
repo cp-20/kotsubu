@@ -3,6 +3,12 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a physical green store clobbers the fourth byte", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "l.value ++ out.drop 3", "l.value ++ out.drop 4"],
+    ["padding advances the output cursor on a short lookup", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "def advance (l : Look) := count l.tag", "def advance (l : Look) := count l.tag + 1"],
+    ["the next green lookup overtakes the previous live pixel", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "after.drop (advance l)", "after.drop (advance l - 1)"],
+    ["a repeated lookup starts one byte into the previous write", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "after.take (advance l)", "after.tail.take (advance l)"],
+    ["a single hit would need a second real pixel", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "1 ≤ ks.length ∧ ks.length ≤ 3", "2 ≤ ks.length ∧ ks.length ≤ 3"],
+    ["the third spare byte is allowed to move", "proofs/Spec/Vp8lGreenWrites.lean", "Spec.Vp8lGreenWrites", "left.drop 2 = out.drop (ks.length + 2)", "left.drop 2 = out.drop (ks.length + 3)"],
     ["a green cache write takes red from a full slot", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "channel (cache i) 1", "channel (cache i) 2"],
     ["the green padding repeats slot one", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "(channel (cache 0) 1)", "(channel (cache 1) 1)"],
     ["the last hit reads the physical slot before its own", "proofs/Spec/Vp8lGreenOutput.lean", "Spec.Vp8lGreenOutput", "(member : k ∈ ks) : cache (1 + k)", "(member : k ∈ ks) : cache k"],
