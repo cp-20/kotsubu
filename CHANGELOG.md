@@ -2,16 +2,27 @@
 
 ## 0.13.0
 
-**Small drawings, icons and screenshots without `quality` have cleaner edges and take fewer bytes as WebP.** In a lossless file with fewer colors, rare colors at
-edges can now move by up to 16 of 255 levels, and not 6, if a palette can hold the colors after that. More pictures get such a file instead of a lossy one, whose thin red
-lines are pale and whose edges have a haze. Of 858 public screenshots, drawings, charts and icons with up to 360 pixels, 137 change, by 10 % on average. All 858 take 1.7 %
-fewer bytes on average, or 1.0 % with `accept` for AVIF and WebP, and 0.6 % and 0.4 % less together: small files change the most. With up to 1000 pixels, it's 0.6 % and
-0.3 % on average. None of the changed files has less than 78 points of SSIMULACRA2, and 6 are more than 1 % larger, by up to 66 bytes. It takes no more time.
-With a `quality` or with `lossless: true`, this changes nothing.
+### Read this before you update
 
-**SVG files take less time as WebP again.** 0.12.0 looked for similar colors in each of them, and half of them have none. Now, that takes half the time, it stops where hardly any
-pixel would change, and a file without losses doesn't look for a quality. With 360 pixels, drawings take about 10 % less than with 0.12.0, and all pictures 1 %.
-Of 2,654 files of public pictures, 5 have another size, by 3 % less to 7 % more.
+**Files without a `quality` are smaller again, most of all animations.** For our public pictures, on average:
+
+| | 360 pixels | 1000 pixels |
+| --- | ---: | ---: |
+| WebP animations | -11.9 % | -8.4 % |
+| AVIF animations | -4.6 % | -4.2 % |
+| Screenshots and charts as AVIF, for the same look | -4.8 % | -6.1 % |
+| Drawings and logos as AVIF, for the same look | -5.0 % | -6.3 % |
+| Photos as AVIF, for the same look | -0.7 % | -0.9 % |
+| Screenshots, drawings, charts and icons as WebP | -1.7 % | -0.6 % |
+
+- **WebP animations have a new default.** They had Q80, and now each one gets the quality that it needs. For the files of before, write `quality: 80`, or `Quality: 80` in Go.
+- **Long animations convert now, instead of ending with `LIMIT_EXCEEDED`,** and that can take seconds. On a free Cloudflare Worker,
+  [refuse them first](docs/limits.md#long-animations).
+- **Safari plays long WebP and AVIF animations too slowly,** also those of other encoders. We found that now, and it isn't new. [From how many frames on](docs/api.md#formats)
+- `metadata()` doesn't notice damaged pixels in later frames of an animation any more, because it doesn't read them.
+- If you keep results in a cache, new ones are different from old ones. Change the key if you don't want both.
+
+### Smaller files
 
 **WebP animations without `quality` get the quality that they need, too.** Until now, all of them had Q80. Now it's between Q50 and Q88, as for still pictures: what the first
 frame needs, and more from there on if a later one needs that. For public recordings, stickers and other animations, with up to 12 frames of each:
@@ -60,6 +71,30 @@ blocks, of 32 × 32 pixels, more often. And it leaves out what hardly ever helps
 That's the mean of 223 public photos and scans that we didn't tune with. A few that are nearly empty become much smaller. All bytes together are 0.2 and
 0.4 % fewer. On an AMD EPYC 9V74, a photo in a JPEG file takes 4.5 ms instead of 4.6 at 360 pixels, and 17.1 instead of 17.8 at 1000.
 
+**Small drawings, icons and screenshots without `quality` have cleaner edges and take fewer bytes as WebP.** In a lossless file with fewer colors, rare colors at
+edges can now move by up to 16 of 255 levels, and not 6, if a palette can hold the colors after that. More pictures get such a file instead of a lossy one, whose thin red
+lines are pale and whose edges have a haze. Of 858 public screenshots, drawings, charts and icons with up to 360 pixels, 137 change, by 10 % on average. All 858 take 1.7 %
+fewer bytes on average, or 1.0 % with `accept` for AVIF and WebP, and 0.6 % and 0.4 % less together: small files change the most. With up to 1000 pixels, it's 0.6 % and
+0.3 % on average. None of the changed files has less than 78 points of SSIMULACRA2, and 6 are more than 1 % larger, by up to 66 bytes. It takes no more time.
+With a `quality` or with `lossless: true`, this changes nothing.
+
+**Small lossy WebP files of screenshots and drawings are up to 1 % smaller with the same look.** The encoder compares the ways to predict each square by the bits and the losses
+that they lead to. That takes time for each square with details, and photos have details nearly everywhere. So it does this below rows where at least a quarter of all squares are
+empty, and only in pictures with up to about 450 × 450 pixels. These are averages of public pictures with a width of 360 pixels and any height up to 544:
+
+| | Screenshots | Drawings | Scanned pages | Photos |
+| --- | ---: | ---: | ---: | ---: |
+| Bytes for the same points of SSIMULACRA2 | -0.9 % | -0.7 % | -0.4 % | -0.2 % |
+| Bytes without `quality` | -0.1 % | -0.1 % | -0.4 % | -0.3 % |
+| Time without `quality`, on an EPYC 9V74 | +0.04 ms | +0.01 ms | +0.08 ms | +0.05 ms |
+
+- With the same settings, a part of this is fewer bytes, and the rest a slightly better picture.
+- Of 777 pictures, 24 are more than 1 % larger for the same points, and 39 more than 3 % smaller. Half stay as they are.
+- `effort: "small"` compares all of this everywhere, in pictures of any size. For the same points, small pictures save 1 % more than with the usual effort, and large ones 3 to 4 %.
+  It takes 10 % longer for small pictures, 20 % for large ones and 30 % for large photos.
+- Larger pictures stay the same with the usual effort, byte for byte.
+- `effort: "fast"` and animations stay the same, byte for byte.
+
 **With `effort: "small"`, still AVIF files are 5 to 12 % smaller than with the usual effort of 0.12.0 and the same look.** Until now, that was 2 to 6 %.
 Where it isn't clear if one large block or four small ones are better, the encoder codes an area in both ways, and keeps what costs less. In screenshots and
 drawings, it also does that for blocks of 4 × 4 pixels, which are new. For public pictures that we didn't tune with, at the same score of SSIMULACRA2:
@@ -80,6 +115,8 @@ The usual effort got better, too, and 4 to 7 % of that are left. All of this tak
 | 1000 pixels | 13 ms | 22 ms | 32 ms |
 | A drawing in an SVG file, 360 pixels | 3 ms | 4 ms | 6 ms |
 | 1000 pixels | 10 ms | 13 ms | 20 ms |
+
+### Longer animations
 
 **Long animations convert now, instead of ending with `LIMIT_EXCEEDED`.** An animation can have 2000 frames instead of 1000, and all of them together
 [eight times as many pixels](docs/api.md#limits-for-results) as before. Of the 132 public animations of the benchmark, only one is still refused
@@ -106,22 +143,11 @@ at 360 pixels, and three at 1000:
   instead of 139, besides the runtime itself. We think that Cloudflare could stop a Worker for the second number, before your code gets the error,
   because its limit is 128 MB. But we couldn't try that.
 
-**Small lossy WebP files of screenshots and drawings are up to 1 % smaller with the same look.** The encoder compares the ways to predict each square by the bits and the losses
-that they lead to. That takes time for each square with details, and photos have details nearly everywhere. So it does this below rows where at least a quarter of all squares are
-empty, and only in pictures with up to about 450 × 450 pixels. These are averages of public pictures with a width of 360 pixels and any height up to 544:
+### Faster
 
-| | Screenshots | Drawings | Scanned pages | Photos |
-| --- | ---: | ---: | ---: | ---: |
-| Bytes for the same points of SSIMULACRA2 | -0.9 % | -0.7 % | -0.4 % | -0.2 % |
-| Bytes without `quality` | -0.1 % | -0.1 % | -0.4 % | -0.3 % |
-| Time without `quality`, on an EPYC 9V74 | +0.04 ms | +0.01 ms | +0.08 ms | +0.05 ms |
-
-- With the same settings, a part of this is fewer bytes, and the rest a slightly better picture.
-- Of 777 pictures, 24 are more than 1 % larger for the same points, and 39 more than 3 % smaller. Half stay as they are.
-- `effort: "small"` compares all of this everywhere, in pictures of any size. For the same points, small pictures save 1 % more than with the usual effort, and large ones 3 to 4 %.
-  It takes 10 % longer for small pictures, 20 % for large ones and 30 % for large photos.
-- Larger pictures stay the same with the usual effort, byte for byte.
-- `effort: "fast"` and animations stay the same, byte for byte.
+**SVG files take less time as WebP again.** 0.12.0 looked for similar colors in each of them, and half of them have none. Now, that takes half the time, it stops where hardly any
+pixel would change, and a file without losses doesn't look for a quality. With 360 pixels, drawings take about 10 % less than with 0.12.0, and all pictures 1 %.
+Of 2,654 files of public pictures, 5 have another size, by 3 % less to 7 % more.
 
 ## 0.12.0
 
