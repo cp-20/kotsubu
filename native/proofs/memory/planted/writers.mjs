@@ -471,6 +471,20 @@ export default [
 ];
 
 export const programs = [
+    ["an initial pending count equal to zero is implicit", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "decide (run = 1)", "decide (run = 0)"],
+    ["a plain inherited end is two blocks long", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "s.pending = 1", "s.pending = 2"],
+    ["a leading end does not use a rank", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "then 0 else 1 + b.signs", "then 0 else b.signs"],
+    ["an empty block advances the token index", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "then ⟨s.index, s.pending + 1, false⟩", "then ⟨s.index + 1, s.pending + 1, false⟩"],
+    ["a block without signs loses its pending end", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "s.pending + 1, false", "s.pending, false"],
+    ["a block without signs is always implicit", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "s.pending + 1, false", "s.pending + 1, true"],
+    ["the first new sign consumes a second leading end", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "else ⟨s.index + 1 + b.signs,", "else ⟨s.index + 2 + b.signs,"],
+    ["the last full block still needs an end", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "if b.full then 0 else 1", "if b.full then 1 else 1"],
+    ["the last occupied part forgets the following end", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "if b.full then 0 else 1", "if b.full then 0 else 0"],
+    ["a full final block implies a plain end", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "!b.full⟩", "b.full⟩"],
+    ["the walk discards the last count", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "| [] => s\n  | b :: bs => walk", "| [] => { s with index := 0 }\n  | b :: bs => walk"],
+    ["the first rank starts with an unowned entry", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "| [] => 0\n  | b :: bs => issued", "| [] => 1\n  | b :: bs => issued"],
+    ["the token reserve loses its last slot", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "64 * bs.length", "63 * bs.length"],
+    ["the end list permits a thirty-third block", "proofs/Spec/JpegACNotes.lean", "Spec.JpegACNotes", "bs.length < 32", "bs.length ≤ 32"],
     ["the gap in an AC sign is multiplied by eight", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "16 * zeros + (n + 1)", "8 * zeros + (n + 1)"],
     ["the slot for a new coefficient omits its sign", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "16 * zeros + (n + 1)", "16 * zeros + n"],
     ["zero corrections select the last literal instead of an end", "proofs/Spec/JpegACSlot.lean", "Spec.JpegACSlot", "| none => 256 + n", "| none => 255 + n"],
