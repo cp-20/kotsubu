@@ -73,9 +73,9 @@ enum {
 	FEW_DONE = 63,                 /* instead of the bits to drop: nothing else matters */
 	NO_LENGTH = 255,
 };
-/* A word is for a first coefficient and three lookups, or for a code of any
+/* A word is for a first coefficient and two lookups, or for a code of any
  * length in the table and two of them. */
-FITS(FEW_DC_BITS + MOST_DC + 3 * FEW_BITS, AHEAD + 1);
+FITS(FEW_DC_BITS + MOST_DC + 2 * FEW_BITS, AHEAD + 1);
 FITS(FEW_BITS + MOST_AC + 2 * FEW_BITS, AHEAD + 1);
 typedef struct {
 	/* By the index of the next coefficient, less one */
@@ -593,8 +593,8 @@ PROMISE(
 		}
 		uint64_t w = lane_word(place[i]), sum = few_first(t, x);
 		FEW_DROP(w, sum);
+		/* A third one for all blocks takes longer than few_more() for those that need it. */
 		FEW_LOOK(w, sum, t, FEW_FIRST);
-		FEW_LOOK(w, sum, t, FEW_NEXT);
 		FEW_LOOK(w, sum, t, FEW_NEXT);
 		out[i * step] = sum;
 		open |= (uint64_t) few_open(sum) << i;
