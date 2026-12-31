@@ -2,6 +2,14 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["an odd token at the first position gets skipped", "jpeg-writer.c", "next_odd", "l->odd[i / 8] >> i % 8", "l->odd[i / 8] >> (i % 8 + 1)", gives],
+    ["a search starts from the beginning of the byte", "jpeg-writer.c", "next_odd", "l->odd[i / 8] >> i % 8", "l->odd[i / 8]", gives],
+    ["a search for odd tokens reads the next byte", "jpeg-writer.c", "next_odd", "l->odd[i / 8] >> i % 8", "l->odd[i / 8 + 1] >> i % 8", gives],
+    ["the highest odd bit of the group goes missing", "jpeg-writer.c", "next_odd", "l->odd[i / 8] >> i % 8", "(l->odd[i / 8] & 127) >> i % 8", keeps],
+    ["a last partial group gets skipped", "jpeg-writer.c", "next_odd", "for (; i < n; i = (i | 7) + 1)", "for (; i + 1 < n; i = (i | 7) + 1)", gives],
+    ["the first odd entry is taken one too far", "jpeg-writer.c", "next_odd", "smaller(i + __builtin_ctz(bits), n)", "smaller(i + __builtin_ctz(bits) + 1, n)", gives],
+    ["the odd token is assumed to start the remaining byte", "jpeg-writer.c", "next_odd", "smaller(i + __builtin_ctz(bits), n)", "smaller(i, n)", gives],
+    ["an odd search starts the next group after skipping one", "jpeg-writer.c", "next_odd", "for (; i < n; i = (i | 7) + 1)", "for (; i < n; i = smaller((i | 7) + 2, n))", keeps],
     ["an intervening known coefficient is counted as a zero", "jpeg-writer.c", "put_new_level", "place[to] - place[from - 1] - (to - from + 1)", "place[to] - place[from - 1] - (to - from)", "only zeros between entries count in the run"],
     ["the refinement run begins after its first gap", "jpeg-writer.c", "put_new_level", "place[to] - place[from - 1] - (to - from + 1)", "place[to] - place[from] - (to - from + 1)", "only zeros between entries count in the run"],
     ["a full run of sixteen is left in the last symbol", "jpeg-writer.c", "put_new_level", "passed = 0; zeros > 15; zeros -= 16", "passed = 0; zeros > 16; zeros -= 16", "only the remainder precedes the new coefficient"],

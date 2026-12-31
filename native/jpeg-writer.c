@@ -1744,17 +1744,29 @@ PROMISE(
 	*run_before = run;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-odd.h"
+#endif
+
 /* The next odd token from this one on, or n if there is none before that */
+/* Proof: values; separate; z3 */
 static int
 next_odd(const List *l, int i, int n)
 PROMISE(
 	needs(object(l, sizeof(List)) && i >= 0 && i <= n && n <= ENTRIES)
 	writes()
 	gives(returned >= i && returned <= n)
+	ODD_GIVES(returned == n || ODD_SET(l, returned))
+	ODD_GIVES(ODD_CLEAR(l, i, returned))
 )
 {
 	for (; i < n; i = (i | 7) + 1)
-	LOOP(writes(i) keeps(i >= entered(i) && i <= ((n + 7) & -8)) lessens(((n + 7) & -8) - i))
+	LOOP(
+		writes(i)
+		keeps(i >= entered(i) && i <= ((n + 7) & -8))
+		keeps(ODD_CLEAR(l, entered(i), i))
+		lessens(((n + 7) & -8) - i)
+	)
 	{
 		const unsigned bits = l->odd[i / 8] >> i % 8;
 		if (bits)
