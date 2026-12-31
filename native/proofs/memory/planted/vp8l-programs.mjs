@@ -3,6 +3,16 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a relocated WebP group starts one bit late", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "readGroup bits f (atBit k) with", "readGroup bits f (atBit k + 1) with"],
+    ["a relocated group supplies the next group's saved bit offset", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "readGroup bits f (atBit k) with", "readGroup bits f (atBit (k + 1)) with"],
+    ["the second read clears the color cache size", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "readGroup bits f (atBit k) with", "readGroup 0 f (atBit k) with"],
+    ["the original byte bank is indexed by the compact key", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "fun k => build groups[index k]!", "fun k => build groups[k]!"],
+    ["the replacement table starts at its second byte", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "| .ok (g, _) => build g", "| .ok (g, _) => fun j => build g (j + 1)"],
+    ["a saved tile key points to the end of its own group", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "atBit k = start (index k)", "atBit k = start (index k + 1)"],
+    ["the saved directory accepts a group beyond the list", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "index k < n ∧ atBit", "index k ≤ n ∧ atBit"],
+    ["rereading a WebP group consumes no bits", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "start (index k + 1)) ∧", "start (index k)) ∧"],
+    ["the recording omits the last group of the file", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "start n = stop ∧", "start (n - 1) = stop ∧"],
+    ["the restored byte bank uses the next slot", "proofs/Spec/Vp8lSlotFiles.lean", "Spec.Vp8lSlotFiles", "t.bank (t.dir.slot k) = build", "t.bank (t.dir.slot k + 1) = build"],
     ["the WebP table history stops at a different hand", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "Visits fetch s [] s", "Visits fetch s [] { s with hand := s.hand + 1 }"],
     ["a needed table is always probed from slot zero", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "SlotSearch.find s.dir k s.hand", "SlotSearch.find s.dir k 0"],
     ["the chosen slot is one further than the search returned", "proofs/Spec/Vp8lSlotVisits.lean", "Spec.Vp8lSlotVisits", "some (pos, hand))", "some (pos + 1, hand))"],
