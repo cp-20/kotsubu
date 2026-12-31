@@ -689,6 +689,12 @@ export default [
 ];
 
 export const programs = [
+    ["the Huffman prefix begins one bit below its stored value", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "s.output (s.item t) / 256", "s.output (s.item t) / 128"],
+    ["a physical payload gains a high-order zero", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "⟨t.meaning.plain, t.payload⟩", "⟨t.meaning.plain + 1, t.payload⟩"],
+    ["the writer increments the plain field after reserving it", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "(plain t).size) (plain t).value", "(plain t).size) ((plain t).value + 1)"],
+    ["the physical word emits the payload first", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "(code s t).bits .jpeg ++ (plain t).bits .jpeg", "(plain t).bits .jpeg ++ (code s t).bits .jpeg"],
+    ["the scan reads a JPEG field in the opposite bit order", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "++ (plain t).bits .jpeg", "++ (plain t).bits .webp"],
+    ["the endpoint counts only a prefix and no plain bits", "proofs/Spec/JpegPhysicalFields.lean", "Spec.JpegPhysicalFields", "tail i + (code s t).size + (plain t).size", "tail i + (code s t).size"],
     ["the bit cursor can advance by no more than twenty-nine", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "tail i + 30", "tail i + 29"],
     ["an ordered scan includes the token after the later bound", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "tail i ≤ cursor s ws w tail j", "tail (i + 1) ≤ cursor s ws w tail j"],
     ["both adjacent slots claim a common boundary bit", "proofs/Spec/JpegPhysicalRanges.lean", "Spec.JpegPhysicalRanges", "∧ b < cursor s ws w tail (i + 1)", "∧ b ≤ cursor s ws w tail (i + 1)"],
