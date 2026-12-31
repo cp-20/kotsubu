@@ -439,6 +439,20 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement block emits instructions in reverse order", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "ops.flatMap words", "ops.reverse.flatMap words"],
+    ["a refinement block loses its first instruction", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "ops.flatMap words", "(ops.drop 1).flatMap words"],
+    ["two sign instructions appear in the original bits but are applied in reverse order", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "ops.foldl (advance s scan) c", "ops.reverse.foldl (advance s scan) c"],
+    ["the refinement program starts with the previous block's final bit", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "ops.foldl (advance s scan) c", "ops.foldl (advance s scan) { c with bit := c.bit - 1 }"],
+    ["every refinement instruction is claimed to cover two positions", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "c.k + ops.length ≤ out.k", "c.k + 2 * ops.length ≤ out.k"],
+    ["a refinement program cannot fill the last AC position", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "out.k ≤ scan.last + 1", "out.k ≤ scan.last"],
+    ["completed signs clear a carried end", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "out.ends = c.ends", "out.ends = 0"],
+    ["the program's bit count skips its first digit", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "c.bit + (s.stream (inputs ops)).length := by", "c.bit + (s.stream (inputs ops)).length - 1 := by"],
+    ["the induction starts outside the allowed cursor range", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "inside : c.k ≤ scan.last + 1", "inside : c.k ≤ scan.last + 2"],
+    ["all refinement instructions use the next one's positions", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "Valid s scan (advance s scan c op) ops →", "Valid s scan c ops →"],
+    ["a consumed instruction leaves its fuel unchanged", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "(fuel - ops.length) (play", "fuel (play"],
+    ["the decoder ignores a pending end", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "(active : c.ends = 0) (small : scan.last < 64)\n    (known : ready s (inputs ops)) (feed : Feeds .jpeg file c.bit (s.stream (inputs ops)))\n    (fuel", "(active : c.ends ≤ 1) (small : scan.last < 64)\n    (known : ready s (inputs ops)) (feed : Feeds .jpeg file c.bit (s.stream (inputs ops)))\n    (fuel"],
+    ["the reader needs no fuel at the last position", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "enough : scan.last < c.k + fuel", "enough : scan.last ≤ c.k + fuel"],
+    ["the refinement scan begins with just 63 instructions", "proofs/Spec/JpegRefineProgram.lean", "Spec.JpegRefineProgram", "file) 64 c =", "file) 63 c ="],
     ["the joined payload loses its first correction", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "CorrectionString.word (if joined then bs else [])", "CorrectionString.word (if joined then bs.drop 1 else [])"],
     ["corrections already present in the sign are emitted again", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "if joined then [] else bs", "if joined then bs else bs"],
     ["a split sign sends only the corrections after the first", "proofs/Spec/JpegRefineOp.lean", "Spec.JpegRefineOp", "if joined then [] else bs", "if joined then [] else bs.drop 1"],
