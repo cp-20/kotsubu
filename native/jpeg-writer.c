@@ -1781,18 +1781,33 @@ set_odd(List *l, int i)
 	l->odd[i >> 3] |= 1 << (i & 7);
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-ends.h"
+#endif
+
 /* The blocks of an end with this number, if note_ends() noted it. *next is
  * the first one to look at, and moves on. */
+/* Proof: values; separate; z3 */
 static int
 blocks_of(const List *l, int number, int *next)
 PROMISE(
 	needs(object(l, sizeof(List)) && l->end_count >= 0 && l->end_count <= CHUNK && object(next, sizeof(int)) && *next >= 0 && *next <= CHUNK)
 	writes(*next)
 	gives(*next >= 0 && *next <= CHUNK && returned >= 0 && returned <= 0xffff)
+	ODD_GIVES(*next >= before(*next) && (*next == before(*next) || *next <= l->end_count))
+	ODD_GIVES(END_PASSED(l, before(*next), *next, number))
+	ODD_GIVES(*next >= l->end_count || !END_BEFORE(l, *next, number))
+	ODD_GIVES(returned == END_BLOCKS(l, *next, number))
 )
 {
 	while (*next < l->end_count && (int) (l->ends[*next] & 0xffff) < number)
-	LOOP(writes(*next) keeps(*next >= 0 && *next <= CHUNK) lessens(CHUNK - *next))
+	LOOP(
+		writes(*next)
+		keeps(*next >= entered(*next) && *next <= CHUNK)
+		keeps(*next == entered(*next) || *next <= l->end_count)
+		keeps(END_PASSED(l, entered(*next), *next, number))
+		lessens(CHUNK - *next)
+	)
 		++*next;
 	return *next < l->end_count && (int) (l->ends[*next] & 0xffff) == number ? l->ends[*next] >> 16 : 1;
 }

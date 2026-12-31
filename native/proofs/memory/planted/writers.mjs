@@ -2,6 +2,16 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a run lookup passes the requested token", "jpeg-writer.c", "blocks_of", "(int) (l->ends[*next] & 0xffff) < number", "(int) (l->ends[*next] & 0xffff) <= number", keeps],
+    ["a run lookup stops at the token before the request", "jpeg-writer.c", "blocks_of", "(int) (l->ends[*next] & 0xffff) < number", "(int) (l->ends[*next] & 0xffff) + 1 < number", gives],
+    ["an end cursor reads the block count as the token number", "jpeg-writer.c", "blocks_of", "(int) (l->ends[*next] & 0xffff) < number", "(int) (l->ends[*next] >> 16) < number", keeps],
+    ["a lookup ignores the last exceptional run", "jpeg-writer.c", "blocks_of", "while (*next < l->end_count && (int)", "while (*next + 1 < l->end_count && (int)", gives],
+    ["a lookup passes two ends in one step", "jpeg-writer.c", "blocks_of", "++*next;\n\treturn *next < l->end_count", "*next += 1 + (*next + 1 < l->end_count);\n\treturn *next < l->end_count", keeps],
+    ["a later end is applied to the current token", "jpeg-writer.c", "blocks_of", "*next < l->end_count && (int) (l->ends[*next] & 0xffff) ==", "*next < l->end_count && (int) (l->ends[*next] & 0xffff) >=", gives],
+    ["only the low byte of a run number is compared", "jpeg-writer.c", "blocks_of", "*next < l->end_count && (int) (l->ends[*next] & 0xffff) ==", "*next < l->end_count && (int) (l->ends[*next] & 255) ==", gives],
+    ["the token of an exceptional run is taken as its block count", "jpeg-writer.c", "blocks_of", "l->ends[*next] >> 16 : 1;", "l->ends[*next] & 0xffff : 1;", gives],
+    ["an unlisted end is treated as an empty run", "jpeg-writer.c", "blocks_of", "l->ends[*next] >> 16 : 1;", "l->ends[*next] >> 16 : 0;", gives],
+    ["the longest run loses its high bit", "jpeg-writer.c", "blocks_of", "l->ends[*next] >> 16 : 1;", "(l->ends[*next] >> 16) & 0x7fff : 1;", gives],
     ["a rank on the boundary stays in the earlier group", "jpeg-writer.c", "entry_with", "(now = __builtin_popcount(l->is_own[*word])) <= number", "(now = __builtin_popcount(l->is_own[*word])) < number", gives],
     ["one more token than requested fits in the skipped group", "jpeg-writer.c", "entry_with", "(now = __builtin_popcount(l->is_own[*word])) <= number", "(now = __builtin_popcount(l->is_own[*word])) <= number + 1", "the whole group is passed and its tokens are counted"],
     ["an empty token group contributes one bit", "jpeg-writer.c", "entry_with", "*before += now;", "*before += now + !now;", "the whole group is passed and its tokens are counted"],
