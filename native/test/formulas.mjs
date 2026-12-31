@@ -1842,22 +1842,27 @@ proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], 
     }
 });
 
+function jpegOwnInputs(m, n) {
+    const all = Math.ceil(n / 16) * 16;
+    // The high half of the second group starts after at most 24 kept entries.
+    m.stackChoices = 25;
+    m.levels = many(all, i => m.unknown(`level${i}`, i < n ? 16 : 8));
+    m.write(IN, m.levels.map((level, i) => {
+        if (i >= n) return level;
+        const x = signed(level), size = magnitude(x), marked = size.and(3).or(124);
+        return low8(If(size.lt(124), x, If(x.lt(0), marked.neg(), marked)));
+    }));
+    m.places = samples(m, "place", ABOVE, all);
+}
+
 // The current magnitude is in units of the scan. Only zero (an end) and one (a new sign) have a token.
 // Correction bits are stored from the high end of each group. The last group may have fewer than sixteen entries.
 // At 124 and above, mark_large has already replaced a saturated byte with the sign, 124 and the lowest two bits.
 // Start from the full signed level and compare the masks against that value, including the most negative one.
 proof("MAKE_JPEG", pairs(range(0, 33), [0, 1]), relies("jpeg-writer.c", "LARGE = 124,"), function* jpeg_own(execute, n, low) {
-    const groups = Math.ceil(n / 16), all = groups * 16;
+    const groups = Math.ceil(n / 16);
     const prepare = m => {
-        // The high half of the second group starts after at most 24 kept entries.
-        m.stackChoices = 25;
-        m.levels = many(all, i => m.unknown(`level${i}`, i < n ? 16 : 8));
-        m.write(IN, m.levels.map((level, i) => {
-            if (i >= n) return level;
-            const x = signed(level), size = magnitude(x), marked = size.and(3).or(124);
-            return low8(If(size.lt(124), x, If(x.lt(0), marked.neg(), marked)));
-        }));
-        samples(m, "place", ABOVE, all);
+        jpegOwnInputs(m, n);
         return [IN, ABOVE, n, low, OUT, MORE];
     };
     for (const m of execute(prepare)) {
@@ -1874,6 +1879,61 @@ proof("MAKE_JPEG", pairs(range(0, 33), [0, 1]), relies("jpeg-writer.c", "LARGE =
         }
         const gap = gaps.length ? oneIf(Or(gaps)).shl(16) : word(0);
         yield [m.returned, Sum([gap, ...own.map(oneIf)])];
+    }
+});
+
+// Each pair of vector stores starts at the count of earlier signs and ends. Of the eight pairs in this
+// vector, the live prefix contains exactly these entries in order. A later store can only touch its padding.
+// The two addresses are bookkeeping for the trace, never part of the file.
+proof("MAKE_JPEG", pairs(range(1, 33), [0, 1]), relies("jpeg-writer.c", "LARGE = 124,"), function* jpeg_compact(execute, n, low) {
+    const prepare = m => {
+        jpegOwnInputs(m, n);
+        m.scratch(OUT, 8);
+        m.storeLog = [];
+        m.choose = () => {
+            const x = {};
+            for (let i = 0; i < n; i++) x[`level${i}`] = random.often(60) ? random.one([0, 1, 2, 65535]) : random.some(65536);
+            return x;
+        };
+        return [IN, ABOVE, n, low, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const all = Math.ceil(n / 16) * 16;
+        const [where, bits] = m.read(OUT, 2, 32).map(w => Number(simplify(w).value));
+        if (Math.abs(where - bits) < 2 * all) throw new Error("the packed arrays must be separate");
+        const writes = addr => {
+            if (!m.module.stack.has(addr) || !m.module.stack.has(addr + 2 * all - 1)) throw new Error("missing list on the stack");
+            // Include every store that can reach even one byte of these slots.
+            const list = m.storeLog.filter(w => w.choices.some(a => a + w.parts.length > addr && a < addr + 2 * all));
+            if (list.length !== all / 8 || list.some(w => w.parts.length !== 16)) throw new Error("unexpected list stores: " + list.map(w => w.parts.length));
+            return list;
+        };
+        const places = writes(where), last = writes(bits);
+        const size = m.levels.slice(0, n).map(level => LShR(magnitude(signed(level)), low));
+        const marks = size.map(x => oneIf(x.lt(2)));
+        for (let k = 0; k < all; k += 8) {
+            const count = k ? Sum(marks.slice(0, k)) : word(0);
+            const offset = ZeroExt(32, count).shl(1);
+            yield [places[k / 8].address, offset.add(where)];
+            yield [last[k / 8].address, offset.add(bits)];
+        }
+        yield [m.returned, Sum(marks)];
+        // The most recent bit is at the bottom. The high two places are reserved for end and sign.
+        let recent = word(0);
+        for (let start = 0; start < n; start += 8) {
+            let rank = word(0);
+            const at = (stores, j) => whole(term(join(stores[start / 8].parts.slice(2 * j, 2 * j + 2)), 16));
+            for (let i = start; i < Math.min(n, start + 8); i++) {
+                const end = size[i].eq(0);
+                const position = whole(m.places[i]).or(i << 8);
+                const sign = oneIf(signed(m.levels[i]).lt(0)).shl(15);
+                const expected = recent.or(sign).or(oneIf(end).shl(14));
+                const match = j => And(rank.eq(j), at(places, j).eq(position), at(last, j).eq(expected));
+                yield Or(size[i].ge(2), ...many(i - start + 1, match));
+                rank = rank.add(marks[i]);
+                recent = recent.shl(1).and(0x3fff).or(If(end, word(1), size[i].and(1)));
+            }
+        }
     }
 });
 

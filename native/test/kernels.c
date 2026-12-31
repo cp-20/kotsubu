@@ -2005,6 +2005,23 @@ jpeg_own(const int8_t *levels, const uint8_t *place, int n, int low, uint16_t *m
 	return gaps << 16 | l.own_count;
 }
 
+/* Locations of the two series of stores. Each vector has eight
+ * slots, of which the next store can overwrite the unused ones. */
+PROVE int
+jpeg_compact(const int8_t *levels, const uint8_t *place, int n, int low, uintptr_t *where)
+{
+	List l;
+	l.count = n;
+	for (int i = 0; i < n; i += 16) {
+		wasm_v128_store(l.level + i, wasm_v128_load(levels + i));
+		wasm_v128_store(l.place + FRONT + i, wasm_v128_load(place + i));
+	}
+	list_own(&l, low);
+	where[0] = (uintptr_t) (l.own + FRONT);
+	where[1] = (uintptr_t) l.last_bits;
+	return l.own_count;
+}
+
 /* The same for new levels and ends in a scan of last bits */
 PROVE int
 jpeg_last(const uint16_t *own, const uint16_t *last_bits, int count, uint32_t *tokens, uint8_t *odd)

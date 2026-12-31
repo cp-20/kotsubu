@@ -6,7 +6,7 @@
 import { CLOSE, alphaOfFour, byte, casesOf, chosen, colorsOfFour, inPairs, low8, many, meanColor, sameExcept, samples, signed, unfiltered, whole, zip } from "./formulas.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Near, Real, Weighted, cosine } from "./reals.mjs";
-import { ABOVE, IN, OUT } from "./symbolic.mjs";
+import { ABOVE, IN, OUT, join, term } from "./symbolic.mjs";
 import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, ULT, ZeroExt, simplify, substitute } from "./z3.mjs";
 
 export const FAULTS = [];
@@ -23,10 +23,12 @@ function fault(cases, f, name) {
 
 // Overlapping writes must keep the old byte at other addresses. Checking a finite number of destinations never
 // allows an unexamined choice or a computed store to ordinary output memory.
-fault([[0, 4, null], [1, 4, WRONG], [2, 4, WRONG], [0, 3, "could not enumerate all stack destinations"],
-    [3, 4, "a computed destination is not entirely on the stack"]], function* packed_entries(execute, wrong, choices) {
+// Check both original writes even when one overwrites the other. The last three changes are to the formula alone.
+fault([[0, 4, null], [1, 4, WRONG], [2, 4, WRONG], [0, 4, 1, null], [0, 4, 2, WRONG], [0, 4, 3, WRONG], [0, 4, 4, WRONG], [0, 3, "could not enumerate all stack destinations"],
+    [3, 4, "a computed destination is not entirely on the stack"]], function* packed_entries(execute, wrong, choices, record = 0) {
     const prepare = m => {
         m.stackChoices = choices;
+        if (record) m.storeLog = [];
         m.input = samples(m, "x", IN, 16);
         return [IN, OUT, wrong];
     };
@@ -40,6 +42,17 @@ fault([[0, 4, null], [1, 4, WRONG], [2, 4, WRONG], [0, 3, "could not enumerate a
             }
         }
         yield* zip(m.read(OUT, 8), want);
+        if (record) {
+            const writes = m.storeLog.filter(w => w.choices.length > 1);
+            if (writes.length !== 2) throw new Error("expected two variable stack destinations");
+            const base = Math.min(...writes[0].choices);
+            for (const k of [0, 1]) {
+                const { address, choices, parts } = writes[k];
+                yield [address, ZeroExt(56, x[record === 2 ? 1 - k : k].and(3)).add(base + k)];
+                yield [word(Math.max(...choices)), word(base + k + (record === 3 ? 2 : 3))];
+                for (let i = 0; i < 4; i++) yield [term(join([parts[i]]), 8), x[8 + k * 4 + (record === 4 ? 3 - i : i)]];
+            }
+        }
     }
 });
 

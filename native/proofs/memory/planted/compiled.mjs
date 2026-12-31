@@ -4,6 +4,20 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["a new JPEG sign loses its original position", "jpeg-writer.c", "jpeg_compact", "pick(place, a), wasm_i8x16_add(a, numbers)", "pick(place, b), wasm_i8x16_add(a, numbers)", wrong, "jpeg_compact(8, 0)"],
+    ["a new JPEG sign gets the position of the preceding lane", "jpeg-writer.c", "jpeg_compact", "wasm_i8x16_add(a, numbers)", "wasm_i8x16_sub(a, SPLAT8(1))", wrong, "jpeg_compact(8, 1)"],
+    ["the second JPEG half starts at the seventh lane", "jpeg-writer.c", "jpeg_compact", "ORDERS[mine >> 8]), SPLAT8(8)", "ORDERS[mine >> 8]), SPLAT8(7)", wrong, "jpeg_compact(16, 1)"],
+    ["the upper JPEG half selects the low mask", "jpeg-writer.c", "jpeg_compact", "ORDERS[mine >> 8]), SPLAT8(8)", "ORDERS[mine & 255]), SPLAT8(8)", wrong, "jpeg_compact(16, 0)"],
+    ["a negative refinement level loses its sign", "jpeg-writer.c", "jpeg_compact", "wasm_v128_and(level, SPLAT8(IS_NEGATIVE))", "wasm_v128_and(level, SPLAT8(0))", wrong, "jpeg_compact(8, 0)"],
+    ["a sign is marked as the end of a JPEG run", "jpeg-writer.c", "jpeg_compact", "wasm_i8x16_eq(amount, zero), SPLAT8(IS_END)", "wasm_i8x16_eq(amount, one), SPLAT8(IS_END)", wrong, "jpeg_compact(8, 1)"],
+    ["an end leaves no leading one before the next JPEG sign", "jpeg-writer.c", "jpeg_compact", "wasm_u8x16_max(amount, one), one", "amount, one", wrong, "jpeg_compact(8, 0)"],
+    ["the newest correction is the entry itself", "jpeg-writer.c", "jpeg_compact", "near = AFTER(1, before8, bits8)", "near = bits8", wrong, "jpeg_compact(8, 0)"],
+    ["the second pair of JPEG corrections overlaps the first", "jpeg-writer.c", "jpeg_compact", "AFTER(2, before2, bits2), 2", "AFTER(2, before2, bits2), 1", wrong, "jpeg_compact(8, 1)"],
+    ["the fourth JPEG correction shifts too little", "jpeg-writer.c", "jpeg_compact", "AFTER(4, before4, bits4), 4", "AFTER(4, before4, bits4), 3", wrong, "jpeg_compact(8, 0)"],
+    ["a distant correction is copied one position too soon", "jpeg-writer.c", "jpeg_compact", "far = AFTER(9, before8, bits8)", "far = AFTER(8, before8, bits8)", wrong, "jpeg_compact(16, 1)"],
+    ["the fourteenth JPEG correction is dropped", "jpeg-writer.c", "jpeg_compact", "far, SPLAT8(IS_END - 1)", "far, SPLAT8(31)", wrong, "jpeg_compact(16, 0)"],
+    ["the JPEG entry number restarts at the next group", "jpeg-writer.c", "jpeg_compact", "numbers = wasm_i8x16_add(numbers, SPLAT8(16));", "numbers = wasm_i8x16_add(numbers, SPLAT8(0));", wrong, "jpeg_compact(17, 1)"],
+    ["corrections are lost at a JPEG group boundary", "jpeg-writer.c", "jpeg_compact", "before8 = bits8;", "before8 = zero;", wrong, "jpeg_compact(17, 0)"],
     ["the first old JPEG level gets a sign too", "jpeg-writer.c", "jpeg_own", "wasm_i8x16_add(amount, SPLAT8(126))", "wasm_i8x16_add(amount, SPLAT8(125))", wrong, "jpeg_own(16, 0)"],
     ["the JPEG mask gives no sign to magnitude one", "jpeg-writer.c", "jpeg_own", "wasm_i8x16_add(amount, SPLAT8(126))", "wasm_i8x16_add(amount, SPLAT8(127))", wrong, "jpeg_own(8, 1)"],
     ["the JPEG magnitude drops the low bit twice", "jpeg-writer.c", "jpeg_own", "wasm_u16x8_shr(amount, low)", "wasm_u16x8_shr(amount, low + 1)", wrong, "jpeg_own(16, 1)"],

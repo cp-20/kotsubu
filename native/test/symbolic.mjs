@@ -829,6 +829,7 @@ export class Machine {
     replaced = {};
     stored = null;
     stackChoices = 0;
+    storeLog = null; // optional list of stores, before overlapping writes are combined
     isReal = true;
     joined = false;
     tables = [];
@@ -985,11 +986,12 @@ export class Machine {
             choices.push(at);
             solver.add(address.ne(at));
         }
+        this.storeLog?.push({ address, choices, parts });
         for (const at of choices) {
             const selected = address.eq(at), old = this.bytesAt(at, parts.length);
             const bytes = parts.map((part, i) => same(part, old[i]) ? part :
                 new Part(If(selected, term(join([part]), 8), term(join([old[i]]), 8)), 0));
-            this.put(at, bytes);
+            this.putBytes(at, bytes);
         }
     }
 
@@ -998,7 +1000,12 @@ export class Machine {
         if (!isKnown(address)) throw new Stuck(`the address depends on the data: ${String(address).replace(/\s+/g, " ").slice(0, 1500)}`);
         const others = this.stored?.(address, parts);
         if (others) this.isReal = false;
-        (others ?? parts).forEach((part, i) => {
+        this.storeLog?.push({ address: BitVecVal(address, 64), choices: [address], parts: others ?? parts });
+        this.putBytes(address, others ?? parts);
+    }
+
+    putBytes(address, parts) {
+        parts.forEach((part, i) => {
             this.memory.set(address + i, part);
             this.written.add(address + i);
         });
