@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the mask position counts source blocks", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "(left : List Source) := (levels scan left).length", "(left : List Source) := left.length"],
+    ["the earlier squares contribute an extra digit", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "RefinementFold.pending (levels scan left) []", "RefinementFold.pending (levels scan left) [true]"],
+    ["the compacted row is inserted at the start", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "levels scan left ++ RefinementSuffix.entries scan a.q", "RefinementSuffix.entries scan a.q ++ levels scan left"],
+    ["the row advancement always reserves an extra level", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "stop scan left + (RefinementSuffix.entries scan a.q).length", "stop scan left + (RefinementSuffix.entries scan a.q).length + 1"],
+    ["the rank counts later levels", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "= RefinementFold.owned (levels scan left)", "= RefinementFold.owned (levels scan right)"],
+    ["the next row drops all incoming correction bits", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "RefinementList.carry (prior scan left) x", "RefinementList.carry [] x"],
+    ["the token rank misses the end slot", "proofs/Spec/JpegRefinementAdvance.lean", "Spec.JpegRefinementAdvance", "index o (stop scan left) + (one bs x).length", "index o (stop scan left) + x.signs.length"],
     ["the row takes the rank after its end marker", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "(ACWindow.flags o.cells) stop", "(ACWindow.flags o.cells) (stop + 1)"],
     ["a square with one new sign is silent", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "if x.signs.length = 0 then []", "if x.signs.length ≤ 1 then []"],
     ["the merged row places the end after all signs", "proofs/Spec/JpegRefinementRow.lean", "Spec.JpegRefinementRow", "emit o.cells r.extra stop ws (index o stop) x.cell ++ r.signs", "r.signs ++ emit o.cells r.extra stop ws (index o stop) x.cell"],
