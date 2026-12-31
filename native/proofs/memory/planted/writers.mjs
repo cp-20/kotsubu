@@ -495,6 +495,20 @@ export default [
 ];
 
 export const programs = [
+    ["a patch stores the run length one place too low", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "(Ends.size n <<< (Passes.shift m + 4)) ||| (n -", "(Ends.size n <<< (Passes.shift m + 3)) ||| (n -"],
+    ["the run payload includes the leading one", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "(n - (1 <<< Ends.size n))", "n"],
+    ["an empty JPEG block run can use a single token", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "decide (0 < n)", "decide (0 ≤ n)"],
+    ["an initial run of 512 blocks uses one slot", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "decide (n ≤ 511)", "decide (n ≤ 512)"],
+    ["an initial run of 511 blocks is sent to the join", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "decide (n ≤ 511)", "decide (n < 511)"],
+    ["a refinement end with one correction is plain", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "decide (t / 2 ^ 23 = 256)", "decide (t / 2 ^ 23 ≤ 257)"],
+    ["the refinement sees one payload bit as part of the kind", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "decide (t / 2 ^ 23 = 256)", "decide (t / 2 ^ 22 = 256)"],
+    ["a run replacement clears the earlier gap mark", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "⟨code m n, v.odd⟩", "⟨code m n, false⟩"],
+    ["a separate run reuses an unmarked end", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "⟨v.token, true⟩", "⟨v.token, v.odd⟩"],
+    ["the updated run token has the number of the next block", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "⟨code m n, v.odd⟩", "⟨code m (n + 1), v.odd⟩"],
+    ["a failed patch erases the provisional token", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "⟨v.token, true⟩", "⟨0, true⟩"],
+    ["a missing record still sets odd for a provisional sign", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "(needed t && !direct m t.pending v.token)", "(!direct m t.pending v.token)"],
+    ["no earlier mark can survive the visit", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "(v.odd || (needed t", "(false || (needed t"],
+    ["thirteen bits suffice for every run category", "proofs/Spec/JpegACRunUpdate.lean", "Spec.JpegACRunUpdate", "Ends.size n ≤ 14", "Ends.size n ≤ 13"],
     ["the first exceptional run index loses one bit", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "w % 2048", "w % 1024"],
     ["a recorded end updates the next token", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "if slot w = k", "if slot w + 1 = k"],
     ["the record updates all later tokens in the same list", "proofs/Spec/JpegACUpdates.lean", "Spec.JpegACUpdates", "if slot w = k", "if slot w ≤ k"],
