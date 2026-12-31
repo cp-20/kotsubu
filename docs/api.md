@@ -133,7 +133,7 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
 - **Opaque animations** become AVIF if that is accepted. For public recordings, these files are less than
   half as large as WebP. They take 3 to 4 times as long, so an animation stays WebP if only that is probably ready in 10 ms, as
   below. It also does with at most 30,000 pixels in all frames, or if it's too large for the AVIF writer.
-- **Transparent animations** become WebP, or without that PNG. [Safari shows them wrong as AVIF](#formats). If
+- **Transparent animations** become WebP, or without that PNG. [Older iPhones and Macs show them wrong as AVIF](#formats). If
   only a later frame is transparent, the frames before it are encoded twice.
 - **Time comes first.** AVIF takes longer. If that would probably be too long for the 10 ms of a free Worker, and WebP would
   be ready well before, the result is WebP. Kotsubu estimates this from the size of the file and both pictures, and is often
@@ -356,9 +356,10 @@ AVIF. PNG rounds the time of each frame above 65 seconds to 10 ms or more. This 
 change the time of the whole animation. WebP plays an animation at most 65,535
 times, or forever.
 
-**Transparent AVIF animations look wrong in Safari.** It ignores the transparency, and shows colors where nothing should be. We saw this in Safari
-27.2 on macOS 15, and in iOS 18.5 and 26.2, also with files that libavif made. Still pictures and opaque animations are fine. So
-use WebP or [`format: "auto"`](#the-smallest-format) for transparent animations.
+**Transparent AVIF animations look wrong on older iPhones and Macs.** There, Safari shows colors where nothing should be, also in files that libavif
+made. This is [a known fault below Safari](https://bugs.webkit.org/show_bug.cgi?id=275906), so the version of the system decides. It's still there in iOS 18.5 and 26.2, and in
+macOS 15.8.3 with Safari 27.2. In iOS 26.5 and macOS 26.7.3, it's gone. Still pictures and opaque animations are fine everywhere. If your visitors may
+have such a system, use WebP or [`format: "auto"`](#the-smallest-format) for transparent animations.
 
 **iOS 18.5 repeats an AVIF animation that should play once.** We saw this in the simulator, also with a file that FFmpeg made. In iOS 26.2,
 and in Safari 27.2 on macOS 15, it stops at the last frame.

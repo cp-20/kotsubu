@@ -26,7 +26,7 @@ export function pick(p, { writes, usual }) {
     const still = exact ? ["webp", "png", "avif", "jpeg"].find(can)
         : can("avif") ? can("webp") ? "auto" : "avif"
         : can("webp") ? "webp" : can("jpeg") ? can("png") ? "simple" : "jpeg" : can("png") ? "png" : undefined;
-    // Files of AVIF animations are much smaller, but Safari doesn't know which pixels are transparent. The writer for PNG needs the one for WebP to
+    // Files of AVIF animations are much smaller, but up to iOS 26.2 and in macOS 15, Safari doesn't know which pixels are transparent. The writer for PNG needs the one for WebP to
     // make animations.
     const other = can("webp") ? "webp" : can("png") && writes.has("webp") ? "png" : undefined;
     const moving = other && can("avif") && !exact ? { ...as("avif"), instead: as(other) } : as(other ?? (can("avif") ? "avif" : still ?? usual));

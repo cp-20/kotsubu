@@ -27,6 +27,7 @@ recordings of screens take 37 % fewer bytes as WebP, and 42 % with `accept`.
 
 ### New
 
+- [The documentation](docs/api.md#formats) now names the systems that show transparent AVIF animations wrong. iOS 26.5 and macOS 26.7.3 show them right.
 - The TypeScript declarations of `format: "auto"` take `quality: "auto"`, which already worked.
 - **Lossless WebP files that aren't drawings are smaller with `lossless: true`.** Each square of 8 × 8 pixels has its own prediction now, one of
   eight instead of six, and the factors between the colors are chosen by about how many bits they save. Of 777 public screenshots, icons, charts and
