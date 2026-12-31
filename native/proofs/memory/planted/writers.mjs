@@ -495,6 +495,18 @@ export default [
 ];
 
 export const programs = [
+    ["a covered end resets the reader count", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "if s.pending = 0 then c.ends else", "if s.pending = 0 then 0 else"],
+    ["a stored run includes the old pending blocks", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "then c.ends else s.pending", "then c.ends else s.pending + c.ends"],
+    ["the correction scan advances a place at the copy boundary", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "Valid scan { c with ends := n } path", "Valid scan { c with ends := n, k := c.k + 1 } path"],
+    ["a replacement changes the first level before correction", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "walk scan { c with ends := n } path", "walk scan { c with ends := n, levels := blank } path"],
+    ["the repeated word resets the last bit index", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "{ walk scan c path with ends := n }", "{ walk scan c path with ends := n, bit := 0 }"],
+    ["the end code reads the other component", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "SequentialBlock.component s 0 1 1", "SequentialBlock.component s 1 1 1"],
+    ["no end code is allowed after a refinement sign", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "1 1) file 64 c", "1 1) file 0 c"],
+    ["the current square remains in the pending count", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "pending t c - 1,", "pending t c,"],
+    ["the next place is the last coefficient again", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "scan.last + 1, (walk scan c path).levels", "scan.last, (walk scan c path).levels"],
+    ["the corrections run backwards", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "scan.last + 1, (walk scan c path).levels", "scan.last + 1, (walk scan c path.reverse).levels"],
+    ["the rebuilt words start behind the first correction", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "c.bit = (w.bits .jpeg).length + (s.stream a).length", "c.bit = (w.bits .jpeg).length + (s.stream a).length + 1"],
+    ["the final bit position stops behind the run endpoint", "proofs/Spec/JpegACClose.lean", "Spec.JpegACClose", "next scan c t path (c.bit + count)", "next scan c t path (c.bit + count + 1)"],
     ["the joiner updates the next occupied rank", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "let after := visit (change 2) k v records", "let after := visit (change 2) (k + 1) v records"],
     ["a separate refinement end asks for the next run", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "emitted after (query k records).1", "emitted after (query (k + 1) records).1"],
     ["the joiner uses the token from before the run update", "proofs/Spec/JpegACRebuild.lean", "Spec.JpegACRebuild", "emitted after (query", "emitted v (query"],
