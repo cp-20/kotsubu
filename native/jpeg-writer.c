@@ -2274,7 +2274,12 @@ PROMISE(
 #undef put_last_bits
 #endif
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-select.h"
+#endif
+
 /* The number of the entry for a token. *word and *before move on. */
+/* Proof: values; separate; z3 */
 static int
 entry_with(const List *l, int number, int *word, int *before)
 PROMISE(
@@ -2282,22 +2287,41 @@ PROMISE(
 	needs(number >= 0 && number < ENTRIES && *word >= 0 && *word < 4 * CHUNK && *before >= 0 && *before <= number)
 	writes(*word, *before)
 	gives(returned >= 0 && returned < ENTRIES && *word >= 0 && *word < 4 * CHUNK && *before >= 0 && *before <= number)
+	gives(*word >= before(*word) && *before >= before(*before) && *before - before(*before) <= 16 * (*word - before(*word)))
+	SELECT_GIVES(!SELECT_SKIPS(l, *word, *before, number))
+	SELECT_GIVES(returned / 16 == *word && SELECT_HIT(l, *word, number - *before, returned % 16))
 )
 {
 	int now;
+	only_proof(int group = *word, total = *before;)
 	while (*word < 4 * CHUNK - 1 && *before + (now = __builtin_popcount(l->is_own[*word])) <= number)
 	LOOP(
-		writes(now, *word, *before)
+		writes(now, *word, *before, group, total)
+		keeps(*word == group && *before == total && group >= entered(*word) && total >= entered(*before))
+		keeps(total - entered(*before) <= 16 * (group - entered(*word)))
 		keeps(*word >= 0 && *word < 4 * CHUNK && *before >= 0 && *before <= number)
 		lessens(4 * CHUNK - *word)
 	)
 	{
 		*before += now;
 		++*word;
+		only_proof(
+			__CPROVER_assert(SELECT_SKIPS(l, group, total, number) && *before == total + SELECT_COUNT(l, group) && *word == group + 1,
+				"the whole group is passed and its tokens are counted");
+			total = *before;
+			group++;
+		)
 	}
+	only_proof(const unsigned original = SELECT_MASK(l, *word);)
 	unsigned bits = l->is_own[*word];
 	for (int i = *before; i < number; i++)
-	LOOP(writes(i, bits) keeps(i >= 0 && i <= number && bits <= 0xffff) lessens(number - i))
+	LOOP(
+		writes(i, bits)
+		keeps(i >= *before && i <= number && bits <= 0xffff)
+		keeps(!(bits & ~original) && SELECT_REST(bits))
+		keeps(__builtin_popcount(bits) == SELECT_SIZE(i - *before))
+		lessens(number - i)
+	)
 		bits &= bits - 1;
 	return 16 * *word + (bits ? __builtin_ctz(bits) : 0);
 }

@@ -2,6 +2,18 @@
 import { calls, gives, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a rank on the boundary stays in the earlier group", "jpeg-writer.c", "entry_with", "(now = __builtin_popcount(l->is_own[*word])) <= number", "(now = __builtin_popcount(l->is_own[*word])) < number", gives],
+    ["one more token than requested fits in the skipped group", "jpeg-writer.c", "entry_with", "(now = __builtin_popcount(l->is_own[*word])) <= number", "(now = __builtin_popcount(l->is_own[*word])) <= number + 1", "the whole group is passed and its tokens are counted"],
+    ["an empty token group contributes one bit", "jpeg-writer.c", "entry_with", "*before += now;", "*before += now + !now;", "the whole group is passed and its tokens are counted"],
+    ["skipping ignores the top half of the refinement word", "jpeg-writer.c", "entry_with", "(now = __builtin_popcount(l->is_own[*word]))", "(now = __builtin_popcount(l->is_own[*word] & 255))", "the whole group is passed and its tokens are counted"],
+    ["one refinement word is passed without counting it", "jpeg-writer.c", "entry_with", "*before += now;", "*before += now / 2;", "the whole group is passed and its tokens are counted"],
+    ["the last group is never reached in the refinement search", "jpeg-writer.c", "entry_with", "while (*word < 4 * CHUNK - 1 &&", "while (*word < 4 * CHUNK - 2 &&", gives],
+    ["the high token in a word is never selected", "jpeg-writer.c", "entry_with", "unsigned bits = l->is_own[*word];", "unsigned bits = l->is_own[*word] & 0x7fff;", keeps],
+    ["one too few owned entries are consumed", "jpeg-writer.c", "entry_with", "for (int i = *before; i < number; i++)", "for (int i = *before; i + 1 < number; i++)", gives],
+    ["select shifts away the first bit instead of clearing it", "jpeg-writer.c", "entry_with", "bits &= bits - 1;\n\treturn 16 * *word", "bits >>= 1;\n\treturn 16 * *word", keeps],
+    ["the selected entry uses a reversed lane number", "jpeg-writer.c", "entry_with", "(bits ? __builtin_ctz(bits) : 0);", "(bits ? 15 - __builtin_ctz(bits) : 0);", gives],
+    ["selection without a remaining bit uses the final lane", "jpeg-writer.c", "entry_with", "(bits ? __builtin_ctz(bits) : 0);", "(bits ? __builtin_ctz(bits) : 15);", gives],
+    ["the selected entry is only relative to a byte", "jpeg-writer.c", "entry_with", "return 16 * *word + (bits ?", "return 8 * *word + (bits ?", gives],
     ["an odd token at the first position gets skipped", "jpeg-writer.c", "next_odd", "l->odd[i / 8] >> i % 8", "l->odd[i / 8] >> (i % 8 + 1)", gives],
     ["a search starts from the beginning of the byte", "jpeg-writer.c", "next_odd", "l->odd[i / 8] >> i % 8", "l->odd[i / 8]", gives],
     ["a search for odd tokens reads the next byte", "jpeg-writer.c", "next_odd", "l->odd[i / 8] >> i % 8", "l->odd[i / 8 + 1] >> i % 8", gives],
