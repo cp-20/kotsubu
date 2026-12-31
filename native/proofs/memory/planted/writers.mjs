@@ -615,6 +615,22 @@ export default [
 ];
 
 export const programs = [
+    ["the initial letter reads only three bits of its category", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "kind p a % 16", "kind p a % 8"],
+    ["the observed JPEG table starts at half its stride", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "table : kind p a / 256 = side", "table : kind p a / 128 = side"],
+    ["the observed JPEG run strides across only eight places", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(gap / 16 : Nat)", "(gap / 8 : Nat)"],
+    ["the low run nibble is used in place of the high one", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(kind p a / 16 % 16 : Nat)", "(kind p a % 16 : Nat)"],
+    ["the continuation payload can carry into the high field", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "∧ low p b < 2 ^ extra p a", "∧ low p b ≤ 2 ^ extra p a"],
+    ["the observed amplitude is signed at the wrong power of two", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(2 ^ width p a : Nat) = v", "(2 ^ (width p a + 1) : Nat) = v"],
+    ["the declared category includes a bit from the run", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "Signed.width v = width p a ∧", "Signed.width v = width p a + 1 ∧"],
+    ["the high field is recovered from the continuation", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(Fragments.first p (Events.amplitude v)).value = low p a", "(Fragments.first p (Events.amplitude v)).value = low p b"],
+    ["the low field is read from the symbol twice", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(Fragments.last p (Events.amplitude v)).value = low p b", "(Fragments.last p (Events.amplitude v)).value = low p a"],
+    ["an observed kind occupies one more bit in the word", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "kind p a * 2 ^ p + low p a = a", "kind p a * 2 ^ (p + 1) + low p a = a"],
+    ["the stored JPEG letter has an extra high run bit", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "p (Kinds.token side (gap % 16) (Signed.width v))", "p (Kinds.token side (gap % 16 + 1) (Signed.width v))"],
+    ["the raw kind follows the width of the field instead of its last index", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "kind p b = 15 + 16 * (extra p a - 1)", "kind p b = 15 + 16 * extra p a"],
+    ["the observed continuation is taken from the preceding symbol", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(Fragments.raw (Fragments.last p (Events.amplitude v))) = b", "(Fragments.raw (Fragments.last p (Events.amplitude v))) = a"],
+    ["the ordinary kind counts a sign among the preceding zeros", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "let a := Kinds.token side (gap % 16) n *", "let a := Kinds.token side ((gap + 1) % 16) n *"],
+    ["a category of sixteen still fits one nibble", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(short : n < 16)", "(short : n ≤ 16)"],
+    ["the ordinary payload can change the category by carrying", "proofs/Spec/JpegObservedAC.lean", "Spec.JpegObservedAC", "(fits : bits < 2 ^ p)", "(fits : bits ≤ 2 ^ p)"],
     ["a full coefficient uses the next square's first place", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "else (64 * square + k) % 256", "else (64 * square + k + 1) % 256"],
     ["a full square uses only five bits of position", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "else byte % 64", "else byte % 32"],
     ["a compact position includes its mean", "proofs/Spec/JpegInitialPlaces.lean", "Spec.JpegInitialPlaces", "byte % 8 + 1", "byte % 8"],
