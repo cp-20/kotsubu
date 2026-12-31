@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["the found run uses the current batch's length as input", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "identifies scan src old.length", "identifies scan src src.length"],
+    ["the selection ignores the final old digit", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "ACMany.corrections (remaining s scan old src) ≠ []", "(ACMany.corrections (remaining s scan old src)).dropLast ≠ []"],
+    ["the flush checks a suffix from the preceding batch alone", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "ACMany.corrections (remaining s scan old src) ≠ []", "ACMany.corrections old ≠ []"],
+    ["the incoming limit permits one too many held blocks", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "old.length ≤ 32735", "old.length ≤ 32736"],
+    ["the calculated batch can be one block larger", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "src.length ≤ 32", "src.length ≤ 33"],
+    ["the returned arrays start at the second pending block", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "pending.map (ACMany.updated scan)", "pending.tail.map (ACMany.updated scan)"],
+    ["the binding at the final read loses its first old square", "proofs/Spec/JpegRefinementBoundary.lean", "Spec.JpegRefinementBoundary", "let pending := remaining s scan old src", "let pending := remaining s scan old.tail src"],
     ["the final signed suffix may still contain a sign", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "signed scan a ∧ quiet scan rest", "signed scan a ∧ quiet scan (a :: rest)"],
     ["a quiet square enters at the front of the pending list", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "old ++ [RefinementSource.block scan a.q]", "[RefinementSource.block scan a.q] ++ old"],
     ["a new sign retains the entire previous run", "proofs/Spec/JpegRefinementQueue.lean", "Spec.JpegRefinementQueue", "else RefinementPending.run s scan a.q []", "else old ++ RefinementPending.run s scan a.q []"],
