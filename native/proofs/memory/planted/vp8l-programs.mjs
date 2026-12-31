@@ -3,6 +3,13 @@ const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
 const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
+    ["a crossing green lookup rewinds only one pixel", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "out - count tag", "out - 1"],
+    ["the next segment repeats a bit at the boundary", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "last - used tag", "last - used tag - 1"],
+    ["a green boundary replay consumes one speculative key", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "Symbols c f pos i (ks.take n) j", "Symbols c f pos i (ks.take (n + 1)) j"],
+    ["the discarded group starts one code too late", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "Lookup g f j (ks.drop n) last", "Lookup g f j (ks.drop (n + 1)) last"],
+    ["the first live pixel borrows the next code group", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "code c (pos + off) = g.green", "code c (pos + off + 1) = g.green"],
+    ["the boundary has room for just one speculative hit", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", "ks.length - n ≤ 2", "ks.length - n ≤ 1"],
+    ["the boundary replay stops one bit after the same prefix", "proofs/Spec/Vp8lGreenSegment.lean", "Spec.Vp8lGreenSegment", ": j = last := by", ": j = last + 1 := by"],
     ["a green lookup counts the special flag as a bit", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "used l.tag + width ls", "used l.tag + 1 + width ls"],
     ["the second table lookup reads from the next byte", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "(pos + ks.length) (i + n) ls rest", "(pos + ks.length) (i + n + 8) ls rest"],
     ["the lookup code sequence omits the first bit", "proofs/Spec/Vp8lGreenRun.lean", "Spec.Vp8lGreenRun", "Symbols c f pos i ks (i + n) →", "Symbols c f pos (i + 1) ks (i + n) →"],
