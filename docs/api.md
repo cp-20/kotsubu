@@ -360,6 +360,9 @@ times, or forever.
 27.2 on macOS 15, and in iOS 18.5 and 26.2, also with files that libavif made. Still pictures and opaque animations are fine. So
 use WebP or [`format: "auto"`](#the-smallest-format) for transparent animations.
 
+**iOS 18.5 repeats an AVIF animation that should play once.** We saw this in the simulator, also with a file that FFmpeg made. In iOS 26.2,
+and in Safari 27.2 on macOS 15, it stops at the last frame.
+
 **JPEG.** `"baseline-jpeg"` always gives a baseline file with one scan, which the simplest
 decoders can read. With `"jpeg"`, files with more than 10,000 pixels are progressive, and
 up to Q80 only those with more than 16,384 (128 × 128). That is usually smaller. Below, one
