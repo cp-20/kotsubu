@@ -689,6 +689,13 @@ export default [
 ];
 
 export const programs = [
+    ["a raw JPEG field may need two bits even at its minimum", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "0 < m.plain", "1 < m.plain"],
+    ["a merged table turns an ordinary code into a raw field", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "m).code = 4 ↔ m.code = 4", "m).code = 4 ↔ m.code = 3"],
+    ["a stored prefix length includes a bit of the code value", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "(s.item t) % 256", "(s.item t) % 512"],
+    ["a field length is one bit shorter than the code and its payload", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "prefixSize s t + t.meaning.plain", "prefixSize s t + t.meaning.plain - 1"],
+    ["ordinary codes all start with two bits", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "else 1 ≤ prefixSize", "else 2 ≤ prefixSize"],
+    ["the longest coded JPEG entry loses its final bit", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "width s t ≤ 30", "width s t ≤ 29"],
+    ["a single issued word uses one fewer bit than reported", "proofs/Spec/JpegPhysicalWidth.lean", "Spec.JpegPhysicalWidth", "(s.stream [t]).length = width s t", "(s.stream [t]).length + 1 = width s t"],
     ["the byte cursor counts the following packed token", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "consume s.mode s.bits i (PhysicalBytes.packed s ws ++ tail)).flatMap", "consume s.mode s.bits (i + 1) (PhysicalBytes.packed s ws ++ tail)).flatMap"],
     ["the reconstructed prefix includes one more code", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "(xs.take i).map s.packed", "(xs.take (i + 1)).map s.packed"],
     ["the bit lookup skips the slot it is to locate", "proofs/Spec/JpegPhysicalCursor.lean", "Spec.JpegPhysicalCursor", "= PhysicalAt.start s w xs i", "= PhysicalAt.start s w xs (i + 1)"],
