@@ -129,14 +129,13 @@ rules](../native/proofs/Spec/Results.lean) count:
   this release, we judged 5,328 random results. 26 were refused, nearly all of them lossy WebP
   files from photos of 1 to 60 pixels, most of them after memory had run out. Of 24,329 random
   photos as lossy WebP, 12 were refused.
-- **Public pictures:** on December 31, 2026, we judged the 6,544 files that version 0.11.0 makes
-  from 858 public pictures: WebP and JPEG, up to 360 and 1000 pixels wide, at Q80 and Q90. **19 of
-  them are beyond the limits.** 16 are WebP files made from photos in JPEG or lossy WebP files. In 1
-  to 17 blocks each, they lose up to 18 % more detail than allowed, nearly always in brightness. The
-  other three are JPEG files that are 360 pixels wide, at Q90. Their colors were blurred by a fault
-  that came with version 0.4.1. Version 0.12.0 doesn't have it, and these three keep the limits. It
-  also makes lossy WebP files in a new way, and we haven't judged all pictures with that yet.
-  Four pictures don't count, because their addresses give other files now: `phone/004`,
+- **Public pictures:** on December 31, 2026, we judged the 6,544 files that commit 2870557ab makes
+  from 858 public pictures: WebP and JPEG, up to 360 and 1000 pixels wide, at Q80 and Q90. **16 of
+  them are slightly beyond the limits.** All 16 are WebP files made from photos in JPEG or lossy
+  WebP files. In 1 to 17 blocks each, they lose up to 18 % more detail than allowed, nearly always in
+  brightness. Version 0.11.0 makes the same 16 files, and three JPEG files that are up to 76 % beyond
+  the limits. These had blurred colors, by a fault that came with version 0.4.1, and keep the limits
+  now. Four pictures don't count, because their addresses give other files now: `phone/004`,
   `phone/016`, `scans/008` and `scans/010`. 944 of the 6,544 files come from SVG files. We compared
   them with our own drawing, so for them, this only checks what the compression loses.
 - **If the source is a JPEG or lossy WebP file,** it stores brightness and colors in planes,
