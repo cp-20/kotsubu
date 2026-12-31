@@ -432,6 +432,22 @@ export default [
 ];
 
 export const programs = [
+    ["the sparse AC list counts one extra zero before each level", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "coding (i - k) v ++", "coding (i - k + 1) v ++"],
+    ["the first level is also included in the next gap", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "++ code (i + 1) rest", "++ code i rest"],
+    ["the sparse encoder uses the coefficient as a magnitude", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "coding (i - k) v ++", "coding (i - k) (Int.ofNat v.natAbs) ++"],
+    ["a sparse prefix drops the remaining AC levels", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "++ code (i + 1) rest", "++ (code (i + 1) rest).take 0"],
+    ["an empty AC prefix moves on by one position", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "| k, [] => k", "| k, [] => k + 1"],
+    ["the next free position is the last nonzero itself", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "=> endAt (i + 1) rest", "=> endAt i rest"],
+    ["the inverse sparse scan writes one position too far", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "a.setIfInBounds i (v *", "a.setIfInBounds (i + 1) (v *"],
+    ["the sparse scan omits the low-bit scale", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "a.setIfInBounds i (v * 2 ^ scan.low)", "a.setIfInBounds i v"],
+    ["the sparse list may start one before the cursor", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "k ≤ i ∧ i ≤ scan.last", "k ≤ i + 1 ∧ i ≤ scan.last"],
+    ["the sparse list can encode a level just outside its band", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "i ≤ scan.last ∧ v ≠ 0", "i ≤ scan.last + 1 ∧ v ≠ 0"],
+    ["a zero is accepted as a nonzero event", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "v ≠ 0 ∧ v.natAbs", "v = 0 ∧ v.natAbs"],
+    ["the sparse level can have magnitude 1024", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "v.natAbs < 1024 ∧", "v.natAbs ≤ 1024 ∧"],
+    ["a sparse scan allows a level one bit wider than the scan", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "scan.bits + 2 ∧ allows", "scan.bits + 3 ∧ allows"],
+    ["two nonzero events can use the same position", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "∧ allows scan (i + 1) rest", "∧ allows scan i rest"],
+    ["two consecutive parts of a sparse scan exchange places", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "c (a ++ b) = play", "c (b ++ a) = play"],
+    ["a sparse prefix advances the EOB counter", "proofs/Spec/JpegSparse.lean", "Spec.JpegSparse", "after.ends = 0 ∧ precedes", "after.ends = 1 ∧ precedes"],
     ["fifteen zeros are treated as a complete skip", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "List.replicate (z / 16) .skip ++ [.level", "List.replicate (z / 15) .skip ++ [.level"],
     ["a remainder is taken modulo eight positions", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "++ [.level (z % 16) v]", "++ [.level (z % 8) v]"],
     ["a gap reverses the sign of its following level", "proofs/Spec/JpegGaps.lean", "Spec.JpegGaps", "++ [.level (z % 16) v]", "++ [.level (z % 16) (-v)]"],
