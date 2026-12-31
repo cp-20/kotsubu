@@ -665,6 +665,13 @@ export default [
 ];
 
 export const programs = [
+    ["a run with old corrections may cross the batch boundary", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "ACMany.corrections old = []", "(ACMany.corrections old).tail = []"],
+    ["the new batch is put before the carried squares", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "old ++ RefinementSquares.blocks scan (targets src)", "RefinementSquares.blocks scan (targets src) ++ old"],
+    ["the first pending square is inserted twice", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "old ++ RefinementSquares.blocks scan (targets src)", "old.take 1 ++ old ++ RefinementSquares.blocks scan (targets src)"],
+    ["the quiet list starts after its first square", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "old ++ RefinementSquares.blocks scan (targets src)", "old ++ RefinementSquares.blocks scan (targets src).tail"],
+    ["the incoming record counts an extra block", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "identifies scan src old.length", "identifies scan src (old.length + 1)"],
+    ["the reader loses the oldest held square", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "(old.map (ACMany.updated scan) ++", "(old.tail.map (ACMany.updated scan) ++"],
+    ["the returned quiet squares are reversed", "proofs/Spec/JpegRefinementCarried.lean", "Spec.JpegRefinementCarried", "RefinementSquares.result scan (targets src)) left right", "RefinementSquares.result scan (targets src).reverse) left right"],
     ["the final signed tail includes the following occupied square", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "identifies scan (prev ++ a :: src) before (RefinementPending.run s scan a.q (targets src))", "identifies scan (prev ++ a :: src) before (RefinementPending.run s scan a.q (targets src ++ [a.q]))"],
     ["a delayed word is looked up in the next slot", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "(left.length + j) y", "(left.length + j + 1) y"],
     ["the first block of the final tail is not read", "proofs/Spec/JpegRefinementFinal.lean", "Spec.JpegRefinementFinal", "ACManyBytes.received s scan data pending i", "ACManyBytes.received s scan data pending.tail i"],
