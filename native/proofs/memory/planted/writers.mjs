@@ -439,6 +439,22 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement sign has the opposite value", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "⟨1, positive.toNat⟩", "⟨1, (!positive).toNat⟩"],
+    ["the refinement digit takes two bits", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "⟨1, positive.toNat⟩", "⟨2, positive.toNat⟩"],
+    ["the sign token includes a correction in the run", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "Kinds.token 0 z (1 + w.size)", "Kinds.token 0 (z + 1) (1 + w.size)"],
+    ["the sign token omits its sign from the kind", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "Kinds.token 0 z (1 + w.size)", "Kinds.token 0 z w.size"],
+    ["a signed refinement uses its total payload width as its size", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "(16 * z + 1) ((digit", "(16 * z + 1 + w.size) ((digit"],
+    ["the sign comes after the first corrections", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "(16 * z + 1) ((digit positive).join .jpeg w)", "(16 * z + 1) (w.join .jpeg (digit positive))"],
+    ["the refinement end with corrections uses the first table bit", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "token (256 + w.size) 0 w", "token (128 + w.size) 0 w"],
+    ["a refinement end with corrections becomes a one-bit level", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "token (256 + w.size) 0 w", "token (256 + w.size) 1 w"],
+    ["the signed word stores fourteen corrections inside its code", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "(small : z < 16) (clean : w.Clean) (room : w.size ≤ 13)", "(small : z < 16) (clean : w.Clean) (room : w.size ≤ 14)"],
+    ["a refinement end reserves room for a fourteenth correction", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "theorem lastFits {w : Word} (clean : w.Clean) (room : w.size ≤ 13)", "theorem lastFits {w : Word} (clean : w.Clean) (room : w.size ≤ 14)"],
+    ["the packed new level has a 22-bit payload field", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "(16 * z + (w.size + 1)) <<< 23", "(16 * z + (w.size + 1)) <<< 22"],
+    ["the packed end token loses the final raw bit", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "((w.size + 256) <<< 23) + w.value", "((w.size + 256) <<< 23) + w.value / 2"],
+    ["the reader consults a different code for new levels", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "(book s 2).decode file i = .ok (16 * z + 1, j)", "(book s 3).decode file i = .ok (16 * z + 1, j)"],
+    ["the correction stream begins on the sign bit", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "Feeds .jpeg file (j + 1) (w.bits .jpeg ++ tail)", "Feeds .jpeg file j (w.bits .jpeg ++ tail)"],
+    ["the refinement end promises one further square", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "bit := j, ends := 1", "bit := j, ends := 2"],
+    ["the end advances before reading its first correction", "proofs/Spec/JpegRefineWords.lean", "Spec.JpegRefineWords", "bit := j, ends := 1", "bit := j + 1, ends := 1"],
     ["the correction path reverses the known bits", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "xs.filterMap id", "(xs.filterMap id).reverse"],
     ["a zero in the path takes a correction bit", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "xs.filterMap id", "xs.map (fun v => v.getD false)"],
     ["a vacant refinement position counts twice", "proofs/Spec/JpegRefine.lean", "Spec.JpegRefine", "none :: xs => zeros xs + 1", "none :: xs => zeros xs + 2"],
