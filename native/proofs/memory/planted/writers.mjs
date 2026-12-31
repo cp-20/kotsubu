@@ -665,6 +665,16 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement sign counts magnitude two", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "decide ((q i).natAbs / 2 ^ scan.low = 1)", "decide ((q i).natAbs / 2 ^ scan.low = 2)"],
+    ["the sign list includes one position beyond the band", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "List.range (length scan)).filter", "List.range (length scan + 1)).filter"],
+    ["the sign search counts from zero", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "filter fun i => fresh scan q (scan.first + i)", "filter fun i => fresh scan q i"],
+    ["an empty refinement square consumes a sign", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "⟨(slots scan q).length,", "⟨(slots scan q).length + 1,"],
+    ["the first sign position decides whether an end is still needed", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "fresh scan q scan.last⟩", "fresh scan q scan.first⟩"],
+    ["the presence test excludes the final position", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "scan.first + i ≤ scan.last", "scan.first + i < scan.last"],
+    ["the bound on signs loses the final AC position", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "(note scan q).signs ≤ 63 := by", "(note scan q).signs ≤ 62 := by"],
+    ["the full flag checks the penultimate coefficient", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "scan.last - scan.first ∈ slots", "scan.last - scan.first - 1 ∈ slots"],
+    ["an empty square is full", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "(note scan q).full = false", "(note scan q).full = true"],
+    ["the quiet batch skips its first square", "proofs/Spec/JpegRefinementSigns.lean", "Spec.JpegRefinementSigns", "∀ q ∈ targets, quiet scan q", "∀ q ∈ targets.tail, quiet scan q"],
     ["the final quiet position is omitted", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "scan.last + 1 - scan.first", "scan.last - scan.first"],
     ["a pending block begins at zero", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "⟨scan.first, array", "⟨0, array"],
     ["the previous approximation is already at the new precision", "proofs/Spec/JpegRefinementSource.lean", "Spec.JpegRefinementSource", "array scan q (scan.low + 1)", "array scan q scan.low"],
