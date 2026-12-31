@@ -657,6 +657,16 @@ export default [
 ];
 
 export const programs = [
+    ["the byte difference is taken without wraparound", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "current % 256 + 256 -", "current % 256 -"],
+    ["a wrapped distance uses the seven low bits", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "previous % 256) % 256", "previous % 256) % 128"],
+    ["the preceding place is counted twice", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "c.basePlace + size", "2 * c.basePlace + size"],
+    ["the entry count excludes the sign position", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "def number (x : Sign) := corrections x + 1", "def number (x : Sign) := corrections x"],
+    ["the low byte of an entry is measured from the previous place", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "distance c.baseEntry c.entry", "distance c.basePlace c.entry"],
+    ["a newly introduced level has an inverted sign", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "(entries c) x.positive\n        (CorrectionString", "(entries c) (!x.positive)\n        (CorrectionString"],
+    ["the long refinement gets the whole place distance as a gap", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "ListOf (places c - entries c)", "ListOf (places c)"],
+    ["the first replacement is entered after a whole skip", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "x.path 0 x.skips xs", "x.path 1 x.skips xs"],
+    ["one byte counter is allowed to start at the next entry", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "c.baseEntry + number x", "c.baseEntry + number x + 1"],
+    ["the sign slot omits the replacement suffix", "proofs/Spec/JpegRefinementCode.lean", "Spec.JpegRefinementCode", "xs = bytes x := by", "xs = (bytes x).take 1 := by"],
     ["a refinement skip already contains all sixteen zeros", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "zeros op.path = 15", "zeros op.path = 16"],
     ["a fresh sign cannot use a gap of fifteen", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "zeros op.path < 16", "zeros op.path < 15"],
     ["the final path of a sign also has fifteen empty places", "proofs/Spec/JpegRefinementSteps.lean", "Spec.JpegRefinementSteps", "zeros x.path < 16", "zeros x.path = 15"],
