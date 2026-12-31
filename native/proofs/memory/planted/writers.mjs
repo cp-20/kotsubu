@@ -459,6 +459,20 @@ export default [
 ];
 
 export const programs = [
+    ["the run kind begins at the wrong bit", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "Passes.shift mode + 4", "Passes.shift mode + 3"],
+    ["a run of one loses the implicit block", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "2 ^ width mode stored + tail mode stored = blocks", "2 ^ width mode stored + tail mode stored = blocks + 1"],
+    ["the excess part can use the leading bit", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "tail mode stored < 2 ^ width mode stored", "tail mode stored ≤ 2 ^ width mode stored"],
+    ["a larger initial run is assumed to fit one token", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "mode = 1 ∧ blocks ≤ 511", "mode = 1 ∧ blocks ≤ 512"],
+    ["a run includes the reserved zero code", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "mode = 2 ∧ blocks ≤ 32767", "mode = 2 ∧ blocks ≤ 32768"],
+    ["one stored run uses the previous size", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "stored / base mode", "stored / base mode - 1"],
+    ["the low bits of a run are read in the adjacent field", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "stored % base mode", "stored % (base mode / 2)"],
+    ["an end of band borrows the second AC table", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "⟨2, Ends.symbol blocks, Ends.size blocks⟩", "⟨3, Ends.symbol blocks, Ends.size blocks⟩"],
+    ["a stored run names the next kind", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "⟨Ends.symbol blocks, ⟨2,", "⟨Ends.symbol blocks + 1, ⟨2,"],
+    ["a run includes an extra payload bit", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "Ends.symbol blocks, Ends.size blocks⟩", "Ends.symbol blocks, Ends.size blocks + 1⟩"],
+    ["the packed run loses one block", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "TokenBuffer.value m (input n) = t", "TokenBuffer.value m (input n) = t + 1"],
+    ["the issued end reads the next packed word", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "Passes.load s.bits s.mode t = Issued.word", "Passes.load s.bits s.mode (t + 1) = Issued.word"],
+    ["the reader counts an extra finished block", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "ends := n }", "ends := n + 1 }"],
+    ["a refinement end is decoded through the neighboring table", "proofs/Spec/JpegRunToken.lean", "Spec.JpegRunToken", "scan.laterAc (book s 2) file c", "scan.laterAc (book s 3) file c"],
     ["an earlier end contributes a zero to a JPEG sign", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| .first _ | .blank => true", "| .first _ | .blank => false"],
     ["the old correction is complemented in the register", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", "| .old _ b => b", "| .old _ b => !b"],
     ["only thirteen preceding entries are kept", "proofs/Spec/JpegACWindow.lean", "Spec.JpegACWindow", ":: recent xs i).take 14", ":: recent xs i).take 13"],
