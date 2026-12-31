@@ -635,6 +635,15 @@ export default [
 ];
 
 export const programs = [
+    ["a run word appears when the final sign already fills the square", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "if tail.isEmpty then []", "if tail.isEmpty then [0]"],
+    ["the refinement run claims the next square too", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "ACRunUpdate.code 2 blocks :: ACRebuild.physical b.raw b.first b.stop\n\ndef interval", "ACRunUpdate.code 2 (blocks + 1) :: ACRebuild.physical b.raw b.first b.stop\n\ndef interval"],
+    ["the final corrections come from the source string instead of its emitted words", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "else ACRunUpdate.code 2 blocks :: ACRebuild.physical b.raw", "else ACRunUpdate.code 2 blocks :: ACRebuild.physical b.string"],
+    ["a refinement interval takes the previous correction", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "b.first b.stop\n\ndef interval", "(b.first - 1) b.stop\n\ndef interval"],
+    ["a run before the tail precedes all signs", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "(expand records atSlot (ys.map slot)).flatten ++ last blocks b tail", "last blocks b tail ++ (expand records atSlot (ys.map slot)).flatten"],
+    ["the refinement scan forgets one sign slot", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "(ys.map slot)).flatten", "(ys.tail.map slot)).flatten"],
+    ["a full sign list goes on in reverse", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "(ys.map slot)).flatten", "(ys.reverse.map slot)).flatten"],
+    ["each coefficient is counted as a compact sign", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "ys.length = n ∧", "ys.length = n + 1 ∧"],
+    ["the word list uses the coarse interval in a later band", "proofs/Spec/JpegRefinementInterval.lean", "Spec.JpegRefinementInterval", "(words 2 (layout scan q blocks))", "(words 1 (layout scan q blocks))"],
     ["a final run is omitted before its correction bits", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "if tail.isEmpty then .covered else .run blocks", "if tail.isEmpty then .run blocks else .covered"],
     ["a refinement tail counts one extra following square", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "else .run blocks", "else .run (blocks + 1)"],
     ["the final run is added after dropping the last sign", "proofs/Spec/JpegRefinementEnd.lean", "Spec.JpegRefinementEnd", "{ p with endKind := ending blocks p.tail }", "{ p with ops := p.ops.dropLast, endKind := ending blocks p.tail }"],
