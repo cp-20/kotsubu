@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the count range includes a coefficient after the band", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "(List.range n).filter", "(List.range (n + 1)).filter"],
+    ["a new sign at the band start is never counted", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "fresh scan q (i + j)", "fresh scan q (i + j + 1)"],
+    ["the count recurrence uses the next magnitude", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "(fresh scan q i).toNat", "(fresh scan q (i + 1)).toNat"],
+    ["the next count includes the current sign twice", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "(positions scan q (i + 1) n).length", "(positions scan q i n).length"],
+    ["the operation count ignores the last band position", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "scan.first (scan.last + 1 - scan.first)", "scan.first (scan.last - scan.first)"],
+    ["the sign count in the note includes the end token", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "ys.length = (note scan q).signs", "ys.length = (note scan q).signs + 1"],
+    ["the refinement slots run in the opposite order", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "= ys.flatMap ops", "= ys.reverse.flatMap ops"],
+    ["the sign words use the initial scan's code table", "proofs/Spec/JpegRefinementCard.lean", "Spec.JpegRefinementCard", "(TokenBuffer.value 2)", "(TokenBuffer.value 0)"],
     ["the recorded end uses the next signed square's corrections", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "RefinementPending.string scan d.prior", "RefinementPending.string scan d.next"],
     ["the correction record skips the earliest quiet square", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "RefinementPending.string scan d.prior d.between", "RefinementPending.string scan d.prior d.between.tail"],
     ["a gap requires at least two pending squares", "proofs/Spec/JpegRefinementBetween.lean", "Spec.JpegRefinementBetween", "0 < (RefinementPending.run", "1 < (RefinementPending.run"],
