@@ -665,6 +665,14 @@ export default [
 ];
 
 export const programs = [
+    ["the inverse search omits the last directory slot", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "List.range s.n).find? (fun j => s.kind j == high s.mode x)\n\ndef", "List.range (s.n - 1)).find? (fun j => s.kind j == high s.mode x)\n\ndef"],
+    ["the inverse search compares payload bits", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "s.kind j == high s.mode x)\n\ndef", "s.kind j == low s.mode x)\n\ndef"],
+    ["the inverse swaps two neighboring words", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "(find s x).map (unpack s x)", "(find s (x + 1)).map (unpack s x)"],
+    ["the inverse loses the low bit of each payload", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "(find s x).map (unpack s x)", "(find s x).map (unpack s (x / 2))"],
+    ["the recovered vector leaves out its last entry", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "raw.map (resolve s)", "raw.dropLast.map (resolve s)"],
+    ["a word is looked up at the preceding position", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "resolve s x = xs[i]?", "resolve s x = xs[i - 1]?"],
+    ["a second stream omits its final word", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "(second : Indexed s raw ys)", "(second : Indexed s raw.dropLast ys)"],
+    ["the first two positions are compared with a shifted word", "proofs/Spec/JpegPhysicalLookup.lean", "Spec.JpegPhysicalLookup", "raw[i]? = raw[k]? ↔", "raw[i + 1]? = raw[k]? ↔"],
     ["a counted word selects the next kind instead", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "s.kind j = high s.mode x", "s.kind (j + 1) = high s.mode x"],
     ["the last directory entry is excluded", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "j < s.n ∧ s.kind j", "j + 1 < s.n ∧ s.kind j"],
     ["the lookup returns the neighboring symbol and length", "proofs/Spec/JpegPhysicalValues.lean", "Spec.JpegPhysicalValues", "s.value j, low s.mode x", "s.value (j + 1), low s.mode x"],
