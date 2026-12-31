@@ -146,6 +146,19 @@ export default [
 
 /** For lean.mjs: is the program itself wrong? */
 export const programs = [
+    ["a queue charges an extra byte after its last frame", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "| pos, [] => some pos", "| pos, [] => some (pos + 1)"],
+    ["equality with the animation limit is rejected", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "if limit < webpCostFrame a s", "if limit ≤ webpCostFrame a s"],
+    ["the last frame checks twice the bytes of its profile", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "webpCostFrame a s pos w.size profile", "webpCostFrame a s pos w.size (2 * profile)"],
+    ["the size check includes the previous header again", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "webpCostFrame a s pos w.size profile", "webpCostFrame a s (pos + 24) w.size profile"],
+    ["one header is omitted between two frame checks", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "(pos + 24 + w.size) ws", "(pos + w.size) ws"],
+    ["the profile is copied into every partial result", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "(pos + 24 + w.size) ws", "(pos + 24 + w.size + profile) ws"],
+    ["the next size check starts before the last payload", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "(pos + 24 + w.size) ws", "(pos + 24) ws"],
+    ["the end of the previous queue is charged again", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "s limit profile after right", "s limit profile (after + space left) right"],
+    ["the second queue starts with an empty file", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "s limit profile after right", "s limit profile pos right"],
+    ["the animation reserves an extra byte before the first frame", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "if 44 + profileSpace profile ≤ limit then", "if 45 + profileSpace profile ≤ limit then"],
+    ["the first frame begins at the end of the canvas header", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "(profileSpace profile) 44 ws", "(profileSpace profile) 30 ws"],
+    ["the final animation counts the profile twice", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", ".map (· + profileSpace profile)", ".map (· + 2 * profileSpace profile)"],
+    ["the file is refused at its own byte size", "proofs/Spec/WebpAdmission.lean", "Spec.WebpAdmission", "none ↔ limit < f.size", "none ↔ limit ≤ f.size"],
     ["the APNG backup search looks for acTL", "proofs/memory/apng-copy.h", "Spec.ApngRestore", "(name) == APNG_NAMED_FCTL", "(name) == APNG_NAMED_ACTL"],
     ["the backup search expects 27 bytes in fcTL", "proofs/memory/apng-copy.h", "Spec.ApngRestore", "(length) == 26", "(length) == 27"],
     ["the APNG backup search recognizes only background disposal", "proofs/memory/apng-copy.h", "Spec.ApngRestore", "(gone) == 2", "(gone) == 1"],
