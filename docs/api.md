@@ -78,7 +78,7 @@ returns the original, a repacked JPEG file or a vector.
 | No bad pictures, and few bytes | [`quality: "auto"`](#one-look-for-all-pictures) | About 0.1 ms for WebP |
 | A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 5 % for still AVIF files, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP, 70 % for drawings as PNG and 100 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
-| PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 2 to 3 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
+| PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 3 to 5 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
 | Cleaner thin colored lines | `colors: "fine"` for JPEG below Q90, and for WebP from GIF recordings | About 10 % more bytes for JPEG, and 2 to 3 ms more for a recording |
 | The smallest format that a browser shows | `format: "auto"` with [`accept`](#the-smallest-format) | Time, if that is AVIF: on our server, about 1 ms more for a photo with a width of 360 pixels, and 8 ms for 1000. A Worker needs [about twice as long](limits.md) |

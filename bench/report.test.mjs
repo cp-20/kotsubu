@@ -126,14 +126,16 @@ test("the page is one file, and no text of a picture ends its script", () => {
 
 test("speed, memory, quality, file size and bundle size have the same parts: everything first, and then each format", async () => {
     await open(data, ({ document, files, all, text }) => {
-        assert.deepEqual(all(".measure").map(m => m.id), ["speed", "memory", "quality", "files", "bundle"]);
-        const used = formats.filter(f => data.pictures.some(p => p.format === f.id)).map(f => f.name);
-        // Animations have no score, and a Worker has an entry instead of a format.
-        const names = { quality: used.filter(n => n !== "GIF"), bundle: bundle.rows.map(r => r.about) };
+        assert.deepEqual(all(".measure").map(m => m.id), ["speed", "memory", "quality", "files", "auto", "bundle"]);
+        const named = has => formats.filter(f => data.pictures.some(p => p.format === f.id && has(p))).map(f => f.name), used = named(() => true);
+        // Animations have no score, a Worker has an entry instead of a format, and only some pictures were compared for the same look.
+        const names = { quality: used.filter(n => n !== "GIF"), auto: named(p => p.auto), bundle: bundle.rows.map(r => r.about) };
         for (const m of all(".measure")) {
-            assert.equal(all(".race > div", m).length, 2);
+            // The other package has two formats for the same look, WebP and AVIF. A second race shows how many of them fit into 10 ms.
+            const count = m.id === "auto" ? 3 : 2;
+            assert.deepEqual(all(".race", m).map(r => all(":scope > div", r).length), m.id === "auto" ? [3, 3] : [2]);
             assert.deepEqual(all(".formats p b", m).map(e => e.textContent), names[m.id] ?? used);
-            for (const row of all(".formats > div", m)) assert.equal(all(".bar", row).length, 2);
+            for (const row of all(".formats > div", m)) assert.equal(all(".bar", row).length, count);
         }
         assert.deepEqual(all(".numbers a").map(a => a.getAttribute("href")), ["#speed", "#memory", "#quality", "#files", "#bundle"]);
         // What isn't good yet comes behind all measures.

@@ -187,7 +187,7 @@ async function times(list, tables) {
         for (const width of widths) row[width] = await both(p, "webp", width, 9);
         if (!others.length) {
             row[360].fast = (await both(p, "webp-fast", 360, 7)).k;
-            // An animation stays a WebP file, also with format "auto". The other package writes AVIF files only as still pictures.
+            // The other package writes AVIF files only as still pictures. Ours can be animations.
             const { k, o } = await both(p, "auto", 360, 7, moving.includes(p.group));
             row[360].auto = k; if (!moving.includes(p.group)) row[360].avif = o;
             row[1000].auto = (await both(p, "auto", 1000, 7, true)).k;
