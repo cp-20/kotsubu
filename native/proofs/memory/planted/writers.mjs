@@ -574,6 +574,17 @@ export default [
 ];
 
 export const programs = [
+    ["a refinement sign omits the final new coefficient", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "++ [⟨x.path, .fresh x.positive x.together⟩]", "++ []"],
+    ["a zero-run consumes no position in a refinement pass", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "op.path.length + 1 + size xs", "op.path.length + size xs"],
+    ["the final refinement sign has the initial layout", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "(RefineProgram.inputs (ops x)).map (TokenBuffer.value 2)", "(RefineProgram.inputs (ops x)).map (TokenBuffer.value 1)"],
+    ["only the final word of each refinement sign is kept", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "(!x.together) (bytes x)", "(!x.together) (bytes x).reverse"],
+    ["the refinement operations are emitted in reverse order", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "= RefineProgram.inputs a ++ RefineProgram.inputs b", "= RefineProgram.inputs b ++ RefineProgram.inputs a"],
+    ["the common refinement gap is charged twice", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "size (a ++ b) = size a + size b", "size (a ++ b) = size a + size b + 1"],
+    ["the physical refinement signs lie in reverse order", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "(expand records atSlot (xs.map slot))", "(expand records atSlot (xs.map slot).reverse)"],
+    ["a sign expansion is smaller than its occupied position", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "(RefineProgram.inputs xs).length ≤ size xs", "(RefineProgram.inputs xs).length < size xs"],
+    ["one more sign appears in every list", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "xs.length ≤ size (xs.flatMap ops)", "xs.length + 1 ≤ size (xs.flatMap ops)"],
+    ["the last correction interval is not charged to a square", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "k + size p.ops + p.tail.length", "k + size p.ops"],
+    ["the refinement area ends before its final coefficient", "proofs/Spec/JpegRefinementSlots.lean", "Spec.JpegRefinementSlots", "p.tail.length = scan.last + 1", "p.tail.length = scan.last"],
     ["each initial list gets one extra block of words", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "(writtenBlocks scan s xs).length = xs.length", "(writtenBlocks scan s xs).length = xs.length + 1"],
     ["the preceding end is charged only once per chunk", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "ACReserve.fits 128", "ACReserve.fits 126"],
     ["an initial square with 64 levels is counted as fitting", "proofs/Spec/JpegInitialChunk.lean", "Spec.JpegInitialChunk", "b.signs ≤ 63)\n    (start : run", "b.signs ≤ 64)\n    (start : run"],
