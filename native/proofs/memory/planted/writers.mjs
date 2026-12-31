@@ -657,6 +657,18 @@ export default [
 ];
 
 export const programs = [
+    ["the replacement records the last bits before its symbol", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "firstWord :: ACRebuild.physical t first stop", "ACRebuild.physical t first stop ++ [firstWord]"],
+    ["the replacement appends the preceding correction word", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "firstWord :: ACRebuild.physical t first stop", "firstWord :: ACRebuild.physical t (first - 16) stop"],
+    ["the last refinement part uses a skip", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "if part < gap / 16", "if part ≤ gap / 16"],
+    ["a refinement skip uses the end symbol", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "then 240 <<< 23", "then 0 <<< 23"],
+    ["the final refinement remainder counts correction bits", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "signed (gap % 16) 1 positive", "signed (gap % 16) 2 positive"],
+    ["a long sign displaces its payload by one bit", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "||| p.toNat", "||| (p.toNat <<< 1)"],
+    ["the number of remaining sections includes a spent skip", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "(i + 1) rest ys", "(i + 2) rest ys"],
+    ["a long sign is issued before its skips", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "(path :: rest) (xs ++ ys)", "(path :: rest) (ys ++ xs)"],
+    ["long sign values use the opposite polarity", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "signed z 1 p := by", "signed z 1 (!p) := by"],
+    ["the last part sends the correction field twice", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", ".fresh p false⟩).map (TokenBuffer.value 2) := by", ".fresh p true⟩).map (TokenBuffer.value 2) := by"],
+    ["an unpacked sign has its final corrections in the symbol", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "bytes ⟨ps, final, p, false⟩", "bytes ⟨ps, final, p, true⟩"],
+    ["a long sign goes to the list in reverse order", "proofs/Spec/JpegRefinementLong.lean", "Spec.JpegRefinementLong", "ws = bytes x := by", "ws.reverse = bytes x := by"],
     ["an ordinary single end has the run encoding", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "¬ direct d v ∧", "direct d v ∧"],
     ["an end record includes the next signed square", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "xs.length = span d ∧", "xs.length + 1 = span d ∧"],
     ["the correction interval ignores the last pending block", "proofs/Spec/JpegRefinementRange.lean", "Spec.JpegRefinementRange", "checked d v b (corrections xs)", "checked d v b (corrections xs.dropLast)"],
