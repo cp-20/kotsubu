@@ -132,6 +132,12 @@ other frames, so this is much faster:
 Other numbers work, too, but take longer: all frames before this one have to be read. [How it works](docs/api.md#one-frame-of-an-animation). The Go package
 has the same as `Still` and `Frame`.
 
+### Fixed
+
+- **AVIF animations keep wide colors that only their AV1 data names.** FFmpeg writes such files if somebody sets wide primaries such as Display P3, but not the
+  transfer function and the matrix, too. The result then looked paler than the source. Still pictures were right, and so were files of libavif, which always names
+  the colors in the file as well. Of 17 public animations, none changes.
+
 ## 0.16.0
 
 ### Large pictures on the free plan of Cloudflare

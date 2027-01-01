@@ -105,6 +105,8 @@ typedef struct Reader {
 	uint64_t time, shown;
 	/* Of the first frame that failed. There are no others after it. */
 	int status;
+	/* Is the next frame of an animation open already? */
+	int opened;
 } Reader;
 
 /* ---- Cells ---- */
@@ -649,7 +651,7 @@ static void
 tell_meaning(AvifMeaning *m, const AvifFile *f, const Shown *s)
 {
 	const Cursor *const p = &f->profile;
-	const int primaries = f->colors_known || !s ? f->primaries : s->primaries, transfer = f->colors_known || !s ? f->transfer : s->transfer;
+	const int primaries = f->colors_known ? f->primaries : s->primaries, transfer = f->colors_known ? f->transfer : s->transfer;
 	m->numbers[0] = primaries;
 	m->numbers[1] = transfer;
 	/* Numbers of more than 8 bits have no meaning. */
@@ -902,9 +904,16 @@ open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size, uint32_t most)
 	m->height = f->orientation >= 5 ? f->w : f->h;
 	m->frames = frames;
 	m->loops = f->loops;
-	tell_meaning(&m->colors, f, NULL);
 	m->pixels = malloc((size_t) 4 * f->w * f->h);
-	return m->pixels ? make_ring(r) : 413;
+	if (!m->pixels || make_ring(r))
+		return 413;
+	/* If only the AV1 data says what the colors mean, that is in the first frame. */
+	if (!f->colors_known && !f->profile.data) {
+		r->status = open_layers(r);
+		r->opened = 1;
+	}
+	tell_meaning(&m->colors, f, &r->colors.about);
+	return 0;
 }
 
 /* The next frame of a track. Few animations change what their samples mean. */
@@ -942,7 +951,9 @@ next_avif_frame(AvifMovie *m)
 	int status = r->status;
 	if (status)
 		return status;
-	if (!r->colors.cells) {
+	if (r->opened) {
+		r->opened = 0;
+	} else if (!r->colors.cells) {
 		status = open_layers(r);
 	} else {
 		status = open_frame(&r->colors, &r->file, 3);

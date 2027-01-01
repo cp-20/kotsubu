@@ -634,6 +634,24 @@ compare_file(const char *name)
 	return 1;
 }
 
+/* Without the box that says what the colors mean, the AV1 data does. */
+static void
+compare_without_colors(const avifRWData *file, const char *name)
+{
+	uint8_t *const copy = memcpy(malloc(file->size), file->data, file->size);
+	int found = 0;
+	for (size_t i = 0; i + 4 <= file->size; i++)
+		if (!memcmp(copy + i, "colr", 4)) {
+			memcpy(copy + i, "free", 4);
+			found = 1;
+		}
+	char all[60];
+	snprintf(all, sizeof(all), "%s, without colr", name);
+	if (found)
+		compare(copy, file->size, all, 1);
+	free(copy);
+}
+
 /* The description of a grid can be in the file, but not between boxes that aren't there, or at a place of a kind that doesn't exist. */
 static void
 check_places(void)
@@ -715,6 +733,8 @@ main(int argc, char **argv)
 		const long before = failures;
 		const int status = compare(file.data, file.size, name, 0);
 		read += !status;
+		if (i % 4 == 0)
+			compare_without_colors(&file, name);
 		if (failures > before) {
 			snprintf(name, sizeof(name), "file-%d.avif", i);
 			FILE *const f = fopen(name, "wb");
