@@ -27,13 +27,16 @@ async function open(look, { calm = false } = {}) {
 }
 
 test("the front page has few words, and everything that it shows is there", () => {
-    const shown = page.replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ");
+    const shown = page.replace(/<(style|script|pre)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ");
     assert.doesNotMatch(shown, /undefined|NaN|\bnull\b|\[object|Infinity/);
     assert(shown.trim().split(/\s+/).length < 200, "details belong to the page with the numbers");
     for (const [, file] of page.matchAll(/(?:href|src)="((?!https:|#)[^"]+)"/g)) assert(existsSync(new URL(`../docs/${file}`, import.meta.url)), file);
     for (const [, file] of page.matchAll(/url\(((?!data:)[^)]+)\)/g)) assert(existsSync(new URL(`../docs/${file}`, import.meta.url)), file);
+    // The README has the same code, and test:pack runs it there.
+    const readme = readFileSync("README.md", "utf8"), lines = page.match(/<pre>([^]*?)<\/pre>/)[1].replace(/<[^>]+>/g, "").replaceAll("&quot;", '"').split("\n").filter(line => /^(import|export \{|const)/.test(line));
+    assert.equal(lines.length, 4); for (const line of lines) assert(readme.includes(line), line);
     // Only the package itself comes from another server, in the version whose numbers the page shows.
-    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr)\.com\/$/.test(url)), [`https://cdn.jsdelivr.net/npm/kotsubu@${data.version}/`]);
+    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), [`https://cdn.jsdelivr.net/npm/kotsubu@${data.version}/`]);
     assert.match(readFileSync("docs/third-party.md", "utf8"), new RegExp(`\\[${wall.length} others\\]`));
     // The list of authors has every picture of the wall.
     const known = new Set(data.pictures.map(p => p.id)), from = new Map(pictures.map(p => [p.id, p]));

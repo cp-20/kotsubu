@@ -1,4 +1,4 @@
-// The front page of the website: what one second is enough for, a picture before and after, one's own picture, and four numbers.
+// The front page of the website: what one second is enough for, a picture before and after, one's own picture, four numbers, and the code for a Worker.
 // Everything else is on the page of first.mjs. play.mjs is the script: without it, all pictures and numbers are there, too.
 import { alike, automatic, bundles, summary } from "./first.mjs";
 import { change, html, whole } from "./parts.mjs";
@@ -6,6 +6,19 @@ import { ms, size, timed, times } from "./stats.mjs";
 
 /** The picture before and after: a photo of the benchmark, and what Kotsubu makes of it with `accept` */
 const example = { id: "photos/097", from: "flower.jpg", to: "flower.avif", about: "An orange dahlia" };
+/** All that a Worker needs. The words between stars get the color. */
+const inWorker = `import { cloudflare, Images } from "kotsubu/cloudflare";
+import { serve } from "kotsubu/serve";
+
+export { Images };
+const images = serve(cloudflare());
+
+export default {
+  fetch: request => images(request, {
+    source: "https://example.com/photo.jpg",
+    *width: 800*,
+  }),
+};`;
 /** ¼ says more than 0.24 */
 const fraction = v => [[1 / 10, "⅒"], [1 / 8, "⅛"], [1 / 6, "⅙"], [1 / 5, "⅕"], [1 / 4, "¼"], [1 / 3, "⅓"], [1 / 2, "½"], [2 / 3, "⅔"]].find(([x]) => Math.abs(v / x - 1) < .08)?.[1] ?? `${Math.round(100 * v)}%`;
 const slide = (before, after, kind = "") => `<div class="slide"${kind}><img ${before.image}><img ${after.image}><b><i>${before.size}</i><small>${before.name}</small></b><b><i>${after.size}</i><small>${after.name}</small></b><input type="range" aria-label="How much of each picture shows" min="0" max="100" value="50"></div>`;
@@ -46,6 +59,8 @@ ${tile(memory, fraction(memory[0] / memory[1]), "of the memory", `${size(memory[
 ${code ? tile([code.usual.gzip, code.other.gzip], fraction(code.usual.gzip / code.other.gzip), "of the code", `${size(code.usual.gzip)}, not ${size(code.other.gzip)}`) : ""}
 ${tile([same.bytes, 1], change(same.bytes - 1).replace(/\.\d/, ""), "file size", `at the same look${auto ? `, or ${change(auto.bytes[0] - 1).replace(/\.\d/, "")} with AVIF` : ""}`)}
 </div><a class="all" href="numbers.html">See every picture and every number</a></div></section>
+<section class="use"><div class="in"><div><h2>Even on the free plan.</h2><p>Each browser gets the smallest file that it can show. From a Cloudflare Worker, Node.js, Bun or Deno.</p><a class="all" href="https://github.com/cp-20/kotsubu/blob/main/docs/serve.md">How to serve pictures</a></div>
+<pre><code>${html(inWorker).replace(/\*(.+?)\*/g, "<mark>$1</mark>")}</code></pre></div></section>
 </main>
 <footer><div class="in"><code>npm install kotsubu</code><nav><a href="https://github.com/cp-20/kotsubu#readme">How to use it</a><a href="numbers.html">Numbers</a><a href="compare.html">On a server</a><a href="numbers.html#list">Who made the pictures</a></nav></div></footer>
 <script type="module">${script.replaceAll("VERSION", data.version)}</script>

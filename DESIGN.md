@@ -9,6 +9,7 @@ instead of telling, with fewer than 200 words, and a test counts them:
 | In and out | The same photo before and after, with a slider between them |
 | Try yours | Kotsubu itself, running in the page |
 | Four numbers | Speed, memory, code and file size, as circles of these sizes |
+| The code | All that a Worker needs, as in the README |
 
 Two pages have the numbers, for people who choose a package:
 [in a Worker](https://cp-20.github.io/kotsubu/numbers.html) next to wasm-image-optimization, and
