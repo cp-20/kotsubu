@@ -151,6 +151,19 @@ avif_is_late(int type, Took took, int area, float lossless)
 	return took.ms > 0 && took.ms + time_for_avif(type, area) > room && took.ms + time_for_lossless(area, lossless) < room;
 }
 
+/* These pixels take less than 0.1 ms. */
+#define SMALL_PAGE (128 * 128)
+
+int
+has_time_for_blank(Took took, int w, int h)
+{
+	const float area = (float) w * h;
+	/* What is left of the lossy file, and pixels from its planes for a lossless one: from 5 empty pages with 200 to 1000 pixels in width. Only the
+	 * second part is new, and takes 5 ms for a million pixels. A page that was in time before never gets late: all below the limit
+	 * took at most 3.2 ms. A small picture doesn't take long in any case, so its file doesn't depend on how many bytes the source has. */
+	return area <= SMALL_PAGE || took.more == INFINITY || (took.ms > 0 && took.ms + 0.5f + 6.7f * area / 1e6f < TIME_LIMIT * TIMES_USUAL(took.more));
+}
+
 int
 has_time_for_files(int type, Took took, int area, float lossless, int files)
 {

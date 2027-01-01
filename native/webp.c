@@ -916,8 +916,38 @@ PROMISE(
 #define LOSSY_INPUT(img) RESULT(img)
 #endif
 
+/* Whether a lossy file of this size is hardly longer than that of a single color, which takes about 2 bytes for 1000 pixels. Then a lossless one is probably
+ * much shorter. Of 518 public JPEG files, this is so for two, both of empty pages, and for no other one. */
+static int
+is_blank(int w, int h, size_t size)
+PROMISE(needs(w >= 1 && w <= 8192 && h >= 1 && h <= 8192) writes())
+{
+	return size < 120 + (size_t) product(h, w) / 400;
+}
+
+/* There is a lossy file with so many bytes, from planes. Make a lossless one as well if the picture is nearly empty and there is time.
+ * The planes are free after that. */
+static void
+try_blank(const Settings *config, Image *img, size_t lossy, Buffer *file)
+PROMISE(
+	needs(object(config, sizeof(Settings)))
+	needs(object(img, sizeof(Image)) && !img->whole_colors && missing(img->frame) && PLANES(img))
+	needs(object(file, sizeof(Buffer)) && BUFFER(file))
+	writes(pointer(img->frame), pointer(img->planes), *file, heap)
+	frees(img->planes)
+	gives(gone(before(img->planes)) && missing(img->frame) && missing(img->planes))
+	gives(BUFFER_AFTER(file))
+)
+{
+	if (!file->data && config->exactness != LOSSLESS_NEVER && is_blank(img->width, img->height, lossy) && has_time_for_blank(time_so_far(img), img->width, img->height) &&
+		planes_to_frame(img))
+		(void) make_lossless(img, file);
+	free_frame(img);
+}
+
 /* If there are pixels, `guess` is about them, and `file` can be their lossless file already. If the guess says
- * that it may pay, this makes one. The result is the lossless file if that isn't larger than the lossy one.
+ * that it may pay, this makes one. Planes only get one if there is hardly anything in the picture.
+ * The result is the lossless file if that isn't larger than the lossy one.
  * If this fails for a lack of memory, the frame or the planes are often still there. Proof: cases LOSSY_PLANES; parts 6; separate; no-tables */
 static int
 encode_lossy(Settings *config, Image *img, const Guess *guess, Buffer *file, Output *out)
@@ -947,7 +977,9 @@ PROMISE(
 	/* The pixels stay if a file with fewer colors may follow. */
 	const int only = img->planes || ((guess->huge || file->data || lossless_first(guess)) && !may_simplify(guess, time_so_far(img), guess->lossy, file->size) &&
 		(guess->simpler || !fewer_colors_pay(guess, guess->lossy, file->size)));
-	if (!status && only)
+	if (!status && img->planes)
+		try_blank(config, img, STILL_HEAD(0) + lossy_size(&l, 0), file);
+	else if (!status && only)
 		free_frame(img);
 	if (alpha)
 		status = lossy_alpha(&l, NULL, NULL, w, h, 1);
