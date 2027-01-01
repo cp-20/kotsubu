@@ -17,18 +17,17 @@ const KEEP_MS = 30_000;
  */
 export function later({ first, second, most }) {
     const all = new Map();
-    let used = 0;
-    const drop = (key, one) => { if (all.get(key) === one) { all.delete(key); used -= one.size; } };
-    const clean = () => { for (const [key, one] of all) if (one.since < Date.now() - KEEP_MS) drop(key, one); };
+    const clean = () => { for (const [key, one] of all) if (one.since < Date.now() - KEEP_MS) all.delete(key); };
+    // Counted each time, so that only what is really there counts.
+    const used = () => { let sum = 0; for (const { bytes, made } of all.values()) sum += bytes?.length ?? made.data.length; return sum; };
     return {
         /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. */
         async make(bytes, { key, options, improve }) {
             const two = waits(bytes, options), made = await first(bytes, { ...options, effort: options.effort ?? (two ? "balanced" : "small") }), size = bytes.length;
             clean();
-            if (!two || !improve || all.has(key) || size > SURE_BYTES || used + size > most) return made;
-            used += size;
+            if (!two || !improve || all.has(key) || size > SURE_BYTES || used() + size > most) return made;
             // A copy, because the other one can have much more memory than it needs, and can belong to somebody else.
-            all.set(key, { bytes: bytes.slice(), size, options, made, since: Date.now() });
+            all.set(key, { bytes: bytes.slice(), options, made, since: Date.now() });
             return made;
         },
         /** The best file until now, as long as another one may come and shortly after that. `mine` is only true once: one is enough to ask for the second file. */
@@ -52,6 +51,7 @@ export function later({ first, second, most }) {
                 one.made = made;
                 return made;
             } finally {
+                // Its place is free for the next one at once. Only the file stays until `clean`.
                 one.bytes = undefined;
             }
         },

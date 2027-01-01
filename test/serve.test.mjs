@@ -370,6 +370,21 @@ test("a source whose second file nobody wants makes room again", async t => {
     assert.deepEqual([!!find("a"), !!find("b")], [false, true]);
 });
 
+test("a source makes room for the next one as soon as its second file is ready", async () => {
+    for (const fails of [false, true]) {
+        const { make, find, improve } = later({ first: async () => ({ data: new Uint8Array(5) }), second: async () => { if (fails) throw new Error("no memory left"); return { data: new Uint8Array(4) }; }, most: 100 }), put = (key, size) => make(new Uint8Array(size), { key, options: { format: "avif" }, improve: true });
+        await put("a", 90);
+        await put("b", 90);
+        assert.equal(find("b"), undefined);
+        await improve("a").catch(() => {});
+        // The file of the first one stays for a while, and counts.
+        await put("b", fails ? 96 : 97);
+        assert.equal(find("b"), undefined);
+        await put("b", fails ? 95 : 96);
+        assert.deepEqual([find("a").made.data.length, find("b").mine], [fails ? 5 : 4, true]);
+    }
+});
+
 test("a thread makes second files when nobody waits", async () => {
     const heavy = threads(1), order = [], job = key => heavy({ key, body: new Uint8Array(small), size: small.length, options: { width: 100, format: "avif" }, improve: true });
     const first = await job("a"), others = ["b", "c", "d"].map(key => job(key).then(() => order.push(key))), second = first.improve().then(() => order.push("second"));
