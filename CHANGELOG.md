@@ -72,6 +72,18 @@ longer all below rows with many empty squares. For the same points of SSIMULACRA
 - Of 777 pictures, 47 are more than 1 % larger for the same points, by up to 4.5 %, and 23 more than 3 % smaller.
 - Larger pictures, `effort: "fast"`, `effort: "small"` and animations stay the same, byte for byte.
 
+All still pictures together, without `quality` and compared with 0.13.0. Still AVIF files and JPEG files stay as they are:
+
+| 1,282 public still pictures, 360 pixels | Bytes, all together | On average | Points, on average | Below 71 points |
+| --- | ---: | ---: | ---: | ---: |
+| WebP, the usual format | -0.6 % | -1.1 % | 81.8 → 81.9 | 41 → 40 |
+| `accept` with AVIF and WebP | -0.1 % | -0.3 % | 82.2 → 82.2 | 27 → 28 |
+| `format: "jpeg"` | 0.0 % | 0.0 % | 78.6 → 78.6 | 28 → 28 |
+| `format: "avif"` | 0.0 % | 0.0 % | 79.7 → 79.7 | 26 → 26 |
+
+With 1000 pixels, WebP files are 0.7 % smaller on average and files with `accept` 0.3 %, with the same points. Public recordings of screens, where both changes for animations
+add up, are 3.3 % smaller as WebP, 4.1 % with `accept` and 4.2 % as AVIF with 360 pixels, and 1.2 %, 2.2 % and 4.6 % with 1000. Their points stay the same, too.
+
 ## 0.13.0
 
 ### Read this before you update

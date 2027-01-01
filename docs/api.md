@@ -230,16 +230,16 @@ except for long animations.
 
 | Bytes of public pictures, compared with 10 | 20 | 50 | `Infinity` | Mean CPU time, 10 → `Infinity` |
 | --- | ---: | ---: | ---: | ---: |
-| 424 photos with 360 pixels, `accept` | -1.5 % | -1.5 % | -1.5 % | 5.2 → 5.2 ms |
-| The same with 1000 pixels | +0.1 % | +4.7 % | 0 % | 18.0 → 17.9 ms |
-| 697 screenshots, icons, charts and drawings with 1000 pixels, `accept` | +3.9 % | -9.2 % | -10.3 % | 5.9 → 10.5 ms |
-| 91 recordings of screens with 360 pixels, `accept` | -19 % | -25 % | -40 % | 44 → 75 ms |
-| 764 pictures with 1000 pixels that aren't JPEG files, `format: "webp"` | -1.7 % | -2.0 % | -2.0 % | 4.0 → 4.1 ms |
-| The same with `quality: 90` | -0.5 % | -3.3 % | -3.3 % | 4.1 → 4.3 ms |
-| The 697 screenshots and drawings, `lossless: true` | -0.3 % | -0.4 % | -0.4 % | 3.6 → 3.7 ms |
-| The 424 photos, `optimize` with `lossless: true` | -0.2 % | -0.9 % | -8.2 % | 0.2 → 47 ms |
+| 424 photos with 360 pixels, `accept` | -1.5 % | -1.5 % | -1.5 % | 4.9 → 4.9 ms |
+| The same with 1000 pixels | +0.1 % | +4.7 % | 0 % | 17.6 → 17.5 ms |
+| 697 screenshots, icons, charts and drawings with 1000 pixels, `accept` | +3.9 % | -9.2 % | -10.3 % | 5.5 → 10.2 ms |
+| 91 recordings of screens with 360 pixels, `accept` | -21 % | -27 % | -42 % | 60 → 91 ms |
+| 764 pictures with 1000 pixels that aren't JPEG files, `format: "webp"` | -1.9 % | -2.5 % | -2.5 % | 3.6 → 3.7 ms |
+| The same with `quality: 90` | -0.5 % | -3.5 % | -3.5 % | 3.8 → 4.1 ms |
+| The 697 screenshots and drawings, `lossless: true` | -0.3 % | -0.4 % | -0.4 % | 3.2 → 3.2 ms |
+| The 424 photos, `optimize` with `lossless: true` | -0.2 % | -0.9 % | -8.2 % | 0.3 → 42 ms |
 
-The times are for about 30 % of these pictures, in Node.js on an AMD EPYC 9V74. Cloudflare needs about twice as long.
+The times are for about 40 % of these pictures, in Node.js on an AMD EPYC 9V74. Cloudflare needs about twice as long.
 
 - **It never makes a conversion fail.** If a picture needs more time in any case, you still get a result, and Kotsubu doesn't stop when the time is over.
   To save time, ask for a smaller picture.
