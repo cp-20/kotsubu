@@ -10,7 +10,7 @@ import { factory, read } from "./engine.mjs";
 import { animation, CLEAN, convertSvg, DRAW } from "../src/engine/core.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
 import { profileWith } from "./properties/profiles.mjs";
-import { addNoise, anySize, exact, large, lossy, plansFor, run, source } from "./memory-cases.mjs";
+import { addNoise, anySize, exact, large, plansFor, run, source } from "./memory-cases.mjs";
 import * as plans from "./memory-plans.mjs";
 
 const { max } = Math, page = 65536, whole = 64 << 20;
@@ -200,8 +200,7 @@ test("no frame is larger than the proofs say", async () => {
 test("the memory doesn't have to grow for small pictures", async () => {
     for (const kind of ["png", "noise", "jpeg", "progressive", "grain", "webp", "lossy", "gif"]) for (const width of [320, 160]) {
         const v = create(), size = v.HEAPU8.length;
-        // These JPEG files are empty, and only such ones would also become lossless.
-        run(v, kind, source(kind, 320, 240), 320, 240, { width, ...["jpeg", "progressive"].includes(kind) ? { ways: lossy } : {} });
+        run(v, kind, source(kind, 320, 240), 320, 240, { width });
         assert.equal(v.HEAPU8.length, size, `${kind} to ${width} pixels needs ${v._heap_end()} bytes`);
     }
 });

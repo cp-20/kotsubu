@@ -3,7 +3,6 @@
 // request of a module with the address sanitizer.
 import { deflateSync } from "node:zlib";
 import { animation, convert } from "../src/engine/core.mjs";
-import { chosen } from "../src/engine/options.mjs";
 import { nativeMovie } from "../src/engine/sequence.mjs";
 import { animated, apngOf, chunk, flat, flatJpeg, fullApng, growing, noise, png, tiff } from "./inputs.mjs";
 import * as plans from "./memory-plans.mjs";
@@ -450,11 +449,7 @@ export const large = [
     ["pixelMovie", 1448, 1448, { width: 1447, quality: 100 }, { width: 1447, format: "png" }],
 ];
 
-/** Never a lossless WebP file, and time for all kinds of files */
-export const lossy = chosen({ lossless: false }), patient = chosen({ cpuMs: Infinity });
-
-// What some others need on the heap, in MB: with the least memory, and without an attempt to save some. All of these pictures are nearly empty. So small JPEG
-// files also become lossless, which takes more memory, unless the options say no.
+// What some others need on the heap, in MB: with the least memory, and without an attempt to save some.
 export const exact = [
     ["png", 3000, 2000, { width: 2000 }, 11.1, 26.2],
     ["gray", 3000, 2000, { width: 1000 }, 2.9, 7.4],
@@ -470,13 +465,12 @@ export const exact = [
     ["deep", 1200, 1000, { width: 1100 }, 4.3, 10.6],
     ["deepInterlaced", 1200, 1000, { width: 60 }, 2.7, 2.7],
     ["jpeg", 3000, 2000, { width: 2000 }, 14.8, 4.8],
-    ["jpeg", 3000, 2000, { width: 2000, ways: patient }, 14.8, 26.6],
     ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 8.9, 9.1],
     ["jpeg", 3000, 2000, { width: 1500, quality: 100 }, 6.2, 15.2],
     ["progressive", 3000, 2000, { width: 2000, format: "png" }, 15.8, 15.8],
     ["progressive", 6000, 4000, { width: 1500 }, 8.4, 6.8],
     ["scans", 1200, 800, { width: 1000 }, 4.6, 4.6],
-    ["turnedJpeg", 1200, 800, { width: 500, ways: lossy }, 4, 4],
+    ["turnedJpeg", 1200, 800, { width: 500 }, 4, 4],
     ["profileJpeg", 1200, 800, { width: 1000 }, 4.5, 1.9],
     ["grain", 1000, 1000, {}, 6.9, 8.0],
     ["grain", 1000, 1000, { quality: 100 }, 9.8, 21.9],

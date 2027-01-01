@@ -133,8 +133,6 @@ main(int argc, char **argv)
 	CHECK(!avif_is_late('<', twice, 1000000, 10000) && !avif_is_late('<', slow, 1000000, 10000) && !avif_is_late('<', unknown, 1000000, 10000) && !avif_is_late('<', endless, 1 << 24, 10000));
 	CHECK(has_time_for_files('<', usual, 150000, 5000, 1) && !has_time_for_files('<', usual, 150000, 5000, 3) && has_time_for_files('<', twice, 300000, 5000, 3));
 	CHECK(has_time_for_files('<', unknown, 1 << 24, 5000, 3) && has_time_for_files('<', endless, 1 << 24, 1e8f, 3));
-	CHECK(has_time_for_blank(usual, 1000, 400) && !has_time_for_blank(usual, 1000, 450) && has_time_for_blank(twice, 1000, 1000) && !has_time_for_blank(slow, 200, 100) && has_time_for_blank(slow, 128, 128));
-	CHECK(!has_time_for_blank(unknown, 200, 100) && has_time_for_blank(unknown, 100, 10) && has_time_for_blank(endless, 8192, 8192));
 	CHECK(hurried > count / 100);
 	CHECK(is_tiny(0xff, 64, 64) && !is_tiny(0xff, 65, 64) && is_tiny(0x89, 128, 64) && !is_tiny(0x89, 129, 64) && !is_tiny(0x89, 8192, 8192));
 	printf("%d files, %d hurried\n", count, hurried);

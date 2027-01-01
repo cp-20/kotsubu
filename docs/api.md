@@ -250,7 +250,7 @@ The times are for about 40 % of these pictures, in Node.js on an AMD EPYC 9V74. 
   With `Infinity`, they become AVIF, too.
 - **What it decides:** whether a picture or an opaque animation can become AVIF with [`format: "auto"`](#the-smallest-format), whether it makes a lossless WebP file next to the AVIF file and takes the smaller one, up to which size `optimize` [repacks a
   JPEG file](#repacked-jpeg-files), how long the encoder looks for copies in lossless WebP files, and whether a still picture is also tried as a [lossless WebP file with
-  fewer colors](#formats), or a nearly empty page from a JPEG file as a lossless one. All of these limits grow by the same factor. With a fixed `format`, only WebP files can change, and photos hardly ever do.
+  fewer colors](#formats). All of these limits grow by the same factor. With a fixed `format`, only WebP files can change, and photos hardly ever do.
 - **`effort` is something else:** it decides how hard the encoder tries at each step, whatever time there is. `effort: "small"` also means `cpuMs: Infinity`, unless you
   set a number.
 - With less than 10, more becomes WebP, and fewer files are repacked.

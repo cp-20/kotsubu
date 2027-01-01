@@ -163,20 +163,3 @@ test("faint steps of a drawing stay in an AVIF file", async () => {
         assert(wrong < 0.4, `Q${quality}: ${wrong.toFixed(2)} levels`);
     }
 });
-
-test("an empty page in a JPEG file becomes a lossless WebP file", async () => {
-    const width = 1000, height = 1400, pixels = Buffer.alloc(3 * width * height, 255), type = f => Buffer.from(f.data).toString("latin1", 12, 16);
-    const page = () => sharp(pixels, { raw: { width, height, channels: 3 } }).jpeg({ quality: 90 }).toBuffer();
-    const empty = await page(), made = await full.convert(empty, { width: 360 }), lossy = await full.convert(empty, { width: 360, lossless: false });
-    assert.equal(type(made), "VP8L");
-    assert.ok(made.data.length < 100, `${made.data.length} bytes`);
-    assert.equal(type(lossy), "VP8 ");
-    // A large one takes longer, so it needs more time than usual.
-    assert.equal(type(await full.convert(empty, { width: 1000 })), "VP8 ");
-    for (const more of [{ cpuMs: 30 }, { effort: "small" }]) assert.equal(type(await full.convert(empty, { width: 1000, ...more })), "VP8L");
-    const shown = await sharp(Buffer.from(made.data)).raw().toBuffer();
-    assert.ok(shown.every(v => v === 255));
-    // With a picture in it, it stays lossy.
-    for (let y = 300; y < 800; y++) for (let x = 200; x < 800; x++) for (let c = 0; c < 3; c++) pixels[3 * (y * width + x) + c] = 128 + 60 * Math.sin(x / 9 + c) + 60 * Math.sin(y / 7);
-    assert.equal(type(await full.convert(await page(), { width: 360 })), "VP8 ");
-});

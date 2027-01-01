@@ -38,11 +38,6 @@ from public screenshots and drawings, with up to 360 and 1000 pixels and without
   screenshots 0.3 %.
 - With `colors: "simple"` or `"fine"`, you decide it yourself, as before. Photos from JPEG files stay as they are, and so does the time.
 
-**Nearly empty pages from JPEG files take about a quarter of the bytes as WebP.** Of 518 public JPEG files, two scans are like that, and with up to 360 pixels they take 48 and 60
-bytes instead of 216 and 198. If there is hardly anything in the picture, the encoder now makes a file without losses as well, and takes the smaller one. All other files
-stay the same, byte for byte. This takes about 0.45 ms more, so larger pages only get it if there is time: with up to 1000 pixels, they need a higher
-[`cpuMs`](docs/api.md#how-long-a-conversion-should-take) or `effort: "small"`.
-
 **Animated WebP files with losses leave fewer lines behind on flat places.** The encoder keeps what is on the screen if the new picture hardly differs. Two rows that
 changed in opposite directions could stay, and looked like a thin line. Now there are also limits for each four pixels in a row and each two above each other. For 233
 public animations with up to 360 pixels, files at quality 80 get 0.1 % larger together, and the points (SSIMULACRA 2) 0.01 higher on average. On an EPYC 9V74, it takes

@@ -2132,8 +2132,8 @@ webp.c
     painted_squares copy: 0.015625 result + 256 frames + 65536
     pick_planes copy: 0.00390625 result + 65536
     place_output: 65536 ?
-    planes_to_frame 1: 65536
-    planes_to_frame 2: 2 result + 65536
+    planes_to_frame 1: 65536 ?
+    planes_to_frame 2: 65536 ?
     png_marks copy: 0.5 result + 65536
     remember_screen copy 1: 1 result + 65536
     remember_screen copy 2: 1 result + 65536
