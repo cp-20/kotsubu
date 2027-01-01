@@ -627,10 +627,18 @@ def samples (w h : Nat) (y : UInt8) (alpha : Option UInt8 := none) : Image :=
 -- Gray 128 is 125.9 in the range of video. At quality 80, it can be 3 levels off, or 2.6 of these. The rest of the file is free.
 #guard [124, 126, 128].all fun y => lossy (webp 80) (plain 9 9 (gray 128)) (samples 9 9 y) = [] && lossy (webp 80) (plain 9 9 (gray 128)) (samples 9 9 y) .mean = []
 #guard [123, 129].all fun y => lossy (webp 80) (plain 16 16 (gray 128)) (samples 16 16 y) = [tooFar]
--- Alpha is exact, also if nobody sees that it isn't.
-#guard lossy (webp 80) (plain 9 9 (gray 128 128)) (samples 9 9 126 (some 128)) = []
-#guard lossy (webp 80) (plain 9 9 (gray 128 128)) (samples 9 9 126 (some 127)) = ["a lossy result keeps alpha"]
-#guard lossy (webp 80) (plain 9 9 (gray 128 254)) (samples 9 9 126) = ["a lossy result keeps alpha"]
+-- Alpha can move by 8 levels, but never from or to one of its ends.
+def moved := "alpha moves by 8 levels at most, and never from or to an end"
+#guard [127, 128, 129].all fun a => lossy (webp 80) (plain 16 16 (gray 128 128)) (samples 16 16 126 (some a)) = []
+#guard [120, 136].all fun a => lossy (webp 1) (plain 16 16 (gray 128 128)) (samples 16 16 126 (some a)) = []
+#guard [119, 137].all fun a => lossy (webp 1) (plain 16 16 (gray 128 128)) (samples 16 16 126 (some a)) = [moved]
+#guard [(254, 255), (255, 254), (0, 1)].all fun (before, now) => lossy (webp 80) (plain 16 16 (gray 128 before)) (samples 16 16 126 (some now)) = [moved]
+#guard lossy (webp 80) (plain 16 16 (gray 128 1)) (samples 16 16 126 (some 0)) = [moved, tooFar]
+-- On white, a gray picture is then up to 4 levels darker.
+#guard lossy (webp 80) (plain 16 16 (gray 128 128)) (samples 16 16 126 (some 136)) = [tooFar]
+-- It's the same without losses in the file, but only below quality 100.
+#guard lossy (webp 80) (plain 16 16 (gray 128 128)) (.pixels ((plain 16 16 (gray 128 130)).map Color.light)) = []
+#guard faults (webp 100) (picture (pixel 128 128)) (picture (pixel 128 129)) (frames [pixel 128 128] [pixel 128 128]) = ["a lossless result has exactly the reduced pixels"]
 -- A file without losses has to keep the same rules below quality 100, and is exact from there on.
 #guard [128, 131].all fun v => lossy (webp 80) (plain 16 16 (gray 128)) (.pixels ((plain 16 16 (gray v)).map Color.light)) = []
 #guard lossy (webp 80) (plain 16 16 (gray 128)) (.pixels ((plain 16 16 (gray 132)).map Color.light)) = [tooFar]

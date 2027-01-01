@@ -3,9 +3,13 @@ import Spec.Lossy
 
 /-! # When is a lossy picture right?
 
-**Version 3.1, December 2026.** When this changes, the version gets a new number, and a line here says what has
+**Version 4, January 2027.** When this changes, the version gets a new number, and a line here says what has
 changed and why.
 
+- Version 4: the opacity of a still picture may move by up to 8 of 255 levels, between both ends (`mayBecome`). Then all rules have to hold for what one
+  sees in front of every color (`grounds`). Before, each pixel had to keep its opacity. Soft shadows and smooth edges have many levels of it that nobody
+  can tell apart, and they took up to half of a file. A result that keeps its opacity is right exactly if version 3.1 says so
+  (`Image.same_alpha` in Results.lean).
 - Version 3.1: on a screen of an animation, each pixel is compared with its own color or with the one that it shares, whichever is nearer
   (`shownPlanes`). Before, only a pixel that was equal to its source could count with its own color. So one that was 2 levels off could be
   refused at 5 times the limit, next to pixels that share a color, although nobody sees a difference. This is for no optimization: it removes such false
@@ -270,7 +274,8 @@ structure Choice where
   meant : Option Values := none
   /-- Other values that show the same screen -/
   taken : Option Values := none
-  /-- The errors behind the edge of the picture, for the square of plane 0, 1 or 2 which begins in this column and row -/
+  /-- The errors behind the edge of the picture, for the square of plane 0, 1 or 2 which begins in this column and row. `rightFor` says what
+      the planes after these are. -/
   behind : Nat → Nat → Nat → Array Rat := fun _ _ _ => #[]
 
 /-- What all white pixels of the source have in common, if they are stored brighter than 255. Nobody sees it, so it's no error.
@@ -314,8 +319,60 @@ def holds (w h quality : Nat) (planes : Way → List Plane) (choice : Choice) : 
     let plane := verdicts.filter (·.1 = i)
     total (plane.map (·.2.lost)) ≤ total (plane.map (·.2.allowed))
 
-/-- **Is a file with these values right for this source?** It is, if there is a choice for which this is true. -/
-def rightFor (source : Source) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) : Bool :=
+/- ---- Another opacity ---- -/
+
+/-- May a pixel with this opacity get another one? Nothing and everything stay as they are. -/
+def mayBecome (before now : Rat) : Bool :=
+  now = before || 0 < before && before < 255 && 0 < now && now < 255 && distance now before ≤ 8
+
+/-- What can be behind a picture: the eight colors whose red, green and blue are 0 or 255.
+
+    These are enough for every color. In front of g, one sees o · c + (1 - o) · g of a pixel, with c for its color and o for its opacity.
+    So each error is a constant and a multiple of g, and for a mean of some grounds, it's the same mean of their errors. The
+    limits don't depend on the ground. All three rules say that something convex isn't more than such a limit: the distance of a sum from 0, the squares
+    of what is left of each wave, and the sum of all squares. For a mean, something convex is at most the largest one of its
+    parts. And each color is a mean of these eight. -/
+def grounds : List Ycc := (List.range 8).map fun i =>
+  (Light.solid (255 * (i % 2 : Nat)) (255 * (i / 2 % 2 : Nat)) (255 * (i / 4 : Nat))).ycc
+
+/-- How much more one sees of a picture than of its source, from -1 to 1 -/
+structure Change where
+  /-- For each pixel -/
+  each : Grid Rat
+  /-- The mean for each 2 × 2 pixels, for a color that they share -/
+  shared : Grid Rat
+  /-- How different these pixels are: the mean square of the distance from their mean. So two that move apart can't hide each other. -/
+  uneven : Grid Rat
+
+def changeOf (before now : Grid Rat) : Change :=
+  let (w, h) := (before.w, before.h)
+  let each : Grid Rat := .make w h fun x y => now.at x y - before.at x y
+  let groups : Grid (Rat × Rat) := .make ((w + 1) / 2) ((h + 1) / 2) fun i j =>
+    let pixels := (List.range 4).filterMap fun k =>
+      let (x, y) := (2 * i + k % 2, 2 * j + k / 2)
+      if x < w && y < h then some (each.at x y) else none
+    let mean := total pixels / pixels.length
+    (mean, total (pixels.map fun d => (d - mean) ^ 2) / pixels.length)
+  { each, shared := groups.map (·.1), uneven := groups.map (·.2) }
+
+/-- The same plane in front of this ground. What one sees there is off by o · (got - want) + (o' - o) · (got - ground), if the opacity o becomes o'.
+    The errors of a plane count with o. So this is the same as a value that is farther off by the second part, divided by o. -/
+def Plane.on (p : Plane) (change uneven : Grid Rat) (ground : Rat) : Plane :=
+  { p with
+    got := .make p.got.w p.got.h fun x y =>
+      let (v, o) := (p.got.at x y, p.seen.at x y)
+      if o = 0 then v else v + change.at x y / o * (v - ground)
+    uneven := .make p.got.w p.got.h fun x y => p.uneven.at x y + uneven.at x y * (p.got.at x y - ground) ^ 2 }
+
+/-- The planes for this way in front of this ground -/
+def Change.on (c : Change) (ground : Ycc) (way : Way) (planes : List Plane) : List Plane :=
+  (planes.zip [ground.y, ground.cb, ground.cr]).map fun (p, g) =>
+    if p.color && way ≠ .own then p.on c.shared c.uneven g else p.on c.each (.make 0 0 fun _ _ => 0) g
+
+/-- **Is a file with these values right for this source?** It is, if there is a choice for which this is true. `now` is the opacity of
+    each pixel in the file, from 0 to 1, if that isn't the one of the source. Then the rules have to hold in front of each ground, with the same ways.
+    Behind the edge of the picture, each ground has its own errors: `behind` has those of ground n for the planes 3 n, 3 n + 1 and 3 n + 2. -/
+def rightFor (source : Source) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) (now : Option (Grid Rat) := none) : Bool :=
   let (w, h) := (source.levels.w, source.levels.h)
   let r := source.reference choice.tie
   let meant := choice.meant.getD file
@@ -325,10 +382,15 @@ def rightFor (source : Source) (quality : Nat) (file : Values) (jpeg : Bool) (ch
   sizes file && sizes meant && sizes taken && file.means meant jpeg &&
   taken.screen.both (fun a b => a = b) meant.screen &&
   (taken.shared || choice.ways.values.all (· = .own)) &&
-  holds w h quality (planesFor r taken) choice
+  match now with
+  | none => holds w h quality (planesFor r taken) choice
+  | some now =>
+    let change := changeOf source.seen now
+    grounds.zipIdx.all fun (ground, n) =>
+      holds w h quality (fun way => change.on ground way (planesFor r taken way)) { choice with behind := fun plane => choice.behind (3 * n + plane) }
 
-def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) : Bool :=
-  rightFor (sourceOf source) quality file jpeg choice
+def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) (now : Option (Grid Rat) := none) : Bool :=
+  rightFor (sourceOf source) quality file jpeg choice now
 
 /- ---- A screen of an animation ---- -/
 

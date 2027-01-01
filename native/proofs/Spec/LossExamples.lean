@@ -34,6 +34,11 @@ def follows (source : Picture) (quality : Nat) (file : Values) (way : Way) (tie 
 def refused (source : Picture) (quality : Nat) (file : Values) : Bool :=
   [Way.own, .mean, .strong].all fun way => [Tie.stronger, .mean, .light].all fun tie => !follows source quality file way tie
 
+/-- The same for a file with another opacity -/
+def withAlpha (alpha : Nat → Nat → Rat) (source : Picture) (quality : Nat) (file : Values) (way : Way) : Bool :=
+  right source quality file false { ways := .make ((source.w + 15) / 16) ((source.h + 15) / 16) fun _ _ => way }
+    (some (.make source.w source.h fun x y => alpha x y / 255))
+
 /- ---- Rule 1: the mean of a square ---- -/
 
 def flat := picture 16 16 fun _ _ => gray 128
@@ -127,6 +132,31 @@ def grayed : Values := let v := made columns .mean; each v.y v.each
 -- A choice doesn't help if it has the wrong size, or values that show another screen.
 #guard !right flat 80 (made narrow .mean) false { ways := .make 1 1 fun _ _ => .mean }
 #guard !right flat 80 (made flat .mean fun _ _ => 9) false { ways := .make 1 1 fun _ _ => .mean, taken := some (made flat .mean) }
+
+/- ---- Another opacity ---- -/
+
+#guard grounds.length = 8 && (grounds.map (·.light)).map (fun c => (c.r, c.g, c.b)) =
+  [(0, 0, 0), (255, 0, 0), (0, 255, 0), (255, 255, 0), (0, 0, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255)]
+
+-- A black shadow with 2 levels more opacity is the same on black, and 2 levels darker on white. A white one is the other way around. So no ground alone is enough.
+-- One sees less than half of it, so it may be off by less than half of 3 levels.
+def shadow (level : UInt8) := picture 16 16 (fun _ _ => gray level) fun _ _ => 100
+def same (level : UInt8) : Values := made (shadow level) .mean
+#guard [0, 255].all fun level => withAlpha (fun _ _ => 101) (shadow level) 80 (same level) .mean && !withAlpha (fun _ _ => 102) (shadow level) 80 (same level) .mean
+-- A few pixels can move further.
+#guard withAlpha (fun x y => if isDot x y then 108 else 100) (shadow 0) 80 (same 0) .mean
+#guard !withAlpha (fun x y => if x % 4 = 0 && y % 4 = 0 then 108 else 100) (shadow 0) 80 (same 0) .mean
+-- Two mistakes add up, or one makes up for the other one. But it has to be right on all grounds.
+def brighter : Values := made (shadow 0) .mean fun _ _ => 2
+#guard withAlpha (fun _ _ => 100) (shadow 0) 80 brighter .mean && withAlpha (fun _ _ => 101) (shadow 0) 80 brighter .mean
+#guard !withAlpha (fun _ _ => 99) (shadow 0) 80 brighter .mean
+-- Pixels that share a color and move apart don't hide each other. Here, brightness alone is fine, because blue is darker than yellow, but not as far from it as
+-- it is in its color.
+def blueShadow := picture 16 16 (fun _ _ => (0, 0, 255)) fun _ _ => 100
+#guard withAlpha (fun x _ => if x % 2 = 0 then 101 else 99) blueShadow 80 (made blueShadow .mean) .mean
+#guard !withAlpha (fun x _ => if x % 2 = 0 then 101.25 else 98.75) blueShadow 80 (made blueShadow .mean) .mean
+-- The same opacity is no change.
+#guard withAlpha (fun _ _ => 100) (shadow 0) 90 (same 0) .mean && withAlpha (fun _ _ => 255) pattern 90 (made pattern .mean) .mean
 
 /- ---- Screens of animations ---- -/
 

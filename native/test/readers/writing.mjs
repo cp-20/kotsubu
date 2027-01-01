@@ -116,7 +116,9 @@ async function convertAll({ source, options, ...made }, engine) {
     const isExact = format === "png" || format === "webp" && (lossless === true || lossless === "auto" && quality === 100), form = isJpeg(format) ? formOf(data) : undefined;
     if (isExact) { if (lossy) throw new Error("a file without losses was asked for"); same(seen(found.pixels), seen(wanted.pixels), found.w, "without losses"); }
     if (format === "webp" && lossless === false && !lossy) throw new Error("a file with losses was asked for");
-    if (format === "webp") same(found.pixels.map(p => p >>> 24), wanted.pixels.map(p => p >>> 24), found.w, "alpha");
+    // With fewer colors, alpha can move a bit at edges, but never from or to 0 and 255.
+    const fewer = format === "webp" && !isExact && !lossy, between = a => a > 0 && a < 255;
+    if (format === "webp" && !fewer) same(found.pixels.map(p => p >>> 24), wanted.pixels.map(p => p >>> 24), found.w, "alpha");
     if (form) {
         const fine = options.colors === "fine" || options.colors === "auto" && quality >= 90 && !keepsShared(source, options, made.w), all = found.w * found.h;
         if (form.parts === 3 && form.shared === fine) throw new Error(`${fine ? "each pixel" : "2 × 2 pixels"} should have a color`);
@@ -127,7 +129,10 @@ async function convertAll({ source, options, ...made }, engine) {
     if (isExact) return { file, data };
     if (!lossy) {
         // Rare colors become others of the same picture, and none moves by more than 6 levels as one sees it.
-        const colors = new Set(seen(wanted.pixels)), p = wanted.pixels, q = found.pixels, far = p.findIndex((v, i) => v >>> 24 && [0, 8, 16].some(k => Math.abs((v >>> k & 255) - (q[i] >>> k & 255)) * (v >>> 24) > 6 * 255));
+        const colors = new Set(seen(wanted.pixels)), p = wanted.pixels, q = found.pixels, far = p.findIndex((v, i) => {
+            const [a, b] = [v >>> 24, q[i] >>> 24], on = (k, ground) => ((q[i] >>> k & 255) - ground) * b - ((v >>> k & 255) - ground) * a;
+            return a !== b && !(between(a) && between(b)) || a > 0 && [0, 8, 16].some(k => Math.max(Math.abs(on(k, 0)), Math.abs(on(k, 255))) > 6 * 255);
+        });
         if (far >= 0) throw new Error(`fewer colors: ${hex(q[far])} instead of ${hex(p[far])}`);
         // A JPEG file is read a bit faster if the result can have losses. Then a color can be one level away from the exact one.
         if (seen(q).some((v, i) => !colors.has(v) && !(kind === "jpeg" && v >>> 24 === p[i] >>> 24 && [0, 8, 16].every(k => Math.abs((v >>> k & 255) - (p[i] >>> k & 255)) <= 1)))) throw new Error("fewer colors: one of them is new");

@@ -97,11 +97,11 @@ def Image.values : Image → Option Values
 /-- What a file without alpha has to show: the picture in front of white, with 8 bits again -/
 def Picture.onWhite (p : Picture) : Picture := p.map fun c => (c.light.over (.solid 255 255 255)).color
 
-/-- **Is this image right for a picture of the same size, at this quality?** Its alpha is the same, and its errors are
-    small enough. The choice says how to compare the colors. -/
-def Image.right (image : Image) (quality : Nat) (want : Picture) (choice : Choice) : Bool :=
+/-- **Is this image right for a picture of the same size, at this quality?** Its errors are small enough. The choice says how to compare the
+    colors. `now` is the opacity of the image, if that isn't the one of the picture. -/
+def Image.right (image : Image) (quality : Nat) (want : Picture) (choice : Choice) (now : Option (Grid Rat) := none) : Bool :=
   let (want, jpeg) := match image with | .photo _ => (want.onWhite, true) | _ => (want, false)
-  image.size = (want.w, want.h) && image.values.any fun values => Loss.right want quality values jpeg choice
+  image.size = (want.w, want.h) && image.values.any fun values => Loss.right want quality values jpeg choice now
 
 /- ---- The screens of an animation ---- -/
 

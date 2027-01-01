@@ -13,12 +13,13 @@ import { placeIn, picture, seen, sizeFor, turned } from "./pictures.mjs";
 import { exifOf, pngFile, readPng, screensOf } from "./png.mjs";
 import { apartBy, drawing, drawnByOthers, othersDiffer, svgOf } from "./svgs.mjs";
 import { clearsToColor, dressed, filmed, filmerFor, keepsAll, lightWrong, looks, recorded, shot, sidesFor, writerFor, writtenBy } from "./shots.mjs";
+import { softPicture } from "./soft.mjs";
 import { tiffKinds, tiffOf } from "./tiffs.mjs";
 import { canvas, grounds, scenes } from "./turns.mjs";
 import { padded } from "../screens.mjs";
 import { relations } from "./relations.mjs";
 import { insist, readWebp } from "./webp.mjs";
-import { compareScreen } from "../../native/test/readers/loss.mjs";
+import { compare, compareScreen } from "../../native/test/readers/loss.mjs";
 
 const hex = p => (p >>> 0).toString(16).padStart(8, "0");
 function same(found, wanted, w, what) {
@@ -178,27 +179,28 @@ function atEachTime(found, frames) {
 /** From the pixels of all frames of a result, those that it shows during each frame of the source */
 const duringEach = (pixels, stored, size) => { const all = new Uint32Array(stored.length * size); stored.forEach(({ place = 0 }, k) => all.set(pixels.subarray(place * size, (place + 1) * size), k * size)); return all; };
 
-/** Rare colors may become similar ones of the same picture. Alpha stays, no pixel moves by more than 6 levels as one sees it, and no square of 8 x 8 by more than
- *  one on average. The squares of all changes stay below rule 2 of native/proofs/Spec/Loss.lean, which allows less in squares where the picture ends. */
+/** Rare colors may become similar ones of the same picture. No pixel moves by more than 6 levels as one sees it in front of any color, and no square of 8 x 8 by more than
+ *  one on average. Alpha does so, too, but it stays 0 or 255. The squares of all changes stay below rule 2 of native/proofs/Spec/Loss.lean, which allows less in squares where the picture
+ *  ends. All changes in front of a color are between those in front of eight others, whose channels are 0 or 255. */
 function fewerColors(found, pixels, w, quality = 90) {
-    const colors = new Set(pixels), sums = new Map(), h = pixels.length / w, allowance = Math.max(1.5, 1 + (100 - quality) / 10);
+    const colors = new Set(pixels), sums = new Map(), h = pixels.length / w, allowance = Math.max(1.5, 1 + (100 - quality) / 10), mixed = alpha => alpha > 0 && alpha < 255;
     insist(found.length === pixels.length, `${found.length} pixels instead of ${pixels.length}`);
     pixels.forEach((p, i) => {
-        const q = found[i], place = `the pixel (${i % w}, ${Math.floor(i / w)}) is ${(q >>> 0).toString(16)} instead of ${(p >>> 0).toString(16)}`, square = (i % w >> 3) + (w + 7 >> 3) * (Math.floor(i / w) >> 3);
+        const q = found[i], place = `the pixel (${i % w}, ${Math.floor(i / w)}) is ${hex(q)} instead of ${hex(p)}`, square = (i % w >> 3) + (w + 7 >> 3) * (Math.floor(i / w) >> 3);
         if (p === q) return;
-        insist(p >>> 24 === q >>> 24 && colors.has(q), `fewer colors: ${place}`);
-        if (!sums.has(square)) sums.set(square, [0, 0, 0, 0]);
-        const changes = [0, 1, 2].map(k => {
-            const by = ((q >>> 8 * k & 255) - (p >>> 8 * k & 255)) * (p >>> 24);
-            insist(Math.abs(by) <= 6 * 255, `too far: ${place}`);
-            sums.get(square)[k] += by;
-            return by / 255;
+        const [before, now] = [p >>> 24, q >>> 24];
+        insist((before === now || mixed(before) && mixed(now)) && colors.has(q), `fewer colors: ${place}`);
+        if (!sums.has(square)) sums.set(square, Array.from({ length: 8 }, () => [0, 0, 0, 0]));
+        sums.get(square).forEach((sum, ground) => {
+            const changes = [0, 1, 2].map(k => (q >>> 8 * k & 255) * now - (p >>> 8 * k & 255) * before - (ground >> k & 1) * 255 * (now - before));
+            insist(changes.every(by => Math.abs(by) <= 6 * 255), `too far: ${place}`);
+            changes.forEach((by, k) => { sum[k] += by; });
+            // The rule is about brightness and both differences of color. The largest channel would be far more for most colors.
+            const [r, g, b] = changes.map(by => by / 255), y = 0.299 * r + 0.587 * g + 0.114 * b;
+            sum[3] += Math.max(Math.abs(y), Math.abs(b - y) / 1.772, Math.abs(r - y) / 1.402) ** 2;
         });
-        // The rule is about brightness and both differences of color. The largest channel would be far more for most colors.
-        const [r, g, b] = changes, y = 0.299 * r + 0.587 * g + 0.114 * b;
-        sums.get(square)[3] += Math.max(Math.abs(y), Math.abs(b - y) / 1.772, Math.abs(r - y) / 1.402) ** 2;
     });
-    for (const [square, [...sum]] of sums) {
+    for (const [square, all] of sums) for (const [...sum] of all) {
         const power = sum.pop(), across = w + 7 >> 3, n = Math.min(8, w - square % across * 8) * Math.min(8, h - Math.floor(square / across) * 8), most = (8 + (1.75 * allowance - 1) * Math.sqrt(n)) ** 2;
         insist(sum.every(v => Math.abs(v) <= 64 * 255), `the mean of square ${square} moves by ${sum.map(v => (v / 64 / 255).toFixed(2))} levels`);
         insist(power <= most, `the changes of square ${square} with ${n} pixels are ${power.toFixed(0)}, and ${most.toFixed(0)} are allowed`);
@@ -225,6 +227,23 @@ export const properties = {
                 // Alpha never has losses.
                 same(picture.alpha ?? new Uint8Array(pixels.length).fill(255), Uint8Array.from(pixels, p => p >>> 24), w, "alpha");
             }
+        },
+    },
+    /** Soft edges and shadows keep the whole definition of a right result (Loss.lean) in front of every color, if their file has no losses. At quality 100, they are exact. */
+    soft: {
+        weight: 4,
+        make(random) {
+            const { one, often, some } = random, [w, h] = sizeFor(random, often(15) ? 12000 : 2500), box = often(25) && { width: 1 + some(w) };
+            return { ...still(random, softPicture(random, w, h)), source: plain, options: { ...box, quality: one([95, 90, 90, 80, 80, 60, 30, 100]) } };
+        },
+        holds(example, engine) {
+            const { options } = example, file = fileOf(example, plain, engine), result = engine.convert(file, options), { width: w, height: h } = result, [picture] = readWebp(result.data).frames;
+            const pixels = w === example.w && h === example.h ? example.frames[0].pixels : readPng(engine.convert(file, { ...options, format: "png" }).data).frames[0].pixels;
+            if (picture.lossy) return same(picture.alpha ?? new Uint8Array(pixels.length).fill(255), Uint8Array.from(pixels, p => p >>> 24), w, "alpha");
+            if (isExact(options)) return same(seen(picture.pixels), seen(pixels), w, "without losses");
+            fewerColors(seen(picture.pixels), seen(pixels), w, options.quality);
+            const bytesOf = list => new Uint8Array(Uint32Array.from(seen(list)).buffer), { need } = compare({ w, h, pixels: bytesOf(pixels) }, { kind: 0, w, h, pixels: bytesOf(picture.pixels) }, options.quality);
+            insist(need <= 1, `the errors need ${need.toFixed(3)} of what is allowed`);
         },
     },
     /** The same for an animation: each screen is the same, with the same times. */

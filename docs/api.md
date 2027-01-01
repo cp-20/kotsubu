@@ -470,7 +470,8 @@ write the pixels:
      edges become similar ones of the same picture. No red, green or blue moves by more than 6 of
      255 levels, as seen against the same background. Without `quality`, or with `"auto"`, it's up to 16 if at most 256
      colors are left: a lossy file with the same goal changes such edges far more. The stored color of a nearly
-     transparent pixel can move further. Transparency stays the same, and edges are sharper than in a lossy file.
+     transparent pixel can move further. At the edges of transparent pictures, such as shadows, the opacity of a pixel can also move, by up to 8 of
+     255 levels. Fully opaque and fully transparent pixels stay as they are. Edges are sharper than in a lossy file.
   3. A lossy one, which is usual for photos.
 
   Kotsubu often estimates the sizes instead of making all files. So another kind would

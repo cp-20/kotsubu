@@ -42,12 +42,13 @@ const noise = () => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) >>> 24;
 const tile = Array.from({ length: 256 }, () => 100 + 4 * (noise() >> 4));
 const wave = (x, y) => 128 + 60 * Math.sin(x / 23) * Math.cos(y / 31);
 
-// How many pixels of a lossless file with fewer colors are different. No pixel moves by more than 6 levels, as one sees it, and alpha stays the same.
+// How many pixels of a lossless file with fewer colors are different. No pixel moves by more than 6 levels, as one sees it in front of black or white, and alpha never
+// from or to 0 and 255.
 const changes = (a, b, name) => {
     let changed = 0;
     for (let i = 0; i < a.length; i += 4) {
-        assert.equal(b[i + 3], a[i + 3], name);
-        for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[i + c] - b[i + c]) * a[i + 3] <= 6 * 255, name);
+        if (a[i + 3] % 255 === 0 || b[i + 3] % 255 === 0) assert.equal(b[i + 3], a[i + 3], name);
+        for (let c = 0; c < 3; c++) for (const ground of [0, 255]) assert.ok(Math.abs((a[i + c] - ground) * a[i + 3] - (b[i + c] - ground) * b[i + 3]) <= 6 * 255, name);
         changed += a.compare(b, i, i + 4, i, i + 4) !== 0;
     }
     return changed;

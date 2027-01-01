@@ -804,6 +804,37 @@ PROMISE(needs(object(img, sizeof(Image)) && FRAME(img) && object(guess, sizeof(G
 	return simpler_is_smaller(guess, simpler, lossy, exact);
 }
 
+/* Make the lossless file with fewer colors after simplify_colors() has `changed` the pixels. If alpha has moved, the file is mostly smaller, but
+ * not always: even slopes of alpha take few bytes as they are. So this also makes the one where alpha stays, from the `old` pixels, and
+ * keeps the smaller one. Returns whether it had more time than usual. */
+static int
+make_fewer(Settings *config, Image *img, int changed, const uint32_t *old, Buffer *file)
+PROMISE(
+	needs(object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
+	needs(object(img, sizeof(Image)) && FRAME(img) && !img->whole_colors && img->planes == NULL)
+	needs(changed != ALPHA_MOVED || object(old, 4 * RESULT_PIXELS(img)))
+	needs(object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
+	writes(config->quality, config->look, *file, whole(img->frame), heap)
+	gives(BUFFER(file) && config->quality >= 1 && config->quality <= 100)
+)
+{
+	const int longer = make_lossless(img, file);
+	if (changed != ALPHA_MOVED || !file->size)
+		return longer;
+	exchanged(img->width, img->height);
+	memcpy(img->frame, old, 4 * (size_t) product(img->height, img->width));
+	(void) simplify_colors(img, config, 0, 0, NULL);
+	Buffer same = { 0 };
+	const int again = make_lossless(img, &same);
+	if (!same.size || same.size > file->size) {
+		free(same.data);
+		return longer;
+	}
+	free(file->data);
+	*file = same;
+	return again;
+}
+
 /* Before there is any file, make the lossless one with fewer colors if it is probably smaller. The pixels are as before after that,
  * for a lossy file. Returns whether it had more time than usual. */
 static int
@@ -820,14 +851,15 @@ PROMISE(
 		return 0;
 	exchanged(img->width, img->height);
 	const size_t size = 4 * (size_t) product(img->height, img->width);
-	uint8_t *const old = try_malloc(planned_first(size));
+	uint32_t *const old = try_malloc(planned_first(size));
 	if (!old)
 		return 0;
 	int longer = 0;
-	if (simplify_colors(img, config, simplifies_from(guess), (uint32_t *) old)) {
+	const int changed = simplify_colors(img, config, 1, simplifies_from(guess), old);
+	if (changed) {
 		Guess simpler;
 		if (is_simpler(img, guess, config->quality, 0, 0, &simpler))
-			longer = make_lossless(img, file);
+			longer = make_fewer(config, img, changed, old, file);
 		if (file->size)
 			take_simpler(guess, &simpler);
 		memcpy(img->frame, old, size);
@@ -859,15 +891,18 @@ PROMISE(
 	if (may_simplify(guess, took, usual, file->size)) {
 		exchanged(img->width, img->height);
 		Guess simpler;
-		if (simplify_colors(img, config, 0, NULL) && is_simpler(img, guess, config->quality, usual, file->size, &simpler)) {
+		uint32_t *const old = guess->transparent ? try_malloc(planned_first(4 * (size_t) product(img->height, img->width))) : NULL;
+		const int changed = simplify_colors(img, config, !!old, 0, old);
+		if (changed && is_simpler(img, guess, config->quality, usual, file->size, &simpler)) {
 			Buffer fewer = { 0 };
-			(void) make_lossless(img, &fewer);
+			(void) make_fewer(config, img, changed, old, &fewer);
 			if (fewer.size && (!file->size || fewer.size < file->size)) {
 				free(file->data);
 				*file = fewer;
 			} else
 				free(fewer.data);
 		}
+		free(old);
 	}
 	if (!file->data && lossless_pays(guess, usual))
 		(void) make_lossless(img, file);
@@ -1071,13 +1106,15 @@ encode_if_smaller(const Settings *config, Image *img, Output *out)
 
 /* Make a lossless file with fewer colors, and keep it if it's shorter than the one that there may be. */
 static void
-try_simpler(const Settings *config, Image *img, Buffer *file)
+try_simpler(const Settings *config, Image *img, const Guess *guess, Buffer *file)
 {
 	Settings own = known_quality(config);
-	if (!simplify_colors(img, &own, 0, NULL))
-		return;
+	uint32_t *const old = guess->transparent ? try_malloc(planned_first(4 * (size_t) product(img->height, img->width))) : NULL;
+	const int changed = simplify_colors(img, &own, !!old, 0, old);
 	Buffer fewer = { 0 };
-	make_lossless(img, &fewer);
+	if (changed)
+		make_fewer(&own, img, changed, old, &fewer);
+	free(old);
 	if (fewer.size && (!file->size || fewer.size < file->size)) {
 		free(file->data);
 		*file = fewer;
@@ -1096,7 +1133,7 @@ encode_below(const Settings *config, Image *img, size_t avif, Output *out)
 	if (more ? lossless_may_be_smaller(&guess, room) : lossless_pays(&guess, room))
 		make_lossless(img, &file);
 	if (more ? fewer_colors_may_be_smaller(&guess, room, file.size) : !(file.size && file.size <= room) && fewer_colors_beat_avif(&guess, room, file.size))
-		try_simpler(config, img, &file);
+		try_simpler(config, img, &guess, &file);
 	free_frame(img);
 	const int status = file.size && file.size <= room ? take_file(&file, out) : 0;
 	free(file.data);

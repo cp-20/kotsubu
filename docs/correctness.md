@@ -22,7 +22,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 889 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 890 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -80,6 +80,7 @@ code that chooses the quality, [look.c](../native/look.c), [jpeg-look.c](../nati
 animations, `choose_quality` in webp.c. For that, `movie_add`, `movie_add_planes`, `add_only_exact` and `add_exact` there and `send_planes` in [gif.c](../native/gif.c) have changed.
 In [webp-near.c](../native/webp-near.c), colors can move farther with `quality: "auto"`, and runs of a color take less time: `may_change`, `change_less`, `run_end`, `separate_shades` and `moving_pixels` are new, and `side_of`, `nearest`, `keep_shade`,
 `merge_shades`, `most_power`, `count_row`, `change_row`, `change_rows` and `simplify_colors` have changed, like `make_simpler`, `try_simpler`, `try_lossless`, `encode_lossy` and `encode_webp` in webp.c, which call it.
+Alpha can move at edges, too: `merge_colors`, `finds_alphas`, `alphas_match` and `alpha_of_cell` are new for that, and `make_fewer` in webp.c, and `count_color`, `sums_of`, `square_of`, `above` and `cell_of` have changed.
 `settle_quality` and `simplifies_from` are new there. The [test](../native/test/webp-near.c) knows both ways.
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `drawing_must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
@@ -132,7 +133,10 @@ rules](../native/proofs/Spec/Results.lean) count:
   detail in each block of 8 × 8 values, and the error of the whole picture. At Q80,
   the average may be off by 3 of 255 levels, and at Q90 by 2. **A single pixel can be
   off by much more, and thin colored stripes can become a single color.** The
-  definition doesn't ask how a file was made. This is version 3.1, from December 2026.
+  definition doesn't ask how a file was made. This is version 4, from January 2027. It is the first one that lets the
+  opacity of a pixel move in a still WebP picture: by up to 8 of 255 levels, and never from or to fully opaque or fully
+  transparent. Then all limits have to hold for what you see in front of every color. PNG, AVIF and animations keep the
+  exact opacity.
   We test our files with it, and have no proof that all of them keep it. Before
   this release, we judged 5,328 random results. 26 were refused, nearly all of them lossy WebP
   files from photos of 1 to 60 pixels, most of them after memory had run out. Of 24,329 random
@@ -220,7 +224,7 @@ step](proofs.md#gif). For all other formats, it is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 519 of these 889
+and another order of steps than the specification. For 519 of these 890
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.

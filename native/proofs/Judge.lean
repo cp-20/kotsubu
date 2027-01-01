@@ -21,7 +21,7 @@ false claims for the way that has the fewest. A test makes the files
 
 writes FILE.values for each of these JPEG and WebP files. It has a number for the kind (0: without losses, 1: WebP, 2: JPEG),
 whether 2 × 2 pixels share a color, the width and the height, each with 4 bytes, and then the samples of brightness, blue and
-red. For an animation (3), the number of screens is in the second place, and red, green and blue of each pixel follow for
+red, and of alpha if there is some. For an animation (3), the number of screens is in the second place, and red, green and blue of each pixel follow for
 all of them, as multiples of 2^-16. So whoever looks for a way to compare a file with its source gets the same values as this program.
 
     lake exe judge --planes WIDTH HEIGHT SHARED FILE
@@ -93,7 +93,8 @@ structure Found where
   apart : Bool
   /-- The plane, the place in it and the value -/
   changes : List (Nat × Nat × Rat)
-  /-- The plane, the column and the row of a square, and its errors behind the edge -/
+  /-- The plane, the column and the row of a square, and its errors behind the edge. With another alpha, there are three planes for each ground
+      (`Loss.rightFor`). -/
   behind : List ((Nat × Nat × Nat) × Array Rat)
 
 def fraction (f : File) : Input Rat := do return mkRat (← weight f) (2 ^ 16)
@@ -218,7 +219,7 @@ def samplesOf (file : File) : Read File := do
   let some step := movie.steps.head? | .error (.damaged "there is a picture")
   match step.image with
   | .pixels p => return head [0, 0, p.w, p.h]
-  | .video v => return head [1, 1, v.w, v.h] ++ bytes [v.y, v.u, v.v]
+  | .video v => return head [1, 1, v.w, v.h] ++ bytes ([v.y, v.u, v.v] ++ v.alpha.toList)
   | .photo p =>
     let some values := p.values | .error (.undefined "a JPEG file with other colors")
     return head [2, if values.shared then 1 else 0, p.w, p.h] ++ bytes [whole values.y, whole (values.tints.map (·.1)), whole (values.tints.map (·.2))]

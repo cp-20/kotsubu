@@ -2,6 +2,23 @@
 
 ## 0.14.0
 
+### Read this before you update
+
+**Soft edges in WebP files can change a little.** Until now, every pixel of a still WebP picture kept its exact opacity. Now it can move by up to 8 of 255 levels, for pixels at
+edges, in files that our encoder stores without losses but with fewer colors. Fully opaque and fully transparent pixels stay as they are, and in front of every color, the
+picture keeps the same limits as before. Edges of icons, stickers and cut-out pictures have many levels of opacity that nobody can tell apart, and they took much of these files:
+
+| Public still pictures with half-transparent pixels, without `quality` | Pictures | Files that get smaller | Those, on average | All, on average |
+| --- | ---: | ---: | ---: | ---: |
+| PNG and WebP, up to 360 pixels | 161 | 40 | -27 % | -6.6 % |
+| PNG and WebP, up to 1000 pixels | 161 | 34 | -21 % | -4.4 % |
+| SVG, up to 360 pixels | 206 | 7 | -6 % | -0.2 % |
+| SVG, up to 1000 pixels | 206 | 3 | -9 % | -0.1 % |
+
+- None of these files gets larger, and none of these pictures falls below 71 points of SSIMULACRA2, in front of white or black.
+- These pictures take about 0.1 ms longer on average, and those that get smaller about 0.7 ms. Opaque pictures take the same time.
+- **To keep the exact opacity, use `lossless: true`** or `quality: 100`. Photos are then much larger. PNG, AVIF, animations and lossy WebP files keep it anyway.
+
 **Frames in which nothing changes don't take a frame of their own any more, in WebP, AVIF and PNG.** The frame before stays longer instead. **This changes a promise: a
 result can have fewer frames than its source.** At each moment, it shows the picture that the source has then, with the losses of its quality. Many recordings
 wait for a while, and get much smaller. For 251 public GIF, PNG and WebP animations with up to 360 pixels:
@@ -19,6 +36,8 @@ wait for a while, and get much smaller. For 251 public GIF, PNG and WebP animati
 - WebP and PNG files show exactly the same pictures as before. AVIF files with losses can differ a little: the encoder remembers earlier pictures by the number of
   frames since then. For 19 of our 250 animations, the points (SSIMULACRA 2) change by at most 0.12, and one file gets 1.3 % larger.
 - Safari [needs more time for each frame](docs/api.md#formats) the more frames are before it, so these files also play better there.
+
+### Smaller and faster
 
 **AVIF animations are 4.6 % smaller with the same look, because their parts can move on their own:** people, leaves, or a window over another one. Until now, only
 `effort: "small"` looked for that. The gain is where something moves. For 232 public animations with up to 360 pixels and 102 with up to 1000, at the same points (SSIMULACRA 2):
@@ -38,7 +57,7 @@ wait for a while, and get much smaller. For 251 public GIF, PNG and WebP animati
 symbols at once. On an EPYC 9V74, photos went from 10.1 to 9.4 ms with 360 pixels and from 55.0 to 51.2 ms with 1000, screenshots from 9.9 to 9.5 and from 30.8 to 29.7 ms,
 and drawings from 6.0 to 5.9 and from 19.0 to 18.5 ms.
 
-**The module that writes WebP files is 14 KB smaller**, or 4 KB with gzip: 342,481 bytes instead of 356,938, and 346,086 in 0.12.0. It takes about 0.01 ms longer for that. The one for JPEG files is 1 KB smaller.
+**The module that writes WebP files is 14 KB smaller**, or 4 KB with gzip: 343,057 bytes instead of 356,938, and 346,086 in 0.12.0. It takes about 0.01 ms longer for that. The one for JPEG files is 1 KB smaller.
 
 **Small lossy WebP files look a bit better for their bytes.** Up to about 450 × 450 pixels, the encoder chooses by their bits how to predict the squares that look like letters or lines, and no
 longer all below rows with many empty squares. For the same points of SSIMULACRA2, public pictures with 360 pixels then take fewer bytes than with 0.13.0:

@@ -46,19 +46,33 @@ def stepClaims (t : Trusted) (job : Job) : List Step → List Picture → (last 
 
 /- ---- Results with losses ---- -/
 
+/-- Does each pixel have the alpha of this picture? A JPEG file has none. -/
+def Image.sameAlpha (image : Image) (want : Picture) : Bool :=
+  match image with
+  | .photo _ => true
+  | image => everywhere want.w want.h fun x y => image.alpha x y = (want.at x y).a.toNat
+
 /-- Is a still picture with losses right? Its errors are small enough for the quality, whoever has written the file and
     however it stores the picture. A file without losses can be the smaller one, and has to keep the same rules. JPEG has
-    no alpha, so there the picture is in front of white.
+    no alpha, so there the picture is in front of white. In other files, alpha can move a little, and then the errors count for what one sees in front of
+    every color.
 
     If the source stores planes, the smaller picture may come from its pixels or from these planes (LossPlanes.lean). -/
 def Image.lossy (image : Image) (quality : Nat) (source : Movie) (b : Between) : Claims :=
   match b.reduced, b.losses with
   | [want], [choice] =>
-    [("a lossy result keeps alpha", match image with
-       | .photo _ => true
-       | image => everywhere want.w want.h fun x y => image.alpha x y = (want.at x y).a.toNat),
-     ("the errors are small enough for this quality", if b.direct then image.follows quality source choice else image.right quality want choice)]
+    let same := image.sameAlpha want
+    let now : Option (Grid Rat) := if same then none else some (.make want.w want.h fun x y => image.alpha x y / 255)
+    [("alpha moves by 8 levels at most, and never from or to an end", same || everywhere want.w want.h fun x y => Loss.mayBecome (want.at x y).a.toNat (image.alpha x y)),
+     ("the errors are small enough for this quality", if b.direct then same && image.follows quality source choice else image.right quality want choice now)]
   | _, _ => [("a lossy picture has a smaller one, and a way to compare both", false)]
+
+/-- With the same alpha, all is as it was before alpha could move. -/
+theorem Image.same_alpha {image : Image} {quality : Nat} {source : Movie} {b : Between} {want : Picture} {choice : Loss.Choice}
+    (one : b.reduced = [want]) (way : b.losses = [choice]) (same : image.sameAlpha want = true) :
+    (image.lossy quality source b).map (·.2) =
+      [true, if b.direct then image.follows quality source choice else image.right quality want choice] := by
+  simp [Image.lossy, one, way, same]
 
 /-- Is each screen of an animation with losses right? A frame without losses can be a part of it, or all of them. Their pixels have
     to keep the same rules. So a file can also leave out changes that are too small to see. -/

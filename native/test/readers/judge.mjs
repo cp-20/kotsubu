@@ -356,6 +356,30 @@ for (const quality of [90, 95]) for (const alpha of [8, 16, 32]) for (const [w, 
     const { some } = chance(7), job = await small(w, h, 1, x => [...x % 8 ? many(3, () => 219 + some(3)) : [206, 206, 206], alpha], quality);
     checks.push({ name: write(job, job.result, await between(job, job.result)), text: `a faint picture of ${w} × ${h} pixels with alpha ${alpha}, Q${quality}` });
 }
+// Soft shadows and edges whose alpha has moved, in files with and without losses. It may be 8 levels off, but each rule has to hold in front of every color. Nothing and everything have
+// to stay as they are. At quality 30, 9 levels are no error by any other rule.
+{
+    const { some } = chance(11), sides = [[16, 8], [11, 13]], claims = { moved: "^alpha moves by 8 levels at most, and never from or to an end$", error: "^the errors are small enough for this quality$" };
+    const soft = (w, h, color) => (x, y) => [...color(x, y), Math.max(0, Math.min(255, Math.round(290 - 330 * Math.hypot(x / w, y / h))))];
+    const colors = { black: () => [0, 0, 0], white: () => [255, 255, 255], colored: (x, y) => [40 + 9 * x, 220 - 12 * y, 90 + 5 * x] };
+    const dot = (by, x, y, a) => x % 8 === 3 && y % 8 === 3 && a > 20 && a < 235 ? by : 0;
+    const ways = {
+        "8 levels in a few pixels": [90, (x, y, a) => dot(y & 8 ? -8 : 8, x, y, a)],
+        "one level everywhere": [80, (x, y, a) => a > 100 && a < 254 ? (x + y) % 2 ? 1 : -1 : 0],
+        "9 levels in a few pixels": [30, (x, y, a) => dot(9, x, y, a), claims.moved],
+        "an opaque pixel that isn't any more": [80, (x, y) => x || y ? 0 : -1, claims.moved],
+        "a pixel that appears": [80, (x, y, a) => a ? 0 : 1, claims.moved],
+        "8 levels everywhere": [90, (x, y, a) => a > 8 && a < 247 ? 8 : 0, claims.error],
+        "random changes": [90, (x, y, a) => a > 20 && a < 235 && some(10) < 2 ? some(17) - 8 : 0, "either"],
+        "many random changes": [90, (x, y, a) => a > 20 && a < 235 && some(10) < 8 ? some(17) - 8 : 0, "either"],
+    };
+    for (const [name, color] of Object.entries(colors)) for (const [w, h] of sides) for (const [how, [quality, by, claim]] of Object.entries(ways)) for (const lossless of [true, false]) {
+        const at = soft(w, h, color), job = await small(w, h, 1, at, quality), moved = (x, y) => { const c = at(x, y); return [...c.slice(0, 3), c[3] + by(x, y, c[3])]; };
+        const { input } = await small(w, h, 1, moved, quality), data = await convert(input, { format: "webp", quality: lossless ? quality : 95, lossless, ...wanted });
+        checks.push({ name: write(job, data, await between(job, data)), text: `a ${name} shadow of ${w} × ${h} pixels, Q${quality}, ${lossless ? "without" : "with"} losses, ${how}`,
+            ...claim === "either" ? { either: true } : claim && { mistake: `alpha: ${how}`, claim } });
+    }
+}
 const first = [...tiny(chance(seed)), ...corners(chance(seed))];
 for (let i = -first.length; i < count; i++) {
     const job = i < 0 ? first.at(i) : describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${job.careful ? "carefully, " : ""}${JSON.stringify(job.options)}`;
@@ -394,7 +418,7 @@ async function each(all, n, work) {
     await Promise.all(Array.from({ length: cpus }, async () => { while (at < all.length) await work(all.slice(at, at += n)); }));
 }
 await each([...new Set(open.map(way => way.result))], 40, files => run(program, ["--values", ...files]));
-const enough = found => found && found.need <= 1;
+const enough = found => found && found.need <= 1, fits = new Set();   // the files for which loss.mjs has found a way
 const direct = [];   // Those that need more than the limits: maybe they follow the planes of their source.
 for (const { name, result, source, quality, before, want, planes, screens, times } of open) {
     const file = valuesOf(readFileSync(`${result}.values`));
@@ -408,6 +432,7 @@ for (const { name, result, source, quality, before, want, planes, screens, times
     // A mistake can have another size.
     const found = file.w === want.w && file.h === want.h && compare(want, file, quality);
     writeFileSync(name, Buffer.concat([before, end(found ? [found.choice] : [])]));
+    if (enough(found)) fits.add(result);
     if (planes && file.kind && found && !enough(found)) direct.push({ name, source, quality, before, file });
 }
 let followed = 0;
@@ -419,14 +444,18 @@ await each(direct, 1, async ([{ name, source, quality, before, file }]) => {
     writeFileSync(name, Buffer.concat([before, end([found.choice], true)]));
     followed++;
 });
-let right = 0, expected = 0;
+let right = 0, expected = 0, both = [0, 0];
 await each(checks, 10, async some => {
     // It ends with 1 if a result isn't right. If it stops earlier, some answers are missing.
     const { stdout } = await run(program, some.map(({ name }) => name), { maxBuffer: 1 << 26 }).catch(error => error.stdout ? error : Promise.reject(error)), lines = stdout.trim().split("\n");
-    some.forEach(({ name, text, mistake, claim, known }, i) => {
+    some.forEach(({ name, text, mistake, claim, known, either }, i) => {
         if (!lines[i]?.startsWith(name + ": ")) throw new Error(`No answer for ${name} (${text}), but: ${lines[i]}`);
         const answer = lines[i].slice(name.length + 2);
-        if (mistake) {
+        if (either) {
+            // Both programs have to agree.
+            both[+(answer === "right")]++;
+            if ((answer === "right") !== fits.has(`${name}.result`)) found.push(`${name.slice(folder.length)} (${text}): ${answer}, but loss.mjs says the opposite`);
+        } else if (mistake) {
             noticed[mistake] = (noticed[mistake] ?? 0) + 1;
             if (!new RegExp(claim).test(answer)) found.push(`${name.slice(folder.length)} (${text}): ${answer}`);
         } else if (answer === "right") {
@@ -438,5 +467,6 @@ await each(checks, 10, async some => {
 });
 for (const line of found.slice(0, Number(process.env.LINES) || 40)) console.log(line);
 if (found.length) console.log(`${found.length} mistakes`);
-console.log(`${checks.filter(({ mistake }) => !mistake).length} results, ${right} of them are right, and ${expected} have errors that are known. ${followed} files, also with mistakes, only follow the planes of their source. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
+if (!both[0] || !both[1]) { console.log(`Random changes of alpha should be right and wrong: ${both}`); found.push(""); }
+console.log(`${checks.filter(({ mistake, either }) => !mistake && !either).length} results, ${right} of them are right, and ${expected} have errors that are known. ${followed} files, also with mistakes, only follow the planes of their source. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
 process.exitCode = found.length ? 1 : 0;

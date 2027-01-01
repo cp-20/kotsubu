@@ -73,17 +73,35 @@ function reference({ w, h, pixels, levels, shared }) {
 /** A plane of the source with what the file has for it. from, to: what each of its values may stand for. uneven: squared errors that it has besides */
 const plane = (w, h, seen, color, want, { value, from = value, to = value, uneven }) => ({ w, h, seen, color, want, value, from, to, uneven });
 
+/** The eight colors whose channels are 0 or 255, as brightness, blue and red. Each other ground is between them, and so are all errors on it (`grounds` in Loss.lean) */
+export const GROUNDS = Array.from({ length: 8 }, (_, i) => [i & 1, i >> 1 & 1, i >> 2].map(v => 255 * v)).map(c => [bright(...c), ...tint(...c)]);
+const mayBecome = (before, now) => now === before || before > 0 && before < 255 && now > 0 && now < 255 && Math.abs(now - before) <= 8;
+/** What a changed opacity does to each value of a plane (`Change` in Loss.lean): `now` is what one sees of it after that, and `spread` how different the changes of the pixels are that share it */
+function opacityOf({ seen, part, across, down }, w, h, file) {
+    if (!file.alpha) return null;
+    const now = Float64Array.from(file.alpha, v => v / 255); if (now.every((v, i) => v === seen[i])) return null;
+    const shared = floats(across * down), spread = floats(across * down);
+    for (let at = 0; at < across * down; at++) {
+        const all = []; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const x = 2 * (at % across) + i, y = 2 * Math.floor(at / across) + j; if (x < w && y < h) all.push(now[y * w + x] - seen[y * w + x]); }
+        const mean = all.reduce((a, b) => a + b, 0) / all.length; shared[at] = part[at] + mean; spread[at] = all.reduce((a, b) => a + (b - mean) ** 2, 0) / all.length;
+    }
+    return { each: { now }, shared: { now: shared, spread } };
+}
+
 const errors = floats(64), low = floats(64), high = floats(64), waves = floats(64), wanted = floats(64), closer = floats(64);
 const TRIES = 60, ENOUGH = 0.9999;   // The exact judge has no room for rounding.
 /** The errors of a square, chosen so that rules 1 and 2 hold, if that is possible. need: how much of the limits of these rules it takes. lost and
- * allowed: both sides of rule 3 */
-function square({ w, h, seen, color, want, value, from, to, uneven }, x0, y0, quality) {
+ * allowed: both sides of rule 3. With a `ground`, it's about what one sees in front of that, for the values `taken` and another opacity. */
+function square({ w, h, seen, color, want, value, from, to, uneven }, x0, y0, quality, ground, taken, { now, spread } = {}) {
     const a = allowance(quality), at = i => Math.min(h - 1, y0 + (i >> 3)) * w + Math.min(w - 1, x0 + (i & 7)), inside = i => x0 + (i & 7) < w && y0 + (i >> 3) < h, steps = halfSteps(quality, color);
     let free = false, n = 0, m = 0, some = false, besides = 0;
     for (let i = 0; i < 64; i++) {
         const k = at(i), o = seen[k];
         wanted[i] = o * (want[k] - 128);
-        if (inside(i)) {
+        if (ground !== undefined && inside(i)) {
+            low[i] = high[i] = errors[i] = o ? now[k] * taken[i] - o * want[k] - (now[k] - o) * ground : 0;
+            n += o * o; m++; besides += o && spread ? spread[k] * (taken[i] - ground) ** 2 : 0;
+        } else if (inside(i)) {
             [low[i], high[i], errors[i]] = o ? [o * (from[k] - want[k]), o * (to[k] - want[k]), o * (within(want[k], from[k], to[k]) - want[k])] : [0, 0, 0];
             free ||= low[i] < high[i]; n += o * o; m++; besides += uneven?.[k] ?? 0;
         } else { [low[i], high[i], errors[i]] = [-1000, 1000, 0]; free = true; }
@@ -126,7 +144,9 @@ export function valuesOf(bytes) {
         const samples = bytes.subarray(at, at + size), jpeg = kind === 2, value = Float64Array.from(samples, v => jpeg ? v : k ? 128 + (v - 128) * 255 / 224 : (v - 16) * 255 / 219);
         return jpeg ? { value, from: value.map(v => v === 0 ? -1000 : v), to: value.map(v => v === 255 ? 1000 : v) } : { value };
     });
-    return { kind, shared: Boolean(shared), w, h, planes };
+    // Without alpha, all of it is opaque.
+    const end = 16 + n + 2 * size, alpha = kind === 1 ? bytes.length > end ? bytes.subarray(end, end + n) : new Uint8Array(n).fill(255) : undefined;
+    return { kind, shared: Boolean(shared), w, h, planes, alpha };
 }
 
 /** The picture made from the planes of a source as `judge --planes` writes it, or undefined if there is none */
@@ -148,6 +168,7 @@ export function compare(source, file, quality) {
     };
     const tries = [];   // each with its number for `tie`, `apart`, and the planes for the ways 0, 1 and 2
     if (!file.kind) {
+        file = { ...file, alpha: source.pixels && Uint8Array.from({ length: w * h }, (_, i) => file.pixels[4 * i + 3]) };
         const colors = i => file.pixels.subarray(4 * i, 4 * i + 3), values = [y.map((_, i) => bright(...colors(i))), ...[0, 1].map(k => y.map((_, i) => tint(...colors(i))[k]))];
         tries.push({ tie: 0, ways: [values.map((value, k) => pixels({ value }, k))] });
     } else {
@@ -163,7 +184,8 @@ export function compare(source, file, quality) {
         const screen = Array.from(value, (v, i) => away(i).map(a => within(v + a, 0, 255)));
         tries.push({ tie: 0, apart: 1, ways: [[Float64Array.from(screen, c => bright(...c)), ...[0, 1].map(k => Float64Array.from(screen, c => tint(...c)[k]))].map((value, k) => pixels({ value }, k))] });
     }
-    return choose(tries, w, h, quality);
+    const found = choose(tries, w, h, quality, opacityOf({ seen, part, across, down }, w, h, file));
+    return file.alpha && !file.alpha.every((now, i) => mayBecome(Math.round(255 * seen[i]), now)) ? { ...found, need: Infinity } : found;
 }
 
 /** The same for a screen of an animation (`shownPlanes` in Loss.lean). screen: red, green and blue of each pixel, not rounded */
@@ -193,35 +215,47 @@ export function compareScreen(source, screen, quality) {
     return choose(strong.map(({ tie, planes, lit }) => ({ tie, ways: [first, shared(y, mean), shared(lit, planes)] })), w, h, quality);
 }
 
-/** The best one of these tries, with a way for each part */
-function choose(tries, w, h, quality) {
+/** The best one of these tries, with a way for each part. opacity: what `opacityOf()` found. Then the rules have to hold on all grounds, with the same ways */
+function choose(tries, w, h, quality, opacity) {
     const parts = (w + 15 >> 4) * (h + 15 >> 4), columns = w + 15 >> 4;
+    const grounded = s => {
+        const { p, x, y, k } = s, here = opacity && (p.w === w && p.h === h ? opacity.each : opacity.shared); let moved = false;
+        for (let i = 0; here && i < 64 && !moved; i++) { const a = x + (i & 7), b = y + (i >> 3), at = b * p.w + a; moved = a < p.w && b < p.h && (here.now[at] !== p.seen[at] || here.spread?.[at] > 0); }
+        if (!moved) return s;
+        const taken = Float64Array.from({ length: 64 }, (_, i) => { const a = x + (i & 7), b = y + (i >> 3), at = b * p.w + a; return a >= p.w || b >= p.h ? 0 : p.seen[at] ? p.want[at] + s.errors[i] / p.seen[at] : p.value[at]; });
+        const on = GROUNDS.map(g => square(p, x, y, quality, g[k], taken, here)); return { ...s, need: Math.max(...on.map(o => o.need)), lost: Math.max(...on.map(o => o.lost)), on };
+    };
+    /** The sums of rule 3 for a plane, as a share of what is allowed: the largest one of all grounds */
+    const sumOf = own => { const allowed = own.reduce((sum, s) => sum + s.allowed, 0); return Math.max(...(opacity ? GROUNDS : [0]).map((_, g) => { const lost = own.reduce((sum, s) => sum + (s.on?.[g] ?? s).lost, 0); return lost && lost / allowed; })); };
     let best;
     for (const { tie, apart = 0, ways } of tries) {
         const chosen = Array.from({ length: parts }, (_, at) => ways.map((planes, way) => {
             const squares = planes.flatMap((p, k) => {
                 const side = p.w === w && p.h === h ? 2 : 1;
                 return [0, 1, 2, 3].slice(0, side * side).map(i => [8 * (side * (at % columns) + i % side), 8 * (side * Math.floor(at / columns) + Math.floor(i / side))]).filter(([x, y]) => x < p.w && y < p.h)
-                    .map(([x, y]) => ({ k, p, x, y, ...square(p, x, y, quality) }));
+                    .map(([x, y]) => grounded({ k, p, x, y, ...square(p, x, y, quality) }));
             });
-            const share = Math.max(...[0, 1, 2].map(k => { const own = squares.filter(s => s.k === k), lost = own.reduce((sum, s) => sum + s.lost, 0); return lost && lost / own.reduce((sum, s) => sum + s.allowed, 0); }));
+            const share = Math.max(...[0, 1, 2].map(k => sumOf(squares.filter(s => s.k === k))));
             return { way, squares, need: Math.max(1, ...squares.map(s => s.need)), share };
         }).reduce((a, b) => b.need < a.need || b.need === a.need && b.share < a.share ? b : a));
-        const squares = chosen.flatMap(c => c.squares), rule3 = [0, 1, 2].map(k => { const own = squares.filter(s => s.k === k), lost = own.reduce((sum, s) => sum + s.lost, 0); return lost && Math.sqrt(lost / own.reduce((sum, s) => sum + s.allowed, 0)); });
+        const squares = chosen.flatMap(c => c.squares), rule3 = [0, 1, 2].map(k => Math.sqrt(sumOf(squares.filter(s => s.k === k))));
         const need = Math.max(...squares.map(s => s.need), ...rule3);
         if (!best || need < best.need) best = { need, tie, apart, chosen, squares };
         if (need <= 1) break;
     }
     // Everything that is different from the file: whole multiples of 2^-16
     const changes = [], behind = [];
-    for (const { k, p, x, y, errors } of best.squares) {
-        const out = new Int32Array(64);
+    for (const { k, p, x, y, errors, on } of best.squares) {
         errors.forEach((error, i) => {
-            if (x + (i & 7) >= p.w || y + (i >> 3) >= p.h) { out[i] = Math.round(error * ONE); return; }
+            if (x + (i & 7) >= p.w || y + (i >> 3) >= p.h) return;
             const at = (y + (i >> 3)) * p.w + x + (i & 7), taken = p.seen[at] ? p.want[at] + error / p.seen[at] : p.value[at];
             if (Math.abs(taken - p.value[at]) * ONE > 0.5) changes.push(u32(k, at, within(Math.round(taken * ONE), Math.ceil(p.from[at] * ONE), Math.floor(p.to[at] * ONE))));
         });
-        if (out.some(v => v)) behind.push(Buffer.concat([u32(k, x, y), list([...out].map(v => u32(v)))]));
+        // Each ground has its own errors behind the edge.
+        (opacity ? GROUNDS : [0]).forEach((_, n) => {
+            const out = (on?.[n].errors ?? errors).map((error, i) => x + (i & 7) >= p.w || y + (i >> 3) >= p.h ? Math.round(error * ONE) : 0);
+            if (out.some(v => v)) behind.push(Buffer.concat([u32(3 * n + k, x, y), list([...out].map(v => u32(v)))]));
+        });
     }
     const choice = Buffer.concat([u32(best.tie), u32(columns, h + 15 >> 4), Buffer.from(best.chosen.map(c => c.way)), u32(best.apart), list(changes), list(behind)]);
     return { need: best.need, choice };

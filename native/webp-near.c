@@ -14,7 +14,9 @@ enum {
 	FAR = 6,                     /* levels that a color at an edge may move, as one sees it */
 	WIDE = 16,                   /* the same for quality "auto", if a palette can hold the colors after that */
 	PALETTE = 256,
+	ALPHA_FAR = 8,               /* and the same for one that gets another alpha, which also moves by up to so many levels */
 	CALM_FAR = 2,                /* the same for one that is also anywhere else, such as in a gradient */
+	FEW_ALPHAS = 1024,           /* If fewer than one of so many pixels would get another alpha, all keep theirs. */
 	COMMON = 256,                /* a color with more pixels stays */
 	DRIFT = 1,                   /* levels that the mean of 8 x 8 pixels may change. Below Q100, a lossy file may change it by 1.5, */
 	WIDE_DRIFT = 2,              /* and by 2.2 at Q88, the highest quality that "auto" chooses */
@@ -40,12 +42,14 @@ typedef struct {
 /* Shades have numbers from 1 on, and 0 is none. So shades[0] and sums[0] are never used. */
 typedef struct {
 	Shade shades[MOST_SHADES + 1];
-	vec sums[MOST_SHADES + 1];   /* what the color shows in front of black, in 1/255 */
+	vec sums[MOST_SHADES + 1];   /* what the color shows in front of black, in 1/255, and 255 times its alpha */
 	uint16_t places[PLACES];     /* shades by their color */
 	uint16_t cells[2 * CELLS];   /* those that stay, by what they show in front of black: large cells, and behind them small ones */
 	uint16_t counts[COMMON + 1]; /* the others by their number of pixels */
 	int count;
 	int wide;                    /* Do colors move by up to WIDE levels? */
+	int mixed;                   /* Is a color neither opaque nor invisible? */
+	int alpha;                   /* May alpha move? */
 	int steps;                   /* that are left. Without a limit, 25600 pixels could take 7 ms. */
 } Shades;
 
@@ -131,6 +135,13 @@ edges_of(vec c, vec left, vec right, vec above, vec below)
 	return wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_u8x16_ge(most, wasm_i8x16_splat(EDGE)), wasm_i32x4_splat(0)));
 }
 
+/* Is a color neither opaque nor invisible? */
+INLINE int
+is_mixed(uint32_t color)
+{
+	return color >> 24 && color >> 24 < 255;
+}
+
 /* Returns the shade of this color, or 0 if there are too many or it took too many steps. Proof: z3 */
 static unsigned
 count_color(Shades *s, uint32_t color)
@@ -146,6 +157,7 @@ PROMISE(needs(SHADES(s)) writes(*s) gives(SHADES_RIGHT(s) && IS_SHADE(returned))
 			return 0;
 		s->count++;
 		s->shades[s->count] = (Shade) { .color = color, .to = color };
+		s->mixed |= is_mixed(color);
 		s->places[at] = s->count;
 	}
 	return shade_at(s, at);
@@ -232,14 +244,41 @@ static vec
 sums_of(uint32_t c)
 {
 	const int a = c >> 24;
-	return wasm_i32x4_make((int) (c & 255) * a, (int) (c >> 8 & 255) * a, (int) (c >> 16 & 255) * a, 0);
+	return wasm_i32x4_make((int) (c & 255) * a, (int) (c >> 8 & 255) * a, (int) (c >> 16 & 255) * a, 255 * a);
 }
 
-/* The cell for these three numbers and an alpha, because only colors with the same one are compared. Colors of other cells may be
- * there, too. */
+/* How far each channel moves if the sums change like this, in front of black or white, whichever is more. In front of white, each one
+ * moves by so much less as more of the white is hidden. Every other ground is between both. */
+INLINE vec
+reach_of(vec changes)
+{
+	return wasm_i32x4_max(wasm_i32x4_abs(changes), wasm_i32x4_abs(wasm_i32x4_sub(changes, wasm_i32x4_shuffle(changes, changes, 3, 3, 3, 3))));
+}
+
+/* Can this color find others with another alpha? Then its large cells have 16 of them. */
+INLINE int
+finds_alphas(const Shades *s, uint32_t color, int calm)
+{
+	return s->alpha && !calm && is_mixed(color);
+}
+
+/* May colors with these alphas become each other? */
+INLINE int
+alphas_match(const Shades *s, uint32_t a, uint32_t b, int calm)
+{
+	return !((a ^ b) >> 24) || (finds_alphas(s, a, calm) && is_mixed(b));
+}
+
+INLINE unsigned
+alpha_of_cell(const Shades *s, uint32_t color, int calm)
+{
+	return color >> (finds_alphas(s, color, calm) ? 28 : 24);
+}
+
+/* The cell for these three numbers and alpha_of_cell(). Colors of other cells may be there, too. */
 INLINE unsigned
 cell_of(int calm, unsigned blue, unsigned green, unsigned red, unsigned alpha)
-PROMISE(needs(alpha <= 255) writes() gives(returned < CELLS))
+PROMISE(needs(1) writes() gives(returned < CELLS))
 {
 	return (calm ? ((blue | green << 6 | red << 12) * 2654435761u) >> 20 : (blue & 15) | (green & 15) << 4 | (red & 15) << 8) ^ (alpha * 2654435761u) >> 20;
 }
@@ -260,7 +299,7 @@ PROMISE(needs(SHADES(s) && IS_SHADE(shade)) writes(*s) gives(SHADES_RIGHT(s) && 
 	LOOP(writes(calm, whole(s)) keeps(calm >= 0 && calm <= 2 && SHADES_RIGHT(s) && s->count == entered(s->count)) lessens(2 - calm))
 	{
 		const vec at = wasm_u32x4_shr(s->sums[shade], side_of(s, calm));
-		const unsigned cell = CELLS * calm + cell_of(calm, wasm_i32x4_extract_lane(at, 0), wasm_i32x4_extract_lane(at, 1), wasm_i32x4_extract_lane(at, 2), s->shades[shade].color >> 24);
+		const unsigned cell = CELLS * calm + cell_of(calm, wasm_i32x4_extract_lane(at, 0), wasm_i32x4_extract_lane(at, 1), wasm_i32x4_extract_lane(at, 2), alpha_of_cell(s, s->shades[shade].color, calm));
 		s->shades[shade].next[calm] = shade_in_cell(s, cell);
 		s->cells[cell] = shade;
 	}
@@ -271,27 +310,31 @@ static uint32_t
 nearest(Shades *s, unsigned shade, int calm)
 PROMISE(needs(SHADES(s) && IS_SHADE(shade) && calm >= 0 && calm <= 1) writes(s->steps))
 {
-	_Static_assert(255 * 2 * CALM_FAR < 1 << 10 && 255 * 2 * FAR < 1 << 12 && 255 * 2 * WIDE < 1 << 13, "cells are large enough");
+	_Static_assert(ALPHA_FAR <= 8 && 255 * 2 * CALM_FAR < 1 << 10 && 255 * 2 * FAR < 1 << 12 && 255 * 2 * WIDE < 1 << 13, "cells are large enough");
 	const vec sums = s->sums[shade], place = wasm_u32x4_shr(sums, side_of(s, calm) - 1);
 	/* The other cell of each channel is on the side where the color is nearer to the border. */
 	const vec one = wasm_i32x4_splat(1), here = wasm_u32x4_shr(place, 1), other = wasm_i32x4_add(here, wasm_i32x4_sub(wasm_i32x4_shl(wasm_v128_and(place, one), 1), one));
 	const unsigned blue[2] = { wasm_i32x4_extract_lane(here, 0), wasm_i32x4_extract_lane(other, 0) }, green[2] = { wasm_i32x4_extract_lane(here, 1), wasm_i32x4_extract_lane(other, 1) },
 		red[2] = { wasm_i32x4_extract_lane(here, 2), wasm_i32x4_extract_lane(other, 2) };
 	const uint32_t color = s->shades[shade].color;
+	/* Also the next 16 alphas, on the side that is nearer */
+	const int cells = finds_alphas(s, color, calm) ? 16 : 8;
+	const unsigned alphas[2] = { alpha_of_cell(s, color, calm), (color >> 28) + (color >> 27 & 1 ? 1 : -1) };
 	uint32_t to = color;
 	int best = 255 * (calm ? CALM_FAR : s->wide ? WIDE : FAR) + 1, left = s->steps;
-	for (int n = 0; n < 8; n++)
-	LOOP(writes(n, best, left, to) keeps(n >= 0 && n <= 8) lessens(8 - n))
+	for (int n = 0; n < cells; n++)
+	LOOP(writes(n, best, left, to) keeps(n >= 0 && n <= cells) lessens(cells - n))
 	{
-		unsigned k = shade_in_cell(s, CELLS * calm + cell_of(calm, blue[n & 1], green[n >> 1 & 1], red[n >> 2], color >> 24));
+		unsigned k = shade_in_cell(s, CELLS * calm + cell_of(calm, blue[n & 1], green[n >> 1 & 1], red[n >> 2 & 1], alphas[n >> 3]));
 		for (; k && left > 0; k = shade_behind(s, k, calm))
 		LOOP(writes(k, best, left, to) keeps(IS_SHADE(k)) lessens(left > 0 ? left : 0))
 		{
 			LOOK();
 			left--;
-			/* With the same opacity, the differences are the same in front of black and of white. */
-			const vec most = wasm_i32x4_abs(wasm_i32x4_sub(sums, s->sums[k]));
-			if (wasm_v128_any_true(wasm_i32x4_ge(most, wasm_i32x4_splat(best))) || (s->shades[k].color ^ color) >> 24)
+			const vec most = reach_of(wasm_i32x4_sub(s->sums[k], sums));
+			if (wasm_v128_any_true(wasm_i32x4_ge(most, wasm_i32x4_splat(best))) || !alphas_match(s, s->shades[k].color, color, calm))
+				continue;
+			if ((s->shades[k].color ^ color) >> 24 && wasm_v128_any_true(wasm_i32x4_gt(most, wasm_i32x4_splat(255 * ALPHA_FAR))))
 				continue;
 			const vec half = wasm_i32x4_max(most, wasm_i32x4_shuffle(most, most, 2, 3, 0, 1));
 			best = wasm_i32x4_extract_lane(wasm_i32x4_max(half, wasm_i32x4_shuffle(half, half, 1, 0, 3, 2)), 0);
@@ -305,13 +348,16 @@ PROMISE(needs(SHADES(s) && IS_SHADE(shade) && calm >= 0 && calm <= 1) writes(s->
 /* The rules of Loss.lean are about brightness and both differences of color (Colors.lean). None of these three changes by more than
  * the root of this, for a color whose channels change by so many 1/255 levels. So a sum of these for some pixels is never less than
  * what a rule counts. The largest channel would be simpler, but for most colors that is far more. This is in 1/255, because whole
- * numbers would be far too much for faint pixels. It's at most 255 * WIDE * WIDE, so the sum for a square fits, too. */
+ * numbers would be far too much for faint pixels. It's at most 255 * WIDE * WIDE, so the sum for a square fits, too.
+ * With another alpha, this is the most in front of any color: brightness changes most on black or white, and a difference of color in front of
+ * those that are the farthest from gray, which are as far in both directions. */
 static int
 square_of(vec changes)
 PROMISE(needs(1) writes())
 {
 	const double b = wasm_i32x4_extract_lane(changes, 0), g = wasm_i32x4_extract_lane(changes, 1), r = wasm_i32x4_extract_lane(changes, 2), y = 299 * r + 587 * g + 114 * b;
-	const double light = fabs(y) / 255e3, blue = fabs(1000 * b - y) / (255 * 1772.), red = fabs(1000 * r - y) / (255 * 1402.);
+	const double hidden = wasm_i32x4_extract_lane(changes, 3), light = (fabs(y - 500 * hidden) + 500 * fabs(hidden)) / 255e3;
+	const double blue = (fabs(1000 * b - y) + 886 * fabs(hidden)) / (255 * 1772.), red = (fabs(1000 * r - y) + 701 * fabs(hidden)) / (255 * 1402.);
 	const double most = light > blue ? light : blue, far = most > red ? most : red;
 	return (int) ceil(255 * far * far);
 }
@@ -395,11 +441,11 @@ PROMISE(needs(SHADES(s)) writes())
 	return (int64_t) (each * each * seen / 255);
 }
 
-/* Is one of these changes, in 1/255 levels, larger than this? */
+/* Does one of these changes, in 1/255 levels, go farther than this in front of some color? */
 INLINE int
 above(vec changes, int most)
 {
-	return wasm_v128_any_true(wasm_i32x4_gt(wasm_i32x4_abs(changes), wasm_i32x4_splat(most)));
+	return wasm_v128_any_true(wasm_i32x4_gt(reach_of(changes), wasm_i32x4_splat(most)));
 }
 
 /* What changes in a square of 8 x 8 pixels */
@@ -538,21 +584,46 @@ PROMISE(needs(SHADES(s)) writes(*s) gives(SHADES_RIGHT(s) && s->count == before(
 		s->shades[i].to = s->shades[i].color;
 }
 
-/* How many pixels have a color that moves */
+/* How many pixels have a color that moves, or only those whose alpha does */
 static uint32_t
-moving_pixels(const Shades *s)
+moving_pixels(const Shades *s, int alpha)
 PROMISE(needs(SHADES(s)) writes())
 {
 	uint32_t pixels = 0;
 	for (int i = s->count; i > 0; i--)
 	LOOP(writes(i, pixels) keeps(i >= 0 && i <= MOST_SHADES) lessens(i))
-		pixels += s->shades[i].to != s->shades[i].color ? s->shades[i].count : 0;
+		pixels += (s->shades[i].to ^ s->shades[i].color) >> (alpha ? 24 : 0) ? s->shades[i].count : 0;
 	return pixels;
+}
+
+/* Merge the colors of a picture with so many pixels, as far as they may move. If that takes too long, or few pixels would get another alpha, alpha stays.
+ * If colors move far, and still are too many for a palette or take too long to compare, they move less. Returns the number of those
+ * that move. Proof: z3 */
+static int
+merge_colors(Shades *s, uint32_t size)
+PROMISE(needs(SHADES(s)) writes(*s) gives(SHADES_RIGHT(s) && returned >= 0 && returned <= MOST_SHADES))
+{
+	const int steps = s->steps;
+	int merged = merge_shades(s);
+	for (int tries = 2; tries; tries--)
+	LOOP(writes(tries, merged, whole(s)) keeps(tries >= 0 && tries <= 2 && merged >= 0 && merged <= MOST_SHADES && SHADES_RIGHT(s)) lessens(tries))
+	{
+		if (s->alpha && (s->steps <= 0 || moving_pixels(s, 1) < size / FEW_ALPHAS + 1))
+			s->alpha = 0;
+		else if (s->wide && (s->steps <= 0 || s->count - merged > PALETTE))
+			s->wide = 0;
+		else
+			break;
+		separate_shades(s);
+		s->steps = steps;
+		merged = merge_shades(s);
+	}
+	return merged;
 }
 
 /* Proof: z3 */
 int
-simplify_colors(const Image *img, Settings *config, uint32_t least, uint32_t *copy)
+simplify_colors(const Image *img, Settings *config, int alpha, uint32_t least, uint32_t *copy)
 {
 	const int w = img->width, h = img->height;
 	uint32_t *const pixels = (uint32_t *) img->frame;
@@ -572,16 +643,9 @@ simplify_colors(const Image *img, Settings *config, uint32_t least, uint32_t *co
 		inside(y, 1, h, w);
 		few = count_row(s, pixels, size, line_start(y, h, w), y ? w : 0, y + 1 < h ? w : 0, w);
 	}
-	const int steps = s->steps;
-	int merged = few ? merge_shades(s) : 0;
-	/* If colors may move far, and still are too many for a palette or take too long to compare, they move less. */
-	if (few && s->wide && (s->steps <= 0 || s->count - merged > PALETTE)) {
-		separate_shades(s);
-		s->wide = 0;
-		s->steps = steps;
-		merged = merge_shades(s);
-	}
-	if (merged && moving_pixels(s) >= least) {
+	s->alpha = alpha && s->mixed;
+	const int merged = few ? merge_colors(s, size) : 0;
+	if (merged && moving_pixels(s, 0) >= least) {
 		Square *const squares = try_malloc(planned_first(ACROSS(w) * sizeof(Square)));
 		uint32_t *const old = try_malloc(planned_first(8 * 4 * (size_t) w));
 		if (squares && old) {
@@ -602,6 +666,8 @@ simplify_colors(const Image *img, Settings *config, uint32_t least, uint32_t *co
 		free(squares);
 		free(old);
 	}
+	if (changed && s->alpha)
+		changed = ALPHA_MOVED;
 	free(s);
 	return changed;
 }

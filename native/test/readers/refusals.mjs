@@ -106,9 +106,11 @@ async function look(data) {
     for (let i = 0; i < pixels.length; i += 4) if (!pixels[i + 3]) pixels.fill(0, i, i + 4);
     return { pixels, times: JSON.stringify([delay, loop, pages]) };
 }
+/** In a still picture with losses, alpha can move a bit, but never from or to 0 and 255. */
+const nearAlpha = (before, now) => before > 0 && before < 255 && now > 0 && now < 255 && Math.abs(before - now) <= 8;
 function distance(a, b) {
     let sum = 0;
-    for (let i = 0; i < a.length; i += 4) for (let k = 0; k < 3; k++) sum += Math.abs(a[i + k] - b[i + k]) * a[i + 3] / 255;
+    for (let i = 0; i < a.length; i += 4) for (let k = 0; k < 3; k++) sum += Math.abs(a[i + k] * a[i + 3] - b[i + k] * b[i + 3]) / 255;
     return sum / a.length * 4 / 3;
 }
 
@@ -137,7 +139,7 @@ for (const [kind, input, moving] of files) {
             writeFileSync(results.at(-1)[0], result.data);
             const { pixels, times } = await look(result.data), same = i => pixels[i] === right.pixels[i];
             if (times !== right.times || pixels.length !== right.pixels.length) found.push(`${name}: ${about}: other times or sizes`);
-            else if (lossy ? !pixels.every((_, i) => i % 4 !== 3 || same(i)) || distance(exact.pixels, pixels) > most : !pixels.every((_, i) => same(i)))
+            else if (lossy ? !pixels.every((a, i) => i % 4 !== 3 || same(i) || (!moving && nearAlpha(exact.pixels[i], a))) || distance(exact.pixels, pixels) > most : !pixels.every((_, i) => same(i)))
                 found.push(`${name}: ${about}: another picture${lossy ? `, ${distance(exact.pixels, pixels).toFixed(2)} from the source instead of ${most.toFixed(2)}` : ""}`);
         }
         const alphas = new Map();

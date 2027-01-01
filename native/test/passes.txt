@@ -2048,6 +2048,7 @@ webp-near.c
     count_row 1: 1 result + 65536
     count_row 2: 2 result + 65536
     keep_shade: 65536
+    merge_colors: 65536
     merge_shades 1: 65536
     merge_shades 2: 65536
     merge_shades 3: 65536
@@ -2059,8 +2060,8 @@ webp-near.c
     restore_square: 0.25 result + 65536
     restore_square copy: 0.5 result + 65536
     run_end: 1 result + 65536
-    separate_shades: 65536 ?
-    separate_shades copy: 65536 ?
+    separate_shades: 65536
+    separate_shades copy: 65536
     simplify_colors 1: 65536
     simplify_colors 2: 65536
     simplify_colors copy 1: 0.25 result + 262144 frames + 65536
@@ -2105,6 +2106,7 @@ webp.c
     keep_unchanged copy: 0.00390625 result + 65536
     leave_frame copy: 65536
     load_word copy: 1 result + 65536
+    make_fewer copy: 1 result + 65536
     make_simpler copy: 1 result + 65536
     movie_new copy: 65536
     movie_remember copy: 65536 ?
