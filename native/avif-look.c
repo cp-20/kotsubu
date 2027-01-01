@@ -5,6 +5,11 @@
 
 /* So many points more than the target are wanted for drawings with EFFORT_FAST: the weights fit the usual effort, which looks for better predictions. */
 #define MORE_FOR_FAST 1.5f
+/* At the same quality, still pictures with EFFORT_SMALL get more points than with the usual effort, and even more with the search for the smallest file. They don't need them, so the
+ * target is lower by `points`, and all bounds by `steps`. The search gives photos about 1.3 points. Drawings and screenshots get about 2 near the
+ * target, but with even lower qualities more of them would lose at least 2 points. */
+typedef struct { float points; int steps; } Gain;
+static const Gain by_small = { 0.45f, 1 }, by_search = { 1.25f, 2 }, by_drawn_search = { 1.5f, 3 };
 /* In drawings and screenshots with fewer macroblocks, some lines of text decide about the points, which is hard to guess. Their files are small. */
 #define SMALL_DRAWING 80
 
@@ -49,15 +54,17 @@ is_drawn(const Looks *l)
 }
 
 int
-avif_quality(const Looks *l, int halved, int animated, enum Effort effort, int usual)
+avif_quality(const Looks *l, int halved, int animated, enum Effort effort, int searched, int usual)
 {
 	Look look;
 	find_look(&look, l);
 	if (!look.known)
 		return usual;
-	const int drawn = !animated && is_drawn(l), most = animated ? MOST_MOVING_AVIF : halved ? MOST_HALVED_AVIF : MOST_AVIF;
-	const float target = LOOK_TARGET + (drawn && effort == EFFORT_FAST ? MORE_FOR_FAST : 0);
-	int quality = drawn && (l->width >> 4) * (l->height >> 4) >= SMALL_DRAWING ? LEAST_DRAWN_AVIF : LEAST_AVIF;
+	const int drawn = !animated && is_drawn(l);
+	const Gain gain = animated || effort != EFFORT_SMALL ? (Gain) { 0, 0 } : !searched ? by_small : drawn ? by_drawn_search : by_search;
+	const int most = (animated ? MOST_MOVING_AVIF : halved ? MOST_HALVED_AVIF : MOST_AVIF) - gain.steps;
+	const float enough = LOOK_TARGET - gain.points, target = enough + (drawn && effort == EFFORT_FAST ? MORE_FOR_FAST : 0);
+	int quality = (drawn && (l->width >> 4) * (l->height >> 4) >= SMALL_DRAWING ? LEAST_DRAWN_AVIF : LEAST_AVIF) - gain.steps;
 	while (quality < most && avif_points(&look, halved, animated, drawn, quality) < target) LOOP(lessens(most - quality))
 		quality++;
 	if (quality > most)
@@ -65,8 +72,8 @@ avif_quality(const Looks *l, int halved, int animated, enum Effort effort, int u
 	if (!IS_DENSE(l) || animated)
 		return quality;
 	/* Nothing needs more on a dense screen than on others. The steps of the other settings are hardly different, and the weights are for all of them. */
-	int seen = least_dense(&look, LEAST_DENSE_AVIF, LEAST_TEXT_AVIF);
-	while (seen < quality && dense_points(&look, dense_weights, l->dense, seen, av1_step(seen, 1, 0)) < LOOK_TARGET) LOOP(lessens(quality - seen))
+	int seen = least_dense(&look, LEAST_DENSE_AVIF, LEAST_TEXT_AVIF) - gain.steps;
+	while (seen < quality && dense_points(&look, dense_weights, l->dense, seen, av1_step(seen, 1, 0)) < enough) LOOP(lessens(quality - seen))
 		seen++;
 	return seen;
 }

@@ -556,7 +556,7 @@ lost details that one sees. So without a number, or with `quality: "auto"`, each
 look bad. Kotsubu looks at about 100 to 200 squares of
 16 × 16 pixels, and guesses how well the picture hides losses. That happens for still WebP files, which get between Q50 and Q88,
 for still AVIF files, which get between Q55 and Q80, or from Q45 on for drawings and screenshots, and for JPEG files, which get between
-Q60 and Q88. Animations start with the quality that their first frame needs: WebP between Q50 and Q88, and AVIF between Q55 and Q73. If
+Q60 and Q88. With `effort: "small"`, AVIF files get a quality that is up to 3 lower, because they look as good with it. Animations start with the quality that their first frame needs: WebP between Q50 and Q88, and AVIF between Q55 and Q73. If
 much has changed later and a frame needs more, the rest gets a higher one, but never a lower one. Pictures with less than 16 of these squares get Q80 as WebP, Q75 as JPEG
 and Q69 as AVIF.
 

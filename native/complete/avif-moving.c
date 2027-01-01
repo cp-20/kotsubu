@@ -80,7 +80,7 @@ choose_quality(int rows)
 	moving.changed += rows * 64 / s->height;
 	if (moving.looks && moving.changed < LOOK_AGAIN << (moving.looks - 1))
 		return;
-	const int quality = avif_quality(&(Looks) { moving.pixels[moving.number & 1], LOOK_RGBA, s->width, s->height, 0, { NULL } }, s->halved, 1, s->effort, s->quality);
+	const int quality = avif_quality(&(Looks) { moving.pixels[moving.number & 1], LOOK_RGBA, s->width, s->height, 0, { NULL } }, s->halved, 1, s->effort, 0, s->quality);
 	if (!moving.looks || quality > s->quality) {
 		s->quality = quality;
 		if (moving.writer)

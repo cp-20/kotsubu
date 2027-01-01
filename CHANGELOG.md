@@ -61,7 +61,7 @@ pages fit, if the result has at most 8192 pixels on a side. Before, PNG and TIFF
 
 **With `effort: "small"`, a still AVIF file takes about 8 times as long as in 0.16.0. Photos are then about 10 % smaller than with the usual effort at the same look, instead of 4 to 5 %, and
 screenshots and drawings 14 to 21 % instead of 3 to 5 %.** If you use `"small"` and want the time of before, add `cpuMs: 100`. Then only pictures with up to about 77,000 pixels,
-such as 320 × 240, take the new way, and all others become the same files as before.
+such as 320 × 240, take the new way, and all others are made as before.
 
 | `effort: "small"`, compared with the usual effort | Bytes: 0.16.0 | 0.17.0 | Time: usual effort | 0.16.0 | 0.17.0 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -77,6 +77,9 @@ an EPYC 9V74. Expect twice as much on Cloudflare.
 
 - **The encoder now tries blocks of all shapes:** squares, halves, stripes and mixtures of them, each with many predictions and transforms. It counts the bits and the errors of each
   way, and keeps the best one.
+- **Without a number for `quality`, files with `"small"` now look like those of the usual effort, and not better.** So all that is saved makes them smaller: the quality is up to 3 lower,
+  also if `cpuMs` leaves only the time of before. 1,498 public still pictures with `accept` get 10 % smaller on average with 360 pixels, and 11 % with 1000. If they kept the quality of the usual effort,
+  it would be 6 and 7 %. 23 of these 2,996 files get larger. With a number for `quality`, it stays as you say.
 - **`kotsubu/cloudflare` uses it,** because a Durable Object has the time. Pass `effort: "balanced"` for the usual files.
 - The slowest picture that we could make, noise with 6 megapixels, took 6.5 s on our server.
 - **With the usual effort, nothing changes,** and animations stay the same with `"small"`, too.
@@ -89,12 +92,12 @@ and with a higher number for `cpuMs`. Until now, only the bytes counted there, s
 
 | 1,498 public still pictures, with 360 and with 1000 pixels | `effort: "small"` | `cpuMs: Infinity` |
 | --- | ---: | ---: |
-| Results that become files without losses, or with fewer colors | 160 of 2,996 | 190 |
-| Their points, on average | +9.1 | +10.3 |
-| Bytes of all results | +0.10 % | +0.13 % |
+| Results that become files without losses, or with fewer colors | 161 of 2,996 | 190 |
+| Their points, on average | +9.6 | +10.3 |
+| Bytes of all results | +0.11 % | +0.13 % |
 | Time of screenshots and drawings with 1000 pixels on an EPYC 9V74 | 132 → 132 ms | 13.0 → 13.5 ms |
 
-- **So more line drawings and screenshots become WebP.** With `"small"`, 67 of the 160 keep each pixel exactly as it was. In the others, colors that are nearly the same become one.
+- **So more line drawings and screenshots become WebP.** With `"small"`, 72 of the 161 keep each pixel exactly as it was. In the others, colors that are nearly the same become one.
 - Two of them, the same picture in both sizes, lose 1.3 points with `cpuMs: Infinity`. All others look better or the same.
 - **Some files had losses for nothing:** 15 and 21 of these results get no larger. Kotsubu hadn't even tried a file without losses, because its guess was up to eight times too large. These
   are pictures with thin slanted lines, drawings with a few large shapes, and small screenshots.

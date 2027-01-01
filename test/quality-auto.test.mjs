@@ -207,6 +207,21 @@ test("a WebP animation of a drawing has no losses if that takes fewer bytes, als
     }
 });
 
+test("with effort small, an AVIF file looks as good with a lower quality", async () => {
+    for (const [noise, flat] of [[12, false], [60, false], [0, true]]) {
+        const file = await pixels(240, 180, noise, flat).png().toBuffer(), found = [];
+        // The search for the smallest file makes up for the most. Without the time for it, the other ways do for less.
+        for (const options of [{}, { effort: "small" }, { effort: "small", cpuMs: 1 }]) {
+            const own = { format: "avif", ...options }, auto = await convert(file, own);
+            let quality = 40;
+            while (quality <= 80 && !same(auto, await convert(file, { ...own, quality }))) quality++;
+            assert(quality <= 80, "no quality gives this file");
+            found.push(quality);
+        }
+        assert(found[1] < found[2] && found[2] <= found[0], `qualities ${found}`);
+    }
+});
+
 test("quality auto goes with the other options", async () => {
     const source = pixels(300, 200, 9), file = await source.clone().png().toBuffer(), exact = await convert(file, { quality: "auto", lossless: true });
     assert(Buffer.compare(await sharp(Buffer.from(exact.data)).removeAlpha().raw().toBuffer(), await source.clone().raw().toBuffer()) === 0);

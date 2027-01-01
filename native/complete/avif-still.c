@@ -52,10 +52,11 @@ still_write(int both, int ways)
 	int quality = QUALITY_IN(both);
 	const int halved = still.input == AVIF_PIXELS ? COLORS_IN(ways) == COLORS_SIMPLE : still.input == AVIF_HALVED;
 	static const enum LookInput inputs[] = { [AVIF_PIXELS] = LOOK_RGBA, [AVIF_HALVED] = LOOK_HALVED, [AVIF_WHOLE] = LOOK_WHOLE };
+	const int searched = EFFORT_IN(ways) == EFFORT_SMALL && has_time_for_search(still.width * still.height, TIME_IN(ways));
 	if (LOOK_IN(ways) && quality < 100)
-		quality = avif_quality(&(Looks) { still.pixels, inputs[still.input], still.width, still.height, still.input != AVIF_PIXELS, { NULL }, seen_together(DENSE_IN(both)) }, halved, 0, EFFORT_IN(ways), usual_quality(quality, DENSE_IN(both)));
+		quality = avif_quality(&(Looks) { still.pixels, inputs[still.input], still.width, still.height, still.input != AVIF_PIXELS, { NULL }, seen_together(DENSE_IN(both)) }, halved, 0, EFFORT_IN(ways), searched, usual_quality(quality, DENSE_IN(both)));
 	const AvifSettings settings = { .width = still.width, .height = still.height, .quality = quality, .input = still.input, .halved = halved, .frames = 1, .plays = 1,
-		.effort = EFFORT_IN(ways), .searched = has_time_for_search(still.width * still.height, TIME_IN(ways)),
+		.effort = EFFORT_IN(ways), .searched = searched,
 		.colors = still.pixels + avif_input_size(still.width, still.height, still.input), .colors_size = still.colors_size };
 	AvifWriter *const w = avif_new(&settings);
 	/* The file of a larger picture without a loss could need too many bytes. */

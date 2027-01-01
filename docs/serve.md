@@ -96,11 +96,11 @@ The configuration only needs the name of the class, and no binding for it:
 
 - **Each data center has four objects,** and the same picture always goes to the same one. So it's only converted once if many
   visitors want it at the same time. `cloudflare({ each: 8 })` makes it eight. We haven't compared these numbers.
-- **An object has time, so it uses `effort: "small"`.** With that, 1,498 public still pictures with `accept` get 7 % smaller on average than with the
-  usual effort, and look a bit better. 98 of them get larger with 360 pixels and 137 with 1000, and 11 and 27 by more than 2 %. A photo with 1000 pixels
+- **An object has time, so it uses `effort: "small"`.** With that, 1,498 public still pictures with `accept` get 10 % smaller on average with 360 pixels, and
+  11 % with 1000, than with the usual effort, and look about the same. Only 23 of these 2,996 files get larger, and 3 by more than 2 %. A photo with 1000 pixels
   takes about 0.8 s instead of 0.04, by our estimate. Set `effort: "balanced"` if you want the usual one, or `cpuMs: 100` for something between them.
-- **With more time, some pictures become another kind of file.** Within 10 ms, 142 of these pictures with 360 pixels, and 202 with 1000, become WebP files without losses. They are
-  drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
+- **With more time, some pictures become another kind of file.** Within 10 ms, 63 of these pictures with 360 pixels, and 202 with 1000, become WebP files, and most of them keep all or nearly all
+  colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
 - **Files above 8 MiB have an object for themselves, which makes one after another.** Such a photo can need most of the 128 MB that Cloudflare gives. The
   others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB.
 - **The cache needs a domain of your own.** On `workers.dev`, expect that each request makes its picture again.

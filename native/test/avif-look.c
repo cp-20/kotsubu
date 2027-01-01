@@ -18,12 +18,14 @@ check(void)
 		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
 	const enum Effort effort = some(3);
 	const Looks l = { data, input, width, height, input != LOOK_RGBA, { NULL }, 0 };
-	const int quality = avif_quality(&l, halved, animated, effort, usual);
+	const int searched = some(2), quality = avif_quality(&l, halved, animated, effort, searched, usual);
 	Look look;
 	find_look(&look, &l);
-	const int drawn = !animated && av1_is_drawn(&(Av1Picture) { .rgba = input == LOOK_RGBA ? data : NULL, .planes = { data }, .stride = input == LOOK_RGBA ? 4 * width : (width + 15) & ~15 }, width, height, 0);
-	const float target = 75 + (drawn && effort == EFFORT_FAST ? 1.5f : 0);
-	const int first = drawn && (width / 16) * (height / 16) >= 80 ? 45 : 55, most = animated ? 73 : halved ? 74 : 80;
+	const int like_drawn = av1_is_drawn(&(Av1Picture) { .rgba = input == LOOK_RGBA ? data : NULL, .planes = { data }, .stride = input == LOOK_RGBA ? 4 * width : (width + 15) & ~15 }, width, height, 0), drawn = !animated && like_drawn;
+	const Gain still = effort != EFFORT_SMALL ? (Gain) { 0, 0 } : !searched ? by_small : like_drawn ? by_drawn_search : by_search;
+	const int lower = still.steps, less = animated ? 0 : lower;
+	const float target = 75 - (animated ? 0 : still.points) + (drawn && effort == EFFORT_FAST ? 1.5f : 0);
+	const int first = (drawn && (width / 16) * (height / 16) >= 80 ? 45 : 55) - less, most = (animated ? 73 : halved ? 74 : 80) - less;
 	if (!look.known) {
 		if (quality != usual)
 			fail("%d x %d: quality %d instead of %d", width, height, quality, usual);
@@ -41,15 +43,15 @@ check(void)
 	/* On a dense screen, too: the lowest quality that is good enough, from one on that depends on the flat ground, and never more than on others */
 	Looks there = l;
 	there.dense = 1 + (1 + some(300)) / 100.f;
-	const int own = avif_quality(&there, halved, 0, effort, usual);
-	const int plain = avif_quality(&l, halved, 0, effort, usual);
+	const int own = avif_quality(&there, halved, 0, effort, searched, usual);
+	const int plain = avif_quality(&l, halved, 0, effort, searched, usual);
 	Look seen;
 	find_look(&seen, &there);
-	const int start = seen.facts[0] > 0.701f ? 40 : seen.facts[0] < 0.499f ? 25 : 0, lowest = start ? start : least_dense(&seen, 25, 40);
+	const int start = seen.facts[0] > 0.701f ? 40 : seen.facts[0] < 0.499f ? 25 : 0, lowest = (start ? start : least_dense(&seen, 25, 40)) - lower;
 	if (!seen.known ? own != usual : own < lowest || own > plain)
 		fail("%d x %d, density %.2f: quality %d, where %d is the lowest", width, height, there.dense, own, lowest);
 	for (int q = lowest; seen.known && q <= own; q++)
-		if (q < plain && (dense_points(&seen, dense_weights, there.dense, q, av1_step(q, 1, 0)) >= 75) != (q == own))
+		if (q < plain && (dense_points(&seen, dense_weights, there.dense, q, av1_step(q, 1, 0)) >= 75 - still.points) != (q == own))
 			fail("%d x %d, density %.2f: quality %d instead of %d", width, height, there.dense, own, q);
 	free(data);
 }
