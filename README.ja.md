@@ -2,7 +2,7 @@
 
 [English](README.md) · [APIリファレンス](docs/api.md) · [ベンチマーク](https://cp-20.github.io/kotsubu/) · [ビルド手順](CONTRIBUTING.md)
 
-**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGの写真は2億画素・32 MiBまで、[ほかのほとんどの形式は1,200万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Denoで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
+**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGとHEICの写真は2億画素・32 MiBまで、[ほかのほとんどの形式は1,200万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Denoで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
 
 ```sh
 npm install kotsubu
@@ -147,7 +147,7 @@ Workerには、使わない形式も含めて、インポートしたものが�
 | `kotsubu/webp` | JPEG、PNG、GIF、WebP | WebP | 360 KB |
 | `kotsubu/avif` | JPEG、PNG、WebP | AVIF | 329 KB |
 | `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 584 KB |
-| `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF | 1,153 KB |
+| `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF | 922 KB |
 | `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 291 KB (JPEGとPNGからWebPの場合) |
 
 変換した結果は、どれを使っても同じファイルになります。BMPはどれでも読み込めます。GIF、PNG、WebPはアニメーションにも対応しています。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
@@ -172,7 +172,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 - 規格どおりのファイルは、その変換で[保証している上限](docs/api.md#resource-bounds) (英語) までなら変換できることを目指しています。たとえばJPEGの写真なら、約5,000万画素からサムネイルを作れます。変換できないものがあれば、[お知らせください](https://github.com/cp-20/kotsubu/issues)。
 - 壊れたファイルは、エラーになるか、正しくない絵になることがあります。その場合も、KotsubuのCのコードがメモリの範囲の外を読み書きしないように作っています。
 
-これを、ランダムに作ったファイルと壊れたファイル、合わせて数百万個で試しています。Cのコードの大部分には、2つ目の点と、変換に必要なメモリ、ファイルを読む処理の多くの部分について、計算機で検査した証明もあります。この証明は、0.6.0のコードですべて通りました。そのあとに[変えた関数](docs/correctness.md#which-code-the-proofs-are-about) (英語) も多くあり、それらは証明し直していません。変換全体の証明はありません。AVIFの処理と、HEICのためのライブラリにも、証明はありません。何を証明し、何をテストだけで確かめたかは、[こちら](docs/correctness.md) (英語) にあります。
+これを、ランダムに作ったファイルと壊れたファイル、合わせて数百万個で試しています。Cのコードの大部分には、2つ目の点と、変換に必要なメモリ、ファイルを読む処理の多くの部分について、計算機で検査した証明もあります。この証明は、0.6.0のコードですべて通りました。そのあとに[変えた関数](docs/correctness.md#which-code-the-proofs-are-about) (英語) も多くあり、それらは証明し直していません。変換全体の証明はありません。AVIFとHEICの処理にも、証明はありません。何を証明し、何をテストだけで確かめたかは、[こちら](docs/correctness.md) (英語) にあります。
 
 ## 性能
 
@@ -196,4 +196,4 @@ AVIFの写真、画素数の多い写真、長いアニメーションには、�
 
 ## ライセンス
 
-新規コードは[MIT](LICENSE)です。同梱のコーデック、フォント、改変元のコードにはそれぞれのライセンスが適用されます。[依存物の一覧](docs/third-party.md)とnpmパッケージ内の `dist/THIRD_PARTY.txt` を参照してください。LGPLのHEICデコーダーのソースと再リンク手順は `dist/relink/` に同梱しています。
+新規コードは[MIT](LICENSE)です。同梱のコーデック、フォント、改変元のコードにはそれぞれのライセンスが適用されます。[依存物の一覧](docs/third-party.md)とnpmパッケージ内の `dist/THIRD_PARTY.txt` を参照してください。

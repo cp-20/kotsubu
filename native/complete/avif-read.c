@@ -1,4 +1,4 @@
-/* AVIF files for JavaScript: readAvif() in render.mjs calls these in their order here. */
+/* AVIF files for JavaScript, or HEIC files: readAvif() in render.mjs calls these in their order here. */
 #include "../avif-reader.h"
 #include "../options.h"
 #include <emscripten/emscripten.h>
@@ -9,10 +9,12 @@ static struct {
 	AvifStill still;
 } result;
 
+#ifndef HEIC
 static struct {
 	int status;
 	AvifMovie movie;
 } moving;
+#endif
 
 /* What is in the file, reduced to at most these sides unless they are 0. The words are the status and then an AvifStill.
  * A status of 409 means that it's an animation. */
@@ -25,6 +27,7 @@ read_still(const uint8_t *data, uint32_t size, int bound_w, int bound_h, int way
 	return &result;
 }
 
+#ifndef HEIC
 /* An animation. The words are the status and then an AvifMovie. */
 EMSCRIPTEN_KEEPALIVE
 const void *
@@ -41,6 +44,7 @@ read_frame(void)
 {
 	return next_avif_frame(&moving.movie);
 }
+#endif
 
 EMSCRIPTEN_KEEPALIVE
 void
@@ -48,5 +52,7 @@ read_free(void)
 {
 	free(result.still.pixels);
 	result.still.pixels = NULL;
+#ifndef HEIC
 	close_avif_movie(&moving.movie);
+#endif
 }

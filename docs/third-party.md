@@ -13,7 +13,6 @@ Worker bundler does not copy documentation into the runtime module graph.
 | `read-tiff.wasm` | Table of the colors in SGI LogLuv data from libtiff 4.7.2 | [License](../licenses/libtiff/LICENSE.md) |
 | `read-svg.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/svg/font.sh), [conversion](../native/svg/font.mjs) |
 | `avif-write.wasm` and `avif-read.wasm`, full entry | Tables from the text of the AV1 specification | [License](../licenses/av1-spec/LICENSE) and [patents](../licenses/aom/PATENTS) |
-| `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources](../native/complete/heic-deps.sh) and [changes](../native/complete/heic.patch), [relinking instructions](relink.md) |
 
 The benchmark pages in this directory contain a few letters of Bricolage Grotesque
 ([SIL Open Font License](../licenses/bricolage-grotesque/OFL.txt)). They aren't in any
@@ -33,23 +32,13 @@ format](../native/vp8/tables.h) are copied from libwebp by [a
 script](../native/vp8/tables.mjs), and the [table of the colors in SGI
 LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. The tables of the AV1
 format, for [writing](../native/av1/encoder-tables.h) and [reading](../native/av1/tables.h), come from the text of its
-specification. [A script](../native/av1/encoder-tables.mjs) copies the first ones. [Another
-patch](../native/complete/heic.patch) corrects colors in libheif and libde265, and
-keeps their filters. Pinned
-archives and SHA-256 checks make the starting sources identifiable.
+specification. [A script](../native/av1/encoder-tables.mjs) copies the first ones.
+Pinned archives and SHA-256 checks make the starting sources identifiable.
 
 The readers for WebP, GIF, PNG, JPEG, TIFF and BMP files, the SVG renderer, the
-resizers, the writers for WebP, JPEG and PNG, and the reader and writer for AVIF files are new and under
+resizers, the writers for WebP, JPEG and PNG, the reader and writer for AVIF files and the reader for HEIC files are new and under
 Kotsubu's license. [Tests](../native/test/references.sh) compare
 them with libjpeg-turbo, libwebp, libpng, zlib-ng, libtiff, libaom and libavif, which aren't in any module.
-
-## HEIC
-
-The full entry ships **a separate LGPL decoder module**. The npm tarball
-includes the upstream source archives, wrapper, build changes and linker
-command in `dist/relink/`. Users can modify the libraries and replace
-`heic.wasm` and its loader. See [Rebuild the HEIC decoder](relink.md).
-The lite entry omits the HEIC runtime module.
 
 ## Development and benchmark data
 

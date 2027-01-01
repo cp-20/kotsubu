@@ -368,7 +368,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
 | `kotsubu/read/svg` | 114 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
-| `kotsubu/read/heic` | 291 KB | |
+| `kotsubu/read/heic` | 62 KB | |
 | `kotsubu/write/webp` | 125 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
@@ -394,7 +394,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | BMP | Yes | Yes | Decoded to an 8-bit pixel buffer. |
 | SVG | Yes | Yes | Static content only. [See what is drawn](#svg). |
 | AVIF | — | Yes | Still images and sequences within the decoder limits. |
-| HEIC | — | Yes | Primary HEVC image only. No HEIC encoder. |
+| HEIC | — | Yes | The main picture, also if it is made of cells or of several pictures on top of each other. Samples with up to 12 bits. No HEIC encoder. |
 
 **Animations.** WebP is the default for them. PNG results are APNG files then, and
 AVIF results are image sequences. JPEG cannot hold an animation, so
@@ -719,7 +719,7 @@ untrusted uploads.
 
 ### Resource bounds
 
-A file can have 32 MiB, and each side of an image 8192 pixels, or 16384 in a JPEG file. Up to 8 MiB, the guarantees
+A file can have 32 MiB, and each side of an image 8192 pixels, or 16384 in a JPEG or HEIC file. Up to 8 MiB, the guarantees
 below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much
 memory. BMP files and animated PNG files can only have 8 MiB. The table is about the
 number of pixels in the source. For an animation, that is the size of its canvas.
@@ -746,14 +746,14 @@ assume for that.
 | BMP | 4,194,304 | 4,194,304 |
 | AVIF | 4,194,304 (measured) | 12,000,000 |
 | Animated AVIF | 750,000 (measured) | 4,194,304 |
-| HEIC | 1,000,000 (measured) | 4,194,304 |
+| HEIC | 52,428,800 (measured) | 209,715,200 |
 | SVG | No guarantee | A result of 2,097,152 |
 
 For AVIF and HEIC, the first number comes from measurements and not from a proof. An APNG
 file with a single frame counts as a PNG file, unless it has another picture for
 programs that don't know APNG.
 
-- A JPEG file with more than 52,428,800 pixels, or with a side above 8192, needs a result with
+- A JPEG file with more than 52,428,800 pixels, or a JPEG or HEIC file with a side above 8192, needs a result with
   at most half of its width and height. Lossless JPEG files can't have so many.
 - PNG and TIFF files with more than 12,000,000 pixels need sides up to 4096 and a
   result with sides up to 1024. Their orientation has to be the normal one, without a
@@ -772,7 +772,10 @@ programs that don't know APNG.
   of frames, but take at most 67,108,864 pixels, also if the animation has more. All of this also applies to the lossless
   frames of an animation, and to compressed alpha in a lossy WebP file. TIFF files with
   WebP data have the same limit for all of their strips or tiles together.
-- The first number for AVIF and HEIC is for sides up to 4096.
+- The first number for AVIF is for sides up to 4096.
+- HEIC files with several pictures on top of each other can have 12,000,000 pixels. Above 6,000,000, they need a smaller result. If the
+  transparency of a picture made of cells has another size than its colors, 4,194,304 pixels always fit. Cells can share their data, but
+  their sizes together can't be more than 1 MiB plus four times the size of the file.
 - In an animated AVIF file, each frame can refer to eight others, and all of them stay in memory. The first number
   is for frames with 12 bits, colors in full size and transparency. The usual ones, with 8 bits
   and one color for 2 × 2 pixels, always fit up to 2,000,000 pixels.

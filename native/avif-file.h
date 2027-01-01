@@ -1,4 +1,4 @@
-/* What is in an AVIF file: https://aomediacodec.github.io/av1-avif/. It
+/* What is in an AVIF file: https://aomediacodec.github.io/av1-avif/. With HEIC defined, it's for HEIC files instead. It
  * consists of boxes (ISO/IEC 14496-12), which describe numbered items (ISO/IEC
  * 23008-12). An item is a picture, or a grid of others. */
 #pragma once
@@ -37,6 +37,13 @@ typedef struct {
 	uint8_t is_alpha;
 	/* Is there something that a reader has to know, and this one doesn't? */
 	uint8_t unknown;
+#ifdef HEIC
+	/* The content of the box that describes its data */
+	Cursor config;
+	/* Where the list of its properties is, how many it has, and do their numbers have 2 bytes? */
+	uint32_t list;
+	uint8_t listed, wide;
+#endif
 	/* Its data can have several layers: which choice of them it wants, and the one that is shown, or -1 for the
 	 * last one of them. The first three have these sizes if they aren't 0. */
 	uint8_t point;
@@ -98,6 +105,10 @@ typedef struct {
 	/* The data of items that is stored between the boxes */
 	Cursor stored;
 	uint32_t primary;
+#ifdef HEIC
+	/* Some items only turn or cut another one. This is the one with the pixels. */
+	AvifItem *shown;
+#endif
 
 	/* Of an animation, or 0. These have no items. The number of repetitions is 0 for endless ones. */
 	uint32_t frames, loops;
@@ -131,6 +142,14 @@ void avif_close(AvifFile *f);
 /* The colors, or alpha. Returns 0, 415, 422, or 404 if there is no alpha. */
 int avif_colors(const AvifFile *f, AvifPicture *p);
 int avif_alpha(const AvifFile *f, const AvifPicture *colors, AvifPicture *p);
+#ifdef HEIC
+/* Is it several pictures on top of each other? Then this is the color behind them. */
+int avif_is_pile(const AvifPicture *p);
+int avif_behind(const AvifFile *f, const AvifPicture *p, uint8_t color[3]);
+/* One of them, from the lowest one on: *part shows only that, at this place. It stays as long as *f. Returns 0, 404 after
+ * the last one, 415 or 422. */
+int avif_part(const AvifFile *f, const AvifPicture *p, uint32_t i, AvifFile *part, int *x, int *y);
+#endif
 /* A cell, or NULL if it's missing */
 const AvifItem *avif_cell(const AvifFile *f, const AvifPicture *p, uint32_t i);
 /* Its data. If it's in several pieces, *copy has all of them, and otherwise it's NULL. Returns 0, 413 or 422. */

@@ -98,20 +98,20 @@ def Movie.sure (m : Movie) : Nat :=
 /-- The most pixels that any program may read. An SVG file has as many as its result. -/
 def Kind.most (k : Kind) (moving : Bool) : Nat :=
   match k with
-  | .jpeg => 209715200
+  | .jpeg | .heic => 209715200
   | .png => if moving then 2097152 else 16777216
   | .webp => if moving then 6000000 else 12000000
   | .gif => 12000000
   | .tiff => 16777216
-  | .bmp | .avif | .heic => 4194304
+  | .bmp | .avif => 4194304
   | .svg => 2097152
 
 /-- The bytes that a file can have, if it's an animation or not. Above `sureBytes`, a program can run out of memory. -/
 def mostBytes (k : Option Kind) (moving : Bool := false) : Nat :=
   if k = some .svg then 2 ^ 20 else if k = some .bmp || (k = some .png && moving) then 8 * 2 ^ 20 else 32 * 2 ^ 20
 
-/-- The longest side of a picture. A JPEG file with more than 8192 only becomes a picture of at most half the size. -/
-def Kind.side (k : Kind) : Nat := if k = .jpeg then 16384 else 8192
+/-- The longest side of a picture. A JPEG or HEIC file with more than 8192 only becomes a picture of at most half the size. -/
+def Kind.side (k : Kind) : Nat := if k = .jpeg || k = .heic then 16384 else 8192
 
 /-- Up to here, every program has enough memory for a file. -/
 def sureBytes (k : Kind) : Nat := if k = .svg then 2 ^ 20 else 8 * 2 ^ 20

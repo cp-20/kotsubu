@@ -1,5 +1,5 @@
 // Test jobs start with a checkout and this archive. The package needs every
-// build input in the manifest, including the two sources for relinking HEIC.
+// build input in the manifest.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 

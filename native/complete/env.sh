@@ -19,7 +19,6 @@ export EMCC_CORES=1 BINARYEN_CORES=1 LLVM_PARALLEL_LINK_JOBS=1 MAKEFLAGS=-j1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export GOMAXPROCS=1 LEAN_NUM_THREADS=1 WRANGLER_SEND_METRICS=false
 export BUILD_DIR=${BUILD_DIR:-$here/build} OUT_DIR=${OUT_DIR:-$here/dist-complete}
-export HEIC_BUILD_DIR=${HEIC_BUILD_DIR:-$BUILD_DIR/heic}
-for dir in "$BUILD_DIR" "$OUT_DIR" "$HEIC_BUILD_DIR"; do
+for dir in "$BUILD_DIR" "$OUT_DIR"; do
     [[ $dir == /* ]] || { echo "Use absolute paths for build directories." >&2; exit 2; }
 done

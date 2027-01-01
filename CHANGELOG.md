@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.17.0
+
+### Photos of iPhones
+
+**Kotsubu now reads the HEIC photos that iPhones and Samsung phones make, with 12, 48 and even 200 megapixels.** Before, files with more than 4 megapixels were refused,
+so that only reduced copies of such photos worked. The library for HEIC is gone. Our own code reads these files now.
+
+| Public HEIC files | | Before | Now |
+| --- | ---: | ---: | ---: |
+| Photos of iPhones and iPads | 66 | 3 | 64 |
+| Photos of Samsung phones | 13 | 0 | 13 |
+| Photos of Sony cameras | 12 | 1 | 12 |
+| All, also test files of other programs | 342 | 180 | 288 |
+
+Two of the photos of iPhones end too early. Most of the others that don't work are damaged, or movies, or don't say which picture is the main one.
+
+**A photo of 12 megapixels takes about 105 ms** for a WebP file with 360 pixels, in the median of 51 photos of iPhones on an EPYC 9V74. That is too long for a Worker
+on the free plan, but [a Durable Object](docs/serve.md#cloudflare-workers) has the time.
+
+- **The module for HEIC has 62 KB after gzip,** and not 291. So the full entry and `kotsubu/read/heic` are 229 KB smaller.
+- **No part of the package has the LGPL any more.** Only the library for HEIC had it. So `dist/relink/` is gone, too.
+- A photo of 12 megapixels needs 9 MiB of memory for a result with 360 pixels, and one of 48 megapixels 8 MiB.
+- Photos of cameras by Sony and Canon work, too: 10 bits, and colors for 2 × 1 pixels.
+- Files that refer to other pictures, as in movies, still fail with `UNSUPPORTED_FORMAT`.
+- Where pixels share their colors, these now change smoothly from one to the next, as in AVIF files. Before, they changed in steps of two pixels. So edges between strong colors look different, mostly if a picture keeps its size.
+
 ## 0.16.0
 
 ### Large pictures on the free plan of Cloudflare
@@ -1082,8 +1108,8 @@ Free, and what to do with the others.
   They are refused now, some of them after a few seconds.
 - AVIF animations contained the time of the conversion. Now the same input
   always gives the same file.
-- The package has all files that are needed to [build the HEIC module
-  again](docs/relink.md). Some were missing.
+- The package has all files that are needed to build the HEIC module
+  again. Some were missing.
 
 ### Changed
 

@@ -276,14 +276,16 @@ export function levels(bits, wide) {
 }
 
 // The light of a picture whose planes follow each other. These are green, blue and red (matrix 0), or the brightness and two colors
-// for `across` × `down` pixels, if there are any. With `smooth`, colors change between the middles of such groups.
-export function fromPlanes(samples, w, h, { across, down, matrix, smooth }, { black, white, none, step }) {
+// for `across` × `down` pixels, if there are any. With `smooth`, colors change between the middles of such groups, or with `left`
+// from the first pixel of each group to the next one.
+export function fromPlanes(samples, w, h, { across, down, matrix, smooth, left }, { black, white, none, step }) {
     const clamp = value => Math.min(255, Math.max(0, value)), value = i => (samples[i] - black) * 255 / (white - black);
     if (!matrix) return many(w * h, i => [...[2, 0, 1].map(plane => clamp(value(w * h * plane + i))), 255]);
     const [kr, kb] = { 1: [0.2126, 0.0722], 6: [0.299, 0.114], 9: [0.2627, 0.0593] }[matrix], columns = Math.ceil(w / across), rows = Math.ceil(h / down);
     // The colors that a pixel gets, and how much of them
     const sources = (i, times, n) => smooth && times === 2 ? [[i >> 1, 3 / 4], [Math.min(n - 1, Math.max(0, (i >> 1) + (i % 2 ? 1 : -1))), 1 / 4]] : [[Math.floor(i / times), 1]];
-    const xs = many(w, x => sources(x, across, columns)), ys = many(h, y => sources(y, down, rows));
+    const fromLeft = x => x % 2 ? [[x >> 1, 1 / 2], [Math.min(columns - 1, (x >> 1) + 1), 1 / 2]] : [[x >> 1, 1]];
+    const xs = many(w, x => left ? fromLeft(x) : sources(x, across, columns)), ys = many(h, y => sources(y, down, rows));
     return many(w * h, i => {
         const y = value(i), [cb, cr] = [0, 1].map(plane => {
             let sum = 0;

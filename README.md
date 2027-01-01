@@ -3,7 +3,7 @@
 [日本語](https://github.com/cp-20/kotsubu/blob/main/README.ja.md) · [API](https://github.com/cp-20/kotsubu/blob/main/docs/api.md) · [Benchmarks](https://cp-20.github.io/kotsubu/) · [Build from source](https://github.com/cp-20/kotsubu/blob/main/CONTRIBUTING.md)
 
 **Turn large pictures into small files with your own Worker, also on the free plan of Cloudflare.** Each browser gets the smallest file
-that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG photos can have 200 megapixels and 32 MiB, and
+that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG and HEIC photos can have 200 megapixels and 32 MiB, and
 [most others 12 megapixels](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). Kotsubu runs its codecs in
 WebAssembly, in Cloudflare Workers, Node.js, Bun and Deno. It needs no image service, and has no other npm packages.
 
@@ -181,7 +181,7 @@ smallest entry that has your formats:
 | `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP | 360 KB |
 | `kotsubu/avif` | JPEG, PNG, WebP | AVIF | 329 KB |
 | `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller | 584 KB |
-| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF | 1,153 KB |
+| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF | 922 KB |
 | `kotsubu/custom` | The formats that you choose | The formats that you choose | 291 KB for JPEG and PNG to WebP |
 
 All of them make the same files, and also read BMP. GIF, PNG and WebP input can be animated. Format
@@ -220,7 +220,7 @@ We test this with millions of random and damaged files. Computers have also chec
 of most of the C code for the second point, for the memory that a conversion needs, and for
 many steps of our readers. All these proofs passed for version 0.6.0, and [many functions have
 changed since then](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md#which-code-the-proofs-are-about).
-No proof covers a whole conversion, and there is none for our code for AVIF or the library for HEIC.
+No proof covers a whole conversion, and there is none for our code for AVIF and HEIC.
 [Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
@@ -260,5 +260,4 @@ you can [run it yourself](https://github.com/cp-20/kotsubu/blob/main/bench/READM
 New code is [MIT](https://github.com/cp-20/kotsubu/blob/main/LICENSE).
 Bundled codecs, fonts and adapted code retain their own licenses. See
 [third-party components](https://github.com/cp-20/kotsubu/blob/main/docs/third-party.md)
-and `dist/THIRD_PARTY.txt` in the package. Sources and relinking instructions
-for the separate LGPL HEIC module ship in `dist/relink/`.
+and `dist/THIRD_PARTY.txt` in the package.

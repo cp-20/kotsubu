@@ -9,8 +9,7 @@
    For codec changes, and also for other options of the compiler, compare the new build with the
    published package [in workerd](../bench/README.md#did-a-build-get-slower). Node.js alone doesn't
    show if Workers get slower. Then collect a new benchmark and review any regressions.
-   Check both entry points, the release report, third-party notices and the
-   HEIC source archives.
+   Check both entry points, the release report, and third-party notices.
    **Judge the results for all public pictures with the last commit, too, next to those of the last release**: is each one within
    [the limits for losses](correctness.md#a-correct-result)? No picture may be beyond them only now, unless there is a reason that is written
    down there. Random pictures in the tests are small, and don't use what is only for large ones. That's why colors in some JPEG

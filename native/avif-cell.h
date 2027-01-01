@@ -1,7 +1,29 @@
-/* A picture in an AVIF file, or a cell of one: decoded in the way that it needs, and with the size that the file says */
+/* A picture in an AVIF or HEIC file, or a cell of one: decoded in the way that it needs, and with the size that the file says. With HEIC defined,
+ * all that reads AVIF files is for HEIC files instead. */
 #pragma once
 #include "av1/decoder.h"
 
+#ifdef HEIC
+typedef struct {
+	struct HevcDecoder *decoder;
+	/* The rows that are ready, or NULL */
+	const Shown *shown;
+	Shown about;
+	/* For each plane: the last rows that are still waiting for a filter, and the next ones */
+	uint8_t *memory[3];
+	/* The next row of the decoder, and how many it makes at once. What is shown begins at `left` and `top`, and ends before `bottom`.
+	 * The rows before `end` were shown already. */
+	int at, step, left, top, bottom, end;
+} Cell;
+
+/* What describes the data: the content of a box */
+typedef struct {
+	const uint8_t *sets;
+	uint32_t sets_size;
+	/* Another open cell, which is probably of the same kind, or NULL */
+	const Cell *like;
+} Choice;
+#else
 typedef struct {
 	/* One of these has the frame. The first one is only for the usual still pictures, and never has all of it in memory. */
 	Decoder *still;
@@ -18,11 +40,13 @@ typedef struct {
 	int point, layer;
 } Choice;
 
+/* The next frame of an animation. The first one also begins with zeros, and without cell_open(). */
+int cell_frame(Cell *c, const uint8_t *data, uint32_t size, Choice choice, int w, int h);
+#endif
+
 /* Before the first row. The data has to stay there. A rough picture is decoded without the filters that smooth it. All
  * of these return 0, 413, 415 or 422. */
 int cell_open(Cell *c, const uint8_t *data, uint32_t size, Choice choice, int w, int h, int rough);
-/* The next frame of an animation. The first one also begins with zeros, and without cell_open(). */
-int cell_frame(Cell *c, const uint8_t *data, uint32_t size, Choice choice, int w, int h);
 /* At most MOST_NEW_ROWS more rows */
 int cell_next(Cell *c);
 void cell_close(Cell *c);

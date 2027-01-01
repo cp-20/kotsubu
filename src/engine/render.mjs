@@ -24,7 +24,7 @@ function readMovie(v, av, file, size, p, writer) {
     return writer ? resizeMovie(v, reader, p, writer) : animation(v, reader, p);
 }
 
-// A still picture becomes smaller at the same time.
+// A still picture becomes smaller at the same time. The module for HEIC files works in the same way.
 export function readAvif(v, av, bytes, p, writer) {
     const ptr = av._malloc(bytes.length);
     if (!ptr) return { status: 413 };
@@ -39,23 +39,5 @@ export function readAvif(v, av, bytes, p, writer) {
     } finally {
         av._read_free();
         av._free(ptr);
-    }
-}
-
-export function readHeic(v, lib, bytes, p) {
-    // In front of the file, there is room for a Decoded, see heic.cpp.
-    const ptr = lib._malloc(32 + bytes.length);
-    if (!ptr) return { status: 413 };
-    try {
-        lib.HEAPU8.fill(0, ptr, ptr + 32);
-        lib.HEAPU8.set(bytes, ptr + 32);
-        const status = lib._heic_read(ptr + 32, bytes.length, ptr);
-        if (status) return { status };
-        const pos = ptr >>> 2;
-        const [, pixels, width, height, colors, length] = lib.HEAPU32.subarray(pos, pos + 6);
-        return convert(v, lib.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p, { width, height, colors: lib.HEAPU8.subarray(colors, colors + length) });
-    } finally {
-        lib._heic_release(ptr);
-        lib._free(ptr);
     }
 }

@@ -18,12 +18,12 @@ This page tells what you can expect from it, and what that is based on.
 - **The proofs are about version 0.6.0.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
 - **AVIF and HEIC** are different, because there are only [tests](#avif-files). Our own code reads and writes AVIF files,
-  and has no proof. A library of another project reads HEIC files.
+  and reads HEIC files. It has no proof.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 523 of the 897 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
-| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
+| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF and HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
 | [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | Everything about AVIF files, the structure of JPEG, PNG and WebP files, and whether results show their source |
@@ -275,8 +275,8 @@ These things are not covered:
   and isn't in [this list](../native/proofs/memory/unproven.txt).
 - **Our [reader](../native/avif-reader.c) and [writer](../native/avif-writer.c) for AVIF.** Each of them works in a module of
   its own, and has [only tests](#avif-files).
-- **The library for HEIC,** and [our code](../native/complete/heic.cpp) around it. They work in a module of their own, and can't write
-  into the memory of the common one.
+- **Our [decoder](../native/hevc/decoder.h) for HEIC,** and the code around it, which is that of the reader for AVIF. It also works in a module
+  of its own, and has [only tests](#heic-files).
 - **[The Go package](../go/README.md).** Its two modules come from the same C code, but have [other
   instructions](../native/simd.h) in place of four kinds of relaxed SIMD. For one of them, the sum of
   products, CBMC proves that the C code is right. No proof covers the others, or the compiled modules.
@@ -338,7 +338,7 @@ These things are not covered:
   of that. A larger one would end with `LIMIT_EXCEEDED`.
 - **SVG files.** A drawing can need any amount, because each layer and each filter
   has its own pixels.
-- **AVIF and HEIC.** Each module for AVIF can have 64 MiB, and the one for HEIC 48. Their limits come
+- **AVIF and HEIC.** Each of these three modules can have 64 MiB. Their limits come
   from measurements.
 - **The memory and the CPU time of a whole Worker,** which Cloudflare limits.
 
@@ -475,6 +475,35 @@ of the common one. These tests run for each change, with sanitizers:
 
 A picture that gets at most half as wide and high is decoded without the filters that smooth it. In 15 photos with a very low to
 usual quality, that changed the result by 0.4 points of SSIMULACRA2 or less.
+
+### HEIC files
+
+[The reader](../native/complete/avif-link.sh) is the same one as for AVIF, with [another decoder](../native/hevc/decoder.h): for pictures of
+H.265 (HEVC) that don't refer to others. Nothing about it is proven.
+
+- [Small streams from x265](../native/test/hevc.c), made with many different settings, have sums of their samples. Our decoder has to get these sums
+  for 8, 10 and 12 bits, and for all ways to share colors. Then the test puts them into files, as grids, on top of each other, with transparency,
+  turned or cropped, and damages all of that. This runs for each change, with sanitizers.
+- [Whole conversions](../native/test/readers/heif.mjs) have to show the samples that FFmpeg decodes. Where pixels share their colors, these change smoothly, as in AVIF files. libheif
+  repeats them instead, so edges between strong colors can look different there.
+- Before the first release, we compared it with two other decoders, libde265 and the one of FFmpeg: 5,680 pictures in public HEIC files, 567 random
+  streams from x265, and those for testing decoders of H.265, as far as they don't refer to other pictures. All samples are the same, except where our decoder
+  refuses a picture or the two others don't agree.
+
+The color of 2 × 2 pixels counts for the middle of them. H.265 would have it at their left side if a file says nothing, but phones don't keep to that. We measured
+it in 54 public photos, by how the colors follow the light at edges. Pixels to the right of the middle count as positive:
+
+| Public photos | What the files say | Measured, median |
+| --- | --- | ---: |
+| iPhones and iPads, 17 files | The middle | 0.09 |
+| iPhones and iPads, 20 files | Nothing | 0.01 |
+| Samsung phones, 8 files | Nothing | −0.05 |
+| Sony cameras, 4 files | Nothing | 0.12 |
+
+No file said anything else than the middle. The color of 2 × 1 pixels is at the left one, as H.265 says. In 5 files of Sony cameras, we measured −0.55.
+
+A picture that gets at most half as wide and high is decoded without the filters that smooth it, as for AVIF. If it gets at least four times as small,
+the averages of 2 × 2 or 4 × 4 samples become pixels.
 
 ## Random tests
 

@@ -1447,9 +1447,9 @@ resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *o
 		return;
 	/* Less rows need less memory. */
 	(void) row_offset(n - 1, count, stride);
-	if (f->way == WAY_HALF)
+	if (!SLIM && f->way == WAY_HALF)
 		half_rows(f, rows, stride, n, out);
-	else if (f->way == WAY_AREA)
+	else if (!SLIM && f->way == WAY_AREA)
 		area_rows(f, rows, stride, n, out);
 	else if (f->way == WAY_LANCZOS)
 		lanczos_rows(f, rows, stride, n, out);
@@ -1571,11 +1571,11 @@ PROMISE(
 		return 1;
 	if (!(f->line = malloc(planned(STRIPS_LINE(out_w), PLAN_LINE(out_w)))))
 		return 0;
-	if (!has_lobes(kernel) && w == 2 * out_w && h == 2 * out_h) {
+	if (!SLIM && !has_lobes(kernel) && w == 2 * out_w && h == 2 * out_h) {
 		f->way = WAY_HALF;
 		return !!(f->held = malloc(planned(4 * w, PLAN_HELD(w))));
 	}
-	if (!has_lobes(kernel))
+	if (!SLIM && !has_lobes(kernel))
 		return allocate_areas(f);
 	f->way = WAY_LANCZOS;
 	return 1;

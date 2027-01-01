@@ -1,6 +1,6 @@
 import { SURE_BYTES } from "../errors.mjs";
 import { CLEAN, DRAW, belowAvif, convert, convertSvg, repack } from "./core.mjs";
-import { readAvif, writeAvif, readHeic } from "./render.mjs";
+import { readAvif, writeAvif } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { choices, optionIn, room } from "./options.mjs";
 import { qualityFor, staysWebp } from "./pick.mjs";
@@ -33,7 +33,7 @@ export function createOptimizer(m, writes) {
             if (output.status === 409 && movie)
                 output = await run(["core", "avifRead", "avif"], ({ core, avifRead, avif }) => readAvif(core, avifRead, bytes, p, avif));
         } else if (kind === "heic") {
-            output = await run(["core", "heic"], ({ core, heic }) => readHeic(core, heic, bytes, p));
+            output = await run(["core", "heic"], ({ core, heic }) => readAvif(core, heic, bytes, p));
         } else {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;

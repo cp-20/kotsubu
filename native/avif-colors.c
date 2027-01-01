@@ -1,5 +1,6 @@
 #include "avif-colors.h"
 #include <math.h>
+#include <stddef.h>
 #include "contracts.h"
 #include "simd.h"
 
@@ -167,6 +168,72 @@ spread_samples(const uint8_t *near, const uint8_t *far, int bits, int16_t *out, 
 		spread(near, far, 1, 10, out, n);
 	else
 		spread(near, far, 1, 12, out, n);
+}
+
+#ifdef HEIC
+void
+spread_pairs(const uint8_t *row, int bits, int16_t *out, int n)
+{
+	const int large = bits > 8;
+	for (int i = 0; 2 * i < n; i += 8) {
+		const vec now = wasm_i16x8_shl(load_samples(row, i, large), 14 - bits), after = wasm_i16x8_shl(load_samples(row, i + 1, large), 14 - bits);
+		const vec right = wasm_u16x8_shr(wasm_i16x8_add(wasm_i16x8_add(now, after), SPLAT16(1)), 1);
+		wasm_v128_store(out + 2 * i, zip_low16(now, right));
+		if (2 * i + 8 < n)
+			wasm_v128_store(out + 2 * i + 8, zip_high16(now, right));
+	}
+}
+#endif
+
+INLINE vec
+sum_samples(const uint8_t *row, int stride, int large, int across, int rows, int i)
+{
+	vec sum = SPLAT16(0), more = sum;
+	for (int y = 0; y < rows; y++, row += stride) {
+		const uint8_t *const at = row + ((size_t) i << across << large);
+		if (!across) {
+			sum = wasm_i16x8_add(sum, load_samples(at, 0, large));
+		} else if (!large) {
+			sum = wasm_i16x8_add(sum, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_load(at)));
+			if (across > 1)
+				more = wasm_i16x8_add(more, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_load(at + 16)));
+		} else {
+			/* 4 samples with 12 bits still fit. */
+			const vec a = wasm_v128_load(at), b = wasm_v128_load(at + 16);
+			sum = wasm_i16x8_add(sum, wasm_i16x8_add(wasm_i16x8_shuffle(a, b, 0, 2, 4, 6, 8, 10, 12, 14), wasm_i16x8_shuffle(a, b, 1, 3, 5, 7, 9, 11, 13, 15)));
+			if (across > 1) {
+				const vec c = wasm_v128_load(at + 32), d = wasm_v128_load(at + 48);
+				more = wasm_i16x8_add(more, wasm_i16x8_add(wasm_i16x8_shuffle(c, d, 0, 2, 4, 6, 8, 10, 12, 14), wasm_i16x8_shuffle(c, d, 1, 3, 5, 7, 9, 11, 13, 15)));
+			}
+		}
+	}
+	return across > 1 ? wasm_u16x8_narrow_i32x4(wasm_u32x4_extadd_pairwise_u16x8(sum), wasm_u32x4_extadd_pairwise_u16x8(more)) : sum;
+}
+
+INLINE void
+average(const uint8_t *row, int stride, int bits, int across, int down, int16_t *out, int n)
+{
+	const int up = 14 - bits - across - down, half = up < 0 ? 1 << (-up - 1) : 0;
+	for (int i = 0; i < n; i += 8) {
+		const vec sum = sum_samples(row, stride, bits > 8, across, 1 << down, i);
+		/* The largest ones have 16 bits. */
+		wasm_v128_store(out + i, up >= 0 ? wasm_i16x8_shl(sum, up) : wasm_u16x8_shr(wasm_u16x8_add_sat(sum, wasm_i16x8_splat(half)), -up));
+	}
+}
+
+void
+average_samples(const uint8_t *row, int stride, int bits, int across, int down, int16_t *out, int n)
+{
+	if (bits == 8 && across == 2 && down == 2)
+		average(row, stride, 8, 2, 2, out, n);
+	else if (bits == 8 && across == 1 && down == 1)
+		average(row, stride, 8, 1, 1, out, n);
+	else if (across == 2)
+		average(row, stride, bits, 2, down, out, n);
+	else if (across == 1)
+		average(row, stride, bits, 1, down, out, n);
+	else
+		average(row, stride, bits, 0, down, out, n);
 }
 
 /* One of the colors of four pixels, with its fraction */
