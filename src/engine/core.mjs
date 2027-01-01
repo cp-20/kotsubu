@@ -4,6 +4,8 @@
 // - Every result is free again before the next one.
 // - Nobody uses an instance after an exception (modules.mjs lets go of it).
 // Everything else is checked there: numbers, files, and calls in another order.
+import { qualityOf } from "./options.mjs";
+
 // The last two leave it open, see pick.mjs.
 const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, rgba: 4, avif: 5, auto: 6, simple: 7 };
 // The module for AVIF files gets pixels or planes, and writes the file.
@@ -51,7 +53,7 @@ export function convert(v, bytes, kind, p, raw) {
     v.HEAPU8.set(bytes, ptr);
     v.HEAPU8.set(colors, ptr + bytes.length);
     // This frees the block, whose size is the second argument.
-    return result(v, v._proxy_convert(ptr, size, p.width, p.height, p.quality, target | p.ways,
+    return result(v, v._proxy_convert(ptr, size, p.width, p.height, qualityOf(p), target | p.ways,
          raw?.width ?? 0, raw?.height ?? 0, raw?.orientation ?? 1,
         raw?.frames > 1 ? 1 : 0, p.careful));
 }
@@ -64,7 +66,7 @@ export function belowAvif(v, raw, p, avif) {
     v.HEAPU8.set(data, ptr);
     v.HEAPU8.set(colors, ptr + data.length);
     // This frees the block, too.
-    return result(v, v._webp_below(ptr, size, raw.width, raw.height, p.quality, p.ways, avif));
+    return result(v, v._webp_below(ptr, size, raw.width, raw.height, qualityOf(p, raw), p.ways, avif));
 }
 
 // The same JPEG picture with fewer bytes, and exactly the same pixels. See jpeg-repack.h.
@@ -86,7 +88,7 @@ export function convertSvg(v, bytes, p, needed) {
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
     // The same is true for this. The cleaned file belongs to the result.
-    const at = v._svg_convert(ptr, bytes.length, p.width, p.height, p.quality, target | p.ways, needed);
+    const at = v._svg_convert(ptr, bytes.length, p.width, p.height, qualityOf(p), target | p.ways, needed);
     const [vector, length, safe] = v.HEAPU32.subarray(at / 4 + 10, at / 4 + 13);
     const clean = vector ? v.HEAPU8.slice(vector, vector + length) : undefined;
     const output = result(v, at);

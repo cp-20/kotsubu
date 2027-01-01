@@ -230,10 +230,10 @@ PROMISE(
 	const int w = img->width, h = img->height;
 	int quality = config->quality, halved = HALVED(img, config);
 	if (config->look) {
-		const Looks look = { img->planes ? img->planes : img->frame, !img->planes ? LOOK_BGRA : halved ? LOOK_HALVED : LOOK_WHOLE, w, h, img->type == 0xff };
+		const Looks look = { img->planes ? img->planes : img->frame, !img->planes ? LOOK_BGRA : halved ? LOOK_HALVED : LOOK_WHOLE, w, h, img->type == 0xff, { NULL }, seen_together(config->dense) };
 		/* Planes already have their colors. And a source with one color for 2 x 2 pixels has no others. */
 		const int may_change = !img->planes && !img->shares && config->colors == COLORS_AUTO;
-		quality = jpeg_quality(&look, &halved, !may_change ? 0 : img->exact ? MOST_SHARED_EXACT : MOST_SHARED_JPEG, quality);
+		quality = jpeg_quality(&look, &halved, !may_change ? 0 : img->exact ? MOST_SHARED_EXACT : MOST_SHARED_JPEG, usual_quality(quality, config->dense));
 	}
 	const JpegSettings settings = {
 		.width = w, .height = h, .quality = quality,
@@ -303,6 +303,16 @@ write_simple(Image *img, const Settings *config, Output *out)
 	return 0;
 }
 
+/* How dense the screen is for this picture. A source can have fewer pixels than somebody asked for, and nothing gets larger. */
+static float
+real_density(const Image *img, float dense)
+PROMISE(needs(object(img, sizeof(Image))) writes())
+{
+	const float across = img->bound_w ? (float) img->width / img->bound_w : 0, down = img->bound_h ? (float) img->height / img->bound_h : 0;
+	const float share = across > down ? across : down;
+	return share > 0 && share < 1 ? dense * share : dense;
+}
+
 /* Write a picture that is complete. What it was made of is free before that. */
 static int
 encode_still(Image *img, Settings *config, Output *out)
@@ -323,6 +333,7 @@ PROMISE(
 {
 	free_source(img);
 	make_short(&img->profile);
+	config->dense = real_density(img, config->dense);
 	if (img->chooses && img->target == AVIF_OUT && img->frame) {
 		/* Only planes have them, and this is about a frame. */
 		img->whole_colors = 0;
@@ -355,10 +366,11 @@ PROMISE(
 }
 
 static int
-configuration(Settings *config, int quality, int ways, int lossless)
+configuration(Settings *config, int both, int ways, int lossless)
 {
-	*config = (Settings) { quality, lossless, EFFORT_IN(ways), COLORS_IN(ways), LOSSLESS_IN(ways), LOOK_IN(ways) };
-	return quality < 1 || quality > 100 || !WAYS_KNOWN(ways) ? 400 : 0;
+	const int quality = QUALITY_IN(both);
+	*config = (Settings) { quality, lossless, EFFORT_IN(ways), COLORS_IN(ways), LOSSLESS_IN(ways), LOOK_IN(ways), DENSE_IN(both) };
+	return both < 0 || quality < 1 || quality > 100 || !WAYS_KNOWN(ways) ? 400 : 0;
 }
 
 /* In frees(): everything that a picture can have */
@@ -994,7 +1006,7 @@ loses_nothing(const uint8_t *file, size_t len)
  * another instance succeeds. ways: the format of the result, and the options, see options.h */
 EMSCRIPTEN_KEEPALIVE
 const Result *
-proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int ways,
+proxy_convert(uint8_t *data, size_t len, int x, int y, int both, int ways,
 	int rw, int rh, int orientation, int kernel, int careful)
 PROMISE(
 	needs(object(data, len))
@@ -1003,6 +1015,7 @@ PROMISE(
 	gives(missing(last.vector))
 )
 {
+	const int quality = QUALITY_IN(both);
 	/* These pictures have no other way than the one for WebP files, from the first row on. */
 	const int hurries = FORMAT_IN(ways) == AUTO_OUT && prefers_webp(data, rw ? 0 : len, x, y, ways);
 	const int chooses = FORMAT_IN(ways) >= AUTO_OUT && !hurries, target = hurries ? WEBP_OUT : FORMAT_IN(ways) == AUTO_OUT ? AVIF_OUT : FORMAT_IN(ways) == SIMPLE_OUT ? JPEG_OUT : FORMAT_IN(ways);
@@ -1012,7 +1025,7 @@ PROMISE(
 		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target == AVIF_OUT ? WANTS_FINE_AVIF(chooses ? quality - LIKE_AVIF : quality, COLORS_IN(ways)) : target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
-	int status = configuration(&config, quality, ways, img.lossless);
+	int status = configuration(&config, both, ways, img.lossless);
 	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target > AVIF_OUT)
 		status = 400;
 	if (!status && !rw && len > MOST_FILE)
@@ -1034,7 +1047,7 @@ PROMISE(
  * webp-choice.h, or else an empty result. */
 EMSCRIPTEN_KEEPALIVE
 const Result *
-webp_below(uint8_t *data, size_t len, int w, int h, int quality, int ways, size_t avif)
+webp_below(uint8_t *data, size_t len, int w, int h, int both, int ways, size_t avif)
 {
 	Image img = { .width = w, .height = h, .source_w = w, .source_h = h, .frames = 1, .target = WEBP_OUT, .frame = data, .resized = 1, .general = 1 };
 	Settings config;
@@ -1045,7 +1058,7 @@ webp_below(uint8_t *data, size_t len, int w, int h, int quality, int ways, size_
 		img.took = time_for_file(0, 0, (Sides) { w, h }, (Sides) { w, h });
 		img.took.more = more_time(ways);
 	}
-	int status = configuration(&config, quality, ways, 0);
+	int status = configuration(&config, both, ways, 0);
 	if (!status)
 		status = take_colors(&img, data + size, len - size);
 	if (!status) {
@@ -1175,7 +1188,7 @@ PROMISE(
  * freed. */
 EMSCRIPTEN_KEEPALIVE
 const Result *
-svg_convert(uint8_t *data, size_t len, int x, int y, int quality, int ways, int needed)
+svg_convert(uint8_t *data, size_t len, int x, int y, int both, int ways, int needed)
 PROMISE(
 	needs(object(data, len))
 	writes(last, heap)
@@ -1183,9 +1196,9 @@ PROMISE(
 	gives(ANY_BLOCK(last.vector))
 )
 {
-	const int automatic = FORMAT_IN(ways) == AUTO_OUT, chooses = FORMAT_IN(ways) >= AUTO_OUT;
+	const int quality = QUALITY_IN(both), automatic = FORMAT_IN(ways) == AUTO_OUT, chooses = FORMAT_IN(ways) >= AUTO_OUT;
 	const int target = automatic ? AVIF_OUT : chooses ? JPEG_OUT : FORMAT_IN(ways);
-	Image img = { .type = '<', .exact = 1, .frames = 1, .target = target, .general = 1, .chooses = chooses, .lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)) };
+	Image img = { .type = '<', .exact = 1, .bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = 1, .chooses = chooses, .lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
 	Drawing g;
@@ -1203,7 +1216,7 @@ PROMISE(
 		img.took.more = more_time(ways);
 		if (automatic && drawing_must_hurry(g.work, g.rows, (Sides) { g.width, g.height }, img.took.more))
 			img.target = WEBP_OUT;
-		status = configuration(&config, quality, ways, img.lossless);
+		status = configuration(&config, both, ways, img.lossless);
 		if (!status)
 			status = encode_still(&img, &config, &out);
 	}

@@ -12,7 +12,7 @@ import writeWebp from "kotsubu/write/webp";
 async function thumbnail(request: Request) {
     if (!request.body) throw new Error();
     const bytes = await request.clone().arrayBuffer();
-    const webp: "image/webp" = (await convert(bytes, { width: 50 })).contentType;
+    const webp: "image/webp" = (await convert(bytes, { width: 50, dpr: 2 })).contentType;
     const avif: "image/avif" = (await convert(bytes, { format: "avif" })).contentType;
     const png: "png" = (await lite.convert(bytes, { format: "png" })).format;
     const jpeg: "jpeg" = (await lite.convert(bytes, { format: "baseline-jpeg" })).format;
@@ -62,7 +62,7 @@ const err = new KotsubuError("LIMIT_EXCEEDED", "Too large");
 const code: ErrorCode = err.code;
 const limits: 8388608[] = [MAX_INPUT_BYTES, lite.MAX_INPUT_BYTES];
 const input: lite.ImageInput = new Blob([bytes]).stream();
-const info = await lite.metadata(input, { width: 10, height: 20 });
+const info = await lite.metadata(input, { width: 10, height: 20, dpr: 1.5 });
 const original: [number, number, number] = [info.originalWidth, info.originalHeight, info.byteLength];
 const baseline: "image/jpeg" = (await convert(bytes, { format: "baseline-jpeg" })).contentType;
 const liteFormats: lite.ImageFormat[] = ["png", "bmp", "svg", "jpeg", "gif", "tiff", "webp"];

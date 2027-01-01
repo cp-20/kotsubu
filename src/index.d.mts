@@ -9,6 +9,11 @@ export interface ResizeOptions {
     width?: number;
     /** Fit inside this height. Raster images never grow. Integer from 1 to 8192. */
     height?: number;
+    /**
+     * How many pixels of the screen are in the width of one CSS pixel, from 1 to 4. Width and height are CSS pixels then, so { width: 360, dpr: 2 } gives up to
+     * 720 pixels. With quality "auto", the picture only has to look good at the size in which it is shown, which takes far fewer bytes. Default 1.
+     */
+    dpr?: number;
 }
 
 /** What the format of a result can be with "auto": lossy or exact files in WebP and AVIF, or in JPEG and PNG for all others */

@@ -35,6 +35,11 @@ avif_points(const Look *l, int halved, int animated, int drawn, int quality)
 		+ w->very_busy * busy * busy + (halved ? w->halved * l->facts[5] : 0);
 }
 
+/* For dense_points(). They are for photos and drawings. */
+static const float dense_weights[DENSE_WEIGHTS] = { 78.43f, -3.544f, 1.195f, -4.75f, -3.261f, -1.183f, -4.747f, -0.4028f, 0.8052f,
+	7.867f, 3.657f, -0.6508f, -3.599f, 0.2037f, -0.1273f, 0.06561f, -0.3568f,
+	-2.445f, -10.14f, -7.703f, -16.66f, 1.278f, -29.78f, -2.619f, -0.398f, 2.708f, -0.415f };
+
 /* Whether the writer will take the settings for drawings. */
 static int
 is_drawn(const Looks *l)
@@ -55,5 +60,13 @@ avif_quality(const Looks *l, int halved, int animated, enum Effort effort, int u
 	int quality = drawn && (l->width >> 4) * (l->height >> 4) >= SMALL_DRAWING ? LEAST_DRAWN_AVIF : LEAST_AVIF;
 	while (quality < most && avif_points(&look, halved, animated, drawn, quality) < target) LOOP(lessens(most - quality))
 		quality++;
-	return quality < most ? quality : most;
+	if (quality > most)
+		quality = most;
+	if (!IS_DENSE(l) || animated)
+		return quality;
+	/* Nothing needs more on a dense screen than on others. The steps of the other settings are hardly different, and the weights are for all of them. */
+	int seen = least_dense(&look, LEAST_DENSE_AVIF, LEAST_TEXT_AVIF);
+	while (seen < quality && dense_points(&look, dense_weights, l->dense, seen, av1_step(seen, 1, 0)) < LOOK_TARGET) LOOP(lessens(quality - seen))
+		seen++;
+	return seen;
 }

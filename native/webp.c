@@ -884,8 +884,9 @@ PROMISE(
 	gives(BUFFER_AFTER(file))
 )
 {
-	/* The rules for these guesses were found when lossy files had about 2 % more bytes at the same look. */
-	const size_t usual = lossy + lossy / 50;
+	/* The rules for these guesses were found when lossy files had about 2 % more bytes at the same look. On a dense screen, they have about a fifth less than on others. Then such a file
+	 * is tried as often as for those, and wins if it's smaller. */
+	const size_t usual = lossy + lossy / 50 + (config->dense > 1 ? lossy / 4 : 0);
 	const Took took = time_so_far(img);
 	if (!file->data && lossless_pays(guess, usual) && !may_simplify(guess, took, usual, 0))
 		(void) make_lossless(img, file);
@@ -983,10 +984,10 @@ settle_quality(Settings *config, const Image *img)
 		return;
 	config->look = LOOK_DONE;
 	/* A file from a JPEG picture starts with this byte. */
-	const Looks l = { img->planes ? img->planes : img->frame, img->planes ? LOOK_WEBP_PLANES : LOOK_BGRA, img->width, img->height, img->type == 0xff };
+	const Looks l = { img->planes ? img->planes : img->frame, img->planes ? LOOK_WEBP_PLANES : LOOK_BGRA, img->width, img->height, img->type == 0xff, { NULL }, seen_together(config->dense) };
 	if (img->planes)
 		is_product((img->height + 15) & ~15, (img->width + 15) & ~15, LOOKS_BLOCKS(&l));
-	config->quality = webp_quality(&l, config->quality, 0);
+	config->quality = webp_quality(&l, usual_quality(config->quality, config->dense), 0);
 }
 
 /* Only the promises of the other encoders mention table entries. Proof: no-tables */
@@ -1006,7 +1007,7 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 		if (!exact && !img->planes) {
 			/* Whether to try a lossless file doesn't depend on a quality that was chosen here. Otherwise, some files would get larger. */
 			Vp8Tuning tuning;
-			vp8_tuning(&tuning, wanted->quality);
+			vp8_tuning(&tuning, usual_quality(wanted->quality, wanted->dense));
 			exchanged(img->width, img->height);
 			const uint32_t pixels = product(img->height, img->width);
 			guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
@@ -1057,7 +1058,7 @@ static void
 guess_frame(const Settings *config, Image *img, Guess *guess)
 {
 	Vp8Tuning tuning;
-	vp8_tuning(&tuning, config->quality);
+	vp8_tuning(&tuning, usual_quality(config->quality, config->dense));
 	uint32_t *const pixels = (uint32_t *) img->frame;
 	guess_sizes(guess, pixels, img->width, img->height, tuning.step);
 	if (guess->hidden && clear_colors(pixels, product(img->height, img->width)))

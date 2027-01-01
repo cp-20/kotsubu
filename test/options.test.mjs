@@ -20,6 +20,9 @@ test("both entries validate options before taking a stream", async () => {
                     await assert.rejects(call(body, { [key]: n }), invalid);
             }
         }
+        for (const call of [api.metadata, api.convert, api.optimize]) {
+            for (const dpr of [0, 0.5, -1, 4.1, NaN, Infinity, "2", null, true, 2n, {}]) await assert.rejects(call(body, { dpr }), invalid);
+        }
         for (const key of ["effort", "colors", "lossless"])
             for (const value of ["", "Fast", "none", null, 0, 1, NaN, [], ["auto"], {}, Symbol("auto"), ...key === "lossless" ? ["true", "near"] : [true, false]])
                 for (const call of [api.convert, api.optimize]) await assert.rejects(call(body, { [key]: value }), invalid);

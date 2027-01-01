@@ -19,4 +19,7 @@ enum Exactness { LOSSLESS_AUTO, LOSSLESS_ALWAYS, LOSSLESS_NEVER };
 /* How many ms a conversion should take on Cloudflare, times 10. 0 is the usual limit, see took.h. */
 #define TIME_IN(ways) ((ways) >> 11 & NO_LIMIT)
 enum { NO_LIMIT = (1 << 20) - 1 };
+/* A quality can come together with how dense the screen is, times 100: see `dense` in look.h. 0 is a usual screen. */
+#define QUALITY_IN(both) ((both) & 127)
+#define DENSE_IN(both) (((both) >> 7) / 100.f)
 #define WAYS_KNOWN(ways) ((ways) >= 0 && EFFORT_IN(ways) <= EFFORT_SMALL && COLORS_IN(ways) <= COLORS_FINE && LOSSLESS_IN(ways) <= LOSSLESS_NEVER)

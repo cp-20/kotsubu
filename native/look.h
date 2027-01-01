@@ -1,5 +1,6 @@
 /* The quality with which a picture looks as good as others: see "auto" in docs/api.md. */
 #pragma once
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <wasm_simd128.h>
@@ -17,6 +18,13 @@ enum { LEAST_WEBP = 50, USUAL_WEBP = 80, MOST_WEBP = 88 };
  * are left from earlier ones. With this number, 238 public animations had about as many bad frames as with Q80. */
 enum { MORE_FOR_FRAMES = 4 };
 
+/* With more than this, pictures don't get fewer bytes. */
+#define MOST_DENSE 3
+enum { LESS_IF_DENSE = 30 };
+/* No picture gets a lower quality than these for a dense screen. Below the first ones, skin loses its structure, and below the others, there are shadows around letters. People see
+ * both, but the points don't say so. */
+enum { LEAST_DENSE_WEBP = 16, LEAST_TEXT_WEBP = 27, LEAST_DENSE_AVIF = 25, LEAST_TEXT_AVIF = 40, LEAST_DENSE_JPEG = 20, LEAST_TEXT_JPEG = 40 };
+#define IS_DENSE(l) ((l)->dense > 1)
 /* Pixels, or planes with complete macroblocks: brightness, then both colors. Those for WebP files have the colors with half the size and
  * fewer levels, those of JPEG files have all levels. */
 enum LookInput { LOOK_BGRA, LOOK_RGBA, LOOK_WEBP_PLANES, LOOK_HALVED, LOOK_WHOLE };
@@ -27,6 +35,8 @@ typedef struct {
 	int compressed;              /* it comes from a JPEG file, which has errors already */
 	/* Where both colors of LOOK_WEBP_PLANES begin, if that isn't right behind complete macroblocks. `data` then only needs what is in the picture. */
 	const uint8_t *colors[2];
+	/* So many pixels are next to each other in the width of one that somebody can see, from 1 to MOST_DENSE: see seen_together(). 0 is 1, too. */
+	float dense;
 } Looks;
 
 /* All sides are at least 1 and at most 8192. */
@@ -64,6 +74,43 @@ typedef struct {
 /* The points of a file with this quality, probably. `step` is that of its waves if their squares have the same sum as those of the pixels. */
 float look_points(const Look *l, const LookWeights *w, int quality, float step)
 PROMISE(needs(object(l, sizeof(Look)) && object(w, sizeof(LookWeights)) && quality >= 1 && quality <= 100) writes());
+/* The points that somebody sees at a dense screen: those of the picture after `dense` x `dense` pixels have become one. Errors become smaller by that much. The facts are still those
+ * of the picture as it is, because the weights know the rest: facts of a smaller picture only made the guess better by 0.2 points. The weights are for 1, q = (Q - 35) / 20, q², the logarithm s of the step, s², s times how busy the picture is, how much denser than 2 the
+ * screen is, that times s and times how busy the picture is; then those of the facts; then of what is lost, in the order of Look, and of pairs of facts. */
+enum { DENSE_WEIGHTS = 27 };
+float dense_points(const Look *l, const float w[DENSE_WEIGHTS], float dense, int quality, float step)
+PROMISE(needs(object(l, sizeof(Look)) && object(w, DENSE_WEIGHTS * sizeof(float)) && quality >= 1 && quality <= 100) writes());
+/* How many pixels of a dense screen look like one of a usual screen, if so many of them are in the width of a CSS pixel. This is less, because people hold such screens closer: a phone with 3
+ * has about 95 pixels for each degree of what somebody sees, and a desktop screen has 40. */
+static inline float
+seen_together(float dense)
+{
+	return dense > 1 ? powf(dense, 0.8f) : 1;
+}
+/* The lowest quality for a dense screen: `least` for photos, and up to `text` for pictures with much flat ground, where most screenshots and drawings have it */
+static inline int
+least_dense(const Look *l, int least, int text)
+PROMISE(
+	needs(object(l, sizeof(Look)) && least >= 1 && least <= text && text <= 50)
+	writes()
+	gives(returned >= least && returned <= text)
+)
+{
+	const float share = (l->facts[0] - 0.5f) * 5;
+	return share > 0 ? share < 1 ? least + (int) ((text - least) * share) : text : least;
+}
+/* What is enough for nearly all pictures on a screen that is so dense, if `usual` is that for others */
+static inline int
+usual_quality(int usual, float dense)
+PROMISE(
+	needs(usual >= 1 && usual <= 100)
+	writes()
+	gives(returned >= 1 && returned <= usual)
+)
+{
+	const int less = dense <= 1 ? 0 : dense < 2 ? (int) (LESS_IF_DENSE * (dense - 1)) : LESS_IF_DENSE;
+	return usual > less ? usual - less : 1;
+}
 /* A quality for a lossy WebP file, from LEAST_WEBP to MOST_WEBP. A picture that is too small for a guess gets the `usual` one. If it is `moving`,
  * this is a frame of an animation. */
 int webp_quality(const Looks *l, int usual, int moving)

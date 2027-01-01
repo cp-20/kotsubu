@@ -2,6 +2,7 @@
 // go through another lossy codec.
 import { join } from "./core.mjs";
 import { mostFrameResults } from "./geometry.mjs";
+import { qualityOf } from "./options.mjs";
 import { movieWays } from "./pick.mjs";
 
 // The number of the format for pixels, in core.mjs
@@ -9,12 +10,12 @@ const rgba = 4;
 
 // A still picture. `planes` is 0 for RGBA pixels, 1 if there are
 // planes with one color for 2 x 2 pixels, and 2 if they have a color for each one.
-export function writeAvif(av, { colors = [], ...raw }, { quality, ways }) {
+export function writeAvif(av, { colors = [], ...raw }, p) {
     const pixels = av._still_pixels(raw.width, raw.height, raw.planes, colors.length);
     if (!pixels) return { status: 413 };
     av.HEAPU8.set(raw.data, pixels);
     av.HEAPU8.set(colors, pixels + raw.data.length);
-    const out = av._still_write(quality, ways), data = out && join(av, out >>> 2);
+    const out = av._still_write(qualityOf(p, raw), p.ways), data = out && join(av, out >>> 2);
     av._still_free();
     return out ? { ...raw, data, kind: "avif" } : { status: 413 };
 }

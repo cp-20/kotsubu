@@ -32,7 +32,7 @@ export interface ServeOptions {
     /** Why a visitor gets a picture as it was. By default, this goes to console.error(). */
     onError?(error: unknown, request: Request): void;
 }
-export interface PictureOptions extends Omit<ConvertOptions, "format"> {
+export interface PictureOptions extends Omit<ConvertOptions, "format" | "dpr"> {
     /** An address, or a function that gives the file. It can run twice. Never take an address from a visitor without a check. */
     source: string | URL | (() => Response | null | undefined | Promise<Response | null | undefined>);
     /** What names the source for the cache. By default, this is its address, or that of the request if the source is a function. */

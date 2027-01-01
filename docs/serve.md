@@ -33,8 +33,8 @@ You need `heavy`, `convert` or both. Two entries have the rest for a platform:
 - **The format follows from the header `Accept`:** AVIF or WebP if the browser shows it, or else JPEG or PNG, as with
   [`accept`](api.md#the-smallest-format). Set `format` if you always want the same one.
 - **`cpuMs` is `Infinity` for `heavy`,** because there is time for the smallest file. Set a number if you want it sooner.
-- **For sharp screens,** `dpr: "auto"` takes `?dpr=2`, or the header `Sec-CH-DPR` of browsers that send it, and makes it 1, 2 or 3. The
-  sides get so many times as long. Most pages don't need this: `<img srcset="…">` with `?w=` works in every browser.
+- **For sharp screens,** `dpr: "auto"` takes `?dpr=2`, or the header `Sec-CH-DPR` of browsers that send it, and makes it 1, 2 or 3. It
+  is the [option of `convert`](api.md#dense-screens): the sides get so many times as long, and photos only about half the bytes of other files with so many pixels. Most pages don't need this: `<img srcset="…">` with `?w=` works in every browser.
 - **The answer has** `ETag`, `Vary`, `Cache-Control` and `X-Content-Type-Options`. A browser that has the file already gets
   the status 304.
 

@@ -100,6 +100,7 @@ typedef struct {
 	enum Fineness colors;
 	enum Exactness exactness;
 	int look;                    /* A still picture gets the quality that it needs, and the one above only if it's too small for a guess. With LOOK_DONE, that is the one above. */
+	float dense;                 /* how dense the screen is, for `look`: see look.h. 0 is a usual one. */
 } Settings;
 enum { LOOK_DONE = 2 };
 /* Whether thin colored lines and edges matter more than time and bytes. From this quality on, they do, unless the caller says something else. */

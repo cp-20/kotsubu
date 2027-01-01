@@ -73,6 +73,13 @@ powf(float x, float y)
 	return nondet_float();
 }
 
+float
+log2f(float x)
+{
+	(void) x;
+	return nondet_float();
+}
+
 double
 fmod(double x, double y)
 {

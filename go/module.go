@@ -158,7 +158,7 @@ func (m *instance) run(ctx context.Context, file []byte, kind Format, s settings
 	target := uint64(s.target() | s.ways)
 	if kind == SVG {
 		at, err = call(ctx, m.convertSVG, uint64(at), uint64(len(file)), uint64(s.width), uint64(s.height),
-			uint64(s.quality), target, uint64(needed))
+			s.with(s.quality, 0, 0), target, uint64(needed))
 	} else {
 		careful := uint64(0)
 		if s.careful {
@@ -166,7 +166,7 @@ func (m *instance) run(ctx context.Context, file []byte, kind Format, s settings
 		}
 		// The four numbers in front of the last one are only for pixels without a file.
 		at, err = call(ctx, m.convert, uint64(at), uint64(len(file)), uint64(s.width), uint64(s.height),
-			uint64(s.quality), target, 0, 0, 1, 0, careful)
+			s.with(s.quality, 0, 0), target, 0, 0, 1, 0, careful)
 	}
 	if err != nil {
 		return result{}, err
@@ -203,7 +203,7 @@ func (m *instance) shorter(ctx context.Context, raw result, s settings, size int
 	}
 	// This frees the copy.
 	at, err = call(ctx, m.below, uint64(at), uint64(len(raw.data)+len(raw.raw.colors)), uint64(raw.width), uint64(raw.height),
-		uint64(s.quality), uint64(s.ways), uint64(size))
+		s.with(s.quality, raw.width, raw.height), uint64(s.ways), uint64(size))
 	if err != nil {
 		return result{}, err
 	}
@@ -211,7 +211,7 @@ func (m *instance) shorter(ctx context.Context, raw result, s settings, size int
 }
 
 // still writes an AVIF file. See ../native/complete/avif-still.c.
-func (m *instance) still(ctx context.Context, raw result, quality int, ways uint32) (result, error) {
+func (m *instance) still(ctx context.Context, raw result, quality int, s settings) (result, error) {
 	at, err := call(ctx, m.stillPixels, uint64(raw.width), uint64(raw.height), uint64(raw.raw.planes), uint64(len(raw.raw.colors)))
 	if err != nil {
 		return result{}, err
@@ -222,7 +222,7 @@ func (m *instance) still(ctx context.Context, raw result, quality int, ways uint
 	if err = m.write(at, raw.data, raw.raw.colors); err != nil {
 		return result{}, err
 	}
-	if at, err = call(ctx, m.stillWrite, uint64(quality), uint64(ways)); err != nil {
+	if at, err = call(ctx, m.stillWrite, s.with(quality, raw.width, raw.height), uint64(s.ways)); err != nil {
 		return result{}, err
 	}
 	out := result{status: statusLimit}

@@ -37,6 +37,7 @@ type reference struct {
 		Colors   Colors
 		Lossless any
 		CPUMs    float64
+		DPR      float64
 	}
 	// What the file is, by its first bytes
 	Kind   Format
@@ -63,7 +64,7 @@ type outcome struct {
 
 func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
 	o := Options{Width: r.Options.Width, Height: r.Options.Height, Format: r.Options.Format, Accept: r.Options.Accept,
-		Effort: r.Options.Effort, Colors: r.Options.Colors}
+		Effort: r.Options.Effort, Colors: r.Options.Colors, DPR: r.Options.DPR}
 	if o.CPUTime = time.Duration(math.Round(r.Options.CPUMs * float64(time.Millisecond))); r.Options.CPUMs == noTimeLimit {
 		o.CPUTime = Unlimited
 	}

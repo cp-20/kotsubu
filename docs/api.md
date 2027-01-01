@@ -52,13 +52,14 @@ longer.
 
 ### Options
 
-All options are optional. The first four are usually enough. An unknown key or value causes
+All options are optional. The first five are usually enough. An unknown key or value causes
 `INVALID_OPTIONS`.
 
 | Field | Accepted values | Default |
 | --- | --- | --- |
 | `width` | Integer from 1 to 8192. Maximum display width in pixels. | Unbounded within codec limits |
 | `height` | Integer from 1 to 8192. Maximum display height in pixels. | Unbounded within codec limits |
+| `dpr` | Number from 1 to 4. How many pixels of the screen are in the width of one CSS pixel. `width` and `height` [are CSS pixels then](#dense-screens). | 1 |
 | `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"`, or `"auto"` for [the smallest one](#the-smallest-format) | `"webp"`, or `"auto"` with `accept` |
 | `accept` | For the format `"auto"`: the `Accept` header of a request, or a list of formats. | WebP, JPEG and PNG |
 | `quality` | Integer from 1 to 100, or `"auto"` for [what each picture needs](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `"auto"` |
@@ -80,7 +81,9 @@ returns the original, a repacked JPEG file or a vector.
 | --- | --- | --- |
 | Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about 1.7 times as large as WebP, 1.5 times with `accept`, and twice as JPEG or AVIF |
 | A smaller file | A low `quality`, such as 50 | The look |
+| A smaller file for phones and other dense screens | [`dpr: 2`](#dense-screens) and half the `width` | Details that only show if somebody enlarges the picture |
 | A smaller file with the same look | `effort: "small"` saves 1 to 4 % for WebP, 4 to 7 % for still AVIF files, 3 to 5 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 10 % for small WebP pictures, 20 % for large ones and 30 % for large photos, 70 % for drawings as PNG and 100 to 230 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
+| Smaller files from SVG | `cpuMs: Infinity` with [`accept`](#the-smallest-format) saves 22 %: then there is time for an AVIF file, too | Time: about 30 ms instead of 8 on our server. The files have losses more often |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 3 to 5 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
@@ -95,7 +98,7 @@ keeps more of the picture. The worst of our random pictures, a smooth one, got 7
 [Formats](#formats) says what each option does in detail. All formats accept `effort` and
 `colors`, also where they change nothing.
 
-- `metadata` accepts only `width` and `height`.
+- `metadata` accepts only `width`, `height` and `dpr`.
 - `accept` makes `"auto"` the usual format. With any other format, it's an error.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
   to vector representations.
@@ -597,6 +600,40 @@ WebP has one color for 2 × 2 pixels, and so do most JPEG files. So a few pictur
 worse than the guess says. For these, use `lossless: true` or AVIF.
 
 Looking at a picture takes about 0.1 ms, and Kotsubu looks at most 12 times at an animation.
+
+### Dense screens
+
+Phones and most laptops have two or three pixels in the width of one CSS pixel. So a picture with a width of 360 CSS pixels needs 720 or 1080 pixels to look sharp there, but
+each of its errors is so small that hardly anybody sees it. Say how dense the screen is, and the file only gets what one sees:
+
+```js
+await convert(input, { width: 360, dpr: 2, accept: request.headers.get("Accept") });
+```
+
+- `width` and `height` are CSS pixels, and the result has `dpr` times as many: up to 720 here, and 8192 at most.
+- Without `quality`, or with `"auto"`, the quality follows from the picture as somebody sees it on such a screen. A number for `quality` stays as it is, and so do PNG files and
+  files without losses. For now, animations get the larger size, but not a lower quality.
+- If the source has fewer pixels than that, it doesn't grow. Then the screen counts as less dense: with 540 pixels for `width: 360`, that is 1.5.
+- Without `width` and `height`, the result has all pixels of the source, and is meant to be shown at its width divided by `dpr`.
+- Don't use it for pictures that people enlarge, such as maps, or photos in a viewer. There, they see what is missing.
+
+This is how much smaller the files get, compared with the same number of pixels without `dpr`. We didn't use these public pictures to find the formula. With `dpr: 2`, they are shown at up
+to 200, 360 and 720 CSS pixels, and with `dpr: 3` at 360:
+
+| All files together, `dpr: 2` and then `dpr: 3` | With `accept` | WebP | AVIF | JPEG |
+| --- | ---: | ---: | ---: | ---: |
+| Photos: 452, 119 | -52 %, -67 % | -43 %, -59 % | -52 %, -67 % | -51 %, -64 % |
+| Scans and comics: 132, 41 | -47 %, -63 % | -35 %, -50 % | -47 %, -63 % | -45 %, -58 % |
+| Screenshots and charts: 401, 91 | -19 %, -14 % | -24 %, -23 % | -18 %, -13 % | -32 %, -30 % |
+| Drawings: 349, 101 | -8 %, -8 % | -10 %, -12 % | -11 %, -11 % | -26 %, -26 % |
+
+Drawings often become WebP files without losses, which stay the same. Of 1,334 results with `dpr: 2`, 4 are larger with `accept`, by up to 14 bytes. As AVIF, 20 are,
+by up to 101 bytes, nearly all of them small drawings. Going by what one sees on such a screen, 1.9 % of those with `accept` have less than 71 points, and the worst one has 63.9. A conversion takes
+about as long as without `dpr`, or less: with `accept`, 0.6 ms less on average for 52 pictures on an EPYC 9V74.
+
+The goal is 75 points of SSIMULACRA2 again, but for both pictures after they have been made smaller by `dpr`<sup>0.8</sup>, which is 1.74 for 2 and 2.41 for 3. It isn't all of
+`dpr`, because people hold such screens closer. The points don't see two things: skin without its structure, and shadows around letters. We looked at both, so photos get at least Q16 as WebP,
+Q25 as AVIF and Q20 as JPEG. Pictures with much flat ground, such as screenshots and drawings, get at least Q27, Q40 and Q40.
 
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.

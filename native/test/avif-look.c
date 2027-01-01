@@ -17,7 +17,7 @@ check(void)
 	for (size_t i = 0; i < size; i++)
 		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
 	const enum Effort effort = some(3);
-	const Looks l = { data, input, width, height, input != LOOK_RGBA, { NULL } };
+	const Looks l = { data, input, width, height, input != LOOK_RGBA, { NULL }, 0 };
 	const int quality = avif_quality(&l, halved, animated, effort, usual);
 	Look look;
 	find_look(&look, &l);
@@ -38,6 +38,19 @@ check(void)
 		drawings += drawn;
 		quality == first ? least++ : quality < most ? between++ : highest++;
 	}
+	/* On a dense screen, too: the lowest quality that is good enough, from one on that depends on the flat ground, and never more than on others */
+	Looks there = l;
+	there.dense = 1 + (1 + some(300)) / 100.f;
+	const int own = avif_quality(&there, halved, 0, effort, usual);
+	const int plain = avif_quality(&l, halved, 0, effort, usual);
+	Look seen;
+	find_look(&seen, &there);
+	const int start = seen.facts[0] > 0.701f ? 40 : seen.facts[0] < 0.499f ? 25 : 0, lowest = start ? start : least_dense(&seen, 25, 40);
+	if (!seen.known ? own != usual : own < lowest || own > plain)
+		fail("%d x %d, density %.2f: quality %d, where %d is the lowest", width, height, there.dense, own, lowest);
+	for (int q = lowest; seen.known && q <= own; q++)
+		if (q < plain && (dense_points(&seen, dense_weights, there.dense, q, av1_step(q, 1, 0)) >= 75) != (q == own))
+			fail("%d x %d, density %.2f: quality %d instead of %d", width, height, there.dense, own, q);
 	free(data);
 }
 

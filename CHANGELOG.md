@@ -15,6 +15,28 @@ so it runs in Cloudflare Workers, Node.js, Bun and Deno. [How to use it](docs/se
 - We sent 95 requests to Cloudflare with a free account. The Worker needed 2 ms in the median, and 8 at most. Two requests took 6 and 11 s, and 11 got the
   picture as it was. With eight at once to a new Worker, it needed 3 ms on average and 7 at most. [All numbers, and what went wrong](docs/limits.md#any-size-on-the-free-plan)
 
+### Half the bytes for dense screens
+
+**With the new option `dpr`, photos for phones and other dense screens take about half the bytes.** Such a screen has two or three pixels in the width of one CSS pixel, so most errors
+are too small to be seen. `{ width: 360, dpr: 2 }` gives up to 720 pixels, with the quality that the picture needs when it is shown at 360 CSS pixels. `width` and `height` are CSS
+pixels then, as in the image services of Cloudflare and imgix. The Go package has the option `DPR`.
+
+| All files together, `dpr: 2` and then `dpr: 3` | With `accept` | WebP | AVIF | JPEG |
+| --- | ---: | ---: | ---: | ---: |
+| Photos: 452, 119 | -52 %, -67 % | -43 %, -59 % | -52 %, -67 % | -51 %, -64 % |
+| Scans and comics: 132, 41 | -47 %, -63 % | -35 %, -50 % | -47 %, -63 % | -45 %, -58 % |
+| Screenshots and charts: 401, 91 | -19 %, -14 % | -24 %, -23 % | -18 %, -13 % | -32 %, -30 % |
+| Drawings: 349, 101 | -8 %, -8 % | -10 %, -12 % | -11 %, -11 % | -26 %, -26 % |
+
+This compares them with files of the same number of pixels from the same version without `dpr`, for public pictures that we didn't use to find the formula.
+
+- Without `dpr`, all files stay the same, byte for byte. A number for `quality` counts as before, too.
+- People who enlarge such a picture see what is missing. So don't use it for maps, or in a viewer for photos.
+- No picture gets a higher quality than without `dpr`.
+- Letters and thin lines stay readable, so screenshots and drawings save less.
+- For now, animations get the larger size, but not a lower quality.
+- [What the option does in detail](docs/api.md#dense-screens)
+
 ### Smaller and better
 
 **Animations that get smaller in size need 2 % fewer bytes as lossy WebP files, and look a bit better.** For each square, the encoder now also guesses how many bits

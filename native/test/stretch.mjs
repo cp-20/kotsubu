@@ -137,8 +137,8 @@ export async function* stretches(v) {
     for (const field of ["23 colors", "a slope with noise", "a circle"]) for (const [quantity, sides, sizes] of shapes) for (const saver of ["jpeg", "progressive"])
         yield { name: `the ${quantity} of a repacked file with ${field}, ${saver}`, from: "jpeg", to: "repacked", options: {}, sizes, make: n => save(saver, ...sides(n), paint(...sides(n), fields[field])) };
     // quality: "auto" looks at some macroblocks, and at least at one of each row.
-    for (const [quantity, sides, sizes] of shapes) for (const from of ["png", "jpeg"]) for (const [to, quality, lossless] of [["webp", 80, false], ["jpeg", 75, "auto"]]) yield {
-        name: `the ${quantity} of a picture whose quality is found, ${from} to ${to}`, from, to, options: { quality, ways: look | chosen({ lossless }) }, sizes, make: n => save(from, ...sides(n), paint(...sides(n), fields["a slope with noise"])),
+    for (const [quantity, sides, sizes] of shapes) for (const from of ["png", "jpeg"]) for (const [to, quality, lossless] of [["webp", 80, false], ["jpeg", 75, "auto"]]) for (const [dense, field] of [[0, "a slope with noise"], [2, "a slope with noise"], [2, "letters"]]) yield {
+        name: `the ${quantity} of a picture whose quality is found, ${from} to ${to}${dense ? `, for a dense screen, ${field}` : ""}`, from, to, options: { quality, dense, ways: look | chosen({ lossless }) }, sizes, make: n => save(from, ...sides(n), paint(...sides(n), fields[field])),
     };
     // Files of all kinds
     const [stills, movies] = await addNoise(() => v, []);

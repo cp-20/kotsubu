@@ -79,6 +79,9 @@ type Options struct {
 	// The picture fits inside of Width and Height, from 1 to 8192, and keeps its proportions. 0 means no bound.
 	// Only SVG files grow.
 	Width, Height int
+	// DPR is how many pixels of the screen are in the width of one CSS pixel, from 1 to 4. Width and Height are CSS pixels then, so 360 and a DPR of 2 give
+	// up to 720 pixels. With AutoQuality, the picture only has to look good at the size in which it is shown, which takes far fewer bytes. 0 means 1.
+	DPR float64
 	// Format of the result: WebP, PNG, JPEG, BaselineJPEG, AVIF or AutoFormat. Optimize also takes SVG. The default is AutoFormat with Accept,
 	// and WebP without it.
 	Format Format
@@ -108,6 +111,8 @@ const maxSide = 8192
 type settings struct {
 	width, height, quality int
 	format                 Format
+	// DPR if the quality follows from it, and otherwise 0
+	dense float64
 	// The values of Effort, Colors, Lossless and CPUTime in one number
 	ways uint32
 	// Take ways that need less memory, but more time.
@@ -151,6 +156,25 @@ func (s *settings) room() float64 {
 	}
 }
 
+// with puts how dense the screen is into the number of a quality: see native/options.h. The result may have fewer pixels than somebody asked for. Without its
+// sides, they are 0, and the module knows them.
+func (s *settings) with(quality, width, height int) uint64 {
+	if s.dense == 0 {
+		return uint64(quality)
+	}
+	share := 0.0
+	if s.width > 0 {
+		share = float64(width) / float64(s.width)
+	}
+	if s.height > 0 {
+		share = max(share, float64(height)/float64(s.height))
+	}
+	if share <= 0 || share > 1 {
+		share = 1
+	}
+	return uint64(quality + 128*int(math.Floor(100*s.dense*share+0.5)))
+}
+
 // The values of an option in the order of native/options.h, where the first one is the default
 var (
 	efforts  = []Effort{Balanced, Fast, Small}
@@ -179,13 +203,33 @@ func (o *Options) settings(op operation) (settings, error) {
 		o = &Options{}
 	}
 	s := settings{width: o.Width, height: o.Height, quality: o.Quality, format: o.Format}
-	if op == metadata && *o != (Options{Width: o.Width, Height: o.Height}) {
-		return s, invalid("Metadata only knows the options Width and Height.")
+	if op == metadata && *o != (Options{Width: o.Width, Height: o.Height, DPR: o.DPR}) {
+		return s, invalid("Metadata only knows the options Width, Height and DPR.")
 	}
 	if s.width < 0 || s.width > maxSide || s.height < 0 || s.height > maxSide {
 		return s, invalid("Width and Height must be from 1 to %d, or 0 for no bound.", maxSide)
 	}
 	auto := s.quality == 0 || s.quality == AutoQuality
+	if o.DPR != 0 {
+		if !(o.DPR >= 1 && o.DPR <= 4) {
+			return s, invalid("DPR must be from 1 to 4, or 0 for 1.")
+		}
+		// No side is longer than maxSide, so the screen counts as less dense then.
+		dense := 0.0
+		for _, side := range []*int{&s.width, &s.height} {
+			if *side > 0 {
+				all := min(maxSide, int(math.Floor(float64(*side)*o.DPR+0.5)))
+				dense = max(dense, float64(all)/float64(*side))
+				*side = all
+			}
+		}
+		if dense == 0 || dense > o.DPR {
+			dense = o.DPR
+		}
+		if auto && dense > 1 {
+			s.dense = dense
+		}
+	}
 	if auto {
 		s.quality = 90
 	}

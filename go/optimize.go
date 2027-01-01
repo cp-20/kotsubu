@@ -47,7 +47,7 @@ func (e *Engine) write(ctx context.Context, raw result, s settings) (result, boo
 	if s.format == AutoFormat {
 		quality = s.qualityFor(AVIF)
 	}
-	out, refused, err := e.do(ctx, &e.avif, func(ctx context.Context, m *instance) (result, error) { return m.still(ctx, raw, quality, s.ways) })
+	out, refused, err := e.do(ctx, &e.avif, func(ctx context.Context, m *instance) (result, error) { return m.still(ctx, raw, quality, s) })
 	if err != nil {
 		return out, refused, err
 	}

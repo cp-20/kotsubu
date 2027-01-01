@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import { convert, optimize, KotsubuError } from "kotsubu";
+import { convert, metadata, optimize, KotsubuError } from "kotsubu";
 import { movie } from "./inputs.mjs";
 import { enough } from "../src/engine/options.mjs";
 
@@ -77,6 +77,42 @@ test("a source that has lost something only gets the color of each pixel if it n
         // The same pixels in files without losses
         const png = Buffer.from((await convert(file, { format: "png" })).data);
         for (const exact of [png, await sharp(png).webp({ lossless: true }).toBuffer()]) assert.equal((await choice(exact))[0], "fine", `the pixels of the ${kind} file`);
+    }
+});
+
+test("dpr multiplies the sides, and only changes the quality if nobody has set one", async () => {
+    const file = await pixels(900, 600, 30, false).png().toBuffer();
+    for (const format of ["webp", "avif", "jpeg", "png"]) {
+        const twice = await convert(file, { width: 360, dpr: 2, format }), wide = await convert(file, { width: 720, format });
+        assert.deepEqual([twice.width, twice.height], [720, 480]);
+        if (format === "png") assert(same(twice, wide));
+        else assert(twice.data.length < 0.8 * wide.data.length, `${format}: ${twice.data.length} bytes instead of ${wide.data.length}`);
+        assert(same(wide, await convert(file, { width: 720, dpr: 1, format })), "1 is the default");
+        assert(same(await convert(file, { width: 720, format, quality: 70 }), await convert(file, { width: 360, dpr: 2, format, quality: 70 })), format);
+        // The denser the screen, the fewer bytes
+        const sizes = [];
+        for (const dpr of [1, 1.25, 1.5, 2, 3]) sizes.push((await convert(file, { width: 720 / dpr, dpr, format })).data.length);
+        if (format !== "png") assert(sizes.every((size, i) => !i || size <= sizes[i - 1]), `${format}: ${sizes}`);
+    }
+    for (const [dpr, width, all] of [[1.5, 101, 152], [2.5, 200, 500], [4, 100, 400]]) assert.equal((await convert(file, { width, dpr })).width, all);
+    assert.equal((await metadata(file, { height: 100, dpr: 2 })).height, 200);
+});
+
+test("an animation for a dense screen has more pixels, and the quality that it would have with a larger width", async () => {
+    const file = movie(), { width } = await metadata(file);
+    for (const options of [{}, { format: "avif" }, { accept: ["avif", "webp"] }])
+        assert(same(await convert(file, { width: width / 2, dpr: 2, ...options }), await convert(file, { width, ...options })), JSON.stringify(options));
+});
+
+test("how dense a screen is for a picture follows from its pixels, also if there are fewer than somebody asked for", async () => {
+    const file = await pixels(600, 400, 30, false).png().toBuffer();
+    for (const format of ["webp", "avif", "jpeg"]) {
+        const few = await convert(file, { width: 400, dpr: 3, format });
+        assert.equal(few.width, 600);
+        assert(same(few, await convert(file, { width: 400, dpr: 1.5, format })), format);
+        // Nothing is left of it here, and without a side it counts for the picture as it is.
+        assert(same(await convert(file, { width: 600, dpr: 2, format }), await convert(file, { format })), format);
+        assert(same(await convert(file, { dpr: 2, format }), await convert(file, { width: 300, dpr: 2, format })), format);
     }
 });
 

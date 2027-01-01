@@ -324,12 +324,30 @@ look_points(const Look *l, const LookWeights *w, int quality, float step)
 		+ weighted(w->strong_waves, l->strong_waves, step) + weighted(w->strong_means, l->strong_means, step);
 }
 
-static float
-webp_points(const Look *l, int quality)
+float
+dense_points(const Look *l, const float w[DENSE_WEIGHTS], float dense, int quality, float step)
 {
+	const float *const f = l->facts, by = dense < MOST_DENSE ? dense : MOST_DENSE;
+	const float q = (quality - 35) / 20.f, own = step / by, s = log2f(own / 12), d = by - 2;
+	float sum = w[0] + w[1] * q + w[2] * q * q + w[3] * s + w[4] * s * s + w[5] * f[1] * s + w[6] * d + w[7] * d * s + w[8] * d * f[1];
+	for (int i = 0; i < LOOK_FACTS; i++)
+		sum += w[9 + i] * f[i];
+	return sum + weighted(w[17], l->waves, own) + weighted(w[18] + w[22] * f[1], l->means, own) + weighted(w[19], l->colors, own) + weighted(w[20], l->strong_waves, own)
+		+ weighted(w[21], l->strong_means, own) + w[23] * f[0] * f[1] + w[24] * f[1] * f[1] + w[25] * f[0] * s + w[26] * f[2] * s;
+}
+
+static float
+webp_points(const Look *l, float dense, int quality)
+{
+	static const float seen[DENSE_WEIGHTS] = { 75.88f, -0.9616f, 0.05197f, -9.106f, -2.664f, 0.09771f, -1.36f, 0.9454f, 0.2424f,
+		7.218f, 4.448f, 0.1911f, -3.447f, -0.03297f, -0.4173f, -0.1784f, -0.5785f,
+		-7.997f, -6.435f, -4.904f, -14.02f, 6.881f, -28.95f, -1.791f, -0.2982f, 4.565f, -0.3983f };
+	const float step = vp8_step(quality) / 2.f;
+	if (dense > 1)
+		return dense_points(l, seen, dense, quality, step);
 	static const LookWeights weights = { 91.379f, { -3.0655f, -0.42338f, -0.53386f, -3.7486f, -0.32024f, -0.43519f, -1.1572f, -0.72936f }, 9.3591f, -246.06f, 1.7155f, 0.89551f, 0.24956f, -6.9765f, -39.464f, 48.547f, 0 };
 	/* A wave of the format is twice as long as here. */
-	return look_points(l, &weights, quality, vp8_step(quality) / 2.f);
+	return look_points(l, &weights, quality, step);
 }
 
 int
@@ -341,7 +359,13 @@ webp_quality(const Looks *l, int usual, int moving)
 		return usual;
 	const float target = LOOK_TARGET + (moving ? MORE_FOR_FRAMES : 0);
 	int quality = LEAST_WEBP;
-	while (quality < MOST_WEBP && webp_points(&look, quality) < target) LOOP(writes(quality) keeps(quality >= LEAST_WEBP && quality <= MOST_WEBP) lessens(MOST_WEBP - quality))
+	while (quality < MOST_WEBP && webp_points(&look, 1, quality) < target) LOOP(writes(quality) keeps(quality >= LEAST_WEBP && quality <= MOST_WEBP) lessens(MOST_WEBP - quality))
 		quality++;
-	return quality;
+	if (!IS_DENSE(l))
+		return quality;
+	/* Nothing needs more on a dense screen than on others. */
+	int seen = least_dense(&look, LEAST_DENSE_WEBP, LEAST_TEXT_WEBP);
+	while (seen < quality && webp_points(&look, l->dense, seen) < target) LOOP(writes(seen) keeps(seen >= LEAST_DENSE_WEBP && seen <= quality) lessens(quality - seen))
+		seen++;
+	return seen;
 }

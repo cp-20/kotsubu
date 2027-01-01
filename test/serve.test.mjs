@@ -89,6 +89,9 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
     await t.test("sizes from the address and the screen", async () => {
         const width = async (query, headers) => (await metadata(await bytes(await send(`here/photo.jpg?${query}&options=${encodeURIComponent(JSON.stringify({ widths: [100, 200, 400], dpr: "auto" }))}`, { headers })))).width;
         for (const [query, hint, right] of [["w=90", 1, 100], ["w=101", 1, 200], ["w=5000", 1, 400], ["", 1, 400], ["w=-1", 1, 400], ["w=x", 1, 400], ["w=100", "1.5", 200], ["w=100&dpr=3", 1, 300]]) assert.equal(await width(query, { Accept: all, "Sec-CH-DPR": String(hint) }), right, query);
+        // Less quality is enough on a dense screen.
+        const size = async options => (await bytes(await send(`here/photo.jpg?options=${encodeURIComponent(JSON.stringify(options))}`))).length;
+        assert(await size({ width: 150, dpr: 2 }) < await size({ width: 300 }));
         const answer = await ask("here", "photo.jpg", { width: 100, dpr: "auto" });
         assert.deepEqual([answer.headers.get("Vary"), answer.headers.get("Accept-CH")].map(s => /Sec-CH-DPR/.test(s)), [true, true]);
         await bytes(answer);

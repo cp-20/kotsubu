@@ -42,12 +42,6 @@ export function memory(most = 64 << 20) {
 /** What somebody asks for, as the next one of these numbers, so that strangers can't ask for thousands of sizes */
 const next = (value, list) => { const all = [...list].sort((a, b) => a - b); return value > 0 ? all.find(n => n >= value) ?? all.at(-1) : undefined; };
 
-/** The size of the file, in pixels of the screen. Nothing else knows what `dpr` means. */
-function inPixels({ width, height, dpr = 1 }) {
-    const size = n => Math.min(8192, Math.round(n * dpr));
-    return { ...width !== undefined && { width: size(width) }, ...height !== undefined && { height: size(height) } };
-}
-
 /**
  * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results.
  * `onError` gets what went wrong when a visitor gets the picture as it is, which nobody would notice otherwise.
@@ -75,7 +69,7 @@ export function serve({ convert, heavy, cache, onError = (error, request) => con
         const vary = [], asked = name => { vary.push(name); return request.headers.get(name); }, query = new URL(request.url).searchParams;
         if (widths) width = next(Number(query.get("w")), widths) ?? width ?? Math.max(...widths);
         if (dpr === "auto") dpr = next(Number(query.get("dpr") ?? asked("Sec-CH-DPR")), [1, 2, 3]) ?? 1;
-        const settings = { ...options, ...inPixels({ width, height, dpr }) };
+        const settings = { ...options, ...width !== undefined && { width }, ...height !== undefined && { height }, ...dpr !== undefined && dpr !== 1 && { dpr } };
         if (!settings.format && settings.accept === undefined) {
             // All browsers together only have three kinds of answers.
             const shown = accepted(asked("Accept"));

@@ -174,6 +174,12 @@ main(int argc, char **argv)
 			const int usual = 1 + some(100), quality = webp_quality(&both[k], usual, some(2)), small = w / 16 * (h / 16) < SMALLEST;
 			if (small ? quality != usual : quality < LEAST_WEBP || quality > MOST_WEBP)
 				fail("quality %d for %d x %d, where %d is usual", quality, w, h, usual);
+			/* Nothing needs more on a dense screen than on others. */
+			Looks dense = both[k];
+			dense.dense = 1 + (1 + some(300)) / 100.f;
+			const int still = webp_quality(&both[k], usual, 0), seen = webp_quality(&dense, usual, 0);
+			if (small ? seen != usual : seen < LEAST_DENSE_WEBP || seen > still)
+				fail("quality %d for %d x %d and density %.2f, where %d is enough for others", seen, w, h, dense.dense, still);
 			/* The canvas of an animation has its colors somewhere else. */
 			if (k && both[1].input == LOOK_WEBP_PLANES) {
 				const int half = stride / 2, lines = (h + 1) / 2;

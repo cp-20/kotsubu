@@ -19,15 +19,20 @@ export function options(input = {}, operation, usual) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
-        const size = key === "width" || key === "height", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || Object.hasOwn(choices, key);
+        const size = key === "width" || key === "height" || key === "dpr", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || Object.hasOwn(choices, key);
         if (operation === "metadata" ? !size : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, cpuMs, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
+    const { width, height, dpr = 1, cpuMs, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
     }
+    if (!(typeof dpr === "number" && dpr >= 1 && dpr <= 4))
+        invalid("The option dpr must be a number from 1 to 4.");
+    // No side is longer than this, so the screen counts as less dense then.
+    const [across, down] = [width, height].map(n => Math.min(8192, Math.round((n ?? 0) * dpr)));
+    const dense = width || height ? Math.min(dpr, Math.max(width ? across / width : 0, height ? down / height : 0)) : dpr;
     const auto = quality === "auto";
     if (!auto && (!Number.isInteger(quality) || quality < 1 || quality > 100))
         invalid('Quality must be an integer from 1 to 100, or "auto".');
@@ -44,7 +49,8 @@ export function options(input = {}, operation, usual) {
     if (!automatic && !fits(format, lossless))
         invalid(`The option lossless: ${lossless} makes no sense for ${format}.`);
     // With format "auto", the quality is about a WebP file, see pick.mjs.
-    const all = { width: width ?? 0, height: height ?? 0, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
+    // Errors are harder to see on a dense screen, so a picture needs less quality there.
+    const all = { width: across, height: down, ...auto && dense > 1 && { dense }, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
     return automatic ? { ...all, lossless, formats: accepted(accept) } : all;
 }
 

@@ -83,6 +83,9 @@ For the web, let Kotsubu pick the smallest format that the browser shows, such a
 `convert(input, { width: 800, accept: request.headers.get("Accept") })`.
 [What it picks, and what a cache needs](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#the-smallest-format)
 
+Phones and most laptops have two or three pixels for each CSS pixel. For them, add `dpr`: `{ width: 400, dpr: 2 }` gives up to 800 pixels, and only what one sees at a
+width of 400. Photos then take about half the bytes. [When to use it](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#dense-screens)
+
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer` or a readable stream of byte chunks, up to **8 MiB**, or 1 MiB

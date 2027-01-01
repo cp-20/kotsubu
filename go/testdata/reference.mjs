@@ -88,6 +88,7 @@ if (count) {
         }
         else if (often(10) && !("lossless" in options)) options.format = "avif";
         if (often(15)) options.quality = "auto";
+        if (often(20)) options.dpr = one([1, 1.25, 1.5, 2, 2.625, 3, 4, 5]);
         if (often(15)) options.cpuMs = one([0.1, 1, 5, 9.9, 10, 20, 50, 1000, Infinity]);
         if (often(3)) Object.assign(options, one(wrong));
         await add(`${source.kind} ${source.name}, number ${i} of seed ${seed}`, file, operation, operation === "metadata" ? often(98) ? boundsOf(options) : options : options);

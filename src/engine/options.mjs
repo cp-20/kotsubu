@@ -27,6 +27,14 @@ const place = 11, unlimited = (1 << 20) - 1;
 /** How many times the usual limit there is, from the number of all options */
 export const room = all => { const time = all >> place & unlimited; return time === unlimited ? Infinity : time ? time / 100 : 1; };
 
+/** The quality, together with how dense the screen is if that matters: see native/options.h. `raw` is the result if its size is known already. A source
+    can have fewer pixels than somebody asked for. */
+export function qualityOf({ quality, dense, width, height }, raw) {
+    if (!dense) return quality;
+    const share = raw && (width || height) ? Math.min(1, Math.max(width ? raw.width / width : 0, height ? raw.height / height : 0)) : 1;
+    return quality + 128 * Math.round(100 * dense * share);
+}
+
 // One number for all of them, which the C functions take together with the format. It's 0 without any options.
 export function chosen(values) {
     let all = 0, shift = 4;

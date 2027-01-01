@@ -70,6 +70,8 @@ console.log(image.width, image.height, image.frames);
 
 Webでは、ブラウザが表示できる中で一番小さい形式をKotsubuに選ばせることもできます。写真ならAVIFなどです: `convert(input, { width: 800, accept: request.headers.get("Accept") })`。[何が選ばれるか、キャッシュに何が必要か](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#the-smallest-format)
 
+スマートフォンや多くのノートPCの画面では、CSSの1pxの幅に画素が2〜3個並んでいます。そうした画面には `dpr` を付けてください。`{ width: 400, dpr: 2 }` なら最大800画素の画像になり、画質は幅400で見たときに必要な分だけになります。写真ならファイルは約半分です。拡大して見る画像には付けないでください。[使いどころ](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#dense-screens)
+
 `kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
 
 オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。

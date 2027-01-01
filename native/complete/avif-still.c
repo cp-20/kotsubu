@@ -32,15 +32,16 @@ still_pixels(int width, int height, enum AvifInput input, size_t colors_size)
 }
 
 /* The file, or NULL if memory runs out. The pixels are free after this. `ways` are the options, see options.h: pixels only
- * lose colors if the caller wants that. */
+ * lose colors if the caller wants that. `both` is the quality, and how dense the screen is. */
 EMSCRIPTEN_KEEPALIVE
 const Output *
-still_write(int quality, int ways)
+still_write(int both, int ways)
 {
+	int quality = QUALITY_IN(both);
 	const int halved = still.input == AVIF_PIXELS ? COLORS_IN(ways) == COLORS_SIMPLE : still.input == AVIF_HALVED;
 	static const enum LookInput inputs[] = { [AVIF_PIXELS] = LOOK_RGBA, [AVIF_HALVED] = LOOK_HALVED, [AVIF_WHOLE] = LOOK_WHOLE };
 	if (LOOK_IN(ways) && quality < 100)
-		quality = avif_quality(&(Looks) { still.pixels, inputs[still.input], still.width, still.height, still.input != AVIF_PIXELS }, halved, 0, EFFORT_IN(ways), quality);
+		quality = avif_quality(&(Looks) { still.pixels, inputs[still.input], still.width, still.height, still.input != AVIF_PIXELS, { NULL }, seen_together(DENSE_IN(both)) }, halved, 0, EFFORT_IN(ways), usual_quality(quality, DENSE_IN(both)));
 	const AvifSettings settings = { .width = still.width, .height = still.height, .quality = quality, .input = still.input, .halved = halved, .frames = 1, .plays = 1,
 		.effort = EFFORT_IN(ways), .colors = still.pixels + avif_input_size(still.width, still.height, still.input), .colors_size = still.colors_size };
 	AvifWriter *const w = avif_new(&settings);
