@@ -4035,7 +4035,7 @@ PROMISE(needs(object(r, sizeof(*r))) writes())
  * it. */
 #define FACTORS(r) ( \
 	((r)->components >= 1) & ((r)->components <= 4) & \
-	((r)->w >= 1) & ((r)->w <= MOST_SAMPLES) & ((r)->h >= 1) & ((r)->h <= MOST_SAMPLES) & \
+	((r)->w >= 1) & ((r)->w <= 2 * MOST_SAMPLES) & ((r)->h >= 1) & ((r)->h <= 2 * MOST_SAMPLES) & \
 	((r)->most_h >= 1) & ((r)->most_h <= 4) & ((r)->most_v >= 1) & ((r)->most_v <= 4) & \
 	FACTORS_OF(r, 0) & FACTORS_OF(r, 1) & FACTORS_OF(r, 2) & FACTORS_OF(r, 3))
 #define FACTORS_OF(r, i) (((i) >= (r)->components) | \
@@ -4157,7 +4157,7 @@ static void
 choose_size(JpegReader *r, int i, const Image *img, int size, int planes)
 PROMISE(
 	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && object(img, sizeof(*img)) && SIDES(img))
-	needs((size == 1 || size == 2 || size == 4 || size == 8) && r->across >= 0 && r->across <= MOST_SAMPLES)
+	needs((size == 1 || size == 2 || size == 4 || size == 8) && r->across >= 0 && r->across <= 2 * MOST_SAMPLES)
 	writes(FIELDS(&r->component[i], size, row_bytes), r->behind)
 	gives(SQUARE_OF_ONE(r, i))
 )
@@ -4374,11 +4374,15 @@ PROMISE(
 		return status;
 	const int orientation = r->data.orientation >= 1 && r->data.orientation <= 8 ? r->data.orientation : 1;
 	img->transpose = orientation >= 5;
-	if ((status = dimensions_limit(img, r->w, r->h, MOST_JPEG_PIXELS)))
+	/* Of these, it computes at most half of the samples in each direction. */
+	const int large = !acceptable(r->w, r->h, MOST_JPEG_PIXELS);
+	if ((status = dimensions_limit(img, r->w, r->h, large ? MOST_LARGE_JPEG_PIXELS : MOST_JPEG_PIXELS)))
 		return status;
 	if (!FACTORS(r) || r->components == 2)
 		return 422;
 	const int usual = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
+	if (large && (r->lossless || usual > 4))
+		return 413;
 	r->page = !r->lossless && !r->deep && !img->careful && more_may_help(r->w, r->h, usual, img->width, img->height) && is_page(r, img->len - r->pos);
 	const int size = usual << r->page;
 	/* More colors than the file has would only take bytes. */

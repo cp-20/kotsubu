@@ -14,6 +14,7 @@ import { light } from "../dist/engine/light.mjs";
 import { inLine } from "../dist/engine/line.mjs";
 import { serve } from "../dist/serve.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
+import { flatJpeg } from "./inputs.mjs";
 
 const here = name => fileURLToPath(new URL(name, import.meta.url)), folder = mkdtempSync(join(tmpdir(), "kotsubu-serve-"));
 cpSync(here("../dist"), join(folder, "dist"), { recursive: true });
@@ -25,7 +26,7 @@ const film = await sharp(Buffer.concat(Array.from({ length: 6 }, (_, n) => Buffe
 // The same photo with 9 MB of segments that nobody needs
 const heavy = Buffer.concat([photo.subarray(0, 2), ...Array(144).fill(Buffer.concat([Buffer.from([0xff, 0xef, 0xff, 0xff]), Buffer.alloc(65533, 7)])), photo.subarray(2)]);
 const files = {
-    "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
+    "panorama.jpg": ["image/jpeg", flatJpeg(10000, 400, {})], "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
     "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
     "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, "BM")], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
@@ -128,6 +129,13 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         }
         const same = await ask("here", "heavy.jpg", { width: 210 });
         assert.deepEqual([same.headers.get("X-Kotsubu-Error"), (await bytes(same)).length], ["LIMIT_EXCEEDED", heavy.length]);
+    });
+    await t.test("a panorama only becomes at most half as wide, or stays as it is", async () => {
+        assert.equal((await metadata(await bytes(await ask("usual", "panorama.jpg", { width: 5000 })))).width, 5000);
+        for (const width of [5001, undefined]) {
+            const same = await ask("usual", "panorama.jpg", { width });
+            assert.deepEqual([same.headers.get("X-Kotsubu-Error"), await bytes(same)], ["LIMIT_EXCEEDED", files["panorama.jpg"][1]]);
+        }
     });
     await t.test("what can't be converted comes as it is, and harmless", async () => {
         for (const [file, code] of [["broken.png", "DECODE_FAILED"], ["large.bmp", "LIMIT_EXCEEDED"], ["bad.svg", "DECODE_FAILED"]]) for (const again of [false, true]) {

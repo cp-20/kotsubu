@@ -19,8 +19,11 @@ const statuses = new Map([
     [500, ["CODEC_ERROR", "The image codec failed."]],
 ]);
 
-export function codecError({ status, cause }) {
+// For the largest JPEG files, see jpeg-reader.c
+const half = "This JPEG file is so large that the result can only have half of its width and height, or less. Set a smaller width or height.";
+
+export function codecError({ status, cause, half: larger }) {
     if (cause instanceof KotsubuError) return cause;
     const [code, message] = statuses.get(status) ?? statuses.get(500);
-    return new KotsubuError(code, message, cause ? { cause } : undefined);
+    return new KotsubuError(code, larger ? half : message, cause ? { cause } : undefined);
 }

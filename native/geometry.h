@@ -8,6 +8,7 @@ enum {
 	MOST_PROFILE = 262144,
 	MOST_PIXELS = 12000000,
 	MOST_JPEG_PIXELS = 52428800,
+	MOST_LARGE_JPEG_PIXELS = 209715200,
 	MOST_RARE_PIXELS = 2097152,
 	MOST_PNG_PIXELS = 16777216,
 	MOST_WHOLE_PIXELS = 4194304,
@@ -34,6 +35,12 @@ static inline int
 acceptable(int w, int h, int pixels)
 {
 	return 1 <= w && w <= 8192 && 1 <= h && h <= 8192 && w * h <= pixels;
+}
+
+static inline int
+acceptable_large(int w, int h)
+{
+	return 1 <= w && w <= 16384 && 1 <= h && h <= 16384 && w * h <= 209715200;
 }
 
 static inline int

@@ -14,7 +14,7 @@
 typedef struct {
 	int before, after, samples, per, from;
 } Side;
-#define SIDE(s) ((s).after >= 1 && (s).after <= MOST_SAMPLES && (s).before >= 1 && (s).before <= MOST_SAMPLES && \
+#define SIDE(s) ((s).after >= 1 && (s).after <= MOST_SAMPLES && (s).before >= 1 && (s).before <= 2 * MOST_SAMPLES && \
 	(s).samples >= 1 && (s).samples <= 64 && (s).per >= 1 && (s).per <= 64 && (s).from >= 1 && (s).from <= MOST_SAMPLES)
 /* Colors can have half the size of the picture. */
 #define NEW_SAMPLES(side, half) ((half) ? ((side).after + 1) / 2 : (side).after)

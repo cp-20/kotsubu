@@ -393,7 +393,7 @@ PROMISE(
  * for a block of 8 */
 int jpeg_scale(int w, int h, int out_w, int out_h)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES)
+	needs(w >= 1 && w <= 2 * MOST_SAMPLES && h >= 1 && h <= 2 * MOST_SAMPLES && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES)
 	writes()
 	gives(returned == 1 || returned == 2 || returned == 4 || returned == 8)
 );

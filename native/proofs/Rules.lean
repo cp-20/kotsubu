@@ -39,6 +39,9 @@ def mostProfile := 256 * 2 ^ 10
     out most of them before they need any memory. -/
 def mostPixels := 12000000
 def mostJpegPixels := 50 * 2 ^ 20
+/-- A JPEG file can have more pixels, and longer sides, if the result is at most half as wide and high. Then
+    the reader computes at most half of the samples in each direction, and nobody else sees so many. -/
+def mostLargeJpegPixels := 200 * 2 ^ 20
 def mostResult := 6000000
 def mostLossless := 2400000
 /-- Up to here, there is always enough memory for sources that must be there as a
@@ -71,8 +74,8 @@ structure Limit where
   accepted : Nat
 
 namespace Limit
-def jpeg : Limit := ⟨"JPEG", mostJpegPixels, mostJpegPixels⟩
-def rareJpeg : Limit := ⟨"JPEG with more than 128 scans", mostRarePixels, mostJpegPixels⟩
+def jpeg : Limit := ⟨"JPEG", mostJpegPixels, mostLargeJpegPixels⟩
+def rareJpeg : Limit := ⟨"JPEG with more than 128 scans", mostRarePixels, mostLargeJpegPixels⟩
 def png : Limit := ⟨"PNG", mostPixels, mostPngPixels⟩
 def still : Limit := ⟨"WebP and GIF with a single frame", mostPixels, mostPixels⟩
 def gif : Limit := ⟨"Animated GIF", mostRarePixels, mostPixels⟩
@@ -94,6 +97,8 @@ instance (priority := low) (n : Nat) : OfNat α n := ⟨num n⟩
 
 def acceptable (w h pixels : α) : α :=
   all [(1, w), (w, 8192), (1, h), (h, 8192), (w * h, pixels)]
+def acceptableLarge (w h : α) : α :=
+  all [(1, w), (w, 16384), (1, h), (h, 16384), (w * h, num mostLargeJpegPixels)]
 
 /-- The pixels of the frames of an animation so far, with one more that can change `part` pixels of its
     canvas. The rest of the canvas also takes a little time, but no frame counts more than all of it.

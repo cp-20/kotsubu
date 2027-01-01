@@ -2,7 +2,7 @@
 
 [English](README.md) · [APIリファレンス](docs/api.md) · [ベンチマーク](https://cp-20.github.io/kotsubu/) · [ビルド手順](CONTRIBUTING.md)
 
-**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGの写真は5,000万画素・32 MiBまで、[ほかのほとんどの形式は1,200万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Denoで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
+**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGの写真は2億画素・32 MiBまで、[ほかのほとんどの形式は1,200万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Denoで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
 
 ```sh
 npm install kotsubu

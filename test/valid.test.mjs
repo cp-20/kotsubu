@@ -445,7 +445,7 @@ test("damaged files are not called unsupported or too large", async () => {
 
 // The last size that is accepted for each kind, and the first that is not
 for (const [name, w, h, frames] of [
-    ["jpeg", 8192, 6400], ["progressive", 8192, 6400], ["png", 4096, 4096], ["interlaced", 4000, 3000],
+    ["jpeg", 16384, 12800], ["progressive", 16384, 12800], ["png", 4096, 4096], ["interlaced", 4000, 3000],
     ["webp", 4000, 3000], ["gif", 4000, 3000], ["tiffFax", 4096, 4096], ["animated", 3000, 2000, 2], ["movie", 4000, 3000, 2],
 ]) test(`the largest ${name} file with ${w} pixels in a row`, async () => {
     const most = flat[name](w, h, frames), more = flat[name](w, h + 1, frames), bounds = { width: 100 };

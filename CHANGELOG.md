@@ -22,7 +22,11 @@ use it to refuse uploads, yours can get four times as large.
 
 - We took 15 such photos from Wikimedia Commons, with 9 to 29 MiB, from 12 phones of seven brands. Each one becomes a file with 1200 pixels: as WebP in 50 to 113 ms, and as AVIF in
   63 to 141 ms, on an Intel Xeon Platinum 8573C. That is far above the 10 ms of a Worker on the free plan, so use `kotsubu/cloudflare` there.
-- **The limits for the number of pixels are the same:** 52 megapixels for JPEG, and [less for the others](docs/api.md#resource-bounds). BMP files and animated PNG files can only have 8 MiB.
+- **JPEG files can have 200 megapixels and sides of up to 16384 pixels,** instead of 52 and 8192. So photos with 64, 108 and 200 megapixels fit if they have at most 32 MiB, and
+  so do most panoramas. Above the old limits, the result can have at most half of the width and height. Without a `width` or `height`, this is an error that says so.
+- We also took 14 photos with 64, 108 and 200 megapixels, and 4 panoramas. All of them become files with 1200 pixels, as WebP and as AVIF, in less than 0.15 s on the machines of
+  GitHub.
+- The limits for the pixels of all other formats [are the same](docs/api.md#resource-bounds). BMP files and animated PNG files can only have 8 MiB.
 - Up to 8 MiB, there is always enough memory, as before. A larger file is tried, and is an error with the code `LIMIT_EXCEEDED` if it needs too much.
 - With `kotsubu/cloudflare` and `kotsubu/nodejs`, files above 8 MiB are converted one after another, because one of them can need most of the memory that Cloudflare gives. Without `heavy`, `serve()` only takes up to
   8 MiB.

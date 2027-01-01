@@ -2,7 +2,7 @@
 #include "bytes.h"
 #include <string.h>
 
-enum { TINY_PHOTO = 4096, TINY_DRAWING = 8192, MOST_SIDE = 8192 };
+enum { TINY_PHOTO = 4096, TINY_DRAWING = 8192, MOST_SIDE = 16384 };
 
 /* ---- The size of the source ---- */
 

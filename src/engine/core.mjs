@@ -31,7 +31,9 @@ export function result(v, at) {
     const [status, width, height, originalWidth, originalHeight, frames, general] = h.subarray(i, i + 7);
     if (status) {
         v._free_output();
-        return { status };
+        // The reader of JPEG files has taken the size of the source, but it's one of those that only become much smaller pictures.
+        const source = Math.max(originalWidth, originalHeight);
+        return { status, half: status === 413 && (source > 8192 || originalWidth * originalHeight > 52428800) && 2 * Math.max(width, height) > source };
     }
     const data = join(v, i + 7), [colors, length, most, target] = h.subarray(i + 13, i + 17);
     // What the colors of samples mean, for the module that writes AVIF files

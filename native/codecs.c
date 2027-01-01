@@ -152,7 +152,7 @@ palette_art(const uint8_t *bgra, size_t pixels)
 /* Three facts for proofs. The first two are about numbers as PRODUCT() has them, see lines.h. Proof: products */
 static inline void
 side_product(int a, int b)
-PROMISE(needs(a >= 0 && a <= MOST_SAMPLES && b >= 0 && b <= MOST_SAMPLES) writes() gives(PRODUCT(a, b) == (uint32_t) (a * b)))
+PROMISE(needs(a >= 0 && a <= 2 * MOST_SAMPLES && b >= 0 && b <= 2 * MOST_SAMPLES) writes() gives(PRODUCT(a, b) == (uint32_t) (a * b)))
 {
 	(void) a, (void) b;
 }
@@ -161,7 +161,7 @@ PROMISE(needs(a >= 0 && a <= MOST_SAMPLES && b >= 0 && b <= MOST_SAMPLES) writes
 static inline void
 rounds_down(int all, int part)
 PROMISE(
-	needs(all >= 0 && all <= 1 << 26 && part >= 1 && part <= MOST_SAMPLES)
+	needs(all >= 0 && all <= 1 << 28 && part >= 1 && part <= 2 * MOST_SAMPLES)
 	writes()
 	gives(PRODUCT(all / part, part) <= (uint32_t) all)
 	gives(all / part <= 1 << 15 || PRODUCT(1 << 15, part) <= (uint32_t) all)
@@ -174,7 +174,7 @@ PROMISE(
 static inline void
 not_longer(int side, int bound, int other)
 PROMISE(
-	needs(side >= 1 && side <= MOST_SAMPLES && other >= 1 && other <= MOST_SAMPLES && bound >= 0 && bound <= other)
+	needs(side >= 1 && side <= 2 * MOST_SAMPLES && other >= 1 && other <= 2 * MOST_SAMPLES && bound >= 0 && bound <= other)
 	writes()
 	gives(side * bound / other <= side)
 )
@@ -199,7 +199,7 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 {
 	if (w < 1 || h < 1)
 		return 422;
-	if (!acceptable(w, h, pixels))
+	if (pixels == MOST_LARGE_JPEG_PIXELS ? !acceptable_large(w, h) : !acceptable(w, h, pixels))
 		return 413;
 	/* Fit in display coordinates first. The resizer applies EXIF after
 	 * filtering, so the two bounds must be exchanged before filtering. */

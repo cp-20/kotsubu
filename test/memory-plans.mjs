@@ -2,8 +2,8 @@
 
 export const firstAddress = 1350000;
 export const limits = {
-    "JPEG": { always: 52428800, accepted: 52428800 },
-    "JPEG with more than 128 scans": { always: 2097152, accepted: 52428800 },
+    "JPEG": { always: 52428800, accepted: 209715200 },
+    "JPEG with more than 128 scans": { always: 2097152, accepted: 209715200 },
     "PNG": { always: 12000000, accepted: 16777216 },
     "WebP and GIF with a single frame": { always: 12000000, accepted: 12000000 },
     "Animated GIF": { always: 2097152, accepted: 12000000 },

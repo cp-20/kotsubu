@@ -54,7 +54,7 @@ def header : String :=
   " * proofs/Claims.lean tells what is proven about them. */\n" ++
   "#pragma once\n" ++
   s!"\nenum \{\n\tMOST_FILE = {mostFile},\n\tMOST_INPUT = {mostInput},\n\tMOST_PROFILE = {mostProfile},\n" ++
-  s!"\tMOST_PIXELS = {mostPixels},\n\tMOST_JPEG_PIXELS = {mostJpegPixels},\n" ++
+  s!"\tMOST_PIXELS = {mostPixels},\n\tMOST_JPEG_PIXELS = {mostJpegPixels},\n\tMOST_LARGE_JPEG_PIXELS = {mostLargeJpegPixels},\n" ++
   s!"\tMOST_RARE_PIXELS = {mostRarePixels},\n\tMOST_PNG_PIXELS = {mostPngPixels},\n" ++
   s!"\tMOST_WHOLE_PIXELS = {mostWholePixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
   s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n\tMOST_FRAME_PIXELS = {mostFramePixels},\n\tMOST_FRAME_RESULTS = {mostFrameResults},\n\tMOST_PICTURE_PIXELS = {mostPicturePixels},\n" ++
@@ -62,6 +62,7 @@ def header : String :=
   s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n\tMOST_PIECE = {mostPiece},\n};\n" ++
   "\nstatic inline int\nlarger(int a, int b)\n{\n\treturn a > b ? a : b;\n}\n" ++
   function "acceptable" ["w", "h", "pixels"] (acceptable w h (name "pixels")) ++
+  function "acceptable_large" ["w", "h"] (acceptableLarge w h) ++
   function "count_pixels" ["sum", "canvas", "part", "most"] (addFrame (name "sum") (name "canvas") (name "part") (name "most")) ++
   function "acceptable_frames" ["frames", "pixels", "results"] (acceptableFrames (name "frames") (name "pixels") (name "results")) ++
   function "acceptable_pictures" ["frames", "w", "h", "out_w", "out_h"] (acceptablePictures (name "frames") w h outW outH) ++

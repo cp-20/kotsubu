@@ -87,7 +87,7 @@ main(int argc, char **argv)
 	const int count = rounds(argc, argv, 20000);
 	int hurried = 0;
 	for (int i = 0; i < count; i++) {
-		const int w = 1 + some(some(2) ? 8192 : 300), h = 1 + some(some(2) ? 8192 : 300), kind = some(3);
+		const int w = 1 + some(some(2) ? 16384 : 300), h = 1 + some(some(2) ? 16384 : 300), kind = some(3);
 		length = 0;
 		if (kind == 0)
 			make_jpeg(w, h);
@@ -106,7 +106,7 @@ main(int argc, char **argv)
 		for (int k = 1 + some(8); k--;)
 			data[some(length)] = some(256);
 		const Sides wrong = look(length);
-		CHECK((!wrong.w && !wrong.h) || (wrong.w >= 1 && wrong.w <= 8192 && wrong.h >= 1 && wrong.h <= 8192));
+		CHECK((!wrong.w && !wrong.h) || (wrong.w >= 1 && wrong.w <= 16384 && wrong.h >= 1 && wrong.h <= 16384));
 
 		/* Nobody hurries for a small result, nor for one that has no chance, nor without a size. */
 		const int types[] = { 0xff, 'R', 0x89 }, bytes = some(1 << some(24)), bound = some(2) ? 0 : 1 + some(1200);

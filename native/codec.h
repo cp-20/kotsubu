@@ -128,10 +128,12 @@ PROMISE(needs(object(config, sizeof(Settings))) writes())
 	return config->exactness != LOSSLESS_NEVER && (config->quality >= FINE_QUALITY || config->colors == COLORS_FINE);
 }
 
-/* In promises: why a picture with these sides gets 413. docs/api.md has the same numbers. Unless the source is
+/* In promises: how long the sides of a source can be. Only those of the largest JPEG files are longer than those of a result. */
+#define SOURCE_SIDE(pixels) ((pixels) == MOST_LARGE_JPEG_PIXELS ? 2 * MOST_SAMPLES : MOST_SAMPLES)
+/* And why a picture with these sides gets 413. docs/api.md has the same numbers. Unless the source is
  * too large, the size of the result is already there. */
-#define SIZE_TOO_LARGE(img, w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
-	RESULT_TOO_LARGE(img))
+#define SIZE_TOO_LARGE(img, w, h, pixels) ((w) > SOURCE_SIDE(pixels) || (h) > SOURCE_SIDE(pixels) || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
+	((pixels) == MOST_LARGE_JPEG_PIXELS && ((img)->width > MOST_SAMPLES || (img)->height > MOST_SAMPLES)) || RESULT_TOO_LARGE(img))
 #define RESULT_TOO_LARGE(img) ((uint32_t) (img)->width * (uint32_t) (img)->height > (uint32_t) ((img)->lossless ? MOST_LOSSLESS : MOST_RESULT))
 /* A result is never larger than its source. So a source with fewer pixels than any limit never gets 413. */
 #define SOURCE_TOO_LARGE(w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
@@ -142,7 +144,7 @@ int dimensions_limit(Image *img, int w, int h, int pixels)
 PROMISE(
 	needs(object(img, sizeof(Image)) && pixels >= 1)
 	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
-	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
+	gives(returned || (w >= 1 && w <= SOURCE_SIDE(pixels) && h >= 1 && h <= SOURCE_SIDE(pixels) && SIDES(img)))
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, pixels))

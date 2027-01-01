@@ -719,7 +719,7 @@ untrusted uploads.
 
 ### Resource bounds
 
-A file can have 32 MiB, and each side of an image 8192 pixels. Up to 8 MiB, the guarantees
+A file can have 32 MiB, and each side of an image 8192 pixels, or 16384 in a JPEG file. Up to 8 MiB, the guarantees
 below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much
 memory. BMP files and animated PNG files can only have 8 MiB. The table is about the
 number of pixels in the source. For an animation, that is the size of its canvas.
@@ -735,8 +735,8 @@ assume for that.
 
 | Source | Enough memory up to | Can convert up to |
 | --- | --- | --- |
-| JPEG | 52,428,800 | 52,428,800 |
-| JPEG with more than 128 scans | 2,097,152 | 52,428,800 |
+| JPEG | 52,428,800 | 209,715,200 |
+| JPEG with more than 128 scans | 2,097,152 | 209,715,200 |
 | PNG | 12,000,000 | 16,777,216 |
 | WebP and GIF with a single frame | 12,000,000 | 12,000,000 |
 | Animated GIF | 2,097,152 | 12,000,000 |
@@ -753,6 +753,8 @@ For AVIF and HEIC, the first number comes from measurements and not from a proof
 file with a single frame counts as a PNG file, unless it has another picture for
 programs that don't know APNG.
 
+- A JPEG file with more than 52,428,800 pixels, or with a side above 8192, needs a result with
+  at most half of its width and height. Lossless JPEG files can't have so many.
 - PNG and TIFF files with more than 12,000,000 pixels need sides up to 4096 and a
   result with sides up to 1024. Their orientation has to be the normal one, without a
   rotation or reflection, and PNG files cannot be interlaced.

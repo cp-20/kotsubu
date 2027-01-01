@@ -98,7 +98,7 @@ def Movie.sure (m : Movie) : Nat :=
 /-- The most pixels that any program may read. An SVG file has as many as its result. -/
 def Kind.most (k : Kind) (moving : Bool) : Nat :=
   match k with
-  | .jpeg => 52428800
+  | .jpeg => 209715200
   | .png => if moving then 2097152 else 16777216
   | .webp => if moving then 6000000 else 12000000
   | .gif => 12000000
@@ -109,6 +109,9 @@ def Kind.most (k : Kind) (moving : Bool) : Nat :=
 /-- The bytes that a file can have, if it's an animation or not. Above `sureBytes`, a program can run out of memory. -/
 def mostBytes (k : Option Kind) (moving : Bool := false) : Nat :=
   if k = some .svg then 2 ^ 20 else if k = some .bmp || (k = some .png && moving) then 8 * 2 ^ 20 else 32 * 2 ^ 20
+
+/-- The longest side of a picture. A JPEG file with more than 8192 only becomes a picture of at most half the size. -/
+def Kind.side (k : Kind) : Nat := if k = .jpeg then 16384 else 8192
 
 /-- Up to here, every program has enough memory for a file. -/
 def sureBytes (k : Kind) : Nat := if k = .svg then 2 ^ 20 else 8 * 2 ^ 20
@@ -150,20 +153,20 @@ def leastPixels (w h frames : Nat) : Nat := w * h + (frames - 1) * (w * h / 16)
 
 /-- Can there be such a source, if pictures have at most so many pixels, and all frames together
     have `total`? -/
-def Request.within (r : Request) (kind : Kind) (bytes w h frames total pixels : Nat) : Bool :=
+def Request.within (r : Request) (kind : Kind) (bytes side w h frames total pixels : Nat) : Bool :=
   r.file.size ≤ bytes &&
-  1 ≤ w && w ≤ 8192 && 1 ≤ h && h ≤ 8192 && w * h ≤ pixels &&
+  1 ≤ w && w ≤ side && 1 ≤ h && h ≤ side && w * h ≤ pixels &&
   (frames = 1 || (kind.moves && 2 ≤ frames && frames ≤ 2000 && total ≤ 2 ^ 29))
 
 /-- Can every program read a source of this size? -/
 def Request.sure (r : Request) (m : Movie) : Bool :=
-  r.within m.kind (sureBytes m.kind) m.w m.h m.steps.length m.pixels m.sure &&
+  r.within m.kind (sureBytes m.kind) 8192 m.w m.h m.steps.length m.pixels m.sure &&
   !(m.kind = .webp && hasManyGroups r.file m.animated (min (m.w * m.h * m.steps.length) (2 ^ 26)))
 
 /-- May any of them read it? -/
 def Request.allowed (r : Request) (m : Movie) : Bool :=
   let moving := m.steps.length > 1 || m.cover
-  r.within m.kind (mostBytes m.kind moving) m.w m.h m.steps.length m.pixels (m.kind.most moving)
+  r.within m.kind (mostBytes m.kind moving) m.kind.side m.w m.h m.steps.length m.pixels (m.kind.most moving)
 
 /- ---- Results ---- -/
 
