@@ -1,0 +1,41 @@
+import type * as Full from "./index.mjs";
+
+export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
+export type { Accept, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode, ImageInput, ResizeOptions } from "./index.mjs";
+export type ImageFormat = Exclude<Full.ImageFormat, "avif" | "heic">;
+export type OutputFormat = Exclude<Full.OutputFormat, "avif">;
+export type ConvertOptions<F extends OutputFormat = OutputFormat> = Full.ConvertOptions<F>;
+export interface OptimizeOptions extends Omit<ConvertOptions, "format"> {
+    /** Use "svg" to consider only vector output for an SVG source. */
+    format?: OutputFormat | "svg";
+}
+export type ImageMetadata = Full.ImageMetadata<ImageFormat>;
+export type EncodedImage<F extends OutputFormat = OutputFormat> = Full.EncodedImage<F>;
+export type OriginalImage = Full.OriginalImage<ImageFormat>;
+export type RepackedImage = Full.RepackedImage;
+export type CompactSvg = Full.CompactSvg;
+export type OptimizedImage = EncodedImage | OriginalImage | RepackedImage | CompactSvg;
+
+/** Encode as the smallest of the accepted formats. There is no AVIF here. */
+export function convert<const A extends Full.Accept = undefined>(
+    input: Full.ImageInput, options: Full.AutoOptions<A>
+): Promise<EncodedImage<Full.AcceptedFormat<A, OutputFormat>>>;
+/** Encode the requested format even when it increases the file size. */
+export function convert<F extends OutputFormat>(
+    input: Full.ImageInput, options: ConvertOptions<F> & { format: F }
+): Promise<EncodedImage<F>>;
+export function convert(
+    input: Full.ImageInput, options?: ConvertOptions<"webp">
+): Promise<EncodedImage<"webp">>;
+export function convert(input: Full.ImageInput, options?: ConvertOptions): Promise<EncodedImage>;
+/** Keep the smallest acceptable file. An SVG that needs cleaning can grow. */
+export function optimize(input: Full.ImageInput, options?: OptimizeOptions | Full.AutoOptions): Promise<OptimizedImage>;
+/** Inspect source and fitted dimensions. This can require a full decode and encode. */
+export function metadata(input: Full.ImageInput, options?: Full.ResizeOptions): Promise<ImageMetadata>;
+/**
+ * Convert a few pictures so that later calls find compiled code.
+ * Call it once in the global scope of a Worker, where the time does not
+ * count towards the CPU limit of a request: `await warmUp();`
+ * It covers JPEG, PNG, WebP, GIF and SVG input with WebP output.
+ */
+export function warmUp(options?: Full.WarmUpOptions<OutputFormat>): Promise<void>;

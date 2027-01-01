@@ -1,0 +1,103 @@
+// Keep the common module warm, and let go of a large memory after use. Wasm
+// linear memory never shrinks while its instance is live. A new instance costs
+// more than what it needs itself: 20 MiB of new pages take 9 ms. The modules that write and read
+// AVIF files usually need less than 16 MiB. The library for HEIC doesn't stay.
+const limits = { core: 32 << 20, avif: 16 << 20, avifRead: 16 << 20 };
+
+// The modules for AVIF and HEIC can take 64 MiB and 48 MiB while they work, and
+// an isolate has 128 MB for everything. So less of the common module stays
+// next to them.
+const besides = 16 << 20;
+
+// A Worker request that reaches its CPU limit ends at once, usually inside a
+// codec. No exception handler runs, and the isolate serves the next request
+// with the same instances. So `running` tells whether a codec has returned.
+// If it has not, its memory is in an unknown state, as after a trap.
+export function modules(factories) {
+    let active = {}, running = false;
+
+    function reset() {
+        active = {};
+        running = false;
+    }
+    // Whether an instance ever needed more memory than it can have
+    function exhausted(instance) {
+        return !!instance._exhausted();
+    }
+    function small(name, instance, most = limits[name] ?? 0) {
+        return instance.HEAPU8.byteLength <= most && !exhausted(instance);
+    }
+    // Keep an instance unless its memory has become large.
+    function trim(name, most) {
+        if (active[name] && !small(name, active[name], most)) delete active[name];
+    }
+    function run(work) {
+        running = true;
+        const value = work();
+        running = false;
+        return value;
+    }
+    const pool = {
+        // Call `work` with instances of these modules. It may not wait for
+        // anything, nor keep them. `refused` gets the names of those that had too little memory. With `again.keeps`, the common module
+        // stays for another attempt if `work` has returned, because its blocks are free then. A new instance next to it could be too
+        // much for a Worker, which only has 128 MB: the memory of the old one stays until the garbage collector finds it.
+        async use(names, work, refused, again = {}) {
+            const found = {};
+            let returned = false;
+            // In Workers, a factory makes an instance at once, so no request waits
+            // for another one that might hit its CPU limit. In Node.js, all wait
+            // while a module compiles. A promise only tells when to ask again,
+            // and its value doesn't count.
+            do {
+                if (running) reset();
+                for (const name of names) {
+                    if (!active[name]) {
+                        const made = factories[name]();
+                        if (made instanceof Promise) await made;
+                        else active[name] = made;
+                    }
+                    found[name] = active[name];
+                }
+                // This can take the instance that was just found. Then get another one.
+                if (names.some(name => name !== "core")) trim("core", besides);
+                // The other way round, for a conversion that has written an AVIF file and needs the common module again
+                else for (const name in active) if (name !== "core") trim(name);
+                // Nothing that waits stays next to a module that is too large to stay itself.
+                if (names.some(name => !(name in limits))) for (const name in active) if (!names.includes(name)) delete active[name];
+            } while (running || names.some(name => !found[name] || active[name] !== found[name]));
+            if (found.core && again.first !== found.core) again.first = undefined;
+            try {
+                const value = run(() => work(found));
+                returned = true;
+                return value;
+            } finally {
+                // A later request can run before the caller resumes. Record
+                // memory failures here, even when the codec threw an error.
+                for (const name in found) if (exhausted(found[name])) {
+                    refused?.add(name);
+                    if (again.keeps && returned && name === "core") {
+                        again.first = found.core;
+                        found.core._try_again();
+                    } else delete active[name];
+                }
+            }
+        },
+        // The system provides linear memory page by page, when something first
+        // writes there. A conversion loses 1 ms for 3 MiB of new pages. So
+        // write to as many as common conversions need while nobody waits.
+        touch: () => pool.use(["core"], ({ core }) => {
+            const size = (8 << 20) - core.HEAPU8.byteLength, start = size > 0 && core._malloc(size);
+            if (!start) return;
+            core.HEAPU8.fill(0, start, start + size);
+            core._free(start);
+        }),
+        // `used` is an instance that once had too little memory. It doesn't stay.
+        done(used) {
+            if (running) reset();
+            if (used && active.core === used) delete active.core;
+            for (const name in active) trim(name);
+        },
+    };
+    return pool;
+}

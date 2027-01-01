@@ -1,0 +1,113 @@
+import { KotsubuError, codecError } from "./errors.mjs";
+import { readInput } from "./engine/input.mjs";
+import { modules } from "./engine/modules.mjs";
+import { createOptimizer } from "./engine/optimizer.mjs";
+import { accepted } from "./engine/accept.mjs";
+import { choices, chosen, enough, fits, look } from "./engine/options.mjs";
+import { pick } from "./engine/pick.mjs";
+import { identify, mime } from "./engine/policy.mjs";
+import { warmUp } from "./engine/warm-up.mjs";
+
+const outputs = ["webp", "png", "jpeg", "baseline-jpeg", "avif"];
+
+function invalid(message) {
+    throw new KotsubuError("INVALID_OPTIONS", message);
+}
+
+/** The numbers that the engine takes for these options, or an error. The tests of the C functions use this, too. */
+export function options(input = {}, operation, usual) {
+    if (!input || typeof input !== "object" || Array.isArray(input))
+        invalid("Expected an options object.");
+    for (const key of Reflect.ownKeys(input)) {
+        const size = key === "width" || key === "height", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || Object.hasOwn(choices, key);
+        if (operation === "metadata" ? !size : operation === "warmUp" ? key !== "format" : !known)
+            invalid("Unknown option: " + String(key));
+    }
+    const { width, height, cpuMs, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
+    for (const n of [width, height]) {
+        if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
+            invalid("Width and height must be integers from 1 to 8192.");
+    }
+    const auto = quality === "auto";
+    if (!auto && (!Number.isInteger(quality) || quality < 1 || quality > 100))
+        invalid('Quality must be an integer from 1 to 100, or "auto".');
+    if (cpuMs !== undefined && !(typeof cpuMs === "number" && cpuMs > 0))
+        invalid("The option cpuMs must be a number above 0, or Infinity.");
+    const automatic = format === "auto";
+    if (accept !== undefined && !automatic)
+        invalid('With the option accept, the format can only be "auto".');
+    if (!automatic && !outputs.includes(format) && !(operation === "optimize" && format === "svg"))
+        invalid("Unsupported output format.");
+    const ways = chosen(input);
+    if (ways < 0)
+        invalid("Expected one of these values: " + Object.entries(choices).map(([name, all]) => name + " " + all.join(", ")).join("; ") + ".");
+    if (!automatic && !fits(format, lossless))
+        invalid(`The option lossless: ${lossless} makes no sense for ${format}.`);
+    // With format "auto", the quality is about a WebP file, see pick.mjs.
+    const all = { width: width ?? 0, height: height ?? 0, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
+    return automatic ? { ...all, lossless, formats: accepted(accept) } : all;
+}
+
+// What these factories can do if the common module has all of its parts, as that of the Go package does
+const formatsOf = ({ avif, avifRead, heic }) => ({
+    reads: new Set(Object.keys(mime).filter(format => format === "avif" ? avifRead : format !== "heic" || heic)),
+    writes: new Set(outputs.filter(format => format !== "avif" || avif)),
+});
+
+/** The factories make instances of modules, and the sets have the formats that these modules read and write. */
+export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
+    const pool = modules(factories);
+    const processImage = createOptimizer(pool, writes);
+    // The format of a result unless the call says another one
+    const usual = ["webp", "avif", "jpeg", "png"].find(format => writes.has(format)) ?? "webp";
+    const missing = (what, part) => new KotsubuError("UNSUPPORTED_FORMAT", `${what} needs ${part}, or the full kotsubu entry point.`);
+    async function run(input, settings, operation) {
+        let p = options(settings, operation, usual);
+        if (p.formats) p = pick(p, { writes, usual });
+        if (p.lossless === true && p.format === "jpeg") invalid("JPEG files can't have exact pixels, and accept leaves no other format.");
+        // The metadata comes from a small picture in any format.
+        if (operation === "metadata" ? !writes.size : p.format !== "svg" && !(p.formats && writes.size) && !writes.has(p.format))
+            throw missing("This output", "kotsubu/write/" + p.format.replace("baseline-", ""));
+        const data = await readInput(input);
+        const kind = identify(data);
+        if (!kind) throw new KotsubuError("UNSUPPORTED_FORMAT", "Unrecognized image format.");
+        if (!reads.has(kind)) throw missing("This input", "kotsubu/read/" + kind);
+        if (p.format === "svg" && kind !== "svg")
+            throw new KotsubuError("UNSUPPORTED_CONVERSION", "Only SVG input can produce SVG.");
+
+        const result = await processImage(data, kind, p, operation);
+        if (result.status) throw codecError(result);
+        const { width, height, frames } = result;
+        if (operation === "metadata") {
+            if (!width || !height || !frames) throw codecError({ status: 422 });
+            return {
+                format: kind, contentType: mime[kind], byteLength: data.byteLength,
+                width, height, frames,
+                originalWidth: result.originalWidth, originalHeight: result.originalHeight,
+            };
+        }
+        if (!result.data?.length || !mime[result.kind]) throw codecError({ status: 500 });
+        const format = result.kind;
+        const contentType = mime[format];
+        if (result.path === "source")
+            return { action: "original", data: new Uint8Array(data), format, contentType };
+        if (result.path === "vector")
+            return { action: "svg", data: result.data, format, contentType };
+        if (result.path === "repacked")
+            return { action: "repacked", data: result.data, format, contentType, width, height, frames };
+        return { action: "encoded", data: result.data, format, contentType, width, height, frames };
+    }
+    const convert = (input, options) => run(input, options, "convert");
+    async function prepare(settings) {
+        const { format } = options(settings, "warmUp", usual);
+        if (format !== "auto" && format !== usual && !writes.has(format)) throw missing("This output", "kotsubu/write/" + format.replace("baseline-", ""));
+        await warmUp(convert, { reads, writes, usual, format });
+        await pool.touch();
+    }
+    return {
+        convert,
+        optimize: (input, options) => run(input, options, "optimize"),
+        metadata: (input, options) => run(input, options, "metadata"),
+        warmUp: prepare,
+    };
+}
