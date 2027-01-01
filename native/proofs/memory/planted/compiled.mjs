@@ -65,6 +65,8 @@ export default [
     ["the first changed pixel of a part isn't reduced", "shrink.c", "shrink_areas", "__builtin_ctz(marks[r.start] | 1 << 15), to", "__builtin_ctz(marks[r.start] | 1 << 15) + 1, to", wrong, "shrink_areas(39, 2, 27, 1, 5, 1, 1, 1)"],
     ["the last changed pixel of a part isn't reduced", "shrink.c", "shrink_areas", "(__builtin_clz(marks[r.end - 1] | 1) - 16);", "(__builtin_clz(marks[r.end - 1] | 1) - 16) - 1;", wrong, "shrink_areas(39, 2, 27, 1, 5, 1, 1, 1)"],
     ["only half of a group next to another color is painted again", "shrink.c", "shrink_marks", "const uint16_t across = beside | (beside >> 1 & 0x5555) | (beside << 1 & 0xaaaa);", "const uint16_t across = beside;", wrong, "shrink_marks(18, 2, 1, 1, 23)"],
+    ["a row of old pixels can stay as a line", "shrink.c", "shrink_line", "wasm_i32x4_gt(wasm_i32x4_max(rows, columns), l->line)", "wasm_i32x4_gt(columns, l->line)", wrong, "shrink_line(7)"],
+    ["a row of old brightness can stay as a line", planes, "planes_put", "wasm_v128_or(wasm_v128_or(wide, lines), ", "wasm_v128_or(wide, ", wrong, "planes_put(1, 0, 4, 23)"],
     ["a pixel of an animation can only change half as much", "shrink.c", "shrink_marks", ".each = wasm_i32x4_splat(s->each * VIDEO_ONE),", ".each = wasm_i32x4_splat(s->color * VIDEO_ONE),", wrong, "shrink_marks(18, 2, 1, 1, 23)"],
     ["nobody compares the means of 2 x 2 pixels", "shrink.c", "shrink_seen", "\tif (wasm_v128_any_true(means_too_far(l, means, old_means)))\n\t\treturn 1;\n", "", wrong, "shrink_seen(23) part 2 of 5"],
     // Both blocks are flat on this path, but they can have different colors.

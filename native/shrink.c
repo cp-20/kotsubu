@@ -307,9 +307,14 @@ sum_changes(vec v)
 /* The brightness or a color in the range of video is in units of 1 / 8192. */
 enum { VIDEO_ONE = 1 << 13 };
 INLINE vec
+video_change(Change c, vec sides, vec middle)
+{
+	return wasm_i32x4_add(wasm_i32x4_dot_i16x8(c.sides, sides), wasm_i32x4_dot_i16x8(c.middle, middle));
+}
+INLINE vec
 video_of(Change c, vec sides, vec middle)
 {
-	return wasm_i32x4_abs(wasm_i32x4_add(wasm_i32x4_dot_i16x8(c.sides, sides), wasm_i32x4_dot_i16x8(c.middle, middle)));
+	return wasm_i32x4_abs(video_change(c, sides, middle));
 }
 
 /* How far the brightness or a color of four changes goes at most */
@@ -325,6 +330,7 @@ typedef struct {
 	vec each;       /* the brightness and colors of a pixel */
 	vec pairs;      /* their sums for 2 × 2 pixels */
 	vec all;        /* and for 8 × 2 pixels: brightness, blue, red, and something without a limit */
+	vec line;       /* the sums of the brightness for four pixels in a row, and for two above each other */
 	vec bytes;      /* If no byte differs by more than this, no pixel is too far. */
 	vec green;      /* If the green of a mean of 2 × 2 pixels differs by more than this, or that of all four together,
 	                 * somebody nearly always sees it. In the other cases it isn't wrong to take the new pixels, either. */
@@ -348,6 +354,7 @@ PROMISE(needs(SLACK(s)) writes())
 		.each = wasm_i32x4_splat(s->each * VIDEO_ONE),
 		.pairs = wasm_i32x4_splat(pairs),
 		.all = wasm_i32x4_make(s->sums[0] * VIDEO_ONE, pairs, pairs, INT32_MAX),
+		.line = wasm_i32x4_splat(s->sums[0] * VIDEO_ONE),
 		.bytes = wasm_i8x16_splat(between(0, s->each * VIDEO_ONE / MOST_VIDEO, 255)),
 		.green = wasm_i32x4_splat((s->sums[0] / 3 + 1) << 8),
 		.level = wasm_i32x4_splat((int) (0xff000000 | (unsigned) (256 - level) * 0x10001)),
@@ -371,6 +378,32 @@ INLINE vec
 distance(vec now, vec old)
 {
 	return wasm_v128_or(wasm_u8x16_sub_sat(now, old), wasm_u8x16_sub_sat(old, now));
+}
+
+/* How much the brightness of four pixels changes */
+INLINE vec
+light_change(vec now, vec old)
+{
+	return video_change(change_of(now, old), PAIR16(802, 2104), PAIR16(4130, 0));
+}
+INLINE vec
+add_pairs(vec left, vec right)
+{
+	return wasm_i32x4_add(wasm_i32x4_shuffle(left, right, 0, 2, 4, 6), wasm_i32x4_shuffle(left, right, 1, 3, 5, 7));
+}
+/* Would old pixels be a line next to the new ones? In the sums of squares, a brighter row makes up for a darker one. Many groups
+ * beside each other can have the same two rows, and then somebody sees them where the picture is flat. The proofs of the compiled
+ * code have this and is_seen() apart from their callers, see shrink_line() and shrink_seen() in formulas.mjs. */
+#ifndef IS_SEEN
+#define IS_SEEN INLINE
+#endif
+IS_SEEN int
+has_line(const Limits *l, const vec now[4], const vec old[4])
+{
+	const vec a = light_change(now[0], old[0]), b = light_change(now[1], old[1]), c = light_change(now[2], old[2]), d = light_change(now[3], old[3]);
+	const vec rows = wasm_i32x4_abs(add_pairs(add_pairs(a, b), add_pairs(c, d)));
+	const vec columns = wasm_i32x4_max(wasm_i32x4_abs(wasm_i32x4_add(a, c)), wasm_i32x4_abs(wasm_i32x4_add(b, d)));
+	return wasm_v128_any_true(wasm_i32x4_gt(wasm_i32x4_max(rows, columns), l->line));
 }
 
 /* Is a single pixel too far from the old one? Usually no byte is far enough for that. */
@@ -403,10 +436,7 @@ means_too_far(const Limits *l, vec now, vec old)
 /* Does somebody see a difference between 8 × 2 pixels and the old ones? `bits` are those that differ. Each brightness and color
  * has a limit of its own, so what happens to one pixel can't make up for the change of another one. That also holds for faint
  * pixels, and another alpha always counts. The means have smaller limits: those of 2 × 2 pixels half of that, and the one of all
- * pixels even less. The proofs of the compiled code have this apart from its caller, see shrink_seen() in formulas.mjs. */
-#ifndef IS_SEEN
-#define IS_SEEN INLINE
-#endif
+ * pixels even less. That one is also the limit for the sum of each row of four pixels and of each column. */
 IS_SEEN int
 is_seen(const Limits *l, const vec now[4], const vec old[4], vec bits, vec means, vec old_means)
 {
@@ -416,7 +446,7 @@ is_seen(const Limits *l, const vec now[4], const vec old[4], vec bits, vec means
 		return 1;
 	if (wasm_v128_any_true(sums_too_far(l, change_of_pairs(now, old))))
 		return 1;
-	return any_too_far(l, now, old);
+	return has_line(l, now, old) || any_too_far(l, now, old);
 }
 
 /* Half of how far blue and red are from green, plus half a level. So gray isn't next to another level. */

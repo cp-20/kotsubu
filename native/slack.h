@@ -6,8 +6,8 @@
 /* How far values on the screen may be from the new ones. All of it comes from
  * the step for waves of brightness, so it's less than what this quality loses anyway. With zeros, only equal values stay. */
 typedef struct {
-	/* For the sum of 8 × 2 values of brightness, and at the end for those of four values of U and V.
-	 * The second one is no limit. */
+	/* For the sum of 8 × 2 values of brightness, and also for each four of them in a row and each two above each other. At the end for
+	 * those of four values of U and V. The second one is no limit. */
 	int32_t sums[4];
 	uint8_t outside[16];       /* 255 behind the picture, for four values of U, four of V, and no others */
 	uint8_t each;              /* for a value of brightness */

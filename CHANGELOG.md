@@ -15,9 +15,38 @@ fewer colors. Now the same is true for still WebP files with losses, with the sa
 | SVG, up to 1000 pixels | 206 | 4 | -4 % | -0.1 % |
 
 - A file without losses only becomes a lossy one if that is clearly smaller, because it looks better.
-- None of these files gets larger, and none of these pictures falls below 71 points of SSIMULACRA2, in front of white or black. At Q80 and Q90, one of them gets up to 1.1 % larger.
-- Pictures with half-transparent pixels take about 0.1 ms longer on average on an EPYC 9V74, and those that get smaller 0.2 to 0.5 ms. Opaque pictures take the same time, and stay the same, byte for byte.
-- **To keep the exact opacity, use `lossless: true`** or `quality: 100`. PNG, AVIF and animations keep it anyway.
+- None of these files gets larger, and none of these pictures falls below 71 points of SSIMULACRA2, in front of white or black. At Q80 and Q90, one of them gets up to
+  1.1 % larger.
+- Pictures with half-transparent pixels take about 0.1 ms longer on average on an EPYC 9V74, and those that get smaller 0.2 to 0.5 ms. Opaque pictures take the same time,
+  and stay the same, byte for byte.
+- **To keep the exact opacity, use `lossless: true`** or `quality: 100`. PNG files and animations keep it anyway. In still AVIF files with losses, it always could move
+  a little, and that stays as it is.
+
+### Smaller and better
+
+**JPEG files of screenshots and drawings get finer colors sooner, and are smaller then.** A JPEG file usually has one color for 2 × 2 pixels. If a picture needed more than
+quality 82 to look good with that, it got the color of each pixel instead. Now this starts at 77, because such files need less quality for the same look. Of 1,217 files
+from public screenshots and drawings, with up to 360 and 1000 pixels and without `quality`, 123 change:
+
+| | 0.14.0 | 0.15.0 |
+| --- | ---: | ---: |
+| Bytes of the 123 files | | -5.5 % |
+| Points (SSIMULACRA 2), on average | 77.6 | 77.1 |
+| Files with less than 71 points | 8 | 4 |
+
+- At the same points, 41 of them are over 5 % smaller and 19 over 5 % larger. Together, all drawings get 0.3 % smaller with up to 360 pixels and 0.6 % with up to 1000, and all
+  screenshots 0.3 %.
+- With `colors: "simple"` or `"fine"`, you decide it yourself, as before. Photos from JPEG files stay as they are, and so does the time.
+
+**Nearly empty pages from JPEG files take about a quarter of the bytes as WebP.** Of 518 public JPEG files, two scans are like that, and with up to 360 pixels they take 48 and 60
+bytes instead of 216 and 198. If there is hardly anything in the picture, the encoder now makes a file without losses as well, and takes the smaller one. All other files
+stay the same, byte for byte. This takes about 0.45 ms more, so larger pages only get it if there is time: with up to 1000 pixels, they need a higher
+[`cpuMs`](docs/api.md#how-long-a-conversion-should-take) or `effort: "small"`.
+
+**Animated WebP files with losses leave fewer lines behind on flat places.** The encoder keeps what is on the screen if the new picture hardly differs. Two rows that
+changed in opposite directions could stay, and looked like a thin line. Now there are also limits for each four pixels in a row and each two above each other. For 233
+public animations with up to 360 pixels, files at quality 80 get 0.1 % larger together, and the points (SSIMULACRA 2) 0.01 higher on average. On an EPYC 9V74, it takes
+0.4 % more time.
 
 ## 0.14.0
 

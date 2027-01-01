@@ -4036,6 +4036,12 @@ proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 5], [1
     const prepare = m => {
         m.values = samples(m, "x", IN, 24);
         m.old = samples(m, "old", OUT, 6 * quarter);
+        // In some examples, two rows or columns beside each other change by a few levels in opposite directions.
+        m.choose = () => {
+            if (random.often(25)) return {};
+            const few = random.between(1, Math.max(1, step >> 2)), isRow = random.often(50), away = i => i > 15 ? random.between(-1, 1) : ((isRow ? i < 8 : i % 2) ? 1 : -1) * random.between(few - 1, few);
+            return Object.fromEntries(places.flatMap((place, i) => { const x = random.between(few, 255 - few); return [[`x${i}`, x], [`old${place}`, x + away(i)]]; }));
+        };
         return [IN, OUT, blocks, block, colors, step];
     };
     for (const m of execute(prepare)) {
@@ -4043,7 +4049,7 @@ proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 5], [1
         const tints = [16, 20].map(at => many(4, i => i < colors ? away[at + i] : word(0)));
         const limits = [...light.map(x => within(x, -(step >> 2), step >> 2)), ...tints.flat().map(x => within(x, -(step >> 3), step >> 3)),
             ...many(4, i => within(light[2 * i].add(light[2 * i + 1]).add(light[2 * i + 8].add(light[2 * i + 9])), -(step >> 1), step >> 1)),
-            allWithin([f0.add(f2).add(f1.add(f3))], Math.floor(step / 3)), allWithin([16, 20].flatMap(at => inFours(...[m.values, old].map(list => many(4, i => i < colors ? list[at + i] : byte(0))))), Math.floor(colors * step / 32))];
+            allWithin([f0, f1, f2, f3, ...many(8, i => light[i].add(light[i + 8])), f0.add(f2).add(f1.add(f3))], Math.floor(step / 3)), allWithin([16, 20].flatMap(at => inFours(...[m.values, old].map(list => many(4, i => i < colors ? list[at + i] : byte(0))))), Math.floor(colors * step / 32))];
         // A question for each limit, as in shrink_marks: if the block isn't new, it holds, and if it isn't old, one of them doesn't.
         const after = m.read(OUT, 6 * quarter), inOne = list => Concat(list), its = inOne(places.map(i => after[i])), same = its.eq(inOne(old)), isTaken = its.eq(inOne(m.values));
         for (const limit of limits) yield Or(isTaken, limit);
@@ -5107,25 +5113,27 @@ const lanesOfVector = vector => many(4, k => pixelOf(vector.slice(4 * k, 4 * k +
 /** What is_seen() gets for a step, see Limits in shrink.c */
 function limitsOfStep(step) {
     const each = (step >> 2) * 8192, pairs = step * 4096, bytes = Math.min(255, Math.floor(each / 7196));
-    return [...many(4, () => each), ...many(4, () => pairs), Math.floor(step / 3) * 8192, pairs, pairs, 2 ** 31 - 1, ...many(4, () => bytes * 0x1010101), ...many(4, () => Math.floor(Math.floor(step / 3) / 3) + 1 << 8)];
+    return [...many(4, () => each), ...many(4, () => pairs), Math.floor(step / 3) * 8192, pairs, pairs, 2 ** 31 - 1, ...many(4, () => Math.floor(step / 3) * 8192), ...many(4, () => bytes * 0x1010101), ...many(4, () => Math.floor(Math.floor(step / 3) / 3) + 1 << 8)];
 }
 
 /** A group of 8 × 2 pixels for an example: all are equal, differ too little, only in what is transparent, only in their color, only in their
  * brightness, in any way, in their color as a whole, a lot in their brightness and a bit in their color, everywhere by the same few levels, red
- * and green of the same brightness change places, and every other pixel is faint, it's only in blue and red that nobody sees, or a few pixels are
- * a bit too blue. Returns the new and the old value of pixel i. */
-function someChange(step) {
-    const bluer = Math.ceil(step / 22), tooBlue = Math.min(255, Math.floor((step >> 2) * 8192 / 3598) + 1), kind = random.some(12), faint = random.one([0x01000000, 0x80000000, 0xfe000000, 0xff000000]), few = random.between(1, 8), any = bits => random.some(2 ** bits);
+ * and green of the same brightness change places, and every other pixel is faint, it's only in blue and red that nobody sees, a few pixels are
+ * a bit too blue, or two rows or columns beside each other change by the same few levels in opposite directions. Returns the new and the old value of pixel i. */
+function someChange(step, kind = random.some(14)) {
+    const bluer = Math.ceil(step / 22), tooBlue = Math.min(255, Math.floor((step >> 2) * 8192 / 3598) + 1), faint = random.one([0x01000000, 0x80000000, 0xfe000000, 0xff000000]), few = random.between(1, 8), less = Math.min(few, step >> 2), any = bits => random.some(2 ** bits);
     return i => {
         const value = any(kind === 2 ? 24 : 32), gray = 0xff000000 + (value & 0xfe) * 0x10101, middle = 0xff404040 + (value & 0x3f) * 0x10101;
         return [[value, value], [gray, gray + (random.often(10) ? 0x10101 : 0)], [value, any(24)], [value - value % 256, value - value % 256 + (random.often(20) ? Math.ceil(step / 4) : 0)], [gray, 0xff000000 + any(8) * 0x10101], [value, any(32)], [middle - bluer, middle + bluer], [middle, middle + 0x404041], [middle, middle + few * 0x10101],
             [i & 1 ? 0xff0000 + faint : 0xff008200, i & 1 ? 0x008200 + faint : 0xffff0000], [any(24), any(8) * 0x10001],
-            [gray - (value & 0xfe), gray - (value & 0xfe) + (random.often(20) ? tooBlue : 0)]][kind];
+            [gray - (value & 0xfe), gray - (value & 0xfe) + (random.often(20) ? tooBlue : 0)],
+            [middle, middle + (i < 8 ? less : -less) * 0x10101], [middle, middle + (i % 2 ? less : -less) * 0x10101]][kind];
     };
 }
 
 // Nobody sees the change of 8 × 2 pixels if everything is within its limit: the alpha of each pixel stays, and the green of the means of
-// 2 × 2 pixels, the brightness and both colors of each pixel, and those of 2 × 2 and of all pixels together change only a bit. This is a question
+// 2 × 2 pixels, the brightness and both colors of each pixel, and those of 2 × 2 and of all pixels together change only a bit. There is
+// no line either, see shrink_line(). This is a question
 // for each limit, because all of them together are too hard: if the answer is no, it holds, and if it's yes, one doesn't.
 proof("CANVAS", inParts(5, [4, 7, 23, 283].map(step => [step])), function* shrink_seen(execute, step) {
     const VIDEO = [[802, 4130, 2104], [3598, -2384, -1214], [-585, -3013, 3598]];
@@ -5135,9 +5143,15 @@ proof("CANVAS", inParts(5, [4, 7, 23, 283].map(step => [step])), function* shrin
             const change = someChange(step);
             return Object.fromEntries(many(16, change).flatMap(([a, b], i) => [[`x${i}`, a], [`old${i}`, b]]));
         };
+        m.replaced.has_line = (limits, now, old) => {
+            m.line = { answer: m.unknown("line", 1), vectors: [m.read(limits, 24, 32), m.read(now, 16, 32), m.read(old, 16, 32)] };
+            return ZeroExt(31, m.line.answer);
+        };
         return [IN, ABOVE, step];
     };
     for (const m of execute(prepare)) {
+        if (m.line) yield* zip(m.line.vectors.flat(), [limitsOfStep(step).map(word), m.now, m.old].flat());
+        const noLine = m.line ? [m.line.answer.eq(0)] : [];
         const [now, old] = [m.now, m.old].map(all => all.map(parts)), isSeen = m.returned.ne(0);
         const [greens, olds] = [m.now, m.old].map(all => meansOfGroup(all).map(([, green]) => Concat(byte(0), byte(0), green, byte(0)))), changes = zip(greens, olds).map(([a, b]) => a.sub(b));
         const inOrder = ([a, b, c, d]) => a.add(c).add(b.add(d));
@@ -5165,7 +5179,7 @@ proof("CANVAS", inParts(5, [4, 7, 23, 283].map(step => [step])), function* shrin
         const always = simplify(m.returned).value;
         if (always === 1n) {
             // The code has asked for the reasons in this order, and the last one is right. That is enough, and all of them would be too hard.
-            const [reasons, steps] = [[alphas], [means], [sums, cuts]][m.path.length - 1];
+            const [reasons, steps] = [[alphas], [means], [sums, cuts], [noLine]][m.path.length - 1];
             yield [Not(And(reasons)), BoolVal(true), steps];
         } else {
             for (const limit of [...alphas, ...means]) yield limit;
@@ -5175,8 +5189,24 @@ proof("CANVAS", inParts(5, [4, 7, 23, 283].map(step => [step])), function* shrin
                 yield [Or(Not(isSeen), Not(And(within))), BoolVal(true), single];
             }
             for (const limit of sums) yield [limit, BoolVal(true), cuts];
+            yield* noLine;
         }
         yield ULE(m.returned, 1);
+    }
+});
+
+// Old pixels would be a line if the brightness of four in a row, or of two above each other, changes by more than all 16 may together.
+proof("CANVAS", [[4], [7], [23], [283]], function* shrink_line(execute, step) {
+    const prepare = m => {
+        [m.now, m.old] = [["x", IN], ["old", ABOVE]].map(([name, address]) => samples(m, name, address, 16, 32));
+        m.choose = () => Object.fromEntries(many(16, someChange(step, random.often(50) ? random.between(12, 13) : undefined)).flatMap(([a, b], i) => [[`x${i}`, a], [`old${i}`, b]]));
+        return [IN, ABOVE, step];
+    };
+    for (const m of execute(prepare)) {
+        const away = zip(m.now, m.old).map(([a, b]) => zip(parts(a), parts(b)).slice(0, 3).map(([x, y]) => whole(x).sub(whole(y)))), brighter = away.map(([blue, green, red]) => blue.mul(802).add(red.mul(2104)).add(green.mul(4130)));
+        const rows = many(4, i => brighter.slice(4 * i, 4 * i + 4)).map(([a, b, c, d]) => a.add(b).add(c.add(d))), columns = many(8, i => brighter[i].add(brighter[i + 8]));
+        const cuts = [away.flat(), brighter].map(list => list.map(term => ({ term })));
+        yield [m.returned, oneIf(Or([...rows, ...columns].map(x => Not(absolute(x).le(Math.floor(step / 3) * 8192))))), cuts];
     }
 });
 
@@ -5209,7 +5239,7 @@ proof("CANVAS", [[17, 1, 2, 1, 23], [5, 2, 2, 1, 7], [18, 2, 1, 1, 23], [8, 2, 8
         m.asked = [];
         m.replaced.is_seen = (limits, now, old, bits, means, before) => {
             const answer = m.unknown(`answer${m.asked.length}`, 1);
-            m.asked.push({ answer, vectors: [m.read(limits, 20, 32), m.read(now, 16, 32), m.read(old, 16, 32), ...[bits, means, before].map(lanesOfVector)] });
+            m.asked.push({ answer, vectors: [m.read(limits, 24, 32), m.read(now, 16, 32), m.read(old, 16, 32), ...[bits, means, before].map(lanesOfVector)] });
             return ZeroExt(31, answer);
         };
         m.marks = samples(m, "mark", LAST, words * h, 16);

@@ -1456,6 +1456,15 @@ shrink_seen(const vec *now, const vec *old, int step)
 	return is_seen(&l, now, old, bits, means_of(now), means_of(old));
 }
 
+/* Would the old ones of 8 × 2 pixels be a line next to the new ones? */
+PROVE int
+shrink_line(const vec *now, const vec *old, int step)
+{
+	const Slack slack = slack_of(step, 4);
+	const Limits l = limits_of(&slack);
+	return has_line(&l, now, old);
+}
+
 PROVE int
 shrink_marks(const uint8_t *canvas, const uint16_t *differs, uint8_t *screen, int w, int h, int x, int y, int columns, int rows, int step, uint16_t *marks)
 {

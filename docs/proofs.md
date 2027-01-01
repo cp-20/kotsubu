@@ -657,8 +657,12 @@ The encoder has stricter limits for what it leaves out: for the brightness and b
 of each pixel, and for their means in 2 × 2 and in 8 × 2 pixels
 ([slack.h](../native/slack.h)). The squares of 2 × 2 begin at even columns and rows. If the
 pixels of a square change in opposite directions, its mean changes less, or not at all. So
-a flat area can stay flat, although the new picture has a weak pattern there. This table
-has two examples, with the largest contrast that our encoder leaves out:
+a flat area can stay flat, although the new picture has a weak pattern there. Without
+another limit, two rows that change in opposite directions could also stay as a line on a
+flat place. So the brightness of each four pixels in a row, and of each two above each
+other, has the same limit as that of all 8 × 2 pixels. [A test](../test/lines.test.mjs)
+looks for lines that stay. This table has two examples, with the largest contrast that our
+encoder leaves out:
 
 | Quality | Single pixels that alternate: gray | Red, green, blue | Stripes of two columns, from an even one: gray | Red, green, blue |
 | ---: | ---: | --- | ---: | --- |

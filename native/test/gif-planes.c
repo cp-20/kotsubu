@@ -124,20 +124,23 @@ check_changes(const char *name, Rect r, const uint16_t *marks, const uint32_t *b
 		fail("%s: wrong rectangle for the changes", name);
 }
 
-/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slack_of() in slack.h. */
+/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slack_of() in slack.h. Four values of a
+ * row and two above each other have the same limit as all 16. */
 static int
 looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
 {
-	int sums[3] = { 0 }, pairs[4] = { 0 }, columns = 0;
+	int sums[3] = { 0 }, pairs[4] = { 0 }, fours[4] = { 0 }, twos[8] = { 0 }, columns = 0;
 	for (int i = 0; i < 16; i++) {
 		const int at = smaller(y + i / 8, h - 1) * w + smaller(x + i % 8, w - 1), d = (int) (a[at] & 255) - (int) (b[at] & 255);
 		sums[0] += d;
 		pairs[i / 2 % 4] += d;
+		fours[i / 4] += d;
+		twos[i % 8] += d;
 		if (4 * abs(d) > step)
 			return 0;
 	}
 	for (int i = 0; i < 4; i++)
-		if (2 * abs(pairs[i]) > step)
+		if (2 * abs(pairs[i]) > step || 3 * abs(fours[i]) > step || 3 * abs(twos[i]) > step || 3 * abs(twos[i + 4]) > step)
 			return 0;
 	for (int i = x; i < x + 8 && i < w; i += 2, columns++)
 		for (int c = 1; c < 3; c++) {

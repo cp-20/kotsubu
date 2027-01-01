@@ -482,7 +482,10 @@ looks_same(const Slack *s, vec light, vec old, vec colors, vec before)
 	const vec zero = SPLAT32(0), four = wasm_i32x4_extadd_pairwise_i16x8(pairs), tints = wasm_i32x4_extadd_pairwise_i16x8(pairs_away(now, then));
 	const vec two = wasm_i32x4_add(wasm_i32x4_shuffle(four, tints, 0, 1, 4, 5), wasm_i32x4_shuffle(four, zero, 2, 3, 4, 4));
 	const vec sums = wasm_i32x4_add(two, wasm_i32x4_shuffle(two, zero, 1, 4, 4, 4));
-	return !wasm_v128_any_true(wasm_v128_or(wide, wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums))));
+	/* Four pixels of a row, and two above each other: they would be a line, see has_line() in shrink.c */
+	const vec columns = wasm_i16x8_sub(wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(light), wasm_u16x8_extend_high_u8x16(light)), wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(old), wasm_u16x8_extend_high_u8x16(old)));
+	const vec lines = wasm_v128_or(wasm_i32x4_gt(wasm_i32x4_abs(four), wasm_i32x4_splat(s->sums[0])), wasm_i16x8_gt(wasm_i16x8_abs(columns), wasm_i16x8_splat(s->sums[0])));
+	return !wasm_v128_any_true(wasm_v128_or(wasm_v128_or(wide, lines), wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums))));
 }
 
 /* Store the values of a block: two rows of brightness, and four values of U

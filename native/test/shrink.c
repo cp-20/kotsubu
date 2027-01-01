@@ -172,12 +172,13 @@ same_marks(const uint16_t *marked, const uint16_t *want, int w, int h, Rect r)
 }
 
 /* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slack_of() in slack.h. There is
- * one more limit for the green of the means of 2 × 2 pixels, and for its sum. Behind the last column and row, these go on. */
+ * one more limit for the green of the means of 2 × 2 pixels, and for its sum. Four pixels of a row and two above each other
+ * have the same limit for their brightness as all 16. Behind the last column and row, these go on. */
 static int
 looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
 {
 	const int one = 8192;
-	int sums[3] = { 0 }, pairs[3][4] = { 0 }, green = 0;
+	int sums[3] = { 0 }, pairs[3][4] = { 0 }, fours[4] = { 0 }, columns[8] = { 0 }, green = 0;
 	for (int i = 0; i < 4; i++) {
 		int p[4], q[4];
 		mean_at(a, w, h, x + 2 * i, y, p);
@@ -201,10 +202,12 @@ looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step
 				return 0;
 			sums[k] += one_pixel;
 			pairs[k][i % 8 / 2] += one_pixel;
+			if (!k)
+				fours[i / 4] += one_pixel, columns[i % 8] += one_pixel;
 		}
 	}
 	for (int i = 0; i < 12; i++)
-		if (2 * abs(pairs[i / 4][i % 4]) > step * one)
+		if (2 * abs(pairs[i / 4][i % 4]) > step * one || abs(i < 4 ? fours[i] : columns[i - 4]) > step / 3 * one)
 			return 0;
 	return abs(sums[0]) <= step / 3 * one && 2 * abs(sums[1]) <= step * one && 2 * abs(sums[2]) <= step * one;
 }
