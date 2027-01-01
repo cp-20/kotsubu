@@ -76,6 +76,8 @@ a prediction costs, and no longer only looks at its errors. Without `quality`, f
 - Animations that keep their size stay the same, byte for byte, and so do still pictures, `effort: "fast"` and `"small"`, and files without losses. There is less other work then,
   and the same change would take 10 % more time.
 
+**Workers get 2 to 4 KB larger** after gzip for all of this: with `kotsubu/webp`, 360 KB instead of 358, and with everything 1,153 instead of 1,149. One with `kotsubu/cloudflare` has everything.
+
 ### Fixed
 
 - A damaged AVIF file that is a grid of pictures could make the reader free a place in memory which was never its own. Then the
