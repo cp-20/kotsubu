@@ -141,13 +141,12 @@ rules](../native/proofs/Spec/Results.lean) count:
   this release, we judged 5,328 random results. 26 were refused, nearly all of them lossy WebP
   files from photos of 1 to 60 pixels, most of them after memory had run out. Of 24,329 random
   photos as lossy WebP, 12 were refused.
-- **Public pictures:** on January 1, 2027, we judged the 6,630 files that version 0.13.0 makes
-  from 858 public pictures: WebP and JPEG, up to 360 and 1000 pixels wide, at Q80 and Q90. **17 of
-  them are slightly beyond the limits.** 16 are WebP files made from photos in JPEG or lossy
-  WebP files, the same as in version 0.12.0. In 1 to 17 blocks each, they lose up to 18 % more detail
-  than allowed, nearly always in brightness. The last one is a recording that version 0.12.0
-  refused, because it was too long: one block of it loses 7 % more. Six files of three more such
-  recordings aren't judged, because the copies that our tool compares them with are too large for it.
+- **Public pictures:** on January 1, 2027, we judged the 6,636 files that version 0.14.0 makes
+  from 873 public pictures: WebP and JPEG, up to 360 and 1000 pixels wide, at Q80 and Q90. **17 of
+  them are slightly beyond the limits,** the same as in version 0.13.0. 16 are WebP files made from photos in JPEG or lossy
+  WebP files. In 1 to 17 blocks each, they lose up to 18 % more detail
+  than allowed, nearly always in brightness. The last one is a recording: one block of it loses 7 % more.
+  340 of these files are animations, and of each one, we judged up to 4 screens.
   Four pictures don't count, because their addresses give other files now: `phone/004`,
   `phone/016`, `scans/008` and `scans/010`. More than 900 of these files come from SVG files. We compared
   them with our own drawing, so for them, this only checks what the compression loses.
