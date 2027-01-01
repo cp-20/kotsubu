@@ -4,7 +4,7 @@
 
 /* Below the first one, letters look worse than the points say. With one color for 2 x 2 pixels, more quality hardly helps thin colored lines, so above the
  * second one, a file has the color of each pixel if it may. */
-enum { LEAST_JPEG = 60, MOST_SHARED_JPEG = 82, MOST_JPEG = 88 };
+enum { LEAST_JPEG = 60, MOST_SHARED_JPEG = 76, MOST_JPEG = 88 };
 
 /* A quality. `halved` says whether the file has one color for 2 x 2 pixels, which this can change to the color of each pixel if it `may_change`. If the
  * picture is too small for a guess, the quality is the `usual` one. */

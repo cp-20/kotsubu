@@ -545,7 +545,7 @@ Q60 and Q88. Animations start with the quality that their first frame needs: Web
 much has changed later and a frame needs more, the rest gets a higher one, but never a lower one. Pictures with less than 16 of these squares get Q80 as WebP, Q75 as JPEG
 and Q69 as AVIF.
 
-A JPEG file usually has one color for 2 × 2 pixels. If a picture wouldn't look good with that at Q82, its file gets the color of each
+A JPEG file usually has one color for 2 × 2 pixels. If a picture wouldn't look good with that at Q76, its file gets the color of each
 pixel, for example for thin red lines. With `colors: "simple"` or `"fine"`, the colors stay as you say, and only the quality follows
 the picture. JPEG files as sources nearly always keep one color for 2 × 2 pixels.
 

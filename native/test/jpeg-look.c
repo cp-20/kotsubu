@@ -32,16 +32,16 @@ check(void)
 		changed++;
 		if (!before || !may_change)
 			fail("%d x %d: other colors than those that it has to have", width, height);
-		for (int q = 60; q <= 82; q++)
+		for (int q = 60; q <= 76; q++)
 			if (jpeg_points(&look, 1, q) >= 75)
 				fail("%d x %d: the color of each pixel, but one for 2 x 2 is good enough at %d", width, height, q);
 	}
-	const int most = halved && may_change ? 82 : 88;
+	const int most = halved && may_change ? 76 : 88;
 	if (quality < 60 || quality > most)
 		fail("%d x %d: quality %d of at most %d", width, height, quality, most);
 	else if (quality < most && jpeg_points(&look, halved, quality) < 75)
 		fail("%d x %d, halved %d: quality %d of at most %d is too low", width, height, halved, quality, most);
-	else if (quality == 82 && most == 82 && jpeg_points(&look, 1, 82) < 75)
+	else if (quality == 76 && most == 76 && jpeg_points(&look, 1, 76) < 75)
 		fail("%d x %d: one color for 2 x 2 pixels isn't good enough", width, height);
 	for (int q = 60; q < quality; q++)
 		if (jpeg_points(&look, halved, q) >= 75)
