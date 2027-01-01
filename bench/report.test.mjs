@@ -40,7 +40,7 @@ function made() {
             picture(1, "photos", { s360: { ...at([4, 10_000, 80, 6e6], [40, 20_000, 70, 3e7]), fast: [3, 11_000], k80: [12_000, 82] }, auto: { k: [5900, 78, "avif"], o: [10_000, 12_000, 70, 60_000], usual: [8000, 76] }, s1000: at([8, 50_000, 80, 6e6], [90, 40_000, 75, 3e7]) }),
             picture(2, "photos", { s360: { ...at([6, 10_000, 78, 6e6]), fast: [4.9, 11_000] }, s1000: at([9, 50_000, 80, 6e6]), errors: { o: "TIMEOUT" } }),
             picture(3, "screens", { format: "png", s360: { ...at([2, 5_000, 90, 6e6], [4, 5_000, -50, 3e7]), k80: [5000, 90] }, auto: { k: [3000, 80, "webp"], o: [4000, null, 60, 9000], usual: [3000, 70] }, s1000: at([3, 9_000, 90, 6e6], [20, 9_000, 80, 3e7]) }),
-            picture(4, "recordings", { format: "gif", frames: 20, s360: at([20, 50_000, null, 9e6], [2000, 100_000, null, 9e8]), s1000: at([30, 60_000, null, 9e6], [3000, 60_000, null, 9e8]) }),
+            picture(4, "recordings", { format: "gif", frames: 20, s360: { ...at([20, 40_000, null, 9e6], [2000, 100_000, null, 9e8]), k80: [50_000, null] }, s1000: at([30, 60_000, null, 9e6], [3000, 60_000, null, 9e8]) }),
         ],
         table: [{ width: 128, format: "webp", kind: "photos", k: 1, o: 20, kBytes: 3000, oBytes: 3500 }],
     });
@@ -64,7 +64,7 @@ test("both READMEs give the numbers of the reference", () => {
         for (const sentence of wanted) assert(sentence instanceof RegExp ? sentence.test(text) : text.includes(sentence), `${file} should say: ${sentence}`);
     }
     // Each number that they name has to change a sentence of both.
-    const each = (size, who, i, by) => copy => copy.pictures.forEach(p => { if (p[size][who]) p[size][who][i] *= by; }), said = data => sentences(data, null), changes = [
+    const each = (size, who, i, by) => copy => copy.pictures.forEach(p => { if (p[size][who]) p[size][who][i] *= by; if (p[size].k80 && who === "k" && i === 1) p[size].k80[0] *= by; }), said = data => sentences(data, null), changes = [
         copy => copy.version = "9.9.8", copy => copy.other.name = "a third", copy => copy.cloud.factor *= 3, copy => copy.pictures.pop(),
         ...["k", "o"].flatMap(who => [each("s1000", who, 0, 1.5), ...[0, 1, 3].map(i => each("s360", who, i, 1.5)), copy => copy.pictures.forEach(p => { if (p.auto) (who === "k" ? p.auto.usual : p.auto.o)[0] *= 1.5; })]),
     ];
@@ -108,7 +108,7 @@ test("format and quality auto next to files that look as good", async () => {
     photo.s360.auto = [4.5, 6000, "avif"]; photo.s360.avif = [300, 12_000]; screen.s360.auto = [6, 3000, "webp"]; film.s360.auto = [20, 50_000, "avif"];
     const auto = automatic(timed(some), 2);
     assert.deepEqual({ ...auto, bytes: auto.bytes.map(v => +v.toFixed(3)), avifs: +auto.avifs.toFixed(2) }, { count: 2, bytes: [.67, 1, 1.2], avifs: 1.03, time: [9, 600], within: [.25, .25, 0], picked: .5 });
-    // Without a quality: the photo has 80 % of the bytes, the screenshot 75 % and the animation, which has no points, 50 %.
+    // Without a quality: the photo has 80 % of the bytes, the screenshot 75 % and the animation, which has no points, 50 % with quality 80, and not 40 %.
     assert.deepEqual(alike(timed(some)), { count: 2, bytes: .75, points: 73, good: 1, least: 70, quality: 65, without: 5.25 });
     assert.equal(automatic(timed(some).map(p => ({ ...p, auto: undefined })), 2), undefined);
     await open(some, ({ all, text }) => {
@@ -121,7 +121,7 @@ test("format and quality auto next to files that look as good", async () => {
         assert.deepEqual(all("#files .formats strong").map(e => e.textContent), ["−20%", "−25%", "−50%"]);
         // Always open, and with only a line for each format
         const last = all("main section").at(-1);
-        assert.equal(all(":scope > .scroll tr", last).length, 2 + 3);
+        assert.equal(all(":scope > .scroll tr", last).length, 2 + 4);
         assert.match(text(":scope > .scroll", last), /JPEG\D*82\D*70\D*12,000\D*20,000\D*−40%/);
     });
     assert(sentences(some, null)["README.md"].some(s => String(s).includes('gives AVIF files, 25% do. A still picture then usually takes 33% fewer bytes than a WebP file of another that looks as good. An AVIF file of that one takes 600 ms.')));

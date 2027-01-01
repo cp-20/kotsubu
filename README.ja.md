@@ -134,15 +134,15 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 | | 全体 | JPEG | PNG | WebP | AVIF | GIF | SVG |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 速度 | **10×** | 13× | 8.3× | 7.2× | 6.8× | 106× | 9.6× |
-| メモリ | **−76%** | −78% | −76% | −76% | −60% | −88% | −76% |
-| 同じ見た目でのファイルサイズ | **−17%** | −14% | −20% | −18% | – | −11% | −37% |
+| 速度 | **10×** | 13× | 8.2× | 7.2× | 6.8× | 120× | 9.9× |
+| メモリ | **−76%** | −76% | −76% | −76% | −60% | −93% | −76% |
+| 同じ見た目でのファイルサイズ | **−18%** | −14% | −21% | −19% | – | −14% | −44% |
 
-Kotsubu 0.12.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で7.2ms (wasm-image-optimizationは76ms)、1000×1000ピクセル以内で12ms (同330ms) です。
+Kotsubu 0.13.0とwasm-image-optimization 2.0.15を、公開画像1,647枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で7.0ms (wasm-image-optimizationは74ms)、1000×1000ピクセル以内で12ms (同320ms) です。
 
-AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで66%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと54%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう23%小さくなります。wasm-image-optimizationでAVIFを作ると409msかかります。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで67%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと54%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう25%小さくなります。wasm-image-optimizationでAVIFを作ると405msかかります。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
 
-[サーバーでは、sharpやFFmpegの5.6倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
+[サーバーでは、sharpやFFmpegの5.7倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 
 [ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の数字を見られます。[自分で測ることもできます](bench/README.md)。
 

@@ -14,11 +14,12 @@ export function headline(data) {
 }
 
 /** Files that look equally good: our WebP file without a quality as a part of the one of the other package, the points of ours, how many
-    have at least 71, and how large the other one's files are without a number. An animation has no points, so both have quality 80 there. */
+    have at least 71, and how large the other one's files are without a number. An animation has no points, so both have quality 80 there:
+    ours without a quality would only be smaller because it looks a little worse. */
 export function alike(list) {
     const some = list.filter(p => p.auto), points = some.map(p => p.auto.usual[1]), films = both(list).filter(p => p.frames > 1);
     return {
-        count: some.length, bytes: median([...some.map(p => p.auto.o[0] === null ? NaN : p.auto.usual[0] / p.auto.o[0]), ...films.map(p => p.ours[1] / p.theirs[1])]), points: median(points), good: points.filter(v => v >= 71).length, least: Math.min(...points),
+        count: some.length, bytes: median([...some.map(p => p.auto.o[0] === null ? NaN : p.auto.usual[0] / p.auto.o[0]), ...films.map(p => (p.s360.k80 ?? [p.ours[1]])[0] / p.theirs[1])]), points: median(points), good: points.filter(v => v >= 71).length, least: Math.min(...points),
         quality: median(some.map(p => p.auto.o[2] ?? NaN)), without: median(some.map(p => p.auto.o[3] / p.auto.usual[0])),
     };
 }
