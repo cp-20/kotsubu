@@ -27,17 +27,17 @@ fewer colors. Now the same is true for still WebP files with losses, with the sa
 **JPEG files of screenshots and drawings get finer colors sooner, and are smaller then.** A JPEG file usually has one color for 2 × 2 pixels. If a picture needed more than
 quality 82 to look good with that, it got the color of each pixel instead. Now this starts at 77, because such files need less quality for the same look. That is
 only for pictures from PNG, SVG, GIF, BMP and lossless WebP files. For those from JPEG, AVIF, HEIC, TIFF and lossy WebP files, it stays at 82. Of 1,524 files
-from public screenshots, drawings and icons, with up to 360 and 1000 pixels and without `quality`, 140 change:
+from public screenshots, drawings and icons, with up to 360 and 1000 pixels and without `quality`, 139 change:
 
 | | 0.14.0 | 0.15.0 |
 | --- | ---: | ---: |
-| Bytes of the 140 files, on average | | -5.6 % |
+| Bytes of the 139 files, on average | | -5.6 % |
 | Points (SSIMULACRA 2), on average | 77.4 | 76.9 |
 | Files with less than 71 points | 11 | 7 |
 
 - They change by -21 to +13 %. For 1,217 of all files, we also compared the same points: 41 are over 5 % smaller then, and 19 over 5 % larger. Together, all drawings get 0.3 %
   smaller with up to 360 pixels and 0.6 % with up to 1000, and all screenshots 0.3 %.
-- One screenshot gets worse, and larger by 3.4 %: from 73.2 to 70.7 points, with up to 1000 pixels. JPEG files of photos that come from JPEG files stay as they are.
+- One screenshot gets worse, and larger by 3.4 %: from 73.2 to 70.7 points, with up to 1000 pixels.
 - With `colors: "simple"` or `"fine"`, you decide it yourself, as before. The time stays the same.
 
 **Animated WebP files with losses leave fewer lines behind on flat places.** The encoder keeps what is on the screen if the new picture hardly differs. Two rows that
@@ -51,12 +51,12 @@ public animations with up to 360 pixels, files at quality 80 get 0.1 % larger to
 | --- | ---: | ---: | ---: | ---: |
 | WebP, the usual format | -0.6 % | -0.6 % | 81.9 → 81.9 | 40 → 40 |
 | `accept` with AVIF and WebP | -0.0 % | -0.1 % | 82.2 → 82.2 | 28 → 28 |
-| `format: "jpeg"` | -0.3 % | -0.4 % | 78.6 → 78.5 | 28 → 26 |
+| `format: "jpeg"` | -0.3 % | -0.3 % | 78.6 → 78.5 | 28 → 26 |
 | `format: "avif"` | 0.0 % | 0.0 % | 79.7 → 79.7 | 26 → 26 |
 
 With 1000 pixels, WebP files are 0.6 % smaller on average, files with `accept` 0.1 % and JPEG files 0.3 %, with the same points within 0.1.
 
-**Workers get about 2 KB larger** after gzip, because of the soft edges: with `kotsubu/webp`, 357 KB instead of 355.
+**Workers get 2 to 3 KB larger** after gzip, mostly because of the soft edges: with `kotsubu/webp`, 358 KB instead of 355.
 
 ## 0.14.0
 
