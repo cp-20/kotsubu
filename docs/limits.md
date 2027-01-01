@@ -116,6 +116,29 @@ picture, and no Worker or object that we have a log of took too long. These are 
   know it yet. We have no message of these errors.
 - **The cache only works on a domain of your own.** On `workers.dev`, expect that each request makes its picture again.
 
+**A photo with 200 megapixels became an AVIF file in 2.5 s, also on the free plan.** On 2027-01-02, we sent 12 more requests to the [Worker of the README](../README.md#in-a-cloudflare-worker) with version
+0.16.0, one after another, from two minutes after the upload on. The sources were files that belong to the Worker, except for the last one:
+
+| Source and width of the result | CPU time of the Worker | CPU time of the object | The visitor waited |
+| --- | ---: | ---: | ---: |
+| Photo, 0.5 MB, 800 pixels | 4 ms | 84 ms | 0.7 s |
+| The same as WebP | 3 ms | 25 ms | 0.1 s |
+| The same as AVIF again | 2 ms | 44 ms | 0.1 s |
+| Photo of a phone, 48 megapixels, 17.9 MB, 800 pixels | 3 ms | 169 ms | 2.0 s |
+| Another one, 22.3 MB, 1,600 pixels | 3 ms | 319 ms | 2.0 s |
+| Photo of a phone, 50 megapixels, 13.2 MB, 1,600 pixels with `dpr: 2` | 3 ms | 241 ms | 1.5 s |
+| Photo of a phone, 200 megapixels, 17.7 MB, 800 pixels | 2 ms | 178 ms | 2.5 s |
+| The same with 1,600 pixels | 2 ms | 266 ms | 0.6 s |
+| Screenshot as PNG, 3834 × 1882, 1,600 pixels | 2 ms | 95 ms | 0.7 s |
+| Drawing as SVG, 800 pixels | 2 ms | 85 ms | 0.6 s |
+| Recording as GIF, 7.8 MB, 250 frames, 800 pixels | 2 ms | 732 ms | 2.6 s |
+| Photo of the sky, 39.7 MB: above the limit of 32 MiB, so it came back as it was | 2 ms | none | 0.8 s |
+
+- **All 11 pictures are right:** they have exactly the same bytes as from Node.js. The file that was too large left one message in the log of the Worker.
+- **Large files take most of their time on the way.** The object worked for 0.3 to 0.5 s on a photo with 48 megapixels or more. The rest of up to 2.5 s is for starting an object and for
+  bringing the file there. We didn't measure these two apart.
+- **These are single requests,** so they say nothing about many visitors at once, or about rare delays like those below.
+
 **The worst moment is the first one after an upload,** when nothing runs yet and many visitors come at once. So on 2027-01-02, we sent eight photos and screenshots at
 once to six new Workers. Three had the code of version 0.16.0, which runs once while the Worker starts, and three the code before that change:
 
