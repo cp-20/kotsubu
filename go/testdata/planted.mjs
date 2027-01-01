@@ -89,6 +89,13 @@ const mistakes = [
     ["vector.mjs", "!/ fill=/.test(root) && ", "", "a color that the root has"],
     ["vector.mjs", ` && !body.includes("<g")`, "", "groups"],
     ["vector.mjs", "amount > saving", "amount >= saving", "the first color of two"],
+    ["frame.mjs", "6 << (b[i] & 7)", "3 << (b[i] & 7)", "the length of a palette"],
+    ["frame.mjs", "count++ <= index", "count++ < index", "the last frame that stays in a WebP file"],
+    ["frame.mjs", "first ||= !data", "first = true", "a PNG file with a picture that isn't a frame"],
+    ["frame.mjs", "view.getUint32(at + 8) > 1", "view.getUint32(at + 8) > 0", "a PNG file with one frame"],
+    ["frame.mjs", "if (count < 2) return;\n    if (!end)", "if (!end)", "a GIF file with one frame"],
+    ["sequence.mjs", "i < frames && i <= index", "i <= index", "a frame behind the last one"],
+    ["optimizer.mjs", ` === "optimize" && !part`, ` === "optimize"`, "an animation in place of its frame"],
 ];
 
 const test = resolve(process.argv[2]), folder = resolve(import.meta.dirname, ".."), hook = pathToFileURL(resolve(import.meta.dirname, "plant.mjs")).href;

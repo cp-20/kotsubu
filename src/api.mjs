@@ -19,11 +19,11 @@ export function options(input = {}, operation, usual) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
-        const size = key === "width" || key === "height" || key === "dpr" || key === "fit" || key === "position", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || Object.hasOwn(choices, key);
+        const size = key === "width" || key === "height" || key === "dpr" || key === "fit" || key === "position", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || key === "frame" || Object.hasOwn(choices, key);
         if (operation === "metadata" ? !size : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, dpr = 1, fit = "inside", position, cpuMs, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
+    const { width, height, dpr = 1, fit = "inside", position, cpuMs, frame, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
@@ -50,6 +50,8 @@ export function options(input = {}, operation, usual) {
         invalid('Quality must be an integer from 1 to 100, or "auto".');
     if (cpuMs !== undefined && !(typeof cpuMs === "number" && cpuMs > 0))
         invalid("The option cpuMs must be a number above 0, or Infinity.");
+    if (frame !== undefined && !(Number.isSafeInteger(frame) && frame >= 0))
+        invalid("The option frame must be an integer from 0.");
     const automatic = format === "auto";
     if (accept !== undefined && !automatic)
         invalid('With the option accept, the format can only be "auto".');
@@ -62,7 +64,7 @@ export function options(input = {}, operation, usual) {
         invalid(`The option lossless: ${lossless} makes no sense for ${format}.`);
     // With format "auto", the quality is about a WebP file, see pick.mjs.
     // Errors are harder to see on a dense screen, so a picture needs less quality there.
-    const all = { width: across, height: down, ...covers && { place: [x, y].map(n => Math.round(65536 * n)) }, ...auto && dense > 1 && { dense }, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
+    const all = { width: across, height: down, ...covers && { place: [x, y].map(n => Math.round(65536 * n)) }, ...auto && dense > 1 && { dense }, ...frame !== undefined && { frame }, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
     return automatic ? { ...all, lossless, formats: accepted(accept) } : all;
 }
 

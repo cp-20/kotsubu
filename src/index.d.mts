@@ -71,6 +71,11 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
      * With true and without a size, optimize() writes a JPEG source as a JPEG file again, or returns it.
      */
     lossless?: "auto" | boolean;
+    /**
+     * For an animation: only this frame of it as a still picture, from 0 on. If there are fewer, it's the last one. 0 is the fastest, because all frames before
+     * this one have to be read, too. Still pictures don't change. optimize() doesn't return an animation as it is then.
+     */
+    frame?: number;
 }
 /** What most requests will ask for. Without a format, AVIF files are slower at first. */
 export interface WarmUpOptions<F extends OutputFormat = OutputFormat> {

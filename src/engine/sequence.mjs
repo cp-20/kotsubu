@@ -1,6 +1,6 @@
 // AVIF files. The frames of an animation come from a reader, one after the other, and never
 // go through another lossy codec.
-import { join } from "./core.mjs";
+import { convert, join } from "./core.mjs";
 import { mostFrameResults } from "./geometry.mjs";
 import { boundsOf, qualityOf } from "./options.mjs";
 import { movieWays } from "./pick.mjs";
@@ -122,16 +122,27 @@ function withMovie(v, bytes, kind, p, work) {
     }
 }
 
+// What the colors mean. Nobody uses the color profiles of GIF files.
+const meaning = (v, kind, start, length) => kind === "gif" ? [] : v.HEAPU8.slice(start, start + length);
+
 export const nativeMovie = (v, bytes, kind, p, av) => withMovie(v, bytes, kind, p, (next, words, [width, height, frames, loops, w, h, before, after, start, length]) => {
     const sides = [w, h, width, height];
-    // Nobody uses the color profiles of GIF files.
-    const colors = kind === "gif" ? [] : v.HEAPU8.slice(start, start + length);
+    const colors = meaning(v, kind, start, length);
     let i = 0;
     // The frames have the size of the result. They are valid until the next call.
     return encodeMovie(v, av, p, { frames, loops, sums: [before, after] }, () => {
         const at = next(i++), [ms, ...rows] = v.HEAPU32.subarray(words, words + 3);
         return at ? { ms, rows, sides, colors, parts: [[at, w * h * 4]] } : { status: ms };
     });
+});
+
+/** One frame as a still picture, or the last one if there are fewer. All before it have to be drawn, too. */
+export const nativeFrame = (v, bytes, kind, p, index) => withMovie(v, bytes, kind, p, (next, words, [originalWidth, originalHeight, frames, , width, height, , , start, length]) => {
+    const colors = meaning(v, kind, start, length);
+    let at;
+    for (let i = 0; i < frames && i <= index; i++) if (!(at = next(i))) return { status: v.HEAPU32[words] };
+    // The memory can move when it grows, so this needs a copy.
+    return { ...convert(v, v.HEAPU8.slice(at, at + width * height * 4), "rgba", p.place ? { ...p, place: true } : p, { width, height, colors }), originalWidth, originalHeight };
 });
 
 /** The sides of an animation and how many frames it has. Its pixels aren't read. */

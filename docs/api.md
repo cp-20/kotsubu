@@ -69,6 +69,7 @@ All options are optional. Most pages only need `width`, `height`, `accept` and s
 | `cpuMs` | A number above 0, or `Infinity`. [How many milliseconds a conversion should take](#how-long-a-conversion-should-take) on Cloudflare. | 10, or `Infinity` with `effort: "small"` |
 | `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
 | `lossless` | `"auto"`, `true`, `false`. Whether a WebP file keeps the exact pixels. PNG only takes `"auto"` and `true`, all others only `"auto"`. | `"auto"` |
+| `frame` | Integer from 0. Only [this frame of an animation](#one-frame-of-an-animation), as a still picture. | All frames |
 
 Without `fit`, the result fits inside the box and keeps the aspect ratio. If a raster image gets
 smaller, one side fills its bound, and the other one is rounded down to a whole
@@ -81,6 +82,7 @@ returns the original, a repacked JPEG file or a vector.
 
 | You want | Set | What you give up |
 | --- | --- | --- |
+| A still picture for an animation, such as in a list | [`frame: 0`](#one-frame-of-an-animation) | The rest of the animation |
 | Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about 1.7 times as large as WebP, 1.5 times with `accept`, and twice as JPEG or AVIF |
 | A banner, or tiles of the same size | [`fit: "cover"`](#cut-to-a-shape) with `width` and `height` | What is outside of this shape |
 | A smaller file | A low `quality`, such as 50 | The look |
@@ -291,6 +293,27 @@ get smaller, if it holds more pictures, such as the gain map of an HDR photo, if
 or if it uses a rare kind of JPEG, such as one with 12 bits or arithmetic codes. The code for this is in the part
 that writes JPEG files, so `kotsubu/webp`, `kotsubu/avif` and a `kotsubu/custom` without `write/jpeg` never repack one.
 
+### One frame of an animation
+
+For a list of pictures or the poster of a player, `frame: 0` makes a still picture of the first frame:
+
+```js
+await convert(input, { width: 360, frame: 0 });
+```
+
+- **It's much faster, because nothing reads the rest.** Of 132 public animations, 128 then fit into the [10 ms of a free Worker](limits.md) with at most
+  360 pixels for each side. As a whole, 35 do. All results together are 34 times as small.
+- **0 is the fastest.** Each frame only says what changes, so all frames before the one that you want have to be read, too.
+  With `frame: 10`, 110 of the 132 still fit.
+- **If there are fewer frames, you get the last one.** So nobody has to count them first.
+- **The result is a still picture like any other,** in the format that you ask for, also JPEG. `frames` is 1. For still pictures, the option changes nothing.
+- **Some animations start with an empty picture.** That was so for 3 of the 132. Another frame, such as `frame: 10`, can show more.
+- `optimize` never returns the animation itself then.
+- With `frame: 0`, damage behind the first frame of a GIF, WebP or PNG file is no error. Long files that are too much as a whole work, too: what
+  comes later doesn't count for the [limits](#limits-for-results). For PNG, that is only so with `frame: 0`.
+- **The first frame can have as many pixels as a still picture,** so 52,428,800 in WebP, PNG and AVIF files. Later ones need the whole canvas in memory, and have [the limits for animations](#resource-bounds).
+- With [`fit: "cover"`](#cut-to-a-shape), you get a part of the frame.
+
 ## metadata(input, bounds?)
 
 Returns a `Promise<ImageMetadata>` with the source `format`, `contentType`
@@ -403,7 +426,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 
 **Animations.** WebP is the default for them. PNG results are APNG files then, and
 AVIF results are image sequences. JPEG cannot hold an animation, so
-`convert` reports an error. **At each moment, the result shows the picture that the source has then,** but it can
+`convert` reports an error, unless you only want [one frame](#one-frame-of-an-animation). **At each moment, the result shows the picture that the source has then,** but it can
 have fewer frames: if nothing changes on the screen, the frame before stays longer instead. That is also so
 if a change is too small for the quality to keep it. Frames of up to 10 ms always stay, because browsers show them for longer, and so
 do the first two. The times at which frames end

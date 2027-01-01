@@ -145,6 +145,9 @@ const (
 
 // run converts a file. The module frees the copy of it.
 func (m *instance) run(ctx context.Context, file []byte, kind Format, s settings, needed int) (result, error) {
+	if s.drawn {
+		return m.frame(ctx, file, kind, s)
+	}
 	if kind == JPEG {
 		file = file[jpegStart(file):]
 	}

@@ -89,6 +89,8 @@ read_other(Other *o, const uint8_t *data, size_t size)
 /* The largest difference from the exact values. Colors that have to be divided by
  * a small alpha are less exact. */
 static double worst;
+/* How many animations there were, and how many of them had a first frame that needs no others */
+static int starts, starts_alone;
 
 /* Where the pixel at x, y of a turned picture was before, if that had w x h pixels */
 static void
@@ -162,19 +164,29 @@ same_meaning(const AvifMeaning *m, const avifImage *im, const char *name)
 	/* Larger numbers mean nothing. */
 	const size_t size = im->icc.size ? im->icc.size : im->colorPrimaries < 256 && im->transferCharacteristics < 256 ? 2 : 0;
 	if (m->size != size || memcmp(m->data, im->icc.size ? im->icc.data : numbers, size))
-		fail("%s: %u bytes instead of %zu say what the colors mean", name, m->size, size);
+		fail("%s: %u bytes instead of %zu say what the colors mean: %d and %d, not %d and %d", name, m->size, size, m->size ? m->data[0] : -1, m->size > 1 ? m->data[1] : -1, im->colorPrimaries, im->transferCharacteristics);
 }
 
 static int
 compare_movie(Other *o, const uint8_t *data, size_t size, const char *name, int *other)
 {
 	AvifMovie m;
-	int status = open_avif_movie(&m, data, size);
+	int status = open_avif_movie(&m, data, size, UINT32_MAX);
 	const avifDecoder *const d = o->decoder;
 	if (!status && !*other && (m.frames != d->imageCount || m.loops != (d->repetitionCount < 0 ? 0 : d->repetitionCount + 1)))
 		fail("%s: %d frames and %d repetitions instead of %d and %d", name, m.frames, m.loops, d->imageCount, d->repetitionCount);
 	if (!status && !*other)
 		same_meaning(&m.colors, d->image, name);
+	/* The first frame as a still picture, which is read in another way */
+	AvifStill still = { .kernel = KERNEL_LANCZOS, .first = 1 };
+	const int alone = read_avif(&still, data, size);
+	if (!alone && !status && !*other) {
+		same_pixels(still.width, still.height, still.pixels, o, name);
+		same_meaning(&still.colors, d->image, name);
+	}
+	if (!status && !*other && (alone ? alone != 409 : !still.first))
+		fail("%s: %d for only the first frame", name, alone);
+	free(still.pixels);
 	double time = 0, should = 0;
 	const long before = failures;
 	for (int i = 0; !status && !*other && i < m.frames && failures == before; i++) {
@@ -190,6 +202,9 @@ compare_movie(Other *o, const uint8_t *data, size_t size, const char *name, int 
 		if (fabs(time - should) > .501)
 			fail("%s: frame %d ends after %.0f ms instead of %.1f", name, i, time, should);
 	}
+	/* Of those that aren't damaged, or still work */
+	starts += !status && !*other;
+	starts_alone += !status && !*other && !alone;
 	close_avif_movie(&m);
 	return status;
 }
@@ -591,7 +606,7 @@ read_damaged(const uint8_t *data, size_t size)
 	free(still.pixels);
 	if (status == 409) {
 		AvifMovie m;
-		for (int s = open_avif_movie(&m, end, size); !s && m.frames > 0; m.frames--)
+		for (int s = open_avif_movie(&m, end, size, some(2) ? UINT32_MAX : 1 + some(3)); !s && m.frames > 0; m.frames--)
 			s = next_avif_frame(&m);
 		close_avif_movie(&m);
 	} else if (status && status != 413 && status != 415 && status != 422) {
@@ -648,6 +663,36 @@ check_places(void)
 		avifImageDestroy((avifImage *) cells[i]);
 }
 
+/* An animation with more pixels than all of its frames can have. The first one alone has the limit of a still picture. */
+static void
+check_large_movie(void)
+{
+	enum { W = 4096, H = 1032 };
+	avifEncoder *const e = avifEncoderCreate();
+	e->speed = 10;
+	avifRWData file = AVIF_DATA_EMPTY;
+	for (int i = 0; i < 2; i++) {
+		avifImage *const im = avifImageCreate(W, H, 8, AVIF_PIXEL_FORMAT_YUV420);
+		must(avifImageAllocatePlanes(im, AVIF_PLANES_YUV), "planes");
+		memset(im->yuvPlanes[0], 90 + 50 * i, im->yuvRowBytes[0] * H);
+		for (int k = 1; k < 3; k++)
+			memset(im->yuvPlanes[k], 128, im->yuvRowBytes[k] * H / 2);
+		must(avifEncoderAddImage(e, im, 1, AVIF_ADD_IMAGE_FLAG_NONE), "a large animation");
+		avifImageDestroy(im);
+	}
+	must(avifEncoderFinish(e, &file), "a large animation");
+	AvifMovie m;
+	const int all = open_avif_movie(&m, file.data, file.size, UINT32_MAX);
+	close_avif_movie(&m);
+	AvifStill still = { .kernel = KERNEL_LANCZOS, .bound_w = 100, .first = 1 };
+	const int alone = read_avif(&still, file.data, file.size);
+	if (all != 413 || alone || !still.first || still.width != 100)
+		fail("a large animation: %d, and %d for its first frame", all, alone);
+	free(still.pixels);
+	avifRWDataFree(&file);
+	avifEncoderDestroy(e);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -661,6 +706,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < 1000; i++)
 		check_fit();
 	check_places();
+	check_large_movie();
 	for (int i = 0; i < count; i++) {
 		char name[40];
 		const uint64_t start = seed;
@@ -699,6 +745,9 @@ main(int argc, char **argv)
 	}
 	printf("%d of %d files are the same, and %d damaged ones still have pictures. Levels are off by %.3f at most.\n",
 		read, count, survived, worst);
+	printf("The first frame is a picture of its own in %d of %d animations.\n", starts_alone, starts);
+	if (10 * starts_alone < 9 * starts)
+		fail("too few of them");
 	if (borrowed > 2 + survived / 20)
 		fail("%ld damaged pictures with cells are only read by libavif", borrowed);
 	return finish();

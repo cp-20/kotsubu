@@ -13,6 +13,7 @@ async function thumbnail(request: Request) {
     if (!request.body) throw new Error();
     const bytes = await request.clone().arrayBuffer();
     const webp: "image/webp" = (await convert(bytes, { width: 50, dpr: 2 })).contentType;
+    const poster: "image/jpeg" = (await convert(bytes, { format: "jpeg", frame: 0 })).contentType;
     const avif: "image/avif" = (await convert(bytes, { format: "avif" })).contentType;
     const png: "png" = (await lite.convert(bytes, { format: "png" })).format;
     const jpeg: "jpeg" = (await lite.convert(bytes, { format: "baseline-jpeg" })).format;

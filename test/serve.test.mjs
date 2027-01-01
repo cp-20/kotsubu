@@ -84,6 +84,14 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
             assert.deepEqual([answer.status, frames], [200, 6]);
         }
         assert.equal((await ask("usual", "none", { own: "none" })).status, 404);
+        // One frame of it is another picture with a name of its own in the cache, and takes so little time that it can stay here.
+        for (const server of ["usual", "both"]) for (const frame of [0, 4]) {
+            const before = await (await send("log")).json(), answer = await ask(server, "film.gif", { width: 48, frame }), shown = await bytes(answer), now = await (await send("log")).json();
+            assert.deepEqual([answer.status, (await metadata(shown)).frames], [200, 1]);
+            const right = await convert(film, { width: 48, accept: ["avif", "webp", "jpeg", "png"], ...server === "both" && !frame ? {} : { cpuMs: Infinity, ...name === "workerd" && { effort: "small" } }, frame });
+            assert.deepEqual(shown, Buffer.from(right.data));
+            if (server === "both") assert.deepEqual([now.light - before.light, now.heavy - before.heavy], frame ? [0, 1] : [1, 0]);
+        }
     });
     await t.test("only light pictures stay here", async () => {
         const before = await (await send("log")).json();

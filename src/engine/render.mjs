@@ -8,10 +8,12 @@ export { writeAvif } from "./sequence.mjs";
 // With three modules, this many pixels of a frame are the most. Up to here, the one that writes needs at most 16 MiB.
 const mostNextToWriter = 500000;
 
-// An animation. Without `writer`, the module that writes AVIF files, the status is 409 if it's needed. With `p.measures`, no frame is read.
+// An animation. Without `writer`, the module that writes AVIF files, the status is 409 if it's needed. With `p.measures`, no frame is read, and with
+// `p.frame` only those up to this one, which becomes a still picture.
 function readMovie(v, av, file, size, p, writer) {
-    if (p.format === "avif" && !writer) return { status: 409 };
-    const at = av._read_movie(file, size) >>> 2;
+    if (p.format === "avif" && !writer && p.frame === undefined) return { status: 409 };
+    // The frames behind the one that somebody wants don't count.
+    const at = av._read_movie(file, size, p.frame === undefined ? -1 : Math.min(p.frame, 1e9) + 1) >>> 2;
     const [status, width, height, frames, loops, pixels, , , colors, length] = av.HEAPU32.subarray(at, at + 10);
     if (status) return { status };
     if (p.measures) return { originalWidth: width, originalHeight: height, frames };
@@ -22,21 +24,26 @@ function readMovie(v, av, file, size, p, writer) {
             return status ? { status } : { data: av.HEAPU8.subarray(pixels, pixels + width * height * 4), ms: av.HEAPU32[at + 6] };
         },
     };
+    if (p.frame !== undefined) {
+        let frame;
+        for (let i = 0; i < frames; i++) if ((frame = reader.next()).status) return frame;
+        return convert(v, frame.data, "rgba", p, { width, height, colors: reader.colors });
+    }
     return writer ? resizeMovie(v, reader, p, writer) : animation(v, reader, p);
 }
 
-// A still picture becomes smaller at the same time. The module for HEIC files works in the same way.
+// A still picture becomes smaller at the same time, and so does the first frame of an animation if somebody only wants that. The module for HEIC files works in the same way.
 export function readAvif(v, av, bytes, p, writer) {
     const ptr = av._malloc(bytes.length);
     if (!ptr) return { status: 413 };
     try {
         av.HEAPU8.set(bytes, ptr);
-        const at = av._read_still(ptr, bytes.length, ...boundsOf(p), p.ways ?? 0) >>> 2;
-        const [status, , , , originalWidth, originalHeight, width, height, pixels, colors, length] = av.HEAPU32.subarray(at, at + 11);
-        if (status === 409) return readMovie(v, av, ptr, bytes.length, p, writer);
-        if (status) return { status };
+        const at = av._read_still(ptr, bytes.length, ...boundsOf(p), p.ways ?? 0, p.frame === 0 ? 1 : 0) >>> 2;
+        const [status, , , , originalWidth, originalHeight, width, height, pixels, colors, length, , , , moves] = av.HEAPU32.subarray(at, at + 15);
+        if (status === 409) return { ...readMovie(v, av, ptr, bytes.length, p, writer), moves: p.frame !== undefined };
+        if (status) return { status, moves: !!moves };
         const raw = { width, height, colors: av.HEAPU8.subarray(colors, colors + length) };
-        return { ...convert(v, av.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p.place ? { ...p, place: true } : p, raw), originalWidth, originalHeight };
+        return { ...convert(v, av.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p.place ? { ...p, place: true } : p, raw), originalWidth, originalHeight, moves: !!moves };
     } finally {
         av._read_free();
         av._free(ptr);

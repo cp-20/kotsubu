@@ -120,6 +120,11 @@ type Options struct {
 	// AutoFormat, Optimize repacks larger JPEG files, and some WebP files get smaller. This is a wish, which never makes a conversion fail: how long
 	// one takes is only estimated, and the same options always give the same file.
 	CPUTime time.Duration
+	// Still is for an animation: only its frame number Frame, as a still picture. The first one has the number 0. If there are fewer, it's the last one. The
+	// first one is the fastest, because all frames before the one that you want have to be read, too. Still pictures don't change. Optimize doesn't return
+	// an animation as it is then.
+	Still bool
+	Frame int
 }
 
 // Unlimited is a value for Options.CPUTime.
@@ -139,6 +144,10 @@ type settings struct {
 	ways uint32
 	// Take ways that need less memory, but more time.
 	careful bool
+	// Only this frame of an animation, and whether those before it have to be drawn, too
+	still bool
+	frame int
+	drawn bool
 	// Only with AutoFormat: what somebody can show, and what an animation gets
 	shown  map[Format]bool
 	moving *settings
@@ -232,12 +241,15 @@ func (o *Options) settings(op operation) (settings, error) {
 	if o == nil {
 		o = &Options{}
 	}
-	s := settings{width: o.Width, height: o.Height, quality: o.Quality, format: o.Format}
+	s := settings{width: o.Width, height: o.Height, quality: o.Quality, format: o.Format, still: o.Still, frame: o.Frame}
 	if op == metadata && *o != (Options{Width: o.Width, Height: o.Height, Fit: o.Fit, Position: o.Position, DPR: o.DPR}) {
 		return s, invalid("Metadata only knows the options Width, Height, Fit, Position and DPR.")
 	}
 	if s.width < 0 || s.width > maxSide || s.height < 0 || s.height > maxSide {
 		return s, invalid("Width and Height must be from 1 to %d, or 0 for no bound.", maxSide)
+	}
+	if s.frame < 0 || s.frame > 0 && !s.still {
+		return s, invalid("Frame must be a number from 0, and needs Still.")
 	}
 	switch o.Fit {
 	case "", Inside:

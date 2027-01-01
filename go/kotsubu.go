@@ -102,6 +102,11 @@ func (e *Engine) Convert(ctx context.Context, src []byte, options *Options) (*Im
 	if err != nil {
 		return nil, err
 	}
+	src, _ = s.cut(src, kind)
+	return e.picture(ctx, src, kind, s)
+}
+
+func (e *Engine) picture(ctx context.Context, src []byte, kind Format, s settings) (*Image, error) {
 	out, err := e.converted(ctx, src, kind, s, draw)
 	if err != nil {
 		return nil, err
@@ -117,6 +122,10 @@ func (e *Engine) Optimize(ctx context.Context, src []byte, options *Options) (*I
 	kind, s, err := check(src, options, optimize)
 	if err != nil {
 		return nil, err
+	}
+	// One frame of an animation is another picture than the source, so that is never the result.
+	if part, moves := s.cut(src, kind); moves {
+		return e.picture(ctx, part, kind, s)
 	}
 	return e.smallest(ctx, src, kind, s)
 }

@@ -94,6 +94,7 @@ if (count) {
             if (often(90)) options.height = 1 + some(300), options.width ??= 1 + some(300);
             if (often(60)) options.position = one([{ x: 0 }, { y: 1 }, { x: 0.25, y: 0.3 }, { x: some(1000) / 999, y: some(1000) / 999 }, { x: 1.1 }]);
         }
+        if (often(["gif", "webp", "png"].includes(source.kind) ? 25 : 2)) options.frame = one([0, 0, 1, 2, 5, 1000]);
         if (often(15)) options.cpuMs = one([0.1, 1, 5, 9.9, 10, 20, 50, 1000, Infinity]);
         if (often(3)) Object.assign(options, one(wrong));
         await add(`${source.kind} ${source.name}, number ${i} of seed ${seed}`, file, operation, operation === "metadata" ? often(98) ? boundsOf(options) : options : options);

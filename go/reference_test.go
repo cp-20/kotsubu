@@ -40,6 +40,7 @@ type reference struct {
 		DPR      float64
 		Fit      Fit
 		Position *struct{ X, Y *float64 }
+		Frame    *int
 	}
 	// What the file is, by its first bytes
 	Kind   Format
@@ -79,6 +80,9 @@ func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
 	}
 	if o.CPUTime = time.Duration(math.Round(r.Options.CPUMs * float64(time.Millisecond))); r.Options.CPUMs == noTimeLimit {
 		o.CPUTime = Unlimited
+	}
+	if r.Options.Frame != nil {
+		o.Still, o.Frame = true, *r.Options.Frame
 	}
 	switch v := r.Options.Quality.(type) {
 	case string:

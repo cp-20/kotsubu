@@ -24,7 +24,7 @@ You need `heavy`, `convert` or both. Two entries have the rest for a platform:
 | For a picture | What it is |
 | --- | --- |
 | `source` | An address, or a function that gives a `Response`, or `null` for 404. It can run again after an error |
-| `width`, `height` | As for [`convert`](api.md#options), and so are all other options, such as `quality`, `fit` and `position` |
+| `width`, `height` | As for [`convert`](api.md#options), and so are all other options, such as `quality`, `fit` and `position`, or `frame: 0` for a still picture of an animation |
 | `widths` | The widths that visitors can choose with `?w=`. They get the next larger one, or else the largest |
 | `dpr` | How many pixels the screen has for each one of the page: a number, or `"auto"` |
 | `key` | The name of the source in the cache. Without it, that is its address, or the one of the request if `source` is a function |

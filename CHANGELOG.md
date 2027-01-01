@@ -117,6 +117,21 @@ AVIF files keep the color at their edge if it's the same all around. We converte
 - **Only files of such pictures change.** Together, they get 0.2 % larger, and 0.9 % on average. 24 of the 354 get more than 5 % larger, which is at most 1 KB. All other
   AVIF files stay the same, byte for byte, and so do animations. It takes no more time.
 
+### One frame of an animation
+
+**With `frame: 0`, an animation becomes a still picture of its first frame,** such as for a list. It can have any format, also JPEG. Nothing reads the
+other frames, so this is much faster:
+
+| 132 public animations as WebP | All frames | `frame: 0` |
+| --- | ---: | ---: |
+| Fit into the 10 ms of a free Worker, up to 360 pixels wide and high | 35 | 128 |
+| The same with 1000 pixels | 22 | 101 |
+| Time with 360 pixels, median on an EPYC 9V74 | 17.3 ms | 1.8 ms |
+| The same for 12 AVIF animations that we made of them, of which 3 are refused as a whole | 121 ms for the other 9 | 3.1 ms |
+
+Other numbers work, too, but take longer: all frames before this one have to be read. [How it works](docs/api.md#one-frame-of-an-animation). The Go package
+has the same as `Still` and `Frame`.
+
 ## 0.16.0
 
 ### Large pictures on the free plan of Cloudflare

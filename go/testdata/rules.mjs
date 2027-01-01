@@ -1,7 +1,8 @@
 // Files for the rules that random ones rarely reach: how to recognize a format, how to shorten a drawing, which of two files is smaller, and
 // what to do when memory runs out. Each has a name, the file, an operation and its options.
 import sharp from "sharp";
-import { flatJpeg, png, svg } from "../../test/inputs.mjs";
+import { animated, apngOf, flatJpeg, movie as colored, png, riff, svg } from "../../test/inputs.mjs";
+import { gifOf, random, randomGif } from "../../test/screens.mjs";
 import { kinds as above, MiB, small as eight } from "../../test/large-files.mjs";
 import { source } from "../../test/memory-cases.mjs";
 import { moving } from "./films.mjs";
@@ -71,7 +72,26 @@ const hills = painted(420, 310, 3, (x, y) => [0, 1, 2].map(c => 120 + 60 * Math.
 const round = painted(300, 300, 4, (x, y) => [90 + x / 3, 200 - y / 2, 40 + (x * y) % 9, 255 * (Math.hypot(x - 150, y - 150) < 120)]), lines = painted(360, 240, 3, (x, y) => (x * 3 + y * 5) % 37 < 4 || y % 40 === 0 ? [20, 20, 20] : [255, 255, 255]);
 const stills = [["hills", await hills.clone().jpeg({ quality: 92 }).toBuffer()], ["hills with whole colors", await hills.clone().jpeg({ quality: 90, chromaSubsampling: "4:4:4" }).toBuffer()], ["hills in P3", await hills.clone().withIccProfile("p3").jpeg({ quality: 88 }).toBuffer()], ["hills without losses", await hills.clone().png().toBuffer()], ["flat areas", await flat.png().toBuffer()], ["a round shape", await round.png().toBuffer()], ["lines", await lines.png().toBuffer()]];
 
+// Animations of each kind, also with a picture that isn't a frame, with data behind the frames, and damaged ones. Then single frames of them.
+const rows = color => Buffer.concat(Array.from({ length: 7 }, () => Buffer.concat([Buffer.alloc(1), Buffer.alloc(36, Buffer.from(color))])));
+const steps = [[255, 0, 0, 255], [0, 0, 255, 128], [0, 9, 0, 255]].map((color, i) => ({ w: i ? 5 : 9, h: i ? 4 : 7, x: i, y: i, delay: 1, unit: 10, gone: i, blend: 0, rows: rows(color).subarray(0, i ? 4 * 21 : undefined) }));
+const cells = await Promise.all([10, 200].map(v => sharp({ create: { width: 24, height: 16, channels: 4, background: { r: v, g: 90, b: 30, alpha: v > 99 ? 0.5 : 1 } } }).webp({ lossless: true }).toBuffer()));
+const turned = Buffer.concat([animated(24, 16, cells, 50, [40, 30], [10, 8]), riff("EXIF", Buffer.from("49492a0008000000010012010300010000000600000000000000", "hex"))]);
+turned[20] |= 8;
+turned.writeUInt32LE(turned.length - 8, 4);
+const films = [["GIF", colored()], ...[1, 2, 3, 4, 5, 6].map(seed => { const { w, h, colors, frames } = randomGif(random(seed)); return [`GIF ${seed}`, gifOf(w, h, colors, frames)]; }), ["WebP", turned],
+    ["PNG", apngOf(9, 7, { frames: steps })], ["PNG in pieces", apngOf(9, 7, { frames: steps, size: 5 })], ["PNG with another picture", apngOf(9, 7, { frames: steps, poster: rows([9, 9, 9, 255]) })],
+    ["PNG with one frame", apngOf(9, 7, { frames: steps.slice(0, 1) })]];
+const cutFilms = films.flatMap(([name, file]) => [0.3, 0.6, 0.9].map(part => [`${name}, ${part}`, file.subarray(0, Math.floor(file.length * part))]));
+
 export const rules = [
+    ...films.flatMap(([name, file]) => [0, 1, 2, 99].flatMap(frame => [...["webp", "png", "jpeg", "avif"].map(format => ({ format })), { width: 7, quality: 80 }, { accept: "image/avif,image/webp" }, { format: "webp", dpr: 2, width: 5 },
+        // Also cut to a shape, for turned files, too
+        { width: 7, height: 5, fit: "cover", position: { x: 0.2, y: 1 } }, { width: 3, height: 9, fit: "cover", position: { y: 0.3 }, dpr: 2.5, format: "png" }, { width: 900, height: 200, fit: "cover", dpr: 4, accept: "image/avif,image/webp" }]
+        .flatMap(options => ["convert", "optimize"].map(operation => [`frame ${frame} of ${name}`, file, operation, { ...options, frame }])))),
+    ...cutFilms.flatMap(([name, file]) => [0, 1, 5].flatMap(frame => ["convert", "optimize"].map(operation => [`frame ${frame} of ${name}`, file, operation, { frame }]))),
+    ...[["a photo", wasteful], ["a drawing", drawings[0][1]], ["a PNG file", png()]].flatMap(([name, file]) => ["convert", "optimize", "metadata"].map(operation => [`a frame of ${name}`, file, operation, { frame: 1 }])),
+    ["a wrong frame", wasteful, "convert", { frame: -1 }],
     ...packed.flatMap(([name, file]) => efforts.flatMap(effort => [worst, exactly, { ...exactly, width: 100 }, { ...exactly, format: "png" }, { ...worst, format: "baseline-jpeg" }, { quality: 30 }].map(options => [name, file, "optimize", { ...options, ...effort }]))),
     // How long it may take
     ...packed.flatMap(([name, file]) => [0.1, 5, 7.35, 9.96, 10, 12.4, 12.5, 50, Infinity].flatMap(cpuMs => [{ ...worst, cpuMs }, { ...exactly, cpuMs }, { ...worst, effort: "small", cpuMs }].map(options => [name, file, "optimize", options]))),

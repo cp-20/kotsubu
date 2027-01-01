@@ -851,8 +851,12 @@ read_avif(AvifStill *still, const uint8_t *data, uint32_t size)
 	Reader r = { 0 };
 	still->pixels = NULL;
 	int status = open_file(&r, data, size);
-	if (!status && r.file.frames > 1)
+	const int moves = !status && r.file.frames > 1, first = still->first;
+	still->first = moves;
+	if (moves && !first)
 		status = 409;
+	else if (moves)
+		r.file.frames = 1;
 	if (!status) {
 		choose_size(&r, still);
 #ifdef HEIC
@@ -861,6 +865,8 @@ read_avif(AvifStill *still, const uint8_t *data, uint32_t size)
 		else
 #endif
 			status = read_cells(&r, still);
+		if (moves && status && status != 413)
+			status = 409;
 	}
 	if (!status)
 		tell_meaning(&still->colors, &r.file, &r.colors.about);
@@ -876,7 +882,7 @@ read_avif(AvifStill *still, const uint8_t *data, uint32_t size)
 /* ---- Animations ---- */
 
 int
-open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size)
+open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size, uint32_t most)
 {
 	*m = (AvifMovie) { 0 };
 	Reader *const r = m->reader = calloc(1, sizeof(Reader));
@@ -887,13 +893,14 @@ open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size)
 		return status;
 	const AvifFile *const f = &r->file;
 	const AvifPicture *const p = &r->colors.picture;
-	if (p->w * p->h > MOST_MOVING || f->frames > MOST_PICTURE_PIXELS / (uint32_t) (p->w * p->h))
+	const uint32_t frames = f->frames < most ? f->frames : most;
+	if (p->w * p->h > MOST_MOVING || frames > MOST_PICTURE_PIXELS / (uint32_t) (p->w * p->h))
 		return 413;
 	r->out_w = f->w;
 	r->out_h = f->h;
 	m->width = f->orientation >= 5 ? f->h : f->w;
 	m->height = f->orientation >= 5 ? f->w : f->h;
-	m->frames = f->frames;
+	m->frames = frames;
 	m->loops = f->loops;
 	tell_meaning(&m->colors, f, NULL);
 	m->pixels = malloc((size_t) 4 * f->w * f->h);

@@ -22,9 +22,11 @@ typedef struct {
 	AvifMeaning colors;
 	/* What the caller wants, too: where the part is that the result shows, see cut.h. JavaScript doesn't read these words. */
 	int place_x, place_y;
+	/* And whether the first frame of an animation is fine, too. Then this tells afterwards whether it was one. */
+	int first;
 } AvifStill;
 
-/* Returns 0, 409 for an animation, 413, 415 for other files, or 422 for damaged ones. The caller has to free the pixels. */
+/* Returns 0, 409 for an animation or if its first frame needs others, 413, 415 for other files, or 422 for damaged ones. The caller has to free the pixels. */
 int read_avif(AvifStill *still, const uint8_t *data, uint32_t size);
 
 /* An animation */
@@ -38,7 +40,8 @@ typedef struct {
 	AvifMeaning colors;
 } AvifMovie;
 
-/* The data has to stay there until the end. Both return the same numbers, and leave something to close in any case. */
-int open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size);
+/* The data has to stay there until the end. Both return the same numbers, and leave something to close in any case.
+ * An animation with more frames than `most` ends after so many. */
+int open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size, uint32_t most);
 int next_avif_frame(AvifMovie *m);
 void close_avif_movie(AvifMovie *m);

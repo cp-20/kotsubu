@@ -63,6 +63,9 @@ w.Header().Set("Vary", "Accept")
 - A still WebP file gets a quality from 50 to 80, an AVIF file one from 55 to 69, and other files a fixed one.
   [How it works](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#one-look-for-all-pictures)
 
+With `Still: true`, an animation becomes a still picture of its first frame, such as for a list. That is much faster, because nothing reads the others.
+`Frame: 10` takes a later one, or the last one if there are fewer, but then all frames before it have to be read.
+
 What `Optimize` has chosen is in `out.Action`: `Encoded`, `Repacked`, `Original` or `Shorter`.
 
 ## In a server

@@ -3,6 +3,7 @@ package kotsubu
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/tetratelabs/wazero/api"
 )
@@ -172,6 +173,60 @@ func (m *instance) count(ctx context.Context, file []byte, kind Format, s settin
 		return result{}, err
 	}
 	return out, f.close(ctx)
+}
+
+// frame is nativeFrame() of ../src/engine/sequence.mjs.
+func (m *instance) frame(ctx context.Context, file []byte, kind Format, s settings) (result, error) {
+	f := &source{instance: m, view: reader{memory: m.memory}}
+	status, err := f.open(ctx, file, kind, s)
+	out := result{status: status}
+	if err == nil && status == statusSuccess {
+		out, err = m.drawn(ctx, f, kind, s)
+	}
+	if err != nil {
+		return result{}, err
+	}
+	return out, f.close(ctx)
+}
+
+func (m *instance) drawn(ctx context.Context, f *source, kind Format, s settings) (out result, err error) {
+	width, height, across, down := int(f.word(0)), int(f.word(1)), f.word(4), f.word(5)
+	var meaning []byte
+	if kind != GIF {
+		meaning = f.view.piece(f.word(8), f.word(9))
+	}
+	var at, status uint32
+	for i, all := 0, int(f.word(2)); i < all && i <= s.frame; i++ {
+		if at, status, _, err = f.next(ctx, i); err != nil || at == 0 {
+			return result{status: status}, err
+		}
+	}
+	// The memory can move when it grows, so this needs a copy.
+	pixels := slices.Clone(f.view.piece(at, across*down*4))
+	if f.view.err != nil {
+		return out, f.view.err
+	}
+	if at, err = m.copyIn(ctx, pixels, meaning); err != nil || at == 0 {
+		return result{status: statusLimit}, err
+	}
+	careful := uint64(0)
+	if s.careful {
+		careful = 1
+	}
+	// The module has cut off the rest already.
+	if s.place != nil {
+		s.place = &[2]int{65537, 65537}
+	}
+	boundW, boundH := s.bounds()
+	// This frees the copy.
+	at, err = call(ctx, m.convert, uint64(at), uint64(len(pixels)+len(meaning)), boundW, boundH, s.with(s.quality, 0, 0), uint64(s.target()|s.ways),
+		uint64(across), uint64(down), 1, 0, careful)
+	if err != nil {
+		return out, err
+	}
+	out, err = m.collect(ctx, at, false)
+	out.originalWidth, out.originalHeight = width, height
+	return out, err
 }
 
 // film is encodeMovie() of ../src/engine/sequence.mjs. The caller frees what this leaves in the module.

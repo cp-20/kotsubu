@@ -7,7 +7,8 @@ import { qualityFor, staysWebp } from "./pick.mjs";
 import { bounded, fitHeight, fitWidth, partSide } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
-import { measureMovie, nativeMovie } from "./sequence.mjs";
+import { measureMovie, nativeFrame, nativeMovie } from "./sequence.mjs";
+import { upTo } from "./frame.mjs";
 
 // With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
 // `quickly` takes 1.5 ms and at most 2.6, and up to `alone`, where nothing else happens, at most 5.
@@ -34,6 +35,8 @@ export function createOptimizer(m, writes) {
                 output = await run(["core", "avifRead", "avif"], ({ core, avifRead, avif }) => readAvif(core, avifRead, bytes, p, avif));
         } else if (kind === "heic") {
             output = await run(["core", "heic"], ({ core, heic }) => readAvif(core, heic, bytes, p));
+        } else if (p.part && !p.part.still) {
+            output = await run(["core"], ({ core }) => nativeFrame(core, bytes, kind, p, p.part.index));
         } else {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
@@ -99,7 +102,10 @@ export function createOptimizer(m, writes) {
     return async function run(bytes, kind, p, operation) {
         if (bytes.length > SURE_BYTES) p = { ...p, large: true };
         if (operation === "metadata") return attempt((use, p) => measure(use, bytes, kind, p), p);
-        const minimize = operation === "optimize";
+        // One frame of an animation is another picture than the source, so that is never the result.
+        const part = p.frame === undefined ? undefined : upTo(bytes, kind, p.frame);
+        if (part) ({ bytes } = part), p = { ...p, part };
+        const minimize = operation === "optimize" && !part;
         const needed = !minimize ? DRAW : p.format === "svg" ? CLEAN : DRAW | CLEAN;
         // Without `formats`, all of them are fine.
         const shown = format => p.formats?.includes(format) ?? true;
@@ -116,7 +122,7 @@ export function createOptimizer(m, writes) {
             // Too large for an AVIF file, or it should be another one: see pick.mjs.
             if (instead && result.status === 413) result = await attempt(work, instead);
         }
-        if (!minimize) return result;
+        if (!minimize || result.moves) return result;
         // Another file of the source can't take the place of a part of it.
         if (p.place && (result.status || partSide(result.originalWidth, result.originalHeight, p.width, p.height) !== result.originalWidth ||
             partSide(result.originalHeight, result.originalWidth, p.height, p.width) !== result.originalHeight)) return result;
