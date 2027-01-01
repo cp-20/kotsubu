@@ -15,6 +15,8 @@ fewer colors. Now the same is true for still WebP files with losses, with the sa
 | SVG, up to 1000 pixels | 206 | 4 | -4 % | -0.1 % |
 
 - A file without losses only becomes a lossy one if that is clearly smaller, because it looks better.
+- In files without losses, the faint outermost pixels of a shadow, next to fully transparent ones, can move by a few levels. That has been so since 0.14.0, but
+  its documentation said that soft shadows stay as they are.
 - None of these files gets larger, and none of these pictures falls below 71 points of SSIMULACRA2, in front of white or black. At Q80 and Q90, one of them gets up to
   1.1 % larger. Two lose more than 3 points: from 96.9 to 90.9, and from 89.9 to 84.0.
 - Pictures with half-transparent pixels take about 0.1 ms longer on average on an EPYC 9V74, and those that get smaller 0.2 to 0.5 ms. Opaque pictures take the same time,
