@@ -10,11 +10,13 @@ import { fileURLToPath } from "node:url";
 import { convert, metadata } from "kotsubu";
 import sharp from "sharp";
 import { kept } from "../dist/engine/kept.mjs";
+import { later } from "../dist/engine/later.mjs";
 import { light } from "../dist/engine/light.mjs";
 import { inLine } from "../dist/engine/line.mjs";
-import { serve } from "../dist/serve.mjs";
+import { threads } from "../dist/nodejs.mjs";
+import { memory, serve } from "../dist/serve.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
-import { flatJpeg } from "./inputs.mjs";
+import { flatJpeg, heic } from "./inputs.mjs";
 
 const here = name => fileURLToPath(new URL(name, import.meta.url)), folder = mkdtempSync(join(tmpdir(), "kotsubu-serve-"));
 cpSync(here("../dist"), join(folder, "dist"), { recursive: true });
@@ -27,7 +29,7 @@ const film = await sharp(Buffer.concat(Array.from({ length: 6 }, (_, n) => Buffe
 const heavy = Buffer.concat([photo.subarray(0, 2), ...Array(144).fill(Buffer.concat([Buffer.from([0xff, 0xef, 0xff, 0xff]), Buffer.alloc(65533, 7)])), photo.subarray(2)]);
 const files = {
     "panorama.jpg": ["image/jpeg", flatJpeg(10000, 400, {})], "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
-    "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
+    "phone.heic": ["image/heic", heic], "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
     "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, "BM")], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
 };
@@ -57,25 +59,37 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: () => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead"].map(className => ({ className, useSQLite: true })) });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Tired"].map(className => ({ className, useSQLite: true })) });
         ends.push(() => app.dispose());
         return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
     },
 };
 const all = "image/avif,image/webp,*/*", bytes = async response => Buffer.from(await response.arrayBuffer());
+/** For whole files: if they differ, deepEqual() needs gigabytes to say where. */
+const alike = (a, b, what) => assert(a.equals(b), `${what ?? "the bytes differ"}: ${a.length} and ${b.length}`);
+/** The first answer with another ETag */
+async function changed(look, tag) {
+    for (let i = 0; i < 200; i++) {
+        const answer = await look();
+        if (answer.headers.get("ETag") !== tag) return answer;
+        await bytes(answer);
+        await new Promise(done => setTimeout(done, 100));
+    }
+    assert.fail("Nothing has changed after 20 s.");
+}
 
 for (const [name, start] of Object.entries(platforms)) test(`pictures from ${name}`, { skip: start || process.env.ALL_PLATFORMS ? false : "not on this computer" }, async t => {
     assert(start, `${name} isn't here, or it's too old.`);
     const send = await start(), ask = (server, file, options = {}, headers = { Accept: all }, method = "GET") => send(`${server}/${file}?${new URLSearchParams({ n: name, options: JSON.stringify(options) })}`, { method, headers });
     await t.test("each browser gets its format, with the bytes of convert()", async () => {
         for (const [accept, type] of [[all, "avif"], ["image/webp,*/*", "webp"], ["*/*", "jpeg"]]) {
-            // An object has the time for smaller files.
-            const usual = { width: 640, accept, cpuMs: Infinity }, right = await convert(photo, name === "workerd" ? { ...usual, effort: "small" } : usual), answer = await ask("usual", "photo.jpg", { width: 640 }, { Accept: accept });
+            // Only the search for a small AVIF file takes long, so that one comes later.
+            const right = await convert(photo, { width: 640, accept, cpuMs: Infinity, effort: type === "avif" ? "balanced" : "small" }), answer = await ask("usual", "photo.jpg", { width: 640 }, { Accept: accept });
             assert.equal(answer.status, 200);
             assert.equal(answer.headers.get("Content-Type"), "image/" + type);
             assert.match(answer.headers.get("Vary"), /\bAccept\b/);
             assert.equal(answer.headers.get("X-Content-Type-Options"), "nosniff");
-            assert.deepEqual(await bytes(answer), Buffer.from(right.data));
+            alike(await bytes(answer), Buffer.from(right.data));
         }
     });
     await t.test("animations, and a source that is a function", async () => {
@@ -88,7 +102,7 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         for (const server of ["usual", "both"]) for (const frame of [0, 4]) {
             const before = await (await send("log")).json(), answer = await ask(server, "film.gif", { width: 48, frame }), shown = await bytes(answer), now = await (await send("log")).json();
             assert.deepEqual([answer.status, (await metadata(shown)).frames], [200, 1]);
-            const right = await convert(film, { width: 48, accept: ["avif", "webp", "jpeg", "png"], ...server === "both" && !frame ? {} : { cpuMs: Infinity, ...name === "workerd" && { effort: "small" } }, frame });
+            const right = await convert(film, { width: 48, accept: ["avif", "webp", "jpeg", "png"], ...server === "both" && !frame ? {} : { cpuMs: Infinity }, frame });
             assert.deepEqual(shown, Buffer.from(right.data));
             if (server === "both") assert.deepEqual([now.light - before.light, now.heavy - before.heavy], frame ? [0, 1] : [1, 0]);
         }
@@ -116,30 +130,83 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         await bytes(answer);
     });
     await t.test("a browser that has the file gets 304, and HEAD no file", async () => {
-        const first = await ask("usual", "small.jpg", { width: 50 }), tag = first.headers.get("ETag");
+        const still = { width: 50, effort: "balanced" };
+        const first = await ask("usual", "small.jpg", still), tag = first.headers.get("ETag");
         await bytes(first);
         assert.match(tag, /^"\w+"$/);
-        for (const known of [tag, `W/${tag}, "other"`]) assert.equal((await ask("usual", "small.jpg", { width: 50 }, { Accept: all, "If-None-Match": known })).status, 304);
-        const other = await ask("usual", "small.jpg", { width: 50 }, { Accept: all, "If-None-Match": '"other"' });
+        for (const known of [tag, `W/${tag}, "other"`]) assert.equal((await ask("usual", "small.jpg", still, { Accept: all, "If-None-Match": known })).status, 304);
+        const other = await ask("usual", "small.jpg", still, { Accept: all, "If-None-Match": '"other"' });
         assert.equal(other.status, 200);
         await bytes(other);
-        const head = await ask("usual", "small.jpg", { width: 50 }, { Accept: all }, "HEAD");
+        const head = await ask("usual", "small.jpg", still, { Accept: all }, "HEAD");
         assert.deepEqual([head.status, head.headers.get("ETag"), (await bytes(head)).length], [200, tag, 0]);
         assert.equal((await ask("usual", "small.jpg", {}, {}, "POST")).status, 405);
     });
     await t.test("the cache answers the second time, unless the source is private", async () => {
         for (const server of ["usual", "memory"]) for (const [file, more] of [["photo.jpg", 1], ["private.jpg", 2]]) {
             const before = got[file] ?? 0, width = server === "usual" ? 333 : 334;
-            const [a, b] = [await bytes(await ask(server, file, { width })), (await new Promise(done => setTimeout(done, 100)), await bytes(await ask(server, file, { width })))];
-            assert.deepEqual(a, b);
+            const [a, b] = [await bytes(await ask(server, file, { width, effort: "balanced" })), (await new Promise(done => setTimeout(done, 100)), await bytes(await ask(server, file, { width, effort: "balanced" })))];
+            alike(a, b);
             assert.equal(got[file] - before, more, `${server} ${file}`);
         }
+    });
+    await t.test("the first visitor gets a file soon, and all later ones a smaller one", async () => {
+        const before = got["photo.jpg"] ?? 0, options = { width: 500 }, look = more => ask("usual", "photo.jpg", options, { Accept: all, ...more });
+        const usual = { width: 500, accept: all }, [first, second] = await Promise.all([{ cpuMs: Infinity }, { effort: "small", cpuMs: 2000 }].map(async more => Buffer.from((await convert(photo, { ...usual, ...more })).data)));
+        assert(second.length < first.length);
+        const old = await look(), tag = old.headers.get("ETag");
+        alike(await bytes(old), first);
+        // Another visitor in between is no reason to do it twice.
+        const now = await changed(look, tag), newer = now.headers.get("ETag");
+        alike(await bytes(now), second);
+        for (const header of ["Content-Type", "Cache-Control", "Vary", "X-Content-Type-Options"]) assert.equal(now.headers.get(header), old.headers.get(header), header);
+        // A browser with the first file gets the new one, and not that nothing has changed.
+        const again = await look({ "If-None-Match": tag });
+        assert.deepEqual([again.status, again.headers.get("ETag")], [200, newer]);
+        alike(await bytes(again), second);
+        assert.equal((await look({ "If-None-Match": newer })).status, 304);
+        // On Cloudflare, a file only gets into the cache once, and the object has the answer until then.
+        if (name !== "workerd") assert.equal(got["photo.jpg"] - before, 1, "the source is only read once");
+    });
+    await t.test("the second file has the same part of the picture", async () => {
+        const seen = new Set;
+        for (const y of [0, 1]) {
+            const options = { width: 480, height: 160, fit: "cover", position: { y } }, look = more => ask("usual", "photo.jpg", options, { Accept: all, ...more }), old = await look(), tag = old.headers.get("ETag");
+            alike(await bytes(old), Buffer.from((await convert(photo, { ...options, accept: all, cpuMs: Infinity })).data), `the first one at ${y}`);
+            const now = await changed(look, tag), file = await bytes(now), { width, height } = await metadata(file);
+            assert.deepEqual([width, height], [480, 160]);
+            alike(file, Buffer.from((await convert(photo, { ...options, accept: all, effort: "small", cpuMs: 2000 })).data), `the second one at ${y}`);
+            seen.add(now.headers.get("ETag"));
+        }
+        assert.equal(seen.size, 2);
+    });
+    await t.test("HEIC files never stay here", async () => {
+        const before = await (await send("log")).json(), answer = await ask("both", "phone.heic", { width: 20 }), now = await (await send("log")).json();
+        assert.deepEqual([answer.headers.get("Content-Type").slice(0, 6), answer.headers.get("X-Kotsubu-Error"), now.light - before.light, now.heavy - before.heavy], ["image/", null, 0, 1]);
+        await bytes(answer);
+    });
+    await t.test("no second file if somebody has set the effort, or nobody needs it", async () => {
+        const order = async () => (await (await send("log")).json()).order.length, before = await order();
+        // Larger with effort "small"? Then it isn't the answer. WebP files and animations are small at once.
+        const asked = [["photo.jpg", { width: 510, effort: "balanced" }], ["photo.jpg", { width: 510, effort: "small" }], ["photo.jpg", { width: 510, format: "webp" }], ["film.gif", { width: 110 }], ["private.jpg", { width: 110 }]];
+        const tags = [];
+        for (const [file, options] of asked) { const answer = await ask("usual", file, options); tags.push(answer.headers.get("ETag")); await bytes(answer); }
+        await new Promise(done => setTimeout(done, 1500));
+        assert.equal(await order() - before, asked.length);
+        for (const [i, [file, options]] of asked.entries()) { const answer = await ask("usual", file, options); assert.equal(answer.headers.get("ETag"), tags[i]); await bytes(answer); }
+    });
+    await t.test("visitors come before second files", async () => {
+        const order = async () => (await (await send("log")).json()).order, before = (await order()).length, widths = Array.from({ length: 8 }, (_, i) => 601 + i);
+        await Promise.all(widths.map(async width => bytes(await ask("usual", "photo.jpg", { width }))));
+        let now;
+        for (let i = 0; i < 300 && (now = (await order()).slice(before)).length < 16; i++) await new Promise(done => setTimeout(done, 100));
+        assert.deepEqual([now.length, now.slice(0, 7).every(what => what === "first")], [16, true], now.join());
     });
     await t.test("files above 8 MiB, also if nobody says their size, and only with heavy", async () => {
         const right = await bytes(await ask("usual", "photo.jpg", { width: 210 }));
         for (const answer of await Promise.all(["heavy.jpg", "heavy-large.jpg", "heavy.jpg", "heavy-large.jpg", "photo.jpg"].map((file, i) => ask("usual", file, { width: 210, height: 1000 + i })))) {
             assert.equal(answer.headers.get("X-Kotsubu-Error"), null);
-            assert.deepEqual(await bytes(answer), right);
+            alike(await bytes(answer), right);
         }
         const same = await ask("here", "heavy.jpg", { width: 210 });
         assert.deepEqual([same.headers.get("X-Kotsubu-Error"), (await bytes(same)).length], ["LIMIT_EXCEEDED", heavy.length]);
@@ -175,7 +242,11 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
             if (answer.headers.get("X-Kotsubu-Error")) kinds.original++; else { kinds.converted++; assert.equal((await metadata(data)).width, width); }
         }
         assert.deepEqual([kinds, await (await send("said")).json()], [{ converted: 20, original: 0 }, []]);
-        const dead = await send("Dead/photo.jpg?w=500", { headers: { Accept: all } });
+        // Without the second file, the first one stays, and nobody hears about it.
+        const ask = () => send("Tired/photo.jpg?w=480", { headers: { Accept: all } }), first = await bytes(await ask());
+        for (let i = 0; i < 5; i++) { await new Promise(done => setTimeout(done, 100)); const answer = await ask(); assert.equal(answer.headers.get("X-Kotsubu-Error"), null); alike(await bytes(answer), first); }
+        assert.deepEqual(await (await send("said")).json(), []);
+        const dead = await send("Dead/photo.jpg?w=490", { headers: { Accept: all } });
         assert.deepEqual([dead.status, dead.headers.get("X-Kotsubu-Error"), dead.headers.get("Cache-Control"), (await bytes(dead)).length], [200, "CODEC_ERROR", "public, max-age=60", photo.length]);
         assert.match((await (await send("said")).json()).join(), /^[^,]*no memory left[^,]*$/);
     });
@@ -239,6 +310,71 @@ test("the same work only once", async () => {
     await work("c", { ...body, size: 101 });
     await work("c", { ...body, size: 101 });
     assert.equal(count, 6);
+});
+
+test("a second file only where it helps, and never in the way", async () => {
+    const answer = async (server, more) => { const found = await server(new Request("https://example.com/a", { headers: more }), { source: () => new Response(small, { headers: { "Content-Length": small.length, "Content-Type": "image/jpeg" } }), ...more }); return [found.headers.get("ETag"), new TextDecoder().decode(await found.arrayBuffer())]; };
+    const made = (text, more) => ({ data: new TextEncoder().encode(text), contentType: "image/avif", tag: text, ...more }), work = [], after = one => { work.push(one); };
+    const all = async () => { for (let one; one = work.shift();) await one; };
+    for (const [second, right] of [[async () => made("new"), "new"], [async () => {}, "old"], [async () => { throw new Error("no memory left"); }, "old"], [undefined, "old"]]) {
+        // With `held`, the cache gets one file, and only from the one who waits for the second.
+        for (const held of [false, true]) {
+            const cache = memory(), puts = [], server = serve({ heavy: async ({ improve }) => (assert.equal(improve, true), made("old", { improve: second, held: held && !!second })), cache: { match: cache.match, put: (key, one) => (puts.push(one.headers.get("ETag")), cache.put(key, one)) }, after });
+            assert.deepEqual(await answer(server), ['"old"', "old"]);
+            await all();
+            assert.deepEqual(await answer(server), [`"${right}"`, right]);
+            assert.deepEqual(puts, [...held && second ? [] : ['"old"'], ...right === "new" || held && second ? [`"${right}"`] : []]);
+        }
+    }
+    const puts = [];
+    await answer(serve({ heavy: async () => made("old", { held: true }), cache: { match() {}, put: key => puts.push(key) }, after }));
+    await all();
+    assert.deepEqual(puts, [], "somebody else waits for the second one");
+    // Nobody could see another file for these.
+    let asked = 0;
+    for (const [cache, more] of [[memory(), { cacheControl: "private, max-age=60" }], [memory(), { cacheControl: "no-store" }], [undefined, {}]]) await answer(serve({ heavy: async ({ improve }) => { asked++; assert.equal(improve, false); return made("old"); }, cache, after }), more);
+    await all();
+    assert.equal(asked, 3);
+    // A cache that is broken harms nobody if the answer doesn't wait for it.
+    assert.deepEqual(await answer(serve({ heavy: async () => made("old"), cache: { match() {}, put: async () => { throw new Error("full"); } }, after })), ['"old"', "old"]);
+    await all();
+});
+
+test("sources stay for a second file, but only few", async () => {
+    const calls = [], make = kind => async (bytes, { effort, cpuMs }) => { calls.push(`${kind} ${effort} ${cpuMs}`); return { kind, data: new Uint8Array(kind === "first" ? 50 : bytes.length) }; };
+    const { make: first, find, improve } = later({ first: make("first"), second: make("second"), most: 100 }), ask = async (key, size, options = { format: "avif", cpuMs: Infinity }, want = true) => { await first(size.length ? size : new Uint8Array(size), { key, options, improve: want }); return find(key)?.mine; };
+    assert.deepEqual([await ask("a", 40), await ask("b", 60), await ask("c", 1)], [true, true, undefined], "there is room for 100 bytes");
+    assert.deepEqual([find("a").mine, find("a").made.kind], [false, "first"], "only one has to ask for it");
+    assert.equal((await improve("a")).data.length, 40);
+    assert.deepEqual([find("a").made.kind, await improve("a"), await improve("b"), find("b").made.kind, await improve("c")], ["second", undefined, undefined, "first", undefined], "only once, and only a smaller one");
+    assert.deepEqual(calls.splice(0), ["first balanced Infinity", "first balanced Infinity", "first balanced Infinity", "second small 2000", "second small 2000"]);
+    const other = later({ first: make("first"), second: make("second"), most: 9 << 20 });
+    for (const [size, options, want, right, effort] of [[10, { accept: ["webp"] }, true, undefined, "small"], [10, { accept: ["avif", "webp"], effort: "balanced" }, true, undefined, "balanced"], [10, { accept: ["avif", "webp"] }, false, undefined, "balanced"], [new TextEncoder().encode("GIF89a"), { format: "avif" }, true, undefined, "small"], [new TextEncoder().encode("GIF89a"), { format: "avif", frame: 0 }, true, true, "balanced"], [(8 << 20) + 1, { format: "avif" }, true, undefined, "balanced"], [8 << 20, { accept: ["avif"] }, true, true, "balanced"]]) {
+        const key = "e" + (options.frame ?? "");
+        await other.make(size.length ? size : new Uint8Array(size), { key, options, improve: want });
+        assert.deepEqual([other.find(key)?.mine, calls.pop()], [right, `first ${effort} undefined`]);
+    }
+    await ask("x", 1);
+    await other.improve("e");
+    assert.equal(calls.pop(), "second small 2000");
+});
+
+test("a source whose second file nobody wants makes room again", async t => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    const { make, find } = later({ first: async () => ({ data: new Uint8Array(5) }), second: () => assert.fail(), most: 10 }), put = key => make(new Uint8Array(10), { key, options: { format: "avif" }, improve: true });
+    await put("a");
+    await put("b");
+    assert.deepEqual([!!find("a"), !!find("b")], [true, false]);
+    t.mock.timers.tick(31_000);
+    await put("b");
+    assert.deepEqual([!!find("a"), !!find("b")], [false, true]);
+});
+
+test("a thread makes second files when nobody waits", async () => {
+    const heavy = threads(1), order = [], job = key => heavy({ key, body: new Uint8Array(small), size: small.length, options: { width: 100, format: "avif" }, improve: true });
+    const first = await job("a"), others = ["b", "c", "d"].map(key => job(key).then(() => order.push(key))), second = first.improve().then(() => order.push("second"));
+    await Promise.all([...others, second]);
+    assert.deepEqual(order, ["b", "c", "d", "second"]);
 });
 
 test("files above 8 MiB wait for each other, and nobody reads them before", async () => {

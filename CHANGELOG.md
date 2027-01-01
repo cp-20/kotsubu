@@ -80,7 +80,7 @@ an EPYC 9V74. Expect twice as much on Cloudflare.
 - **Without a number for `quality`, files with `"small"` now look like those of the usual effort, and not better.** So all that is saved makes them smaller: the quality is up to 3 lower,
   also if `cpuMs` leaves only the time of before. 1,498 public still pictures with `accept` get 10 % smaller on average with 360 pixels, and 11 % with 1000. If they kept the quality of the usual effort,
   it would be 6 and 7 %. 23 of these 2,996 files get larger. With a number for `quality`, it stays as you say.
-- **`kotsubu/cloudflare` uses it,** because a Durable Object has the time. Pass `effort: "balanced"` for the usual files.
+- **`kotsubu/serve` uses it when nobody waits,** see below.
 - The slowest picture that we could make, noise with 6 megapixels, took 6.5 s on our server.
 - **With the usual effort, nothing changes,** and animations stay the same with `"small"`, too.
 - A Worker that writes AVIF files gets 35 KB larger after gzip.
@@ -102,6 +102,23 @@ and with a higher number for `cpuMs`. Until now, only the bytes counted there, s
 - **Some files had losses for nothing:** 15 and 21 of these results get no larger. Kotsubu hadn't even tried a file without losses, because its guess was up to eight times too large. These
   are pictures with thin slanted lines, drawings with a few large shapes, and small screenshots.
 - **With the usual settings, hardly anything changes.** The limit is a fifth there, too, instead of a quarter. That changes only 3 of the 2,996 results: two get 29 % smaller and look the same, and one gets 13 % smaller and loses 8 points.
+
+### Visitors no longer wait for the smallest file
+
+**With `kotsubu/serve`, the first visitor gets a usual AVIF file, and all later ones a smaller one.** An object of Cloudflare or a thread makes it with `effort: "small"` when it has nothing else to do, and the
+cache only keeps it if it's smaller. [How it works](docs/serve.md#smaller-files-when-nobody-waits)
+
+| `kotsubu/cloudflare` in `workerd` on an EPYC 9V74, 1,000 pixels | 0.16.0 | Only `"small"` | 0.17.0 |
+| --- | ---: | ---: | ---: |
+| One new picture with `accept`, median of 90 | 37 ms | 236 ms | 20 ms |
+| A page with 30 new pictures, until all are there | 1.4 s | 10.1 s | 0.56 s |
+| The bytes of these 30 files, for the first visitor and for later ones | 1,902 KB | 1,778 KB | 1,934 and 1,781 KB |
+
+- **The Worker needs as much CPU time as before.** We haven't measured this version on Cloudflare itself.
+- **In Node.js, Bun and Deno, `threads()` does the same.** Before, all files there had the usual effort. Now WebP, JPEG and PNG files are small at once, too: that takes about 2 ms more at most on average.
+- **If you set `effort`, you get exactly that one,** and nothing comes later.
+- A browser with the first file gets the second one when it asks again: each has its own `ETag`.
+- **A cache or a `heavy` of your own goes on working.** But a cache can get a second file for the same key now. `serve()` has a new option `after`: if you take only `heavy` and `cache` of `cloudflare()`, take it, too.
 
 ### White stays white at the edge of AVIF files
 

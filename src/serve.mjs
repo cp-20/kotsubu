@@ -43,16 +43,17 @@ export function memory(most = 64 << 20) {
 const next = (value, list) => { const all = [...list].sort((a, b) => a - b); return value > 0 ? all.find(n => n >= value) ?? all.at(-1) : undefined; };
 
 /**
- * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results.
+ * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results. `after` gets what goes
+ * on when the visitor has the answer, where a platform has to know that.
  * `onError` gets what went wrong when a visitor gets the picture as it is, which nobody would notice otherwise.
  */
-export function serve({ convert, heavy, cache, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
+export function serve({ convert, heavy, cache, after, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
     if (!convert && !heavy) invalid("serve() needs convert, heavy, or both.");
     // Without `heavy`, many files can be in memory at once, and nobody knows the others.
     const most = heavy ? MAX_INPUT_BYTES : SURE_BYTES;
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
-    async function make(file, options, key, request) {
+    async function make(file, options, key, request, improve) {
         if (!heavy) return convert(file.body, options);
         const big = { cpuMs: Infinity, ...options };
         let body = file.body;
@@ -60,7 +61,7 @@ export function serve({ convert, heavy, cache, onError = (error, request) => con
             body = new Uint8Array(await file.arrayBuffer());
             if (light(body, options)) return convert(body, options);
         }
-        return heavy({ key, body, size: file.size, options: big, request });
+        return heavy({ key, body, size: file.size, options: big, request, improve });
     }
 
     /** The answer for a picture. `source` is an address, or a function that gives a Response. All other options are those of convert(). */
@@ -101,12 +102,14 @@ export function serve({ convert, heavy, cache, onError = (error, request) => con
         const file = await open(), length = Number(file.headers.get("Content-Length")) || 0;
         if (!file.ok || !file.body) return refuse(file.ok ? 404 : file.status, file);
         const headers = { "Cache-Control": cacheControl ?? file.headers.get("Cache-Control") ?? "public, max-age=86400", "X-Content-Type-Options": "nosniff", ...vary.length && { Vary: vary.join(", ") }, ...vary.includes("Sec-CH-DPR") && { "Accept-CH": "Sec-CH-DPR" } };
+        // Nobody would see a second file that no cache takes.
+        const stays = !!cache && !/no-store|no-cache|private/.test(headers["Cache-Control"]);
         let made, problem = before ?? "LIMIT_EXCEEDED", original = file;
         if (!before && length > most) onError(new KotsubuError(problem, `The source has more than ${most >> 20} MiB.`), request);
         // Somewhere else, a call can fail for reasons that are gone right after that. So it gets a second chance.
         for (let left = before || length > most ? 0 : heavy ? 2 : 1; left && !made && original.ok && original.body; left--) try {
             const own = original;
-            made = await make({ body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() }, settings, name, request);
+            made = await make({ body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() }, settings, name, request, stays);
         } catch (error) {
             problem = error?.code ?? "CODEC_ERROR";
             if (problem === "INVALID_OPTIONS") throw error;
@@ -116,8 +119,17 @@ export function serve({ convert, heavy, cache, onError = (error, request) => con
             original = await open();
         }
         if (made) {
-            const response = new Response(made.data, { headers: { ...headers, "Content-Type": made.contentType, ETag: `"${made.tag ?? await digest(made.data)}"` } });
-            if (cache) await cache.put(place, response.clone());
+            const answerWith = async ({ data, contentType, tag }) => new Response(data, { headers: { ...headers, "Content-Type": contentType, ETag: `"${tag ?? await digest(data)}"` } }), response = await answerWith(made);
+            if (cache) {
+                // All who come later get the smaller file. If anything fails, they get this one.
+                const first = made.held ? undefined : (async () => cache.put(place, response.clone()))();
+                const all = (async () => {
+                    await first;
+                    const better = await made.improve?.().catch(() => {});
+                    if (better || made.held && made.improve) await cache.put(place, await answerWith(better ?? made));
+                })().catch(() => {});
+                if (after) after(all); else await first;
+            }
             return answer(response);
         }
         // The picture as it is, which is better than none

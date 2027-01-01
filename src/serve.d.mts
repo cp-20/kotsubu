@@ -12,17 +12,23 @@ export interface Job {
     options: ConvertOptions & { format?: OutputFormat; accept?: readonly AutoFormat[] };
     /** What the visitor has sent, for example to choose a place nearby. */
     request: Request;
+    /** Whether the result goes to a cache, where a smaller one could take its place: then the answer can have `improve`. */
+    improve: boolean;
 }
 export interface Made {
     data: Uint8Array<ArrayBuffer>;
     contentType: string;
     /** For the header ETag. Without it, this is a hash of the data. */
     tag?: string;
+    /** A smaller file, or nothing. serve() calls this when the visitor has the first one and the cache too, and nobody waits for it. */
+    improve?(): Promise<Made | undefined>;
+    /** All others get this file, too, until improve() has ended. Then the cache only gets one file, the better one. */
+    held?: boolean;
 }
 /** Where the results stay. A Cache of the standard API fits, and so does a small object of your own. */
 export interface Results {
     match(key: string): Response | undefined | Promise<Response | undefined>;
-    /** The answer waits for this, and the header Cache-Control says how long the result may stay. */
+    /** The header Cache-Control says how long the result may stay. A smaller file can come for the same key later. Without `after`, the answer waits for this. */
     put(key: string, response: Response): unknown;
 }
 export interface ServeOptions {
@@ -31,6 +37,8 @@ export interface ServeOptions {
     /** Makes the pictures that would take too long here, or all of them without `convert`. An error should have the `code` of a KotsubuError. */
     heavy?(job: Job): Promise<Made>;
     cache?: Results;
+    /** Gets the work that goes on after the answer, such as waitUntil() of a Worker. It never fails. Where a process just goes on, nobody needs this. */
+    after?(work: Promise<unknown>): void;
     /** Why a visitor gets a picture as it was. By default, this goes to console.error(). */
     onError?(error: unknown, request: Request): void;
 }

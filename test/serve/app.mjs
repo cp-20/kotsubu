@@ -1,12 +1,17 @@
 import { memory, serve } from "./dist/serve.mjs";
 
 const origin = ORIGIN => name => new URL(name, ORIGIN).href;
-export function app({ ORIGIN, convert, heavy, cache }) {
-    const at = origin(ORIGIN), count = { heavy: 0, light: 0 };
+export function app({ ORIGIN, convert, heavy, cache, after }) {
+    const at = origin(ORIGIN), count = { heavy: 0, light: 0, order: [] };
     let tries = 0;
-    const counted = heavy && (job => (count.heavy++, heavy(job))), here = convert && ((...all) => (count.light++, convert(...all)));
+    const counted = heavy && (async job => {
+        count.heavy++;
+        const made = await heavy(job), { improve } = made;
+        count.order.push("first");
+        return improve ? { ...made, improve: async () => { const better = await improve(); count.order.push("second"); return better; } } : made;
+    }), here = convert && ((...all) => (count.light++, convert(...all)));
     const servers = {
-        usual: serve({ heavy: counted, cache }), both: serve({ convert: here, heavy: counted }), here: serve({ convert: here }), memory: serve({ convert: here, cache: memory() }),
+        usual: serve({ heavy: counted, cache, after }), both: serve({ convert: here, heavy: counted, after }), here: serve({ convert: here }), memory: serve({ convert: here, cache: memory() }),
         broken: serve({ heavy: () => (count.heavy++, Promise.reject(new Error("no"))) }),
         // Each first try fails, as it can if the other computer has just stopped.
         flaky: serve({ heavy: job => tries++ % 2 ? convert(job.body, job.options) : Promise.reject(new Error("no")) }),

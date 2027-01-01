@@ -4,14 +4,23 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
 import { kept } from "./engine/kept.mjs";
+import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
 import { KotsubuError } from "./errors.mjs";
 
-/** `heavy` for serve(): each thread works on one picture at a time. They start when somebody needs them, and don't keep the process alive. */
+/** How many bytes of sources may wait for their second conversion */
+const MOST_LATER = 64 << 20;
+
+/**
+ * `heavy` for serve(): each thread works on one picture at a time. They start when somebody needs them, and don't keep the process alive. What nobody waits
+ * for takes at most half of them, and only those that no visitor needs.
+ */
 export function threads(count = Math.max(1, availableParallelism() - 1)) {
-    const all = [], waiting = [];
+    const all = [], waiting = [], rest = [], most = Math.max(1, count >> 1);
+    let active = 0, resting = 0;
     function next() {
-        if (!waiting.length) return;
+        const late = !waiting.length;
+        if (late && (!rest.length || resting >= most || active + resting >= count)) return;
         let own = all.find(thread => !thread.job);
         if (!own && all.length < count) {
             own = { worker: new Worker(new URL("./engine/thread.mjs", import.meta.url)) };
@@ -21,20 +30,32 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
             own.worker.on("error", gone).on("exit", gone);
         }
         if (!own) return;
-        const { body, options, ...job } = waiting.shift();
-        own.job = job;
-        own.worker.ref();
+        const { body, options, ...job } = (late ? rest : waiting).shift();
+        own.job = { ...job, late };
+        if (late) resting++; else own.worker.ref();
         own.worker.postMessage({ body, options });
+        next();
     }
     function end(own, finish) {
         const { job } = own;
         own.job = undefined;
         own.worker.unref();
+        if (job?.late) resting--;
         if (job) finish(job);
         next();
     }
-    const make = kept(inLine((body, options) => new Promise((resolve, reject) => { waiting.push({ body, options, resolve, reject }); next(); })));
-    return ({ key, body, size, options }) => make(key, body, options, size);
+    const work = list => (body, options) => new Promise((resolve, reject) => { list.push({ body, options, resolve, reject }); next(); });
+    const { make, find, improve: better } = later({ first: work(waiting), second: work(rest), most: MOST_LATER }), once = kept(inLine(make));
+    return async ({ key, body, size, options, improve }) => {
+        active++;
+        try {
+            const made = await once(key, body, { key, options, improve }, size), one = find(key);
+            return one ? { ...one.made, ...one.mine && { improve: () => better(key) } } : made;
+        } finally {
+            active--;
+            next();
+        }
+    };
 }
 
 /** A function for http.createServer() that answers as `handler` does, which gets a Request and gives a Response. */

@@ -1,0 +1,59 @@
+import { SURE_BYTES } from "../errors.mjs";
+
+/**
+ * The first visitor shouldn't wait for the smallest file. Only the search for a small AVIF file takes long, about ten times as long as the usual one for a
+ * still picture. So that one comes later, when nobody waits. All other files are small at once, and so are those from GIF animations, where it
+ * hardly takes longer. One `frame` of them is a still picture.
+ */
+const waits = (bytes, { format, accept, effort, frame }) => effort === undefined && (format === "avif" || !!accept?.includes("avif")) && (bytes[0] !== 0x47 || frame !== undefined);
+// A large picture could take many seconds, and nobody else would get one from the same thread meanwhile. With so many, files with up to 1.5 megapixels get the whole search.
+const MOST_MS = 2000;
+// So long a source stays at most. Whoever asks for the second file does it right after the first one, and doesn't wait longer, as Cloudflare ends a Worker 30 s after its answer.
+const KEEP_MS = 30_000;
+
+/**
+ * `first` and `second` convert bytes, the second one when there is time. The sources stay here in between, up to `most` bytes altogether, so that nobody has to
+ * get them again. Others just keep their first file.
+ */
+export function later({ first, second, most }) {
+    const all = new Map();
+    let used = 0;
+    const drop = (key, one) => { if (all.get(key) === one) { all.delete(key); used -= one.size; } };
+    const clean = () => { for (const [key, one] of all) if (one.since < Date.now() - KEEP_MS) drop(key, one); };
+    return {
+        /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. */
+        async make(bytes, { key, options, improve }) {
+            const two = waits(bytes, options), made = await first(bytes, { ...options, effort: options.effort ?? (two ? "balanced" : "small") }), size = bytes.length;
+            clean();
+            if (!two || !improve || all.has(key) || size > SURE_BYTES || used + size > most) return made;
+            used += size;
+            // A copy, because the other one can have much more memory than it needs, and can belong to somebody else.
+            all.set(key, { bytes: bytes.slice(), size, options, made, since: Date.now() });
+            return made;
+        },
+        /** The best file until now, as long as another one may come and shortly after that. `mine` is only true once: one is enough to ask for the second file. */
+        find(key) {
+            clean();
+            const one = all.get(key);
+            if (!one) return;
+            const mine = !one.found;
+            one.found = true;
+            return { made: one.made, mine };
+        },
+        /** The smaller file, or nothing */
+        async improve(key) {
+            const one = all.get(key);
+            if (!one || one.asked) return;
+            one.asked = true;
+            try {
+                const made = await second(one.bytes, { ...one.options, effort: "small", cpuMs: Math.min(one.options.cpuMs ?? MOST_MS, MOST_MS) });
+                if (!made || made.data.length >= one.made.data.length) return;
+                // Somebody can come before the cache has it.
+                one.made = made;
+                return made;
+            } finally {
+                one.bytes = undefined;
+            }
+        },
+    };
+}

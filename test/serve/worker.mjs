@@ -13,6 +13,8 @@ export class Dying extends Images {
         return super.convert(key, ...all);
     }
 }
+/** One that ends when nobody waits for it */
+export class Tired extends Images { improve() { this.ctx.abort("no memory left"); } }
 export class Dead extends Images { convert() { this.ctx.abort("no memory left"); } }
 
 const usual = app({ ORIGIN: env.ORIGIN, convert, ...cloudflare() }), said = [], onError = error => said.push(String(error));
@@ -21,6 +23,6 @@ export default {
     fetch(request) {
         const [, name, file] = new URL(request.url).pathname.split("/"), width = Number(new URL(request.url).searchParams.get("w"));
         if (name === "said") return Response.json(said.splice(0));
-        return name === "Dying" || name === "Dead" ? ending(name)(request, { source: env.ORIGIN + file, width }) : usual(request);
+        return ["Dying", "Dead", "Tired"].includes(name) ? ending(name)(request, { source: env.ORIGIN + file, width }) : usual(request);
     },
 };

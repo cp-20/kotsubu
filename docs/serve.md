@@ -3,11 +3,11 @@
 [Quick start](../README.md) · [API](api.md) · [What fits into 10 ms](limits.md)
 
 `serve()` makes a function from a `Request` to a `Response`. It gets the source, makes it as small as this browser allows, and
-keeps the result in a cache. It only uses web standards, imports no codec, and has 3 KB after gzip. So it runs wherever these
+keeps the result in a cache. [When nobody waits, it looks for an even smaller file.](#smaller-files-when-nobody-waits) It only uses web standards, imports no codec, and has 3 KB after gzip. So it runs wherever these
 standards do: we test it in Cloudflare Workers, Node.js, Bun and Deno.
 
 ```js
-const images = serve({ convert, heavy, cache, onError });
+const images = serve({ convert, heavy, cache, after, onError });
 const response = await images(request, { source, width: 800 });
 ```
 
@@ -16,6 +16,7 @@ const response = await images(request, { source, width: 800 });
 | `heavy` | A function that makes a picture [somewhere else](#somewhere-else), where it has more time or stops nobody |
 | `convert` | `convert` of `kotsubu` or of a smaller entry. Without `heavy`, it makes all pictures right here, from files of up to 8 MiB. With both, it makes those that are probably light |
 | `cache` | [Where results stay](#the-cache). Without it, each request makes its picture again |
+| `after` | Gets a promise for what goes on after the answer. A Worker of Cloudflare has to know that, and nobody else needs it |
 | `onError` | Gets the error and the request when a visitor gets a picture as it was. By default, that's `console.error` |
 
 You need `heavy`, `convert` or both. Two entries have the rest for a platform:
@@ -48,6 +49,31 @@ const response = await images(request, { source, ...banner });
 ```
 
 `?w=800` gives up to 800 × 267 pixels, and `?w=800&dpr=2` up to 1600 × 534.
+
+## Smaller files when nobody waits
+
+A small AVIF file of a still picture takes about ten times as long as a usual one. So the first visitor gets the usual one. After that, `kotsubu/cloudflare` and
+`kotsubu/nodejs` search longer for the same picture, with `effort: "small"`. If that file is smaller, it takes the place of the first one in the cache, and everybody who comes later gets it.
+
+| Pages with 30 public pictures, 1,000 pixels | One new picture, median | All 30 at once | Bytes of the 30 |
+| --- | ---: | ---: | ---: |
+| The first visitor | 20 ms | 0.56 s | 1,934 KB |
+| The same with `effort: "small"` | 236 ms | 10.1 s | 1,778 KB |
+| Later visitors, 20 s after the first one or sooner | from the cache | from the cache | 1,781 KB |
+
+These are medians of 90 pictures, and of three pages, with `kotsubu/cloudflare` in `workerd` on an EPYC 9V74. All objects share one thread there. **We haven't measured this on Cloudflare,** where there can be several,
+but each needs about twice as long. 26 of the 30 pictures got a smaller file, and the others were WebP files already. With 360 pixels, the 30 files have 499 KB instead of 528.
+With `threads(3)` in Node.js, the 30 take 0.28 s, and the smaller files were there after 10 s. Of 1,498 public still pictures, files with `"small"` are 10 % smaller on average with 360 pixels, and 11 % with 1000.
+
+- **Visitors come first.** The second search of a picture only starts when a thread or an object has nothing else to do. Once it runs, it can't stop, so somebody may have to
+  wait for it, for up to about 1.2 s on an EPYC 9V74.
+- **All other files are small at once,** because that takes about 2 ms more at most on average: WebP, JPEG and PNG files, and all animations from GIF files. One `frame` of them is a still picture, so it can get a smaller AVIF file later.
+- **Set `effort` if you want only one file.** Then nothing comes later, and the visitor waits as long as it takes: with `"balanced"` for the usual one, and with `"small"` for the smaller one.
+- **The source isn't read again for this.** It stays in memory until then, up to 8 MiB for each object and 64 MiB for threads. If there is no room, if the source has more than 8 MiB, or if anything
+  fails, the first file stays.
+- **Each of the two files has its own `ETag`.** A browser with the first one gets the second one when it asks again, and not the status 304.
+- Pictures with more than about 1.5 megapixels get a shorter search, which saves less.
+- Nothing comes later if the result may not stay in a cache: with `private`, `no-cache` or `no-store` in `Cache-Control`, without `cache`, and on `workers.dev`.
 
 ## When a picture can't be converted
 
@@ -96,9 +122,9 @@ The configuration only needs the name of the class, and no binding for it:
 
 - **Each data center has four objects,** and the same picture always goes to the same one. So it's only converted once if many
   visitors want it at the same time. `cloudflare({ each: 8 })` makes it eight. We haven't compared these numbers.
-- **An object has time, so it uses `effort: "small"`.** With that, 1,498 public still pictures with `accept` get 10 % smaller on average with 360 pixels, and
-  11 % with 1000, than with the usual effort, and look about the same. Only 23 of these 2,996 files get larger, and 3 by more than 2 %. A photo with 1000 pixels
-  takes about 0.8 s instead of 0.04, by our estimate. Set `effort: "balanced"` if you want the usual one, or `cpuMs: 100` for something between them.
+- **An object has time, so files with `effort: "small"` [come later](#smaller-files-when-nobody-waits).** Each picture needs two calls of its object for that. The cache only gets one file, the
+  better one, because that takes about half of the time of the Worker. Until then, the object gives the first file to everybody. If the second one hasn't started after 20 s, the cache gets the first one. On a slower
+  computer, that happened to up to 6 of the 30 pictures above.
 - **With more time, some pictures become another kind of file.** Within 10 ms, 63 of these pictures with 360 pixels, and 202 with 1000, become WebP files, and most of them keep all or nearly all
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
 - **Files above 8 MiB have an object for themselves, which makes one after another.** Such a photo can need most of the 128 MB that Cloudflare gives. The
@@ -146,6 +172,8 @@ const heavy = async ({ key, body, size, options, request }) => {
   `null`, so leave it out there and set it at the other end.
 - `size` says how many bytes the source has, or 0 if nobody knows it. A file above 8 MiB can need most of 128 MB, so don't make several at once in one Worker.
 - `key` is the same for the same work. `request` is that of the visitor.
+- `improve` is true if the result goes to a cache. Then the answer can have a function `improve()`, too, which gives a smaller file later, or nothing. With `held: true`, you promise to
+  give the same answer to all others until then, and the cache only gets the better file.
 - If the function fails, it gets a second chance with a new `body`. An error with the `code` of a
   [`KotsubuError`](api.md#errors) that no second try can change, such as `DECODE_FAILED`, has none.
 
@@ -153,7 +181,7 @@ const heavy = async ({ key, body, size, options, request }) => {
 
 A cache has `match(key)`, which gives a `Response` or nothing, and `put(key, response)`. Keys are addresses. So a
 [Cache](https://developer.mozilla.org/en-US/docs/Web/API/Cache) of the standard fits as it is, such as `await caches.open("images")` in Deno. `memory(bytes)`
-of `kotsubu/serve` keeps the newest results in this process, by default 64 MiB. `Cache-Control` says how long a result may stay.
+of `kotsubu/serve` keeps the newest results in this process, by default 64 MiB. `Cache-Control` says how long a result may stay. A key can get a second file later, which is smaller.
 
 The key has the source, all options and the formats that the browser shows. All browsers together have only three of these: with AVIF, with WebP, and without
 both. It doesn't know when the source changes. So give a changed source a new address, or a short `Cache-Control`.
