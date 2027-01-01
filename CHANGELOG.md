@@ -76,6 +76,12 @@ a prediction costs, and no longer only looks at its errors. Without `quality`, f
 - Animations that keep their size stay the same, byte for byte, and so do still pictures, `effort: "fast"` and `"small"`, and files without losses. There is less other work then,
   and the same change would take 10 % more time.
 
+### Fixed
+
+- A damaged AVIF file that is a grid of pictures could make the reader free a place in memory which was never its own. Then the
+  conversion could fail in an unusual way, or break later ones in the same module. This began with our own reader in 0.6.0. The memory of
+  the module is separate from everything else, so nothing outside of it was in danger.
+
 ## 0.15.0
 
 ### Read this before you update

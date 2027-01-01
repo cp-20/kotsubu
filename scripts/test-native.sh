@@ -13,6 +13,7 @@ for part in "$@"; do
         node native/test/distances.mjs
         node native/av1/encoder-tables.mjs "$BUILD_DIR/av1-spec" | cmp native/av1/encoder-tables.h -
         node native/av1/weights.mjs "$BUILD_DIR/av1-spec" | cmp native/av1/weights.h -
+        bash native/test/frees.sh
         bash native/test/run.sh ;;
     simd)
         # Only the first one needs a single CPU. The other one uses all of them.

@@ -48,8 +48,9 @@ name=$1 files=()
 for file in ${sources[$name]}; do
     files+=("$file.c")
 done
+# Variables that aren't set get a pattern, so a pointer that nobody set is never NULL by chance.
 # With WRITER_SAYS, writers also check each value that they add to their bits (see proofs/memory/clean.h).
-sanitizers='-O1 -g -DWRITER_SAYS -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-sanitize=alignment'
+sanitizers='-O1 -g -ftrivial-auto-var-init=pattern -DWRITER_SAYS -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-sanitize=alignment'
 for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${optimized[$name]:+-O3}; do
     # shellcheck disable=SC2086
     emcc -std=gnu11 $flags -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \

@@ -1,6 +1,8 @@
 /* Compares our reader for AVIF files with libavif: all kinds of pictures that
  * its encoder can write, and damaged files. */
 #include <avif/avif.h>
+/* Otherwise, what was freed takes all of the memory in long tests. */
+#define SANITIZER_OPTIONS "quarantine_size_mb=32"
 #include "check.h"
 #include "../avif-fit.h"
 #include "../avif-reader.h"
@@ -157,7 +159,8 @@ static void
 same_meaning(const AvifMeaning *m, const avifImage *im, const char *name)
 {
 	const uint8_t numbers[2] = { im->colorPrimaries, im->transferCharacteristics };
-	const size_t size = im->icc.size ? im->icc.size : 2;
+	/* Larger numbers mean nothing. */
+	const size_t size = im->icc.size ? im->icc.size : im->colorPrimaries < 256 && im->transferCharacteristics < 256 ? 2 : 0;
 	if (m->size != size || memcmp(m->data, im->icc.size ? im->icc.data : numbers, size))
 		fail("%s: %u bytes instead of %zu say what the colors mean", name, m->size, size);
 }
@@ -487,6 +490,63 @@ change_size(uint8_t *data, size_t size)
 	p[1] = to;
 }
 
+/* Writes the places of the items again, with another kind of place for the last one of these, which a grid is: 0 is the file, 1 is
+ * the data between the boxes, and the others are nothing that we or libavif can read. Returns a copy. */
+static uint8_t *
+change_place(const uint8_t *data, size_t *size, int method)
+{
+	const size_t at = find_box(data, *size, 0, "iloc"), meta = find_box(data, *size, 0, "meta");
+	uint8_t *const copy = malloc(*size + 64);
+	memcpy(copy, data, *size);
+	if (at + 12 >= *size || data[at + 4] || data[at + 8] != 0x44 || data[at + 9])
+		return copy;
+	const int count = 256 * data[at + 10] + data[at + 11], more = 2 * count;
+	size_t from = at + 12, to = from;
+	copy[at + 4] = 1;
+	for (int i = 0; i < count; i++) {
+		const int extents = 256 * data[from + 4] + data[from + 5], rest = 4 + 8 * extents;
+		memcpy(copy + to, data + from, 2);
+		copy[to + 2] = 0;
+		copy[to + 3] = i == 0 ? method : 0;
+		memcpy(copy + to + 4, data + from + 2, rest);
+		for (int k = 0; k < extents; k++) {
+			uint8_t *const place = copy + to + 8 + 8 * k;
+			uint32_t n = (uint32_t) place[0] << 24 | place[1] << 16 | place[2] << 8 | place[3];
+			n += more;
+			for (int j = 0; j < 4; j++)
+				place[j] = n >> (24 - 8 * j);
+		}
+		from += 2 + rest;
+		to += 4 + rest;
+	}
+	memcpy(copy + to, data + from, *size - from);
+	*size += more;
+	for (int i = 0; i < 2; i++) {
+		uint8_t *const all = copy + (i ? at : meta) - 4;
+		const int n = 256 * all[2] + all[3] + more;
+		all[2] = n >> 8;
+		all[3] = n;
+	}
+	return copy;
+}
+
+/* Changes a number in one of the boxes that say what the items are, mostly to a small one. Few random bytes do that. */
+static void
+change_number(uint8_t *data, size_t size)
+{
+	static const char names[][5] = { "iloc", "iinf", "infe", "iref", "dimg", "auxl", "pitm", "ipma", "ispe", "grid", "idat", "mdat" };
+	size_t at = 0;
+	const char *const name = names[some(sizeof(names) / sizeof(*names))];
+	for (int i = some(3); i >= 0; i--) {
+		const size_t next = find_box(data, size, at + (at > 0), name);
+		at = next < size ? next : at;
+	}
+	const size_t place = at + 4 + some(40);
+	if (!at || place >= size)
+		return;
+	data[place] = some(4) ? some(5) : some(256);
+}
+
 /* Changes a few bytes, mostly in the boxes, and sometimes the size */
 static void
 damage(uint8_t *data, size_t *size)
@@ -498,6 +558,46 @@ damage(uint8_t *data, size_t *size)
 	}
 	if (!some(10))
 		*size = 1 + some(*size);
+}
+
+/* A copy that differs from the file in one of these ways */
+static uint8_t *
+damaged_copy(const uint8_t *data, size_t *size)
+{
+	const int way = some(12);
+	if (way < 2)
+		return change_place(data, size, some(4));
+	uint8_t *const copy = memcpy(malloc(*size), data, *size);
+	if (way == 2)
+		choose_layers(copy, *size);
+	else if (way == 3)
+		change_size(copy, *size);
+	else if (way < 7)
+		for (int i = 1 + some(3); i; i--)
+			change_number(copy, *size);
+	else
+		damage(copy, size);
+	return copy;
+}
+
+/* Our reader alone is much faster, so it can read many more damaged files. The sanitizers see what goes wrong. */
+static void
+read_damaged(const uint8_t *data, size_t size)
+{
+	uint8_t *const copy = damaged_copy(data, &size), *const end = memcpy(malloc(size), copy, size);
+	free(copy);
+	AvifStill still = { .kernel = KERNEL_LANCZOS, .bound_w = some(2) * 50, .bound_h = some(2) * 50 };
+	const int status = read_avif(&still, end, size);
+	free(still.pixels);
+	if (status == 409) {
+		AvifMovie m;
+		for (int s = open_avif_movie(&m, end, size); !s && m.frames > 0; m.frames--)
+			s = next_avif_frame(&m);
+		close_avif_movie(&m);
+	} else if (status && status != 413 && status != 415 && status != 422) {
+		fail("a damaged file: %d", status);
+	}
+	free(end);
 }
 
 static int
@@ -519,6 +619,35 @@ compare_file(const char *name)
 	return 1;
 }
 
+/* The description of a grid can be in the file, but not between boxes that aren't there, or at a place of a kind that doesn't exist. */
+static void
+check_places(void)
+{
+	avifEncoder *const e = avifEncoderCreate();
+	e->speed = 10;
+	const avifImage *cells[2];
+	for (int i = 0; i < 2; i++)
+		cells[i] = random_image(64, 64, AVIF_PIXEL_FORMAT_YUV420, 8, 0);
+	avifRWData file = AVIF_DATA_EMPTY;
+	must(avifEncoderAddImageGrid(e, 2, 1, cells, AVIF_ADD_IMAGE_FLAG_SINGLE), "grid");
+	must(avifEncoderFinish(e, &file), "grid");
+	for (int method = 0; method < 4; method++) {
+		size_t size = file.size;
+		uint8_t *const copy = change_place(file.data, &size, method);
+		char name[40];
+		snprintf(name, sizeof(name), "a grid at a place of kind %d", method);
+		/* What was there before in the memory that isn't set can be anything. */
+		const int status = compare(copy, size, name, 1);
+		if (status != (method ? 422 : 0) || size == file.size)
+			fail("%s: %d", name, status);
+		free(copy);
+	}
+	avifRWDataFree(&file);
+	avifEncoderDestroy(e);
+	for (int i = 0; i < 2; i++)
+		avifImageDestroy((avifImage *) cells[i]);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -531,6 +660,7 @@ main(int argc, char **argv)
 	int read = 0, survived = 0;
 	for (int i = 0; i < 1000; i++)
 		check_fit();
+	check_places();
 	for (int i = 0; i < count; i++) {
 		char name[40];
 		const uint64_t start = seed;
@@ -547,16 +677,11 @@ main(int argc, char **argv)
 				fclose(f);
 			}
 		}
+		for (int j = 0; j < 50; j++)
+			read_damaged(file.data, file.size);
 		for (int j = 0; j < 10; j++) {
 			size_t size = file.size;
-			uint8_t *const copy = memcpy(malloc(size), file.data, size);
-			const int way = some(8);
-			if (way == 0)
-				choose_layers(copy, size);
-			else if (way == 1)
-				change_size(copy, size);
-			else
-				damage(copy, &size);
+			uint8_t *const copy = damaged_copy(file.data, &size);
 			snprintf(name, sizeof(name), "file %d, damage %d", i, j);
 			const long before = failures;
 			survived += !compare(copy, size, name, 1);

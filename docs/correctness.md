@@ -459,7 +459,9 @@ of the common one. These tests run for each change, with sanitizers:
   can be different, because decoders may do anything then. Then both get damaged data. [Another
   test](../native/test/av1-movie.c) does the same with frames that refer to others.
 - [Files that libavif writes](../native/test/avif-reader.c) have to look the same as in libavif: with tiles, transparency,
-  turns, animations, any size and any meaning of the colors. A level can be off by one. Then the files get damaged.
+  turns, animations, any size and any meaning of the colors. A level can be off by one. Then the files get damaged,
+  also in the numbers that say where things are.
+- [The static analyzer of Clang](../native/test/frees.sh) looks for pointers that are freed but never got a value, in all C files.
 - Random pictures of up to 20,000 pixels and with every quality go through [the encoder](../native/test/av1-encoder.c). libaom has to
   decode each file, and get exactly the pixels that the encoder expected. Some have settings
   that no conversion uses. In animations, parts of the picture move, also by quarters of a pixel, come back, change completely, a little or not at all.

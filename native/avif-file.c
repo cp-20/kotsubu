@@ -765,9 +765,9 @@ avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_
 	const uint8_t *const from = method ? f->data + f->stored.at : f->data;
 	const uint32_t room = method ? f->stored.end - f->stored.at : f->size;
 	uint32_t all = 0;
+	*copy = NULL;
 	if (method > 1 || (method && !f->stored.data))
 		return 422;
-	*copy = NULL;
 	for (int pass = 0; pass < 2; pass++) {
 		uint32_t done = 0;
 		c.at = start;
