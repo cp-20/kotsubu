@@ -237,15 +237,19 @@ test("the same input always gives the same bytes", async () => {
 
 test("a color profile doesn't change which file is smaller", async () => {
     // A lossless file gets a longer header for the profile, which a lossy one with alpha has anyway. Without counting it, 81 of these files
-    // were up to 18 bytes too large. A few others are larger because the writer only guesses the size of the lossy one.
+    // were up to 18 bytes too large. A few others are larger because the writer only guesses the size of the lossy one. If alpha has moved there, a lossless one
+    // may be a bit larger: see lossless_wins() in native/webp-choice.h.
+    const alpha = async file => sharp(Buffer.from(file)).ensureAlpha().extractChannel(3).raw().toBuffer();
     const profile = profileOf(0), random = n => ((noise() << 8 | noise()) * n) >>> 16, larger = [];
     let close = 0;
     for (let i = 0; i < 600; i++) {
         const w = 8 + random(40), h = 8 + random(40), ink = [random(256), random(256), random(256)], steps = 1 + random(12), wide = 2 + random(20);
         const file = picture(w, h, (x, y) => { const a = Math.min(255, Math.max(0, Math.round((wide - Math.hypot(x - w / 2, y - h / 2)) * 256 / steps))); return a ? [...ink.map(c => c ^ x * y % 4), a] : [0, 0, 0, 0]; }, profile);
+        const before = await alpha(file);
         for (const quality of qualities) {
-            const [chosen, lossy] = (await Promise.all(["auto", false].map(lossless => convert(file, { quality, lossless })))).map(r => r.data.length);
-            if (chosen > lossy && chosen <= lossy + 18) larger.push(`picture ${i}, ${w} x ${h}, quality ${quality}: ${chosen} bytes, and ${lossy} with losses`);
+            const files = (await Promise.all(["auto", false].map(lossless => convert(file, { quality, lossless })))).map(r => r.data), [chosen, lossy] = files.map(data => data.length);
+            const after = await alpha(files[1]), moved = after.reduce((sum, a, k) => sum + (a !== before[k]), 0), most = lossy + Math.min(lossy >> 4, moved >> 2);
+            if (chosen > most && chosen <= most + 18) larger.push(`picture ${i}, ${w} x ${h}, quality ${quality}: ${chosen} bytes, and ${lossy} with losses`);
             close += Math.abs(chosen - lossy) <= 40;
         }
     }
