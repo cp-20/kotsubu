@@ -51,6 +51,7 @@ const rare = new Set(["draw", "filter", "ink", "marker", "picture", "sheet", "st
  * modules are a tenth larger, and conversions save less than 1 % of their instructions. So only these functions are optimized for
  * speed alone, and those with a WIDE_LOOP. Most of them take 0.1 % of the time or more on average, or 5 % for some kind of picture.
  * Functions whose names come from a macro also stay as they are.
+ * `sharpen`, `count_branches` and `make_table` aren't here: they would make write-webp.wasm 16 KB larger, and save 0.01 ms.
  *
  * Measure in workerd, with bench/instructions.mjs. It checks each access to the memory, so a call or a loop that LLVM left as it
  * was costs more there than in Node.js.
@@ -58,7 +59,7 @@ const rare = new Set(["draw", "filter", "ink", "marker", "picture", "sheet", "st
 const fast = new Set(words(`add_any_columns add_chunk add_length add_letters add_line add_lines add_one_row add_picture add_route add_rows_chunk
     add_some_rows add_symbol adler_of areas_weight best_filter cheapest_way choose_lengths choose_steps clear_rows code_bits
     code_cheapest_split code_chroma code_large code_lengths code_partitions code_split code_strip compare_modes compare_pixels compare_rows
-    convert_row copy_around copy_changed copy_clear copy_indices copy_opaque copy_repeats copy_words cost_of_large costs_for count_branches
+    convert_row copy_around copy_changed copy_clear copy_indices copy_opaque copy_repeats copy_words cost_of_large costs_for
     count_bytes count_fresh count_items count_means count_tokens cover_line cover_outline cover_shape curve_range cuts_groups
     distance_code draw_colors draw_edge draw_marked draw_row empty_queue encode_still end_block expand few_steps fill_changes
     fill_costs fill_means fill_rows filter_gradient find_codes find_colors find_groups find_indices find_matches find_name
@@ -67,12 +68,12 @@ const fast = new Set(words(`add_any_columns add_chunk add_length add_letters add
     import_planes import_rows inverse_1 inverse_2 inverse_row join_indices join_marks join_parts kernel_values lane_event
     lanes_clear lanes_fetch lanes_full lanes_next large_blocks large_edges large_errors last_join less_green_all level_tables
     look_at lossy_add lossy_open lzw_batches lzw_codes_alone make_header make_lengths make_levels make_lossless make_room
-    make_samples make_straight make_table make_token_codes make_twos mark_update mask_write narrow_steps new_writer
+    make_samples make_straight make_token_codes make_twos mark_update mask_write narrow_steps new_writer
     next_group next_total open_drawing order_codes output_room output_space pack_if_opaque pack_opaque packed_clear_strip
     packed_strip paint palette_count part_of_row parts_alike place_bits place_row plane_rows planes_update prepare_frame
     put_on_white put_row put_smoothed put_tokens read_few read_first_tokens read_indices read_items read_modes read_number
     read_png read_quickly read_scan_data read_tokens reduce_far_columns repeats repeats_compare resize_rows row_indices
-    row_levels row_work rows_below scan_row second_forward second_transform sequential_row set_costs sharp_rows sharpen
+    row_levels row_work rows_below scan_row second_forward second_transform sequential_row set_costs sharp_rows
     shrink_update simplify_colors size_of skip_codes skip_table slots_to_row sort_colors sort_symbols sort_uses still_frame
     sum_clear sum_opaque sum_rows sum_tints sum_words survey_rows take_name take_webp transform_large trimmed try_colors
     uneven_edges uneven_seen unseen_marks unseen_row use_code vp8_more vp8l_rows walk_curve webp_next weigh_samples

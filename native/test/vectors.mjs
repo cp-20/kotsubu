@@ -144,7 +144,7 @@ const choices = [
     'vp8l-any.c': 'cheapest_way sum4 fill_code fill_costs guessed_code guessed_size relate_colors',
   }],
   ['Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`.', {
-    'vp8/encoder.c': 'next_score cost_of_levels cost_of_large guessed_cost modes_to_try guessed_large',
+    'vp8/encoder.c': 'next_score cost_of_levels cost_of_large guessed_cost modes_to_try guessed_large is_drawn',
   }],
   ['An estimate of which encoding to try. Tests cover both encoders.', {
     'webp-choice.c': 'weights sum_of_four code_bits is_like_left survey_row level_bits square_bits fill_square square_seen part light red_or_blue '

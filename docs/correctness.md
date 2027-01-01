@@ -22,7 +22,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 888 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 889 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -90,8 +90,8 @@ In [vp8/encoder.c](../native/vp8/encoder.c), macroblocks can have finer or coars
 `take_macroblock`, `code_column`, `code_strip`, `set_scores`, `find_least`, `need_stronger_waves` and `add_picture` have changed for that, and `lossy_open` and
 `try_lossless` in [webp.c](../native/webp.c), too. In opaque macroblocks, `sharpen` and what it calls also move colors now.
 Lossy pictures compare modes by the bits of their levels: `cost_of_levels`, `code_cheapest_split`, `compare_modes` and `cost_of_large` are new, and `choose_mode`, `code_split`,
-`try_colors`, `code_chroma`, `set_matrix`, `begin_strip` and `code_row` have changed. `guess_modes`, `guessed_cost`, `guessed_split` and `guessed_large` only have
-new names. A [test](../native/test/lossy.c) compares these costs with plain code.
+`try_colors`, `code_chroma`, `set_matrix` and `begin_strip` have changed. `guess_modes`, `guessed_cost`, `guessed_split` and `guessed_large` only have
+new names. `is_drawn` chooses the macroblocks for that. A [test](../native/test/lossy.c) compares it and these costs with plain code.
 No proof of `add_macroblock`, `vp8_flush` and `hand_over` passes for this version. codec.c reads animated WebP and PNG files for AVIF in another way:
 `movie_open`, `movie_next`, `movie_close` and `draw_changes` have no proof, nor what `sequence_open`, `sequence_add`, `add_frames` and
 `add_animation` share with them. Without marks, only a first frame is drawn now, so `animation_next`, `apng_next`, `webp_next` and what they
@@ -220,7 +220,7 @@ step](proofs.md#gif). For all other formats, it is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 519 of these 888
+and another order of steps than the specification. For 519 of these 889
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.

@@ -38,6 +38,20 @@ wait for a while, and get much smaller. For 251 public GIF, PNG and WebP animati
 symbols at once. On an EPYC 9V74, photos went from 10.1 to 9.4 ms with 360 pixels and from 55.0 to 51.2 ms with 1000, screenshots from 9.9 to 9.5 and from 30.8 to 29.7 ms,
 and drawings from 6.0 to 5.9 and from 19.0 to 18.5 ms.
 
+**The module that writes WebP files is 14 KB smaller**, or 4 KB with gzip: 342,481 bytes instead of 356,938, and 346,086 in 0.12.0. It takes about 0.01 ms longer for that. The one for JPEG files is 1 KB smaller.
+
+**Small lossy WebP files look a bit better for their bytes.** Up to about 450 × 450 pixels, the encoder chooses by their bits how to predict the squares that look like letters or lines, and no
+longer all below rows with many empty squares. For the same points of SSIMULACRA2, public pictures with 360 pixels then take fewer bytes than with 0.13.0:
+
+| | Screenshots | Drawings | Scanned pages | Photos |
+| --- | ---: | ---: | ---: | ---: |
+| Bytes for the same points | -0.3 % | -0.6 % | -0.6 % | -0.2 % |
+| Time without `quality`, on an EPYC 9V74 | +0.02 ms | +0.01 ms | +0.06 ms | +0.03 ms |
+
+- The files themselves are only 0.1 % smaller on average. Most of this is a slightly better picture.
+- Of 777 pictures, 47 are more than 1 % larger for the same points, by up to 4.5 %, and 23 more than 3 % smaller.
+- Larger pictures, `effort: "fast"`, `effort: "small"` and animations stay the same, byte for byte.
+
 ## 0.13.0
 
 ### Read this before you update

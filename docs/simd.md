@@ -4,7 +4,7 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-888 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+889 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
@@ -12,7 +12,7 @@ For each one, this page says what shows that it's right.
 | [Proven for all samples](#proven-for-all-samples) | 519 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 293 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 57 | A larger file, more time, or losses that aren't needed |
+| [Only a choice](#only-a-choice) | 58 | A larger file, more time, or losses that aren't needed |
 
 The checks fail when a new function is in none of these groups.
 
@@ -146,7 +146,7 @@ each way has a proof or a test of its own.
 | [png-writer.c](../native/png-writer.c): `pixel_bits`, `sum_of`, `plain_cost`, `best_filter` | Filters of rows. There is a proof for each of them, `png_filtered`. |
 | [vp8l-any.c](../native/vp8l-any.c): `number_of`, `long_number`, `find_near`, `find_candidates` | Where the same pixels may have been before. `look_up`, `equal_pixels` and `equal_places` compare them. |
 | [vp8l-any.c](../native/vp8l-any.c): `cheapest_way`, `sum4`, `fill_code`, `fill_costs`, `guessed_code`, `guessed_size`, `relate_colors` | What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`. |
-| [vp8/encoder.c](../native/vp8/encoder.c): `next_score`, `cost_of_levels`, `cost_of_large`, `guessed_cost`, `modes_to_try`, `guessed_large` | Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`. |
+| [vp8/encoder.c](../native/vp8/encoder.c): `next_score`, `cost_of_levels`, `cost_of_large`, `guessed_cost`, `modes_to_try`, `guessed_large`, `is_drawn` | Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`. |
 | [webp-choice.c](../native/webp-choice.c): `weights`, `sum_of_four`, `code_bits`, `is_like_left`, `survey_row`, `level_bits`, `square_bits`, `fill_square`, `square_seen`, `part`, `light`, `red_or_blue`, `green`, `light_bits`, `place_bits`, `places_bits`, `guess_seen`, `guess_lossy` | An estimate of which encoding to try. Tests cover both encoders. |
 | [webp.c](../native/webp.c): `unlike`, `edges_of`, `row_work` | An estimate of whether to try a frame without losses, too, or only the pixels that change. Tests cover all of these ways. |
 | [complete/codec.c](../native/complete/codec.c): `has_strong_colors` | Whether a photo is worth a second reading as pixels, for `colors: "fine"`. A test covers both ways. |

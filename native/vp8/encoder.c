@@ -83,7 +83,7 @@ typedef struct {
 	uint16_t *above_set;
 	Left left;
 	int last_column;
-	int effort;                  /* for the choice of modes, see below */
+	int effort, otherwise;       /* for the choice of modes, see below */
 	Unseen unseen;               /* these squares have no levels */
 	Blocks source;
 	Matrix small, large, second, chroma;  /* the same as in the settings, but at a constant address */
@@ -254,15 +254,15 @@ enum { COST_UNIT = 64 };
  * - BY_ERRORS: the smallest error. Animations have many frames, and large pictures need the most time.
  * - GUESSES: also a guess of the bits, for two modes with large errors, and where one mode for all blocks is about as good as one for
  *   each. MORE_GUESSES: for up to three modes
- * - MOST_COSTS: the bits of the levels, for a few modes of each block, except where the errors are small. In small photos, this takes 0.3 ms
- *   for files that are 1 % smaller (EPYC 9V74). So code_row() only does it where many macroblocks have no levels.
+ * - MOST_COSTS: the bits of the levels, for a few modes of each block, except where the errors are small. Photos would take 0.3 to 0.8 ms
+ *   more for files that are 1 % smaller (EPYC 9V74), and screenshots 0.1. So only the macroblocks of is_drawn() get it, and the others one of the above.
  * - ALL_COSTS: this everywhere, and for modes with much larger errors, too */
 enum { BY_ERRORS, GUESSES, MORE_GUESSES, MOST_COSTS, ALL_COSTS };
 /* In macroblocks. So many take about 0.1 ms longer with MORE_GUESSES. Wide photos with 360 pixels in a row have 345 or 391, and some
  * of them already need nearly the 10 ms that Cloudflare gives a conversion. */
 enum { SMALL_PICTURE = 300 };
-/* Guesses make files about 2 % smaller at any size, but from about 450 x 450 pixels on, they take more than 0.4 ms. Costs where many
- * macroblocks have no levels take 1 to 2 ms in large photos with plain backgrounds, for files that are about 1 % smaller. */
+/* Guesses make files about 2 % smaller at any size, but from about 450 x 450 pixels on, they take more than 0.4 ms. Costs would
+ * make large screenshots 3 % smaller, but take 0.3 ms more for them, and 0.3 to 0.8 for scanned pages. */
 enum { LARGE_PICTURE = 800 };
 
 /* ---- Quantizers ---- */
@@ -1401,7 +1401,7 @@ typedef struct {
 	int complete;                /* the planes have all values of the last macroblock */
 	int moving;
 	float allowed;
-	int effort;
+	int effort, otherwise;       /* how modes are chosen, and how where costs hardly pay */
 	int large;                   /* more macroblocks than LARGE_PICTURE */
 	int stride, width, height;
 	int above, below;            /* so many more rows of pixels before and behind these are there: up to 2 */
@@ -3181,6 +3181,21 @@ is_plain(const Macroblock *m, const uint8_t samples[4])
 	return error < v->quiet && (int) ((unsigned) error + v->large_score[MODE_DC]) <= v->penalty && error2 < (m->flat ? 64 : v->quiet_chroma);       /* the steps for flat areas could make any other color exact */
 }
 
+/* Does this macroblock with details look like letters or lines? Then at least 4 of its 16 blocks have nearly one brightness. In photos, the
+ * details are everywhere. */
+INLINE int
+is_drawn(const Macroblock *m)
+PROMISE(needs(object(m, sizeof(Macroblock))) writes())
+{
+	int flat = 0;
+	for (int i = 0; i < 16; i++) {
+		const vec a = m->source.wide_luma[2 * i], b = m->source.wide_luma[2 * i + 1], first = wasm_i16x8_splat(wasm_i16x8_extract_lane(a, 0));
+		const vec most = wasm_i16x8_max(wasm_i16x8_abs(wasm_i16x8_sub(a, first)), wasm_i16x8_abs(wasm_i16x8_sub(b, first)));
+		flat += !wasm_v128_any_true(wasm_i16x8_gt(most, SPLAT16(2)));
+	}
+	return flat >= 4;
+}
+
 /* Returns whether the macroblock has no coefficients. */
 static int
 code_macroblock(Macroblock *m, int has_above, int has_left)
@@ -3215,6 +3230,8 @@ PROMISE(
 		mode = best_of_four(large_errors(&e[0], m->source.wide_luma, 4), v->large_score, &score);
 		quiet = (int) ((unsigned) score - v->large_score[mode]) < v->quiet;
 		const int limit = (int) ((unsigned) score - v->penalty);
+		if (m->effort == MOST_COSTS && !quiet && !is_drawn(m))
+			m->effort = m->otherwise;
 		Split s;
 		int known = 0;
 		if (m->effort < MOST_COSTS) {
@@ -4313,6 +4330,7 @@ PROMISE(
 		r->tokens.start = output_end(&v->tokens);
 	m->last_column = column == (s->width - 1) / 16;
 	m->effort = s->effort;
+	m->otherwise = s->otherwise;
 	m->unseen = s->unseen ? s->unseen[column] : 0;
 	if (s->moving)
 		m->unseen |= unseen_outside(s->width - 16 * column, s->height);
@@ -4371,7 +4389,8 @@ begin_strip(const Picture *s, int row, Strip *out)
 	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
 	const int large = macroblocks > LARGE_PICTURE, wanted = s->effort;
 	const int effort = wanted == EFFORT_SMALL ? ALL_COSTS : wanted == EFFORT_FAST || s->moving || large ? BY_ERRORS : MOST_COSTS;
-	*out = (Strip) { .large = large, .complete = s->complete, .moving = s->moving, .allowed = s->allowed, .effort = effort, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
+	const int otherwise = macroblocks > SMALL_PICTURE ? GUESSES : MORE_GUESSES;
+	*out = (Strip) { .large = large, .complete = s->complete, .moving = s->moving, .allowed = s->allowed, .effort = effort, .otherwise = otherwise, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
 	if (s->unseen && (at > s->macroblocks || s->macroblocks - at < columns))
 		return 0;
 	if (s->unseen)
@@ -4461,11 +4480,6 @@ PROMISE(
 	Unseen unseen[COLUMNS];
 	if (!strip_at(s, row, &strip, unseen))
 		return 0;
-	/* Photos have levels nearly everywhere. Where many macroblocks until now have none, there is time for the others. */
-	const Frame *const f = &v->frames[v->count & (QUEUE - 1)];
-	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
-	if (strip.effort == MOST_COSTS && (!row || 4 * f->skipped < f->macroblocks))
-		strip.effort = macroblocks > SMALL_PICTURE ? GUESSES : MORE_GUESSES;
 	return code_strip(v, &strip, row, r);
 }
 

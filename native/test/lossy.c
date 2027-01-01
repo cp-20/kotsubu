@@ -1648,6 +1648,33 @@ check_quiet(int count)
 	free(b);
 }
 
+/* is_drawn() against the same without vectors. About a quarter of the blocks are flat, so each answer is as frequent. */
+static void
+check_drawn(int n)
+{
+	static Macroblock m;
+	int drawn = 0;
+	for (int i = 0; i < n; i++) {
+		int flat = 0;
+		for (int block = 0; block < 16; block++) {
+			int16_t light[16];
+			int most = 0;
+			const int first = some(256), range = some(4) ? 3 + some(20) : 2;
+			for (int k = 0; k < 16; k++) {
+				light[k] = k ? clamp(first + some(2 * range + 1) - range, 0, 255) : first;
+				most = fmax(most, abs(light[k] - first));
+			}
+			memcpy(&m.source.wide_luma[2 * block], light, sizeof(light));
+			flat += most <= 2;
+		}
+		drawn += flat >= 4;
+		if (is_drawn(&m) != (flat >= 4))
+			fail("a macroblock with %d flat blocks is%s drawn", flat, flat >= 4 ? " not" : "");
+	}
+	if (drawn < n / 8 || drawn > n - n / 8)
+		fail("%d of %d macroblocks are drawn", drawn, n);
+}
+
 /* cost_of_levels() against the same without vectors: its levels, errors and bits */
 static void
 check_costs(int n)
@@ -1734,6 +1761,7 @@ main(int argc, char **argv)
 	check_means();
 	check_modes();
 	check_costs(100 * n);
+	check_drawn(100 * n);
 	check_early();
 	check_bytes(n);
 	check_quiet(4 * n);
