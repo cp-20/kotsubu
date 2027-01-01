@@ -36,7 +36,7 @@ export default {
 }
 ```
 
-これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにしたものになります。無料プランのWorkerが1リクエストに使えるCPU時間は10msで、足りない画像が多くあります。そこでKotsubuは、30秒使えるDurable Objectの中で変換します。独自ドメインなら、結果はCloudflareのキャッシュに残ります。8MiBを超えるファイルと、変換できないファイルは、元のまま返します。[すべてのオプションと、R2のファイルの使い方](docs/serve.md) (英語) · [無料プランで測った結果](docs/limits.md#large-pictures-on-the-free-plan) (英語)
+これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにしたものになります。無料プランのWorkerが1リクエストに使えるCPU時間は10msで、足りない画像が多くあります。そこでKotsubuは、30秒使えるDurable Objectの中で変換します。独自ドメインなら、結果はCloudflareのキャッシュに残ります。32MiBを超えるファイルと、変換できないファイルは、元のまま返します。[すべてのオプションと、R2のファイルの使い方](docs/serve.md) (英語) · [無料プランで測った結果](docs/limits.md#large-pictures-on-the-free-plan) (英語)
 
 ### Node.jsで
 
@@ -72,7 +72,7 @@ Webでは、ブラウザが表示できる中で一番小さい形式をKotsubu�
 
 スマートフォンや多くのノートPCの画面では、CSSの1pxの幅に画素が2〜3個並んでいます。そうした画面には `dpr` を付けてください。`{ width: 400, dpr: 2 }` なら最大800画素の画像になり、画質は幅400で見たときに必要な分だけになります。写真ならファイルは約半分です。拡大して見る画像には付けないでください。[使いどころ](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#dense-screens)
 
-`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
+`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**32MiB**で、SVGは1MiB、BMPとアニメーションPNGは8MiBです。[8MiBまでなら、メモリは必ず足ります](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語)。
 
 オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
 

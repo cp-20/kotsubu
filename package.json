@@ -1,7 +1,7 @@
 {
   "name": "kotsubu",
-  "version": "0.15.0",
-  "description": "Resize images and convert animated GIFs to WebP in Cloudflare Workers and Node.js with WebAssembly.",
+  "version": "0.16.0",
+  "description": "Small pictures from large ones, in Cloudflare Workers, Node.js, Bun and Deno: AVIF, WebP, JPEG and PNG, resized with WebAssembly.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

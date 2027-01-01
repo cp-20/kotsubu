@@ -111,3 +111,11 @@ test("the documents have the right numbers of proofs", async () => {
     const mistakes = planted.map(list => list.default?.length ?? 0).reduce((a, b) => a + b);
     assert(mistakes > number(text, /refuse more than (\d+) mistakes/), `There are only ${mistakes} mistakes`);
 });
+
+test("both READMEs name the limit for files as often, and it's the one of the code", async () => {
+    const { MAX_INPUT_BYTES } = await import("../src/errors.mjs"), limit = new RegExp(`\\b${MAX_INPUT_BYTES / 2 ** 20} ?MiB`, "g");
+    const times = file => (readFileSync(join(root, file), "utf8").match(limit) ?? []).length;
+    assert(times("README.md") > 1);
+    // A sentence that somebody forgot to change is missing here.
+    assert.equal(times("README.ja.md"), times("README.md"));
+});
