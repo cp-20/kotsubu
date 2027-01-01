@@ -184,9 +184,10 @@ typedef struct {
 #define VP8L_STATE(say, there, v) say(!(there) || VP8L_COUNT(v)) say(!(there) || VP8L_TOKENS(v)) say(!(there) || VP8L_SCRATCH(v)) \
 	say(!(there) || VP8L_MASK(v, above)) say(!(there) || VP8L_MASK(v, left))
 
-/* still: this isn't an animation. photo: such a picture whose planes come from a JPEG or a lossy WebP file. Returns an HTTP status, or 0. */
+/* still: this isn't an animation. photo: such a picture whose planes come from a JPEG or a lossy WebP file. guesses:
+ * an animation whose frames choose their modes with a guess of the bits, see movie_new(). Returns an HTTP status, or 0. */
 static int
-lossy_open(Lossy *l, const Settings *config, int still, int photo)
+lossy_open(Lossy *l, const Settings *config, int still, int photo, int guesses)
 PROMISE(
 	needs(object(l, sizeof(Lossy)) && object(config, sizeof(Settings)))
 	writes(*l, heap)
@@ -205,6 +206,7 @@ PROMISE(
 		vp8_tune_photo(&tuning);
 	tuning.effort = config->effort;
 	tuning.varied = still;
+	tuning.guesses = guesses;
 	Vp8 *const vp8 = vp8_new(&tuning);
 	Vp8l *const vp8l = vp8 ? vp8l_new(0, config->effort) : NULL;
 	*l = (Lossy) { 0 };
@@ -939,7 +941,7 @@ PROMISE(
 	(void) picture_size(w, h);
 	planes_as_products(w, h);
 	Lossy l;
-	int status = lossy_open(&l, config, 1, !!img->planes);
+	int status = lossy_open(&l, config, 1, !!img->planes, 0);
 	if (!status)
 		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL, 0)
 			: vp8_add_planes(l.vp8, img->planes, w, h) ? 0 : 413;
@@ -1242,6 +1244,7 @@ struct Movie {
 	_Bool encoders;
 #endif
 	int width, height, careful;  /* as in the Image */
+	int guesses;                 /* The lossy encoder guesses the bits of modes. */
 	/* For this format, only `png`, the output, `screen` and `seen` are used. It is there since the first frame. */
 	int is_png, has_png;
 	PngMovie *png;
@@ -1759,7 +1762,16 @@ PROMISE(
 	return q->chunk <= all && q->chunk_size <= all - q->chunk ? q->chunk_size : 0;
 }
 
-/* Write a frame in the shorter way. If it has one with losses, that is this picture of the encoder. */
+/* How many more bytes a frame without losses may take than `size` bytes with them. If the lossy encoder guesses the
+ * bits, it would also win for frames that are hardly smaller then, but look far worse, like thin stripes of strong colors. */
+static size_t
+spare_for_exact(const Movie *m, size_t size)
+PROMISE(needs(object(m, sizeof(Movie))) writes() gives(returned <= size / 8))
+{
+	return m->guesses ? size / 8 : 0;
+}
+
+/* Write a frame in the shorter way, or without losses if that is about as short. If it has one with losses, that is this picture of the encoder. */
 static int
 write_lossy(Movie *m, Queued q, int index, int picture)
 PROMISE(
@@ -1771,7 +1783,7 @@ PROMISE(
 )
 {
 	const Lossy *const l = &m->lossy;
-	const size_t own = chunk_of(m, &q), exact = own && (q.sure || q.only || own < lossy_size(l, picture)) ? own : 0;
+	const size_t own = chunk_of(m, &q), lossy = q.only ? 0 : lossy_size(l, picture), exact = own && (q.sure || q.only || own < lossy + spare_for_exact(m, lossy)) ? own : 0;
 	const uint8_t *chunk = NULL;
 	Payload p;
 	if (exact) {
@@ -1780,7 +1792,7 @@ PROMISE(
 		q.rect = (Rect) { q.exact.x, q.exact.y, between(1, q.exact.w, MOST_SAMPLES), between(1, q.exact.h, MOST_SAMPLES) };
 		q.blend = q.blends;
 	}
-	const int status = start_frame(m, q, exact ? exact : lossy_size(l, picture), &p);
+	const int status = start_frame(m, q, exact ? exact : lossy, &p);
 	if (status)
 		return status;
 	const size_t end = m->out.size + p.size;
@@ -1793,7 +1805,7 @@ PROMISE(
 	p.alpha = exact ? exact > 12 && chunk[12] & ALPHA_FLAG : alpha_size(l, picture) > 0;
 	end_frame(m, index, &p);
 	if (index) {
-		const size_t other = !exact ? 0 : q.only ? q.guess : lossy_size(l, picture);
+		const size_t other = !exact ? 0 : q.only ? q.guess : lossy;
 		m->later += p.size;
 		m->spared += other > exact ? other - exact : 0;
 	}
@@ -2541,6 +2553,9 @@ movie_new(const Image *img, const Settings *config)
 	m->width = img->width;
 	m->height = img->height;
 	m->careful = img->careful;
+	/* If an animation gets smaller, frames with such a guess take 3 to 4 % fewer bytes for the same look, and 6 to 9 % more time together with reading
+	 * and reducing them (EPYC 9V74). At its own size, there is less work besides that: it would be 10 % for 2 %. */
+	m->guesses = img->resized && config->effort == EFFORT_BALANCED;
 	m->config = *config;
 	m->is_png = img->target == PNG_OUT;
 	/* The cache is optional. */
@@ -3484,7 +3499,7 @@ PROMISE(needs(object(m, sizeof(Movie)) && SLOTS_OF(m)) writes(bytes(m->recent, s
 static int
 open_encoders(Movie *m)
 {
-	return m->lossy.open ? 0 : lossy_open(&m->lossy, &m->config, 0, 0);
+	return m->lossy.open ? 0 : lossy_open(&m->lossy, &m->config, 0, 0, m->guesses);
 }
 
 static void
@@ -4043,7 +4058,7 @@ PROMISE(
 		 * its work depends on the pictures, so the last ones tell. Patterns with few colors can need far less. */
 		const size_t guess = alpha_size(l, l->count - 1) + 40 + l->symbols / 8 * 3;
 		/* As for add_only_exact(): with the usual quality, the first picture would have more symbols. */
-		const size_t longer = m->usual > m->squares && m->squares ? (uint64_t) guess * m->usual / m->squares : guess;
+		const size_t most = m->usual > m->squares && m->squares ? (uint64_t) guess * m->usual / m->squares : guess, longer = most + spare_for_exact(m, most);
 		Queued q = m->queue[m->waiting - 1];
 		/* It may be there already. */
 		const size_t size = q.chunk_size || longer <= m->refused ? q.chunk_size : code_exact(m, (const uint32_t *) img->frame, changed, marks, clear, longer, &q);

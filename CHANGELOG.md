@@ -15,6 +15,26 @@ so it runs in Cloudflare Workers, Node.js, Bun and Deno. [How to use it](docs/se
 - We sent 95 requests to Cloudflare with a free account. The Worker needed 2 ms in the median, and 8 at most. Two requests took 6 and 11 s, and 11 got the
   picture as it was. With eight at once to a new Worker, it needed 3 ms on average and 7 at most. [All numbers, and what went wrong](docs/limits.md#any-size-on-the-free-plan)
 
+### Smaller and better
+
+**Animations that get smaller in size need 2 % fewer bytes as lossy WebP files, and look a bit better.** For each square, the encoder now also guesses how many bits
+a prediction costs, and no longer only looks at its errors. Without `quality`, for all public animations of ours whose files change:
+
+| | Up to 360 pixels | Up to 1000 pixels |
+| --- | ---: | ---: |
+| Animations | 224 | 81 |
+| Bytes | -2.1 % | -2.0 % |
+| Points (SSIMULACRA 2), on average | +0.3 | +0.2 |
+| Bytes for the same points, about | -4 % | -3.5 % |
+| Time on an EPYC 9V74 | 41 → 43 ms | 67 → 72 ms |
+
+- Half of them get more than 2 % smaller, and 6 % at most. One gets 2 % larger, because it has more frames without losses now.
+- A frame without losses stays like that if it takes up to an eighth more bytes than with them. Otherwise, this change would have given a frame with fine stripes losses
+  that are easy to see, for 3 % fewer bytes.
+- Three of the 305 now take slightly more than 5 ms, which is about 10 ms on Cloudflare. 29 stay below it.
+- Animations that keep their size stay the same, byte for byte, and so do still pictures, `effort: "fast"` and `"small"`, and files without losses. There is less other work then,
+  and the same change would take 10 % more time.
+
 ## 0.15.0
 
 ### Read this before you update

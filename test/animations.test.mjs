@@ -401,3 +401,31 @@ test("an animation of a regular pattern isn't much larger than a still picture o
     const [still, moving] = await Promise.all([1, 6].map(async count => (await convert(apngOf(w, h, { frames: Array.from({ length: count }, (_, k) => frame(k)) }), { format: "webp", quality: 80 })).data.length));
     assert(moving <= 1.5 * still, `${moving} and ${still} bytes`);
 });
+
+// The kind of each frame, and its bytes
+function frameSizes(data) {
+    const out = Buffer.from(data), frames = [];
+    for (let i = 12; i < out.length; i += 8 + out.readUInt32LE(i + 4) + 1 & ~1)
+        if (out.toString("latin1", i, i + 4) === "ANMF") frames.push([out.toString("latin1", i + 24, i + 28), out.readUInt32LE(i + 4) - 16]);
+    return frames;
+}
+
+test("a frame of an animation that gets smaller only has losses if it is clearly shorter then", async () => {
+    // Squares in strong colors are short without losses, and a smooth slope is with them. Each frame has more of the slope.
+    const some = random(5), w = 128, h = 128, colors = Array.from({ length: 128 }, (_, i) => i < 120 ? [60 + i, 70 + i, 50 + i] : [i & 1 ? 255 : 0, i & 2 ? 255 : 0, i & 4 ? 255 : 0]), frames = [];
+    for (let k = 0; k < 60; k++) {
+        const small = Uint8Array.from({ length: w * h }, (_, i) => i < 2 * k * w ? (i % w + Math.floor(i / w) + 3 * k) % 240 >> 1 : 60);
+        for (let n = 0; n < 150; n++) {
+            const side = 2 + some(7), left = some(w - side), top = some(h - side), color = 120 + some(8);
+            for (let y = top; y < top + side; y++) small.fill(color, y * w + left, y * w + left + side);
+        }
+        const indices = Uint8Array.from({ length: 4 * w * h }, (_, i) => small[(Math.floor(i / (2 * w)) >> 1) * w + (i % (2 * w) >> 1)]);
+        frames.push({ x: 0, y: 0, w: 2 * w, h: 2 * h, indices, gone: 1, delay: 10 });
+    }
+    const file = Buffer.from((await convert(gifOf(2 * w, 2 * h, colors, frames), { lossless: true })).data), sizes = frameSizes((await convert(file, { width: w, quality: 80 })).data);
+    // With losses, they all take about as many bytes. Without them, some take more than that, but only up to an eighth.
+    const [lossy, exact] = [f => f !== "VP8L", f => f === "VP8L"].map(kind => sizes.filter(f => kind(f[0])).map(f => f[1]));
+    assert(lossy.length > 20 && Math.max(...lossy) < 1.2 * Math.min(...lossy), `with losses: ${lossy}`);
+    const mean = lossy.reduce((a, b) => a + b) / lossy.length, longest = Math.max(...exact);
+    assert(longest > 1.05 * mean && longest < 1.125 * Math.max(...lossy), `${longest} bytes without losses, ${mean.toFixed()} with them`);
+});

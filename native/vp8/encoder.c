@@ -251,7 +251,7 @@ anything(any_place);
 enum { COST_UNIT = 64 };
 
 /* How the modes are chosen:
- * - BY_ERRORS: the smallest error. Animations have many frames, and large pictures need the most time.
+ * - BY_ERRORS: the smallest error. Large pictures need the most time, and so do many frames, see movie_new() in webp.c.
  * - GUESSES: also a guess of the bits, for two modes with large errors, and where one mode for all blocks is about as good as one for
  *   each. MORE_GUESSES: for up to three modes
  * - MOST_COSTS: the bits of the levels, for a few modes of each block, except where the errors are small. Photos would take 0.3 to 0.8 ms
@@ -1374,6 +1374,7 @@ typedef struct {
 	const uint8_t *y, *u, *v;    /* instead of the pixels */
 	int complete;                /* the planes consist of whole macroblocks */
 	int moving;                  /* a frame of an animation */
+	int guesses;                 /* as in Vp8Tuning */
 	float allowed;               /* how much the mean of 8 x 8 samples may be wrong at this quality, in levels */
 	enum Effort effort;
 	const Unseen *unseen;        /* for each macroblock, or NULL */
@@ -4388,7 +4389,8 @@ begin_strip(const Picture *s, int row, Strip *out)
 	const size_t columns = (s->width + 15) >> 4, at = columns * row;
 	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
 	const int large = macroblocks > LARGE_PICTURE, wanted = s->effort;
-	const int effort = wanted == EFFORT_SMALL ? ALL_COSTS : wanted == EFFORT_FAST || s->moving || large ? BY_ERRORS : MOST_COSTS;
+	const int usual = s->moving ? (s->guesses ? MORE_GUESSES : BY_ERRORS) : large ? BY_ERRORS : MOST_COSTS;
+	const int effort = wanted == EFFORT_SMALL ? ALL_COSTS : wanted == EFFORT_FAST ? BY_ERRORS : usual;
 	const int otherwise = macroblocks > SMALL_PICTURE ? GUESSES : MORE_GUESSES;
 	*out = (Strip) { .large = large, .complete = s->complete, .moving = s->moving, .allowed = s->allowed, .effort = effort, .otherwise = otherwise, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
 	if (s->unseen && (at > s->macroblocks || s->macroblocks - at < columns))
@@ -4656,7 +4658,7 @@ PROMISE(
 int
 vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *alpha, int moving)
 {
-	const Picture s = { .effort = v->tuning.effort, .allowed = v->tuning.allowed, .bgra = bgra, .alpha = alpha, .moving = moving, .stride = stride, .width = width, .height = height,
+	const Picture s = { .effort = v->tuning.effort, .allowed = v->tuning.allowed, .bgra = bgra, .alpha = alpha, .moving = moving, .guesses = v->tuning.guesses, .stride = stride, .width = width, .height = height,
 		.bytes = (size_t) stride * (height - 1) + 4 * width, .alpha_bytes = (size_t) width * height };
 	return add_picture(v, &s);
 }
@@ -4664,7 +4666,7 @@ vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const ui
 int
 vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const Unseen *unseen)
 {
-	const Picture s = { .effort = v->tuning.effort, .bgra = bgra, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height), .moving = 1,
+	const Picture s = { .effort = v->tuning.effort, .bgra = bgra, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height), .moving = 1, .guesses = v->tuning.guesses,
 		.stride = stride, .width = width, .height = height, .bytes = (size_t) stride * (height - 1) + 4 * width };
 	return add_picture(v, &s);
 }
@@ -4682,7 +4684,7 @@ int
 vp8_add_visible_planes(Vp8 *v, const Vp8Planes *p, int width, int height, const Unseen *unseen)
 {
 	const Picture s = { .effort = v->tuning.effort, .y = p->y, .u = p->u, .v = p->v, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height),
-		.moving = 1, .stride = p->stride, .width = width, .height = height,
+		.moving = 1, .guesses = v->tuning.guesses, .stride = p->stride, .width = width, .height = height,
 		.bytes = (size_t) p->stride * (height - 1) + width, .colors = VP8_COLORS(p->stride, width, height) };
 	return add_picture(v, &s);
 }

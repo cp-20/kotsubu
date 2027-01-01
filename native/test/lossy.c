@@ -816,6 +816,7 @@ check(int round)
 	if (some(2))
 		vp8_tune_photo(&t);
 	t.varied = some(2);
+	t.guesses = some(2);
 	t.parts = some(3) ? 0 : 1 << some(4);
 	/* Large pictures are coded in several runs. */
 	if (some(2))
@@ -1466,6 +1467,23 @@ check_faint(void)
 		}
 }
 
+/* How a picture chooses its modes: frames only guess the bits if somebody asks for that, and the other efforts don't care. */
+static void
+check_efforts(void)
+{
+	static uint32_t pixels[16];
+	for (int effort = 0; effort < 3; effort++)
+		for (int kind = 0; kind < 8; kind++) {
+			const int moving = kind & 1, guesses = kind >> 1 & 1, large = kind >> 2, w = large ? 16 * 90 : 16 * 20, h = 16 * 10;
+			const Picture p = { .bgra = (const uint8_t *) pixels, .effort = effort, .moving = moving, .guesses = guesses, .stride = 4 * w, .width = w, .height = h };
+			const int usual = moving ? (guesses ? MORE_GUESSES : BY_ERRORS) : large ? BY_ERRORS : MOST_COSTS;
+			Strip strip;
+			begin_strip(&p, 0, &strip);
+			if (strip.effort != (effort == EFFORT_FAST ? BY_ERRORS : effort == EFFORT_SMALL ? ALL_COSTS : usual))
+				fail("effort %d, %d x %d%s%s: the modes are chosen in way %d", effort, w, h, moving ? ", a frame" : "", guesses ? ", with guesses" : "", strip.effort);
+		}
+}
+
 /* The format has 19 bits for the size of the modes. Even with the least likely
  * ones, this is enough for 16231 macroblocks. Then the encoder has to notice. */
 static void
@@ -1759,6 +1777,7 @@ main(int argc, char **argv)
 	check_touching(10 * n);
 	check_faint();
 	check_means();
+	check_efforts();
 	check_modes();
 	check_costs(100 * n);
 	check_drawn(100 * n);

@@ -1425,7 +1425,7 @@ vp8/coder.h
     fill_lanes: 2 result + 65536
     propagate_carry: 65536
     sort_partitions 1: 65536
-    sort_partitions 2: 65536
+    sort_partitions 2: 64 frames + 65536
     start_lanes: 65536
     switch_lanes: 65536
     take_symbols: 0.5 result + 4096 frames + 65536
