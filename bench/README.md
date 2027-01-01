@@ -23,7 +23,7 @@ npm run bench               # all of them, some hours
 ```
 
 The first run downloads the pictures, about 1.2 GB for all of them. The page is
-`index.html` in `bench/local/smoke/`, `every8/` or `run/`, and works without a
+`numbers.html` in `bench/local/smoke/`, `every8/` or `run/`, and works without a
 network. `results.json` next to it has all numbers. If a step stops, the same
 command goes on where it was.
 
@@ -187,7 +187,7 @@ The numbers don't include the network, a cache, or several requests at once.
 
 ### Next to sharp and FFmpeg, and what the options do
 
-[native.mjs](native.mjs) makes the numbers of the [second page](https://cp-20.github.io/kotsubu/compare.html).
+[native.mjs](native.mjs) makes the numbers of the [page about servers](https://cp-20.github.io/kotsubu/compare.html).
 It needs Linux on x86-64, a compiler for C, and an hour for each 300 pictures or so. [others.mjs](others.mjs)
 downloads FFmpeg, and has the exact options of both programs.
 
@@ -276,6 +276,14 @@ about small still pictures.
 ```sh
 node bench/quality.mjs    # results.json gets these numbers when versus-join.mjs runs after it
 ```
+
+## The front page
+
+[front.mjs](front.mjs) makes it from the same results, and [play.mjs](play.mjs) is its script. The wall has pictures of
+the benchmark without logos and without faces that somebody could recognize: `node bench/wall.mjs`
+writes it with Kotsubu, and `results/wall.json` has their names. The tiles appear in real time, as many in a second as
+the usual time of each package allows. "Try yours" runs the published package from jsDelivr, in the version of the results.
+`flower.avif` is `flower.jpg` after `convert(input, { accept: "image/avif", cpuMs: Infinity })`.
 
 ## Update the published page
 

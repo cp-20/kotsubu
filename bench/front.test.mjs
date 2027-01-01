@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { Window } from "happy-dom";
+import { prepare, start } from "./report.mjs";
+import { pictures } from "./pictures.mjs";
+
+const data = prepare(JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8"))), page = start(data), wall = JSON.parse(readFileSync(new URL("results/wall.json", import.meta.url), "utf8"));
+
+/** Open the page with a clock that only the test turns, and run its script. */
+async function open(look, { calm = false } = {}) {
+    const window = new Window({ settings: { disableJavaScriptEvaluation: true }, width: 1200 });
+    try {
+        const { document } = window, frames = [], threads = [], all = selector => [...document.querySelectorAll(selector)], text = selector => document.querySelector(selector).textContent;
+        let now = 0;
+        document.write(page);
+        class Worker { constructor() { this.got = []; threads.push(this); } postMessage(data) { this.got.push(data); } }
+        runInNewContext(document.querySelector('script[type="module"]').textContent, {
+            document, Worker, Blob, Uint8Array, performance: { now: () => now }, requestAnimationFrame: run => frames.push(run), setTimeout: run => run(), getComputedStyle: window.getComputedStyle.bind(window),
+            addEventListener: window.addEventListener.bind(window), matchMedia: () => ({ matches: calm }), URL: { createObjectURL: () => "blob:this", revokeObjectURL() {} }, Image: class { set src(_) { this.onload(); } },
+        });
+        await look({ window, document, threads, all, text, at: time => { now = time; for (const run of frames.splice(0)) run(now); } });
+    } finally {
+        await window.happyDOM.close();
+    }
+}
+
+test("the front page has few words, and everything that it shows is there", () => {
+    const shown = page.replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ");
+    assert.doesNotMatch(shown, /undefined|NaN|\bnull\b|\[object|Infinity/);
+    assert(shown.trim().split(/\s+/).length < 200, "details belong to the page with the numbers");
+    for (const [, file] of page.matchAll(/(?:href|src)="((?!https:|#)[^"]+)"/g)) assert(existsSync(new URL(`../docs/${file}`, import.meta.url)), file);
+    for (const [, file] of page.matchAll(/url\(((?!data:)[^)]+)\)/g)) assert(existsSync(new URL(`../docs/${file}`, import.meta.url)), file);
+    // Only the package itself comes from another server, in the version whose numbers the page shows.
+    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr)\.com\/$/.test(url)), [`https://cdn.jsdelivr.net/npm/kotsubu@${data.version}/`]);
+    assert.match(readFileSync("docs/third-party.md", "utf8"), new RegExp(`\\[${wall.length} others\\]`));
+    // The list of authors has every picture of the wall.
+    const known = new Set(data.pictures.map(p => p.id)), from = new Map(pictures.map(p => [p.id, p]));
+    for (const id of wall) assert(known.has(id) || from.get(id)?.author, `${id} has no author`);
+});
+
+test("after a second, each package has as many pictures as it can make in one", () => open(({ all, text, at, document }) => {
+    const on = () => all(".wall").map(wall => wall.querySelectorAll(".on").length), rate = all(".wall").map(wall => Number(wall.dataset.n));
+    assert(rate[0] > rate[1]);
+    at(0); assert.deepEqual(on(), [0, 0]);
+    at(500); assert.deepEqual(on(), rate.map(n => Math.floor(n / 2)));
+    at(5000); assert.deepEqual(on(), rate);
+    assert.deepEqual(all(".count .n").map(e => Number(e.textContent)), rate);
+    document.querySelector("#again").click(); assert.deepEqual(on(), [0, 0]);
+    at(5000); at(6000); assert.deepEqual(on(), rate);
+    assert.match(text("h1"), /One second/);
+}));
+
+test("without motion, all pictures are there at once", () => open(({ all }) => assert.equal(all(".wall i:not(.on)").length, 0), { calm: true }));
+
+test("a picture of a visitor goes to the thread, and the result onto the page", () => open(async ({ window, document, threads, all, text }) => {
+    const input = document.querySelector(".drop input"), file = Object.assign(new Blob([new Uint8Array(200_000)]), { name: "holiday.photo.jpg" });
+    Object.defineProperty(input, "files", { value: [file] });
+    input.dispatchEvent(new window.Event("change")); await new Promise(setImmediate); await new Promise(setImmediate);
+    assert.equal(threads.length, 1); assert.equal(threads[0].got[0].length, 200_000);
+    threads[0].onmessage({ data: { error: "Input exceeds 8 MiB." } });
+    assert.equal(text(".drop b"), "Input exceeds 8 MiB"); assert(!document.querySelector(".result").classList.contains("on"));
+    document.querySelector(".result").scrollIntoView = () => {};
+    threads[0].onmessage({ data: { data: new Uint8Array(20_100), contentType: "image/avif", width: 300, height: 200, took: 12.3 } });
+    assert(document.querySelector(".result").classList.contains("on"));
+    assert.deepEqual([text("#less"), text("#what"), text("#took"), document.querySelector("#save").download], ["89%", "smaller, as AVIF with 300 × 200 pixels", "12 ms", "holiday.photo.avif"]);
+    assert.deepEqual(all(".result b > i").map(e => e.textContent), ["200 KB", "20 KB"]);
+}));
+
+test("the thread converts pictures of each kind with the files of this package", { skip: !existsSync("dist/wasm") && "no package was built" }, async () => {
+    // In the page, the files come from jsDelivr. Here, they are those in dist/, so that a file with another name or place shows up before a release.
+    const code = page.match(/const thread = `([^]*?\n\};)`;/)[1], own = code.replace(/const at = "[^"]*"/, `const at = ${JSON.stringify(new URL("../dist/", import.meta.url).href)}`);
+    assert.notEqual(own, code);
+    const answers = [], scope = { fetch, postMessage: globalThis.postMessage, onmessage: globalThis.onmessage };
+    Object.assign(globalThis, { onmessage: null, postMessage: answer => answers.push(answer), fetch: async url => new Response(readFileSync(new URL(url)), { headers: { "content-type": "application/wasm" } }) });
+    try {
+        await import(`data:text/javascript,${encodeURIComponent(own)}`);
+        const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><circle cx="20" cy="15" r="9" fill="red"/></svg>');
+        for (const bytes of [new Uint8Array(readFileSync("docs/flower.jpg")), new Uint8Array(readFileSync("docs/flower.avif")), svg, new Uint8Array(9)]) await globalThis.onmessage({ data: bytes });
+        assert.deepEqual(answers.slice(0, 2).map(a => [a.width, a.height, a.contentType]), [[1024, 1024, "image/avif"], [1024, 1024, "image/avif"]]);
+        assert.equal(answers[0].data.length, readFileSync("docs/flower.avif").length, "docs/flower.avif is what the package makes now");
+        assert(answers[0].took > 0); assert.match(answers[2].contentType, /^image\//); assert.match(answers[3].error, /\S/);
+    } finally {
+        Object.assign(globalThis, scope);
+    }
+});

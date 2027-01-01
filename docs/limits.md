@@ -6,7 +6,7 @@ proven](correctness.md)
 Workers Free allows [10 ms of CPU
 time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) for
 each request, and stops a Worker that often needs more. By our estimate, 67 % of
-the 1,649 public pictures of [the benchmark](https://cp-20.github.io/kotsubu/) stay
+the 1,649 public pictures of [the benchmark](https://cp-20.github.io/kotsubu/numbers.html) stay
 within that when they become a WebP of at most 360 × 360 pixels, and
 42 % with at most 1000 × 1000:
 
@@ -25,7 +25,7 @@ within that when they become a WebP of at most 360 × 360 pixels, and
 | Small animations as GIF, WebP and PNG | 12 of 40 | 12 of 40 | The same |
 
 A picture that Kotsubu refuses counts as one that doesn't fit. Photos as HEIC take longer than
-10 ms, too. [The page](https://cp-20.github.io/kotsubu/) estimates the time for a picture of yours.
+10 ms, too. [Try one of yours](https://cp-20.github.io/kotsubu/#try) to see its time on your computer.
 
 **These counts are an estimate.** Nobody measured these pictures on Cloudflare. Local workerd
 converted them on a server with an AMD EPYC 9V74, a processor of many of Cloudflare's servers. We

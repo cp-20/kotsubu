@@ -1,12 +1,13 @@
 // node bench/report.mjs [RESULTS.json [FOLDER]]: the pages and the picture for the READMEs from one file of results, and native.json next to it
 //
-// Without arguments, these are the published ones: bench/results/reference.json, docs/index.html and docs/comparison.svg. Then the
+// Without arguments, these are the published ones, from bench/results/reference.json into docs/, with the front page. Then the
 // numbers in both READMEs and in docs/limits.md change, too.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { compare, headline as serverTitle, lead } from "./compare.mjs";
 import { automatic, first, headline, summary } from "./first.mjs";
+import { front } from "./front.mjs";
 import { overview } from "./overview.mjs";
 import { facts, median, ms, percent, rows, share, timed, times } from "./stats.mjs";
 
@@ -21,7 +22,7 @@ export const prepare = results => ({ ...results, pictures: results.pictures.map(
 
 /** Both pages are one file that works without a network. */
 const embed = (...names) => names.map(name => read(name).replace(/^(\/\/.*\n)+/, "").replace(/^import .*\n+/gm, "").replace(/^export /gm, "").trimEnd()).join("\n\n");
-const font = `url(data:font/woff2;base64,${readFileSync(new URL("page-font.woff2", import.meta.url), "base64")}) format("woff2")`, style = () => read("page.css").trimEnd().replace("FONT", () => font);
+const font = `url(data:font/woff2;base64,${readFileSync(new URL("page-font.woff2", import.meta.url), "base64")}) format("woff2")`, style = (name = "page.css") => read(name).trimEnd().replace("FONT", () => font);
 /** Results of another run, whose files come before the published ones */
 let folder;
 const results = name => { const own = folder && new URL(`${name}.json`, folder), at = own && existsSync(own) ? own : new URL(`results/${name}.json`, import.meta.url); return existsSync(at) ? JSON.parse(readFileSync(at)) : null; };
@@ -33,10 +34,12 @@ function native() {
 }
 /** The picture in the READMEs */
 export const picture = data => overview(data, font);
-/** The first page */
-export const render = data => { const d = native(); return first(data, { style: style(), script: embed("stats.mjs", "grains.mjs", "start.mjs", "app.mjs"), second: d && serverTitle(d), bundle: results("bundle") }); };
+/** The front page, with the pictures that are next to it in docs/ */
+export const start = data => front(data, { style: style("front.css"), script: embed("play.mjs"), bundle: results("bundle"), tiles: results("wall").length, files: ["flower.jpg", "flower.avif"].map(name => statSync(new URL(`../docs/${name}`, import.meta.url)).size) });
+/** The page with all numbers */
+export const render = data => { const d = native(); return first(data, { style: style(), script: embed("stats.mjs", "app.mjs"), second: d && serverTitle(d), bundle: results("bundle") }); };
 /** The second page */
-export const others = () => { const d = native(), data = results("reference"); return d && compare(d, results("runtimes"), { style: style(), script: embed("grains.mjs", "start.mjs"), first: data && headline(data) }); };
+export const others = () => { const d = native(), data = results("reference"); return d && compare(d, results("runtimes"), { style: style(), first: data && headline(data) }); };
 
 /** What the READMEs say about the results. report.test.mjs looks for these sentences and lines of a table. */
 export function sentences(data, server = native(), bundle = results("bundle")) {
@@ -116,10 +119,11 @@ if (import.meta.main) {
     const [from = "bench/results/reference.json", to = "docs"] = process.argv.slice(2);
     folder = pathToFileURL(resolve(dirname(from)) + "/");
     const data = prepare(JSON.parse(readFileSync(from)));
-    writeFileSync(join(to, "index.html"), render(data));
+    if (process.argv.length < 3) writeFileSync(join(to, "index.html"), start(data));
+    writeFileSync(join(to, "numbers.html"), render(data));
     writeFileSync(join(to, "comparison.svg"), picture(data));
     if (others()) writeFileSync(join(to, "compare.html"), others());
-    console.log(`Wrote index.html and comparison.svg to ${to}.`);
+    console.log(`Wrote the pages and comparison.svg to ${to}.`);
     if (process.argv.length > 2) console.log(`The READMEs would say:\n${Object.entries(sentences(data)).map(([file, list]) => `${file}: ${list.join("\n")}`).join("\n")}`);
     else for (const [file, wanted] of [...Object.entries(sentences(data)), ["docs/limits.md", limits(data)]]) {
         const text = readFileSync(file, "utf8"), next = updated(text, wanted);

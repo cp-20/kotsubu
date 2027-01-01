@@ -1,5 +1,5 @@
-// The first page: Kotsubu in a Worker, next to one other package. Everything is calculated here, when the page is made.
-// app.mjs lets the grains fall, and has the list of all pictures.
+// The page with all numbers: Kotsubu in a Worker, next to one other package. Everything is calculated here, when the page is made.
+// app.mjs has the list of all pictures.
 import { and, change, cons, factor, hero, html, measure, more, named, next, page, part, points, race, section, table, typical, whole, kindsOf } from "./parts.mjs";
 import { facts, formats, line, median, ms, percent, rows, share, size, timed, times } from "./stats.mjs";
 
@@ -7,7 +7,7 @@ const LIMIT = 10, WORKER = 128e6, both = list => list.filter(p => p.ours && p.th
 /** "a quarter of the memory" says more than a number. */
 const fraction = v => [[.25, "a quarter"], [1 / 3, "a third"], [.5, "half"], [2 / 3, "two thirds"]].find(([x]) => Math.abs(v - x) < .03)?.[1] ?? percent(v);
 
-/** The title of the first page, which the second one has, too */
+/** The title of this page, which the one for servers has, too */
 export function headline(data) {
     const all = timed(data), { faster } = facts(all), { bytes } = alike(all);
     return faster > 1.05 ? `${times(faster)} times as fast${bytes < .95 ? `, and ${percent(1 - bytes)} smaller at the same look` : ""}` : "Two packages for small pictures";
@@ -92,9 +92,8 @@ export function first(data, { style, script, second, bundle } = {}) {
     const same = alike(all), auto = automatic(all, f), four4 = [["Kotsubu", "WebP"], ["Kotsubu with accept", "AVIF where that is smaller and the browser shows it"], [other, "WebP"], [other, "AVIF"]].map(([name, note]) => ({ name, note })), ours4 = list => { const a = automatic(list, f); return [alike(list).bytes, a?.bytes[0] ?? NaN, 1, a?.bytes[2] ?? NaN]; };
     const files = measure({
         id: "files", name: "File size", claim: `${percent(Math.abs(1 - same.bytes))} ${same.bytes < 1 ? "smaller" : "larger"} at the same look`, programs: four4, names: ["k", "a", "o", "t"], show: percent, all: ours4(all),
-        text: [`Nobody sets a quality for Kotsubu: it looks at each picture and takes what that needs. For ${html(other)}, we looked for the quality at which its files look as good: they have as many points of SSIMULACRA2 as the worse one of ours. Its WebP file is 100%.`,
-            auto ? `Outlined bars are with AVIF. Write <code>accept: request.headers.get("Accept")</code>, and Kotsubu picks it where it is smaller: for ${percent(auto.picked)} of these pictures. ${html(other)} has AVIF files that are ${Math.abs(auto.avifs) < .02 ? "about as large" : `${percent(Math.abs(auto.avifs))} ${auto.avifs > 0 ? "larger" : "smaller"}`}, but the usual one takes ${ms(auto.time[1])} instead of ${ms(auto.time[0])}.` : "",
-            `Without a number, ${html(other)} takes quality 100. Its files are then without losses, and usually ${times(same.without)} times as large as ours.`],
+        text: [`Nobody sets a quality for Kotsubu: it looks at each picture. For ${html(other)}, we looked for the quality that looks as good. Its WebP file is 100%.`,
+            auto ? `Outlined bars are with AVIF. With <code>accept</code>, Kotsubu picks it where it is smaller: for ${percent(auto.picked)} of these pictures. ${html(other)} has AVIF files that are ${Math.abs(auto.avifs) < .02 ? "about as large" : `${percent(Math.abs(auto.avifs))} ${auto.avifs > 0 ? "larger" : "smaller"}`}, but the usual one takes ${ms(auto.time[1])} instead of ${ms(auto.time[0])}.` : "",],
         // The photos as AVIF files are the same as those in JPEG files, so nobody looked for this quality again.
         rows: own.map(x => ({ name: x.name, note: x.note, values: ours4(x.all), gain: part(alike(x.all).bytes - 1) })).filter(x => x.gain),
         foot: "Bars are medians, and the last column compares both WebP files. Both packages got the same small still pictures, so only the writers count. Animations have no points: there, both have quality 80.",
@@ -124,17 +123,16 @@ export function first(data, { style, script, second, bundle } = {}) {
         more("By kind of picture", table(["Median", ["Time", short], ["Memory, the most", short], ["Within 10 ms", short]], kinds.map(l => [l.name, ...pair(l.time, ms), ...pair(l.memory, size), ...pair(l.fits, percent)])), `<p>The other one is ${html(other)}. A picture that a package refuses counts as too slow for it, but in no median.</p>`),
         settings && more("Other sizes and formats of the result", settings),
         more("How this was measured", `<p>Measured on ${html(data.date)} on one core of an ${html(data.cpu.join(" or "))}, the processor of many of Cloudflare’s servers. Both packages took turns on the same machine, with an instance that was warm. We multiply these times by ${f}, because the same conversions took ${data.cloud.low} to ${data.cloud.high} times as long on Cloudflare on ${data.cloud.date}. So all times here are estimates.</p>`,
-            `<p>For the times, ${html(other)} got quality 70 for still pictures and 80 for animations. The one with the same look is usually ${show(same.quality)}.</p>`,
+            `<p>For the times, ${html(other)} got quality 70 for still pictures and 80 for animations. The one with the same look is usually ${show(same.quality)}: with it, its files have as many points of SSIMULACRA2 as the worse one of ours. Without a number, it takes quality 100. Its files are then without losses, and usually ${times(same.without)} times as large as ours.</p>`,
             `<p>The first conversion takes ${ms(data.first.k * f)}, and ${ms(data.first.o * f)} with ${html(other)}.</p>`,
             `<p>The quality is that of SSIMULACRA2, compared with a careful reduction of the source. Memory is the WebAssembly memory that a new instance needs for the picture.</p>`),
         `<details id="list"><summary>All pictures, with their times and authors</summary><div class="scroll" id="all"></div></details>`,
         eighty && `<h3>Both packages with quality 80</h3>${eighty}<p class="note">The same number means something else in each package, so look at the points and the bytes together. Much of the difference in points comes from the way to make a picture smaller, not from WebP.</p>`,
     ].filter(Boolean).join("")}</section>`;
     return page({
-        title: "Benchmark", about: `Kotsubu next to ${other} in a Cloudflare Worker: speed, memory and file size for ${whole(all.length)} public pictures.`, other: ["compare.html", "On a server"], style,
+        title: "Benchmark", about: `Kotsubu next to ${other} in a Cloudflare Worker: speed, memory and file size for ${whole(all.length)} public pictures.`, at: "numbers.html", style,
         top: hero({
             title: headline(data), lead: `Kotsubu makes pictures small in a Cloudflare Worker. Here it is next to <b>${html(other)}</b>, with ${whole(all.length)} public pictures, each as a WebP of at most 360 pixels, and nobody chose a quality for Kotsubu.`,
-            jars: [["Kotsubu", 1000 / usual.time.k, `${ms(usual.time.k)} each`], [other, 1000 / usual.time.o, `${ms(usual.time.o)} each`]], clock: "Usual pictures in one second of CPU time, in real time",
             numbers: worker ? [...four, worker.number] : four,
         }),
         body: [speed, space, files, upload, free, cons("What isn’t good yet", [], weak), second ? next("compare.html", "Not in a Worker?", second) : "", numbers],

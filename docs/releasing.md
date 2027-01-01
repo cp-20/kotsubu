@@ -87,7 +87,8 @@ registry with `node scripts/verify-published.mjs` and the tested archive in
 
 ## Documentation
 
-The report is a self-contained page under `docs/`. GitHub Pages can serve
-it directly from `main` and `/docs`. To refresh it, follow the reference
+The website is under `docs/`: a front page, and two self-contained pages with all numbers.
+GitHub Pages serves it from `main`. The front page runs the published package from jsDelivr,
+so push `main` after the release is on npm. To refresh it, follow the reference
 update instructions in the [benchmark guide](../bench/README.md).
 Check the hosted page before announcing a release.

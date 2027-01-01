@@ -246,8 +246,8 @@ the diff. Add a regression test for behavior changes.
 For performance work, include the workload, quality, dimensions, CPU, output
 size, memory and fidelity results. Report slower cases too. Avoid replacing
 the reference data with a run from a different machine solely to claim a
-speedup. For report changes, inspect 390 px and 1440 px layouts in light
-and dark mode and exercise the selectors with a keyboard.
+speedup. For report changes, inspect 390 px and 1440 px layouts, and use
+the front page with a keyboard, too.
 
 See [third-party components](docs/third-party.md) when changing dependencies
 or patches. Keep license texts intact. See [the release checklist](docs/releasing.md)

@@ -1,5 +1,5 @@
 // The second page: Kotsubu on a server, next to sharp and FFmpeg. Then other runtimes, the options, and the version before.
-// Everything is calculated here, when the page is made. The only script lets the grains fall, and all numbers are there without it.
+// Everything is calculated here, when the page is made. It needs no script.
 import { and, change, cons, factor, hero, html, known, measure, more, named, next, page, part, points, section, table, typical, whole, kindsOf } from "./parts.mjs";
 import { formats, median, ms, percent, quantile, rows, size, times } from "./stats.mjs";
 
@@ -21,7 +21,7 @@ const shares = (list, format) => { const [s, f] = bytes(list, format); return [1
 
 /** So many times as fast as the faster one of both */
 export const lead = d => least(faster(d.whole));
-/** The title of this page, which the first page has, too */
+/** The title of this page, which the page about Workers has, too */
 export const headline = d => { const by = lead(d); return by > 1.05 ? `On a server, ${times(by)} times as fast as sharp and FFmpeg` : "On a server, next to sharp and FFmpeg"; };
 const larger = v => Math.abs(v) < .005 ? "as large" : `${percent(Math.abs(v))} ${v < 0 ? "smaller" : "larger"}`;
 /** "5 to 8% smaller" */
@@ -101,13 +101,13 @@ function runtimes(r) {
 }
 
 
-/** The whole page. Each picture of `d` has its `format`. `style` is page.css, `script` lets the grains fall, and `first` is the title of the first page. */
-export function compare(d, others, { style = "", script = "", first = "" } = {}) {
+/** The whole page. Each picture of `d` has its `format`. `style` is page.css, and `first` is the title of the page about Workers. */
+export function compare(d, others, { style = "", first = "" } = {}) {
     const s = d.server, e = d.equal[360], wide = d.equal[1000] ?? [], [k, o, f] = usual(d.whole, 360), large = usual(d.whole, 1000), by = faster(d.whole), machine = d.cpu.map(c => c.replace(/ \d+-Core Processor$/, "")).join(" or ");
     const own = formats.map(x => ({ ...x, list: d.whole.filter(p => p.format === x.id), equal: e.filter(p => p.format === x.id) })).filter(x => together(x.list, 360).length), row = (of, gain) => own.map(x => { const values = of(x); return { name: x.name, note: x.note, values, gain: gain(values, x) }; });
     const speed = measure({
         id: "speed", name: "Speed", claim: least(by) > 1.05 ? `${times(least(by))} times as fast` : `${ms(k)} for the usual picture`, programs, show: ms, all: [k, o, f],
-        text: [`CPU time for the usual picture, without the start of FFmpeg. A larger result, with at most 1000 × 1000 pixels, takes ${ms(large[0])}, ${ms(large[1])} with sharp and ${ms(large[2])} with FFmpeg.`, "sharp and FFmpeg are native programs that use AVX. Kotsubu is WebAssembly in one thread."],
+        text: [`CPU time for the usual picture, without the start of FFmpeg. A larger result, with at most 1000 × 1000 pixels, takes ${ms(large[0])}, ${ms(large[1])} with sharp and ${ms(large[2])} with FFmpeg.`, `sharp and FFmpeg are native programs that use AVX. Kotsubu is WebAssembly in one thread.${s ? ` With ${s.cpus} CPUs, a second is enough for ${whole(s.rate.kotsubu)} pictures, ${whole(Math.max(s.rate.sharp, s.rate["sharp-threads"] ?? 0))} with sharp and ${whole(s.rate.ffmpeg)} with FFmpeg.` : ""}`],
         rows: row(x => usual(x.list, 360), (_, x) => factor(least(faster(x.list)))), foot: "Bars are medians. The factor is that to the faster one of both, and compares each picture with itself first.",
     });
     const all = memory(d.whole), room = all.every(Number.isFinite), installed = s?.installed?.kotsubu ? [s.installed.kotsubu, s.installed.sharp, s.installed.ffmpeg] : null, less = v => part(v[0] / least(v.slice(1)) - 1);
@@ -136,19 +136,18 @@ export function compare(d, others, { style = "", script = "", first = "" } = {})
             `<p>With FFmpeg's usual settings, our files are ${change(ratioOf("webp", "f"))} as WebP, ${change(ratioOf("jpeg", "f"))} as JPEG, ${change(ratioOf("png", "f"))} as PNG and ${change(ratioOf("lossless", "f"))} as lossless WebP. FFmpeg got filters that keep the edges of transparent pictures right. Without them, these are too dark. It ignores color profiles.</p>`),
         s ? more("One new process for each picture", table(["Until the file is there", "Time"], [["FFmpeg", ms(s.start.ffmpeg[1])], ["Node.js with Kotsubu", ms(s.start.kotsubu[1])], ["Node.js with sharp", ms(s.start.sharp[1])]]), Number.isFinite(s.start["kotsubu, warmUp"]?.[1]) ? `<p>Kotsubu doesn’t call <code>warmUp()</code> here, which is for servers and Workers. With it, one picture takes ${ms(s.start["kotsubu, warmUp"][1])}.</p>` : "") : "",
         options(d), before(d),
-        more("How this was measured", `<p>On ${html(d.date)}, on an ${html(machine)}, with ${whole(d.whole.length)} of the public pictures on the <a href="./">first page</a>, each as a WebP at quality 80. Kotsubu needs that number for a fair comparison, because it would choose a quality for each picture. All programs took turns on the same machine. The numbers are medians, and a time is the CPU time of all threads. It is measured here, not estimated for Cloudflare as on the first page. <a href="https://github.com/cp-20/kotsubu/tree/main/bench">The commands and all numbers</a> are in the repository.</p>
+        more("How this was measured", `<p>On ${html(d.date)}, on an ${html(machine)}, with ${whole(d.whole.length)} of the public pictures on the <a href="numbers.html">page about Workers</a>, each as a WebP at quality 80. Kotsubu needs that number for a fair comparison, because it would choose a quality for each picture. All programs took turns on the same machine. The numbers are medians, and a time is the CPU time of all threads. It is measured here, not estimated for Cloudflare as on the first page. <a href="https://github.com/cp-20/kotsubu/tree/main/bench">The commands and all numbers</a> are in the repository.</p>
   <p>For the bytes at the same quality, every program got the same small picture and wrote it at several qualities. Whoever needs fewer bytes for the same score is better. This leaves out how each one makes a picture smaller. A picture that a program refuses is in no median.</p>
   <p>Kotsubu ${html(d.version)} runs in ${html(d.node.replace("v", "Node.js "))}. sharp ${html(d.sharp.version)} has libvips ${html(d.sharp.vips)} and libwebp ${html(d.sharp.webp)}. FFmpeg ${html(d.ffmpeg.version)} is <a href="${html(d.ffmpeg.source)}">this build</a>. sharp and FFmpeg can use several threads, and Kotsubu has one.</p>`,
             room ? "<p>The memory is the most that a new process needs for one picture, as the median of three. For Kotsubu and sharp, that’s without an empty Node.js. How much this one needs depends on the state of the machine, which moves both numbers together by up to 6 MB.</p>" : ""),
     ];
     return page({
-        title: "On a server", about: "Kotsubu next to sharp and FFmpeg on a server: speed, memory, quality and file size for the same public pictures, and its times in Go and other runtimes.", other: ["./", "In a Worker"], style,
+        title: "On a server", about: "Kotsubu next to sharp and FFmpeg on a server: speed, memory, quality and file size for the same public pictures, and its times in Go and other runtimes.", at: "compare.html", style,
         top: hero({
-            title: headline(d), lead: `The same ${whole(d.whole.length)} public pictures with three programs, each as a WebP of at most 360 pixels at quality 80.`, clock: s ? `Pictures in one second on ${s.cpus} CPUs, in real time` : "",
-            jars: s ? [["Kotsubu", s.rate.kotsubu, "WebAssembly"], ["sharp", Math.max(s.rate.sharp, s.rate["sharp-threads"] ?? 0), "native"], ["FFmpeg", s.rate.ffmpeg, "one process for each"]] : [],
+            title: headline(d), lead: `The same ${whole(d.whole.length)} public pictures with three programs, each as a WebP of at most 360 pixels at quality 80.`,
             numbers: [["speed", "Speed", ms(k), `sharp ${ms(o)}, FFmpeg ${ms(f)}`], ...room ? [["memory", "Memory", size(all[0]), `sharp ${size(all[1])}, FFmpeg ${size(all[2])}`]] : [], ["quality", "Quality", `${Math.round(looks[0])} points`, `sharp ${Math.round(looks[1])}, FFmpeg ${Math.round(looks[2])}`], ["files", "File size", `${range(webp).match(/^[\d to]+%/)?.[0].replace(" to ", "–") ?? "0%"}`, webp.every(v => v < 0) ? "smaller at the same quality" : "at the same quality"]],
         }),
-        body: [speed, space, closer, files, cons("What isn’t good yet", [], weak(d, own)), runtimes(others), first && next("./", "In a Cloudflare Worker", first), `<section><h2>All numbers</h2>${tables.join("")}</section>`],
-        footer: `<span>Kotsubu ${html(d.version)}, ${html(d.date)}</span>`, script: script && s ? `<script type="module">${script}</script>\n` : "",
+        body: [speed, space, closer, files, cons("What isn’t good yet", [], weak(d, own)), runtimes(others), first && next("numbers.html", "In a Cloudflare Worker", first), `<section><h2>All numbers</h2>${tables.join("")}</section>`],
+        footer: `<span>Kotsubu ${html(d.version)}, ${html(d.date)}</span>`,
     });
 }

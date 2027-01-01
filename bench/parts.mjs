@@ -44,27 +44,26 @@ ${race(programs, all, show, top, names)}
 export const cons = (title, text, list) => section(title, text, `<ul class="cons">${list.map(([what, much, by]) => `<li><b>${html(what)}</b>${by ? `<em>Better: ${html(by)}</em>` : ""}<span>${html(much)}</span></li>`).join("")}</ul>`);
 
 /* ---- The first screen, and the whole page ---- */
-/** `jars` have [name, pictures in a second, note], and `numbers` [link, name, ours, the others]. */
-export const hero = ({ title, lead, jars, clock, numbers }) => `<div class="hero"><div><h1>${html(title)}</h1><p class="lead">${lead}</p></div>
-${jars.length ? `<div><div class="jars">${jars.map(([name, n, note], i) => `<div class="jar ${i ? "o" : "k"}"><canvas role="img" aria-label="${html(name)}: ${whole(n)} pictures in a second" data-count="${Math.round(n)}"></canvas><span class="big">${whole(n)}</span><b>${html(name)}</b><small>${html(note)}</small></div>`).join("")}</div><p class="clock"><b id="clock">1.00 s</b><span>${html(clock)}</span><button type="button" id="again" hidden>Again</button></p></div>` : ""}</div>
+/** `numbers` have [link, name, ours, the others]. */
+export const hero = ({ title, lead, numbers }) => `<div class="hero"><h1>${html(title)}</h1><p class="lead">${lead}</p></div>
 <div class="numbers">${numbers.map(([id, name, ours, others]) => `<a href="#${id}"><small>${html(name)}</small><span class="big">${html(ours)}</span><small>${html(others)}</small></a>`).join("")}</div>`;
 export const next = (href, small, title) => `<a class="next" href="${href}"><small>${html(small)}</small><span class="big">${html(title)} →</span></a>`;
-/** Three grains and the name */
-const brand = `<a class="brand" href="https://github.com/cp-20/kotsubu"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><ellipse cx="5.5" cy="13.5" rx="4.6" ry="3.2" transform="rotate(-24 5.5 13.5)"/><ellipse cx="14.6" cy="13.8" rx="4.6" ry="3.2" transform="rotate(38 14.6 13.8)"/><ellipse cx="10.2" cy="5.4" rx="4.6" ry="3.2" transform="rotate(-62 10.2 5.4)"/></svg>Kotsubu</a>`;
-export const page = ({ title, about, other: [href, name], style = "", top, body, footer, script = "" }) => `<!doctype html>
+/** The pages, in the order of the navigation */
+const pages = [["numbers.html", "In a Worker"], ["compare.html", "On a server"]];
+/** `at` is the file name of the page. */
+export const page = ({ title, about, at, style = "", top, body, footer, script = "" }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#0a2b21">
+<meta name="theme-color" content="#d4ff3a">
 <meta name="description" content="${html(about)}">
 <title>${html(title)} · Kotsubu</title>
 <style>${style}</style>
 </head>
 <body>
 <div class="stage"><div class="wrap">
-<header>${brand}<nav><a href="${href}">${html(name)}</a><a href="https://github.com/cp-20/kotsubu">GitHub</a><a href="https://www.npmjs.com/package/kotsubu">npm</a></nav></header>
+<header><a class="brand" href="./">Kotsubu</a><nav>${pages.map(([href, name]) => `<a href="${href}"${href === at ? ' aria-current="page"' : ""}>${name}</a>`).join("")}<a href="https://github.com/cp-20/kotsubu">GitHub</a></nav></header>
 ${top}
 </div></div>
 <main class="wrap">

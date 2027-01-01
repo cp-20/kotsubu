@@ -6,7 +6,7 @@ import { Window } from "happy-dom";
 import { alike, automatic } from "./first.mjs";
 import { overview } from "./overview.mjs";
 import { automatic as equal, bytesAt } from "./quality.mjs";
-import { limits, picture, prepare, render, sentences, updated } from "./report.mjs";
+import { limits, others, picture, prepare, render, sentences, start, updated } from "./report.mjs";
 import { facts, formats, line, median, percent, quantile, rows, share, timed, times } from "./stats.mjs";
 
 const reference = JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8")), data = prepare(reference), bundle = JSON.parse(readFileSync(new URL("results/bundle.json", import.meta.url), "utf8"));
@@ -16,7 +16,7 @@ async function open(data, look) {
     const window = new Window({ settings: { disableJavaScriptEvaluation: true }, width: 1200 });
     try {
         let frames = 0;
-        const { document } = window, files = [], context = { document, requestAnimationFrame: run => run(1e4 * frames++), innerWidth: 1200, innerHeight: 900, devicePixelRatio: 1, addEventListener: window.addEventListener.bind(window), getComputedStyle: window.getComputedStyle.bind(window),
+        const { document } = window, files = [], context = { document, location: { hash: "" }, requestAnimationFrame: run => run(1e4 * frames++), innerWidth: 1200, innerHeight: 900, devicePixelRatio: 1, addEventListener: window.addEventListener.bind(window), getComputedStyle: window.getComputedStyle.bind(window),
             matchMedia: window.matchMedia.bind(window), ResizeObserver: class { observe() {} }, Blob: class { constructor([text]) { files.push(text); } }, URL: { createObjectURL: () => "blob:", revokeObjectURL() {} } };
         document.write(render(data));
         const all = (selector, root = document) => [...root.querySelectorAll(selector)], text = (selector, root = document) => root.querySelector(selector).textContent.replace(/\s+/g, " ").trim();
@@ -47,7 +47,7 @@ function made() {
 }
 
 test("the published files show the reference", () => {
-    assert.equal(readFileSync("docs/index.html", "utf8"), render(data), "Run npm run bench:report");
+    for (const [file, text] of [["index.html", start(data)], ["numbers.html", render(data)], ["compare.html", others()]]) assert(readFileSync(`docs/${file}`, "utf8") === text, `docs/${file} is old: run npm run bench:report`);
     assert.equal(readFileSync("docs/comparison.svg", "utf8"), picture(data));
     const known = new Set(rows.flatMap(r => r.kinds));
     for (const p of data.pictures) {
@@ -111,12 +111,12 @@ test("format and quality auto next to files that look as good", async () => {
     // Without a quality: the photo has 80 % of the bytes, the screenshot 75 % and the animation, which has no points, 50 % with quality 80, and not 40 %.
     assert.deepEqual(alike(timed(some)), { count: 2, bytes: .75, points: 73, good: 1, least: 70, quality: 65, without: 5.25 });
     assert.equal(automatic(timed(some).map(p => ({ ...p, auto: undefined })), 2), undefined);
-    await open(some, ({ all, text }) => {
+    await open(some, ({ document, all, text }) => {
         assert.equal(text("#files h2"), "File size 25% smaller at the same look");
         assert.deepEqual(all("#files .race").map(r => all(".big", r).map(e => e.textContent)), [["75%", "67%", "100%", "120%"]]);
         assert.deepEqual(all("#files .race b").map(e => e.textContent), ["Kotsubu", "Kotsubu with accept", "another", "another"]);
         assert.match(text("#files"), /AVIF files that are 103% larger, but the usual one takes 600 ms instead of 9\.0 ms/);
-        assert.match(text("#files"), /usually 5\.3 times as large as ours/);
+        assert.match(document.body.textContent, /usually 5\.3 times as large as ours/);
         assert.match(text("#files"), /Our usual file has 73, 1 of 2 have at least 71, and the worst one has 70\./);
         assert.deepEqual(all("#files .formats strong").map(e => e.textContent), ["−20%", "−25%", "−50%"]);
         // Always open, and with only a line for each format
@@ -127,7 +127,7 @@ test("format and quality auto next to files that look as good", async () => {
     assert(sentences(some, null)["README.md"].some(s => String(s).includes('gives AVIF files, 25% do. A still picture then usually takes 33% fewer bytes than a WebP file of another that looks as good. An AVIF file of that one takes 600 ms.')));
 });
 
-test("the page is one file, and no text of a picture ends its script", () => {
+test("the page with the numbers is one file, and no text of a picture ends its script", () => {
     const fake = made();
     fake.pictures[0].title = "</script><p>test</p>";
     assert.doesNotMatch(render(data), /<script [^>]*src=|<link |<iframe|<img src="(?!data:)|fetch\(|@import|\burl\((?!data:)/i);
@@ -152,7 +152,6 @@ test("speed, memory, file size and bundle size have the same parts: everything f
         const order = all("main > *").map(e => e.id || e.className || e.localName), weak = order.findIndex((_, i) => all("main > *")[i].querySelector(".cons"));
         assert(weak > order.indexOf("bundle") && weak < order.indexOf("next"));
         assert.match(text(".cons"), /AVIF files need more than the free 10 ms/);
-        assert.equal(text("#clock"), "1.00 s", "the grains stop after a second");
         assert.equal(all("select, input").length, 0, "nothing has to be chosen before it's visible");
         const list = document.getElementById("list");
         list.open = true;
@@ -178,7 +177,6 @@ test("numbers of made-up results", async () => {
     await open(made(), ({ document, all, text }) => {
         const row = (id, name) => all(`#${id} .formats > div`).find(e => e.querySelector("b").textContent === name)?.textContent;
         assert.equal(text("h1"), "10 times as fast, and 25% smaller at the same look");
-        assert.deepEqual(all(".jar .big").map(e => e.textContent), ["125", "13"]);
         assert.deepEqual(all(".measure h2").map(e => e.textContent), ["Speed 10 times as fast", "Memory 20% of it", "File size 25% smaller at the same look", upload]);
         // Each picture is compared with itself.
         assert.equal(row("speed", "JPEG"), "JPEGphotos8.0 ms80 ms10×");
@@ -207,12 +205,12 @@ test("numbers of made-up results", async () => {
     });
 });
 
-test("the picture for the READMEs has the numbers and the grains of the first screen", () => {
+test("the picture for the READMEs has the numbers and the tiles of the front page", () => {
     const svg = overview(made());
     assert.match(svg, /<title>10 times as fast, and 25% smaller at the same look\. The usual picture takes 8\.0 ms with Kotsubu and 80 ms with another\. Memory: 6\.0 MB instead of 30 MB\. /);
     assert.doesNotMatch(svg, /undefined|NaN/);
     // One second has 125 usual pictures of ours, and 13 of the other.
-    assert.deepEqual([...svg.matchAll(/class="grains (\w)" d="([^"]*)"/g)].map(([, who, d]) => [who, d.match(/M/g).length]), [["k", 125], ["o", 13]]);
+    assert.deepEqual([...svg.matchAll(/class="tiles (\w)" d="([^"]*)"/g)].map(([, who, d]) => [who, d.match(/M/g).length]), [["k", 125], ["o", 13]]);
     assert(picture(data).length < 40_000);
 });
 

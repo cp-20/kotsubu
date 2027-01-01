@@ -1,0 +1,90 @@
+// The script of the front page: one real second with a tile for each picture, sliders between two pictures, and Kotsubu itself for one's own picture.
+const find = (selector, root = document) => root.querySelector(selector), each = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+/* ---- One second ---- */
+const ACROSS = 16, race = find(".race"), there = Number(race.dataset.tiles), rows = Math.ceil(there / ACROSS), again = find("#again");
+const lanes = each(".lane", race).map(lane => {
+    const wall = find(".wall", lane), n = Number(wall.dataset.n), tiles = Array.from({ length: n }, () => document.createElement("i"));
+    wall.append(...tiles);
+    return { wall, tiles, n, out: find(".n", lane), done: 0 };
+});
+/** All tiles are as large as they can be so that the first wall has room for all of its own. */
+function layout() {
+    const { clientWidth: w, clientHeight: h } = lanes[0].wall;
+    let across = 4;
+    while (across < 60 && w / across * Math.ceil(lanes[0].n / across) > h) across++;
+    const side = w / across, gap = Math.max(2, side * .05);
+    for (const { wall, tiles } of lanes) {
+        const left = parseFloat(getComputedStyle(wall).paddingLeft) || 0, fit = Math.max(1, Math.floor((wall.clientWidth - left) / side + .02));
+        tiles.forEach((tile, n) => { const i = n % there; Object.assign(tile.style, {
+            width: `${side - gap}px`, height: `${side - gap}px`, left: `${left + n % fit * side}px`, bottom: `${Math.floor(n / fit) * side}px`,
+            backgroundSize: `${ACROSS * 100}% auto`, backgroundPosition: `${i % ACROSS / (ACROSS - 1) * 100}% ${Math.floor(i / ACROSS) / (rows - 1) * 100}%`,
+        }); });
+    }
+}
+let run = 0;
+function start() {
+    const me = ++run, began = performance.now();
+    for (const lane of lanes) { lane.done = 0; for (const tile of lane.tiles) tile.classList.remove("on"); }
+    const step = now => {
+        if (me !== run) return;
+        const t = now - began;
+        for (const lane of lanes) {
+            const until = Math.floor(lane.n * Math.max(0, Math.min(1, t / 1000)));
+            while (lane.done < until) lane.tiles[lane.done++].classList.add("on");
+            lane.out.textContent = lane.done;
+        }
+        if (t < 1000) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+}
+layout(); addEventListener("resize", layout); again.hidden = false; again.addEventListener("click", start);
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) for (const { tiles } of lanes) for (const tile of tiles) tile.classList.add("on");
+else { const picture = new Image(); picture.onload = picture.onerror = () => setTimeout(start, 300); picture.src = "wall.avif"; }
+
+/* ---- Before and after ---- */
+for (const slide of each(".slide")) find("input", slide).addEventListener("input", e => slide.style.setProperty("--at", `${e.target.value}%`));
+
+/* ---- One's own picture ---- */
+/** The package as npm has it, in a thread of its own. It compiles the modules from the network, as a browser does best. */
+const thread = `
+const at = "https://cdn.jsdelivr.net/npm/kotsubu@VERSION/dist/", get = name => WebAssembly.compileStreaming(fetch(at + "wasm/" + name + ".wasm"));
+const open = async () => {
+    const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "write-webp", "avif-write"].map(get)]);
+    const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { writes: "webp" }, { writes: "avif", module: "avif" }];
+    return compose(kinds.map((kind, i) => ({ ...kind, wasm: wasm[i] })), list => joined(core, list.map(part => part.wasm)), part => () => instantiate(part.wasm));
+};
+let kotsubu;
+onmessage = async ({ data: bytes }) => {
+    try {
+        kotsubu ??= open(); const { convert } = await kotsubu;
+        if (!bytes) return;
+        const options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
+        // The first time has the start of the modules, too. The second one is what a warm Worker takes.
+        await convert(bytes.slice(), options); const began = performance.now(), result = await convert(bytes, options);
+        postMessage({ ...result, took: performance.now() - began });
+    } catch (error) { postMessage({ error: error.message }); }
+};`;
+const drop = find(".drop"), say = find("b", drop), result = find(".result"), size = n => n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)} KB` : `${(n / 1e6).toFixed(1)} MB`;
+let worker, file, shown = [];
+const ready = () => worker ??= Object.assign(new Worker(URL.createObjectURL(new Blob([thread], { type: "text/javascript" })), { type: "module" }), { onerror: () => show({ error: "Kotsubu didn't load" }) });
+// It starts to load when somebody gets close.
+for (const event of ["pointerenter", "focusin"]) drop.addEventListener(event, () => { if (!worker) ready().postMessage(null); }, { once: true });
+function show({ data, contentType, width, height, took, error }) {
+    if (!file) return;
+    drop.classList.remove("busy");
+    if (error) { say.textContent = error.replace(/\.$/, ""); result.classList.remove("on"); return; }
+    for (const url of shown) URL.revokeObjectURL(url);
+    const made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
+    shown = [file, made].map(blob => URL.createObjectURL(blob)); [before.src, after.src] = shown; from.textContent = size(file.size); to.textContent = size(data.length);
+    find(".slide", result).style.setProperty("--ratio", width / height); find("#less").textContent = `${Math.max(0, Math.floor(100 * less))}%`; find("#what").textContent = `smaller, as ${contentType.split("/")[1].replace("+xml", "").toUpperCase().replace("WEBP", "WebP")} with ${width} × ${height} pixels`; find("#took").textContent = took < 1000 ? `${took.toFixed(took < 9.95 ? 1 : 0)} ms` : `${(took / 1000).toFixed(1)} s`;
+    Object.assign(find("#save"), { href: shown[1], download: `${file.name.replace(/\.[^.]*$/, "")}.${contentType.split("/")[1].replace("jpeg", "jpg").replace("svg+xml", "svg")}` });
+    say.textContent = "Drop another one"; result.classList.add("on"); drop.classList.add("small"); result.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+async function take(chosen) {
+    if (!chosen) return;
+    file = chosen; say.textContent = "One moment"; drop.classList.add("busy"); ready().onmessage = e => show(e.data);
+    const bytes = new Uint8Array(await chosen.arrayBuffer()); worker.postMessage(bytes, [bytes.buffer]);
+}
+find("input", drop).addEventListener("change", e => take(e.target.files[0]));
+for (const name of ["dragover", "dragleave", "drop"]) drop.addEventListener(name, e => { e.preventDefault(); drop.classList.toggle("over", name === "dragover"); if (name === "drop") take(e.dataTransfer.files[0]); });

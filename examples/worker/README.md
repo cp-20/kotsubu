@@ -39,5 +39,5 @@ HEIC, or [choose the formats](../../docs/api.md#choose-the-formats) for a smalle
 Worker, and run the size check again. Add authentication, request limits and
 caching appropriate to your deployment. Large photos and long animations
 can exceed 10 ms of CPU even at thumbnail sizes, so test your actual images
-against your CPU budget. The [benchmark](https://cp-20.github.io/kotsubu/)
+against your CPU budget. The [benchmark](https://cp-20.github.io/kotsubu/numbers.html)
 shows how much time different kinds of images take.

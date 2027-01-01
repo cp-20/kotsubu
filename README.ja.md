@@ -144,7 +144,7 @@ AVIFの写真、画素数の多い写真、長いアニメーションには、�
 
 [サーバーでは、sharpやFFmpegの5.5倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 
-[ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の数字を見られます。[自分で測ることもできます](bench/README.md)。
+[ベンチマーク](https://cp-20.github.io/kotsubu/numbers.html)では、すべての画像の数字を見られます。[自分で測ることもできます](bench/README.md)。
 
 ## ライセンス
 

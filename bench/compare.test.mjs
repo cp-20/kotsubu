@@ -33,7 +33,7 @@ test("speed, memory, quality and file size: everything first, and then each form
     assert.doesNotMatch(page, /undefined|NaN|\bnull\b|\[object|Infinity/);
     // Slower with AVIF, so the usual picture is 5.2 times as fast as the median of both files.
     assert.match(page, /On a server, 5\.2 times as fast as sharp and FFmpeg/);
-    assert.match(page, /500 Kotsubu .* 100 sharp .* 50 FFmpeg/);
+    assert.match(page, /a second is enough for 500 pictures, 100 with sharp and 50 with FFmpeg/);
     assert.match(page, /Speed 5\.2 times as fast .*JPEG photos 2\.0 ms 20 ms 30 ms 10× AVIF photos 120 ms 50 ms 25 ms 4\.8× slower/);
     assert.match(page, /Memory 50% less .*To install, it’s 6\.0 MB, instead of 20 MB for sharp and 180 MB for FFmpeg.*Kotsubu 10 MB sharp 21 MB FFmpeg 42 MB JPEG photos 10 MB 21 MB 42 MB −50%/);
     assert.match(page, /Quality About the same .*JPEG photos 81 79 78 \+2/);

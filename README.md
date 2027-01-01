@@ -201,7 +201,7 @@ the free plan, too.
 [On a server, 5.5 times as fast as sharp and FFmpeg](https://cp-20.github.io/kotsubu/compare.html).
 This page also has other runtimes, and says where the others are better.
 
-[The benchmark](https://cp-20.github.io/kotsubu/) has the numbers of every picture, and
+[The benchmark](https://cp-20.github.io/kotsubu/numbers.html) has the numbers of every picture, and
 you can [run it yourself](https://github.com/cp-20/kotsubu/blob/main/bench/README.md).
 
 ## License
