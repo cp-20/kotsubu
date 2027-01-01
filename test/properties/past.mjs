@@ -7,6 +7,7 @@ export const fixed = [
     "animation: a changed color reaches only a part of the next 2 × 2 pixels",
     "animation: planes take two rows for each new one, and pixels take all", "animation: two rows stand for all that a new one covers",
     "animation: planes forget what the frames before them left out",
+    "animation: two rows that change in opposite directions stay as a line",
 ];
 
 export default [
@@ -58,6 +59,8 @@ export default [
         ["shrink.c", "/* How far the brightness or a color of four changes goes at most */\n", "INLINE vec light_of(Change c) { return video_of(c, PAIR16(802, 2104), PAIR16(4130, 0)); }\nINLINE vec tints_only(Change c) { return wasm_i32x4_max(video_of(c, PAIR16(3598, -1214), PAIR16(-2384, 0)), video_of(c, PAIR16(-585, 3598), PAIR16(-3013, 0))); }\n/* How far the brightness or a color of four changes goes at most */\n"]],
     ["animation: colors have 16 levels at each quality", "shrink.c", "after 1da3cce00", "s->step <= FINE_STEP ? 4 : s->step <= USUAL_STEP ? 8 : 16", "16"],
     ["animation: stripes of a GIF file appear without notice", "gif-planes.c", "e37a8ab3f", "wasm_v128_or(wasm_v128_or(wide, lines), wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums)))", "wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums))"],
+    ["animation: two rows that change in opposite directions stay as a line", "shrink.c", "a8c6165bd", "return has_line(l, now, old) || any_too_far(l, now, old);", "return any_too_far(l, now, old);",
+        ["gif-planes.c", "wasm_v128_or(wasm_v128_or(wide, lines), wasm_i32x4_lt(", "wasm_v128_or(wide, wasm_i32x4_lt("]],
     ["animation: a changed color reaches only a part of the next 2 × 2 pixels", "shrink.c", "after 8782ccbfa", "across = beside | (beside >> 1 & 0x5555) | (beside << 1 & 0xaaaa);", "across = beside;"],
     ["animation: planes take two rows for each new one, and pixels take all", "gif-planes.c", "after 238020208", "y = areas_axis(h, out_h, ROWS_MOST);", "y = h > 2 * out_h ? (Areas) { .src = h, .dst = out_h, .points = 2, .whole = 127, .most = ROWS_MOST } : areas_axis(h, out_h, ROWS_MOST);"],
     ["animation: two rows stand for all that a new one covers", "areas.h", "after 238020208", "AREA_ROWS = 64", "AREA_ROWS = 2"],

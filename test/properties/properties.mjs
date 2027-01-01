@@ -869,7 +869,8 @@ function noOldColors(shown, screen, w, h, most, k) {
 }
 
 /** What a frame of a lossy animation leaves out looks like what has been there since a frame painted it. A quarter of the step for waves may be missing in the brightness and in both colors of a pixel,
- *  and half as much in the means of 2 × 2 pixels (slack_of() in native/slack.h). With `means`, only these have colors: they show the one that they had
+ *  and half as much in the means of 2 × 2 pixels (slack_of() in native/slack.h). Four pixels in a row may be a third of it too bright together, and so may two above each other: otherwise,
+ *  two rows that change in opposite directions would stay as a line. With `means`, only these have colors: they show the one that they had
  *  when a frame painted them. The first frames of such a file can be pixels, and paint only some of the four. Then it's the mean of what the screen shows.
  *  Planes compare whole numbers, but not those of the wanted colors. Each of their values comes from the source: it's rounded by up to 1/2, and before that the words of video_color() are, by up to 1/32 for the
  *  brightness and 1/8 for a color. The wanted picture rounds red, green and blue by up to 1/2 of each, and their weights are 219 / 255 and 224 / 255 together. Another 1/32 is for the sums that gif-planes.c makes
@@ -877,12 +878,13 @@ function noOldColors(shown, screen, w, h, most, k) {
 function nobodySees(stored, wanted, w, h, step, means) {
     const light = 2 * (1 / 2 + 1 / 32 + 219 / 510 + 1 / 32), tint = 2 * (1 / 2 + 1 / 8 + 224 / 510 + 1 / 32);
     const [most, mostOfFour, mostOfColor] = means ? [Math.floor(step / 4) + light, Math.floor(step / 2) / 4 + light, Math.floor(step / 8) + tint] : [step / 4 + 1.5, step / 8 + 1.5];
+    const mostOfSome = n => Math.floor(step / 3) / n + (means ? light : 1.5);
     const last = wanted[0].slice(), offs = (now, old) => video.map(weight => weight.reduce((sum, v, b) => sum + v * ((now >>> 8 * b & 255) - (old >>> 8 * b & 255)), 0));
     const near = (now, old) => now === old || Math.max(now, old) < 0x1000000 || now >>> 24 === old >>> 24 && offs(now, old).every((off, c) => c && means || Math.abs(off) <= most);
     // A painted pixel gets its new color, or the one before if nobody sees a difference. So there can be several colors of which each may be there.
     const others = new Map(), at2 = i => (Math.floor(i / w) >> 1) * (w + 1 >> 1) + (i % w >> 1), tints = means ? wanted.map(screen => tintsOf(screen, w, h)) : [], groups = means ? Array.from({ length: tints[0].length / 2 }, (_, g) => [tints[0].slice(2 * g, 2 * g + 2)]) : [];
     for (let k = 1; k < wanted.length; k++) {
-        const { x, y, w: across, h: down, blend, lossy, alpha, pixels } = stored[k], sums = new Float64Array(3 * (w + 1 >> 1)), shows = means && last.slice(), fresh = new Uint8Array(groups.length);
+        const { x, y, w: across, h: down, blend, lossy, alpha, pixels } = stored[k], sums = new Float64Array(3 * (w + 1 >> 1)), row4 = new Float64Array(w >> 2), column2 = new Float64Array(w), shows = means && last.slice(), fresh = new Uint8Array(groups.length);
         for (let i = 0; i < w * h; i++) {
             const column = i % w, row = Math.floor(i / w), now = wanted[k][i], old = last[i];
             if (means || now !== old || others.has(i)) {
@@ -892,8 +894,18 @@ function nobodySees(stored, wanted, w, h, step, means) {
                 if (means && painted) shows[i] = now, fresh[at2(i)] = 1;
                 if (painted && !may.includes(now)) may.unshift(now);
                 last[i] = may.shift();
+                // Where more than one color may be there, nobody knows the sum.
+                const change = may.length ? NaN : painted || Math.max(now, old) < 0x1000000 ? 0 : offs(now, last[i])[0];
+                if (column >> 2 < row4.length) row4[column >> 2] += change;
+                column2[column] += change;
                 if (may.length) others.set(i, may); else others.delete(i);
                 if (!painted && !may.length && Math.max(now, old) >= 0x1000000) offs(now, last[i]).forEach((off, c) => { if (!c || !means) sums[3 * (column >> 1) + c] += off; });
+            }
+            if (column === w - 1) {
+                row4.forEach((sum, j) => insist(!(Math.abs(sum) / 4 > mostOfSome(4)), `the mean of 4 × 1 pixels at (${4 * j}, ${row}) of frame ${k} has changed by ${(sum / 4).toFixed(1)}`));
+                row4.fill(0);
+                if (row & 1) column2.forEach((sum, j) => insist(!(Math.abs(sum) / 2 > mostOfSome(2)), `the mean of 1 × 2 pixels at (${j}, ${row - 1}) of frame ${k} has changed by ${(sum / 2).toFixed(1)}`));
+                if (row & 1) column2.fill(0);
             }
             if (column === w - 1 && (row & 1 || row === h - 1)) {
                 // At an odd side, the last pixels count twice.

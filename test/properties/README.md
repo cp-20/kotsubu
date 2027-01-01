@@ -17,8 +17,8 @@ one minute on one CPU found 397 of 544 (73 %), half of those within half a secon
 before large files were added and the weights changed. Most of the others need damaged files, very large ones, or show only
 in the memory.
 
-`planted.mjs --past` does the same with 43 mistakes that were really there: [past.mjs](past.mjs) puts back what was repaired
-after version 0.3.0 in readers, writers and animations. On 2027-01-01, one minute on one CPU found 35 of them with one seed. Of the other 8, two were
+`planted.mjs --past` does the same with 44 mistakes that were really there: [past.mjs](past.mjs) puts back what was repaired
+after version 0.3.0 in readers, writers and animations. On 2027-01-01, one minute on one CPU found 35 of the first 43 with one seed. Of the other 8, two were
 found with only their own property (`--only squares` and `--only film`). Three of animations were missed again in 100 seconds with each of three
 seeds. Two were never found here. `native/test/readers/trails.mjs` tests empty groups that borrow
 a color across an edge, and `native/test/jpeg-writer.c` squares of a JPEG file that get brighter because of samples behind white.
