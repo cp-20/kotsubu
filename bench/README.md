@@ -298,6 +298,10 @@ writes it with Kotsubu, and `results/wall.json` has their names. The tiles appea
 the usual time of each package allows. "Try yours" runs the published package from jsDelivr, in the version of the results.
 `flower.avif` is `flower.jpg` after `convert(input, { accept: "image/avif", cpuMs: Infinity })`. Both files of the
 pudding come from `web/045`: `pudding.avif` with `format: "avif"` and a width of 720, and `pudding-2x.avif` with 360 and `dpr: 2`.
+`iphone.avif` is a part of the HEIC photo that the page loads from jsDelivr when somebody asks for it:
+`{ width: 360, height: 340, dpr: 2, fit: "cover", position: { y: .55 }, format: "avif" }`.
+
+[heic.mjs](heic.mjs) measures 51 public photos of iPhones for one line on the page with all numbers.
 
 ## Update the published page
 

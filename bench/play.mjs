@@ -50,8 +50,8 @@ for (const slide of each(".slide")) find("input", slide).addEventListener("input
 const thread = `
 const at = "https://cdn.jsdelivr.net/npm/kotsubu@VERSION/dist/", get = name => WebAssembly.compileStreaming(fetch(at + "wasm/" + name + ".wasm"));
 const open = async () => {
-    const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "write-webp", "avif-write"].map(get)]);
-    const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { writes: "webp" }, { writes: "avif", module: "avif" }];
+    const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "heic", "write-webp", "avif-write"].map(get)]);
+    const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { reads: "heic", module: "heic" }, { writes: "webp" }, { writes: "avif", module: "avif" }];
     return compose(kinds.map((kind, i) => ({ ...kind, wasm: wasm[i] })), list => joined(core, list.map(part => part.wasm)), part => () => instantiate(part.wasm));
 };
 let kotsubu;
@@ -59,6 +59,8 @@ onmessage = async ({ data: bytes }) => {
     try {
         kotsubu ??= open(); const { convert } = await kotsubu;
         if (!bytes) return;
+        // Most browsers can't show a HEIC file. Then this is the picture on the left, without losses.
+        if (bytes.show) return postMessage({ seen: (await convert(bytes.show, { width: 1549, height: 1549, lossless: true })).data });
         const options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
         // The first time has the start of the modules, too. The second one is what a warm Worker takes.
         await convert(bytes.slice(), options); const began = performance.now(), result = await convert(bytes, options);
@@ -70,13 +72,14 @@ let worker, file, shown = [];
 const ready = () => worker ??= Object.assign(new Worker(URL.createObjectURL(new Blob([thread], { type: "text/javascript" })), { type: "module" }), { onerror: () => show({ error: "Kotsubu didn't load" }) });
 // It starts to load when somebody gets close.
 for (const event of ["pointerenter", "focusin"]) drop.addEventListener(event, () => { if (!worker) ready().postMessage(null); }, { once: true });
-function show({ data, contentType, width, height, took, error }) {
+function show({ data, contentType, width, height, took, error, seen }) {
     if (!file) return;
+    if (seen) { shown.push(find("img", result).src = URL.createObjectURL(new Blob([seen], { type: "image/webp" }))); return; }
     drop.classList.remove("busy");
     if (error) { say.textContent = error.replace(/\.$/, ""); result.classList.remove("on"); return; }
     for (const url of shown) URL.revokeObjectURL(url);
-    const made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
-    shown = [file, made].map(blob => URL.createObjectURL(blob)); [before.src, after.src] = shown; from.textContent = size(file.size); to.textContent = size(data.length);
+    const now = file, made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
+    shown = [file, made].map(blob => URL.createObjectURL(blob)); [before.src, after.src] = shown; before.onerror = async () => { before.onerror = null; worker.postMessage({ show: new Uint8Array(await now.arrayBuffer()) }); }; from.textContent = size(file.size); find("b > small", result).textContent = file.name === "iphone.heic" ? "iPhone" : "Yours"; to.textContent = size(data.length);
     find(".slide", result).style.setProperty("--ratio", width / height); find("#less").textContent = `${Math.max(0, Math.floor(100 * less))}%`; find("#what").textContent = `smaller, as ${contentType.split("/")[1].replace("+xml", "").toUpperCase().replace("WEBP", "WebP")} with ${width} × ${height} pixels`; find("#took").textContent = took < 1000 ? `${took.toFixed(took < 9.95 ? 1 : 0)} ms` : `${(took / 1000).toFixed(1)} s`;
     Object.assign(find("#save"), { href: shown[1], download: `${file.name.replace(/\.[^.]*$/, "")}.${contentType.split("/")[1].replace("jpeg", "jpg").replace("svg+xml", "svg")}` });
     say.textContent = "Drop another one"; result.classList.add("on"); drop.classList.add("small"); result.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -87,4 +90,9 @@ async function take(chosen) {
     const bytes = new Uint8Array(await chosen.arrayBuffer()); worker.postMessage(bytes, [bytes.buffer]);
 }
 find("input", drop).addEventListener("change", e => take(e.target.files[0]));
+find(".phone button").addEventListener("click", async e => {
+    ready(); say.textContent = "One moment"; drop.classList.add("busy");
+    try { const answer = await fetch(e.currentTarget.dataset.from); if (!answer.ok) throw 0; take(Object.assign(await answer.blob(), { name: "iphone.heic" })); }
+    catch { file = {}; show({ error: "That photo didn't load" }); }
+});
 for (const name of ["dragover", "dragleave", "drop"]) drop.addEventListener(name, e => { e.preventDefault(); drop.classList.toggle("over", name === "dragover"); if (name === "drop") take(e.dataTransfer.files[0]); });

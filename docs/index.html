@@ -42,6 +42,7 @@ nav { display: flex; gap: 24px; font-size: 15px; } nav a { text-decoration: none
 /* Try it */
 .try { padding: clamp(56px, 8vw, 120px) 0; } .try h2 span { color: var(--lime); } .drop { margin-top: 40px; display: grid; place-items: center; text-align: center; min-height: 340px; border: 2px dashed #ffffff55; border-radius: 28px; padding: 32px; cursor: pointer; transition: border-color .15s, background-color .15s; } .drop:hover, .drop.over { border-color: var(--lime); background: #d4ff3a14; } .drop b { font: 600 clamp(28px, 3.4vw, 48px)/1 Grain, sans-serif; letter-spacing: -.02em; display: block; } .drop small { display: block; color: var(--dim); margin-top: 12px; font-size: 16px; } .drop.small { min-height: 0; padding: 24px; margin-top: 24px; } .drop.small small { display: none; } .drop.small b { font-size: 24px; } .drop.busy { cursor: progress; border-color: var(--lime); } .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .result { margin-top: 24px; display: none; grid-template-columns: 1.3fr 1fr; gap: 32px 48px; align-items: center; } .result.on { display: grid; } .result .slide { aspect-ratio: var(--ratio, 1.5); } .facts { display: grid; gap: 24px; } .facts .n { font-size: clamp(56px, 7vw, 108px); color: var(--lime); } .facts a { font-weight: 600; text-underline-offset: 5px; width: fit-content; } .facts small { font-size: 17px; color: #c9c9cf; }
+.from { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; margin-top: 40px; } .from .drop { margin-top: 0; } .phone { position: relative; } .phone button { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; border-radius: 28px; overflow: hidden; cursor: pointer; background: #000; } .phone img { width: 100%; height: 100%; object-fit: cover; transition: transform .3s; } .phone button:hover img { transform: scale(1.04); } .phone button::after { content: ""; position: absolute; inset: 40% 0 0; background: linear-gradient(#08080a00, #08080ad9); } .phone b { position: absolute; z-index: 1; left: 24px; bottom: 44px; text-align: left; color: #fff; font: 600 clamp(22px, 2vw, 28px)/1.05 Grain, sans-serif; letter-spacing: -.02em; } .phone a { position: absolute; z-index: 1; left: 24px; bottom: 18px; font-size: 13px; color: #d6d6dc; } .from:has(.drop.small) { margin-top: 24px; } .from:has(.drop.small) .phone { display: none; } .from:has(.drop.small) { grid-template-columns: 1fr; }
 
 /* Four numbers */
 .four { background: #fff; color: var(--ink); padding: clamp(56px, 8vw, 120px) 0; } .four .what { font-size: clamp(18px, 1.6vw, 22px); margin-top: 24px; max-width: 44ch; } .four .all { display: inline-block; margin-top: 56px; font-weight: 600; text-underline-offset: 5px; } .tiles { margin-top: 64px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px; } .tiles .pair { position: relative; height: 180px; } .pair i { position: absolute; bottom: 0; left: 0; width: calc(180px * var(--d)); height: calc(180px * var(--d)); border-radius: 50%; background: #e4e4e8; } .pair i + i { background: var(--ink); } .tiles .n { font-size: clamp(44px, 4.8vw, 72px); margin-top: 24px; } .tiles p { margin-top: 10px; color: #55555d; } .tiles p b { color: var(--ink); display: block; }
@@ -50,13 +51,13 @@ nav { display: flex; gap: 24px; font-size: 15px; } nav a { text-decoration: none
 .use { background: var(--lime); color: var(--ink); padding: clamp(56px, 8vw, 120px) 0; } .use .in { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 40px 64px; align-items: center; } .use p { font-size: clamp(18px, 1.6vw, 22px); margin-top: 24px; max-width: 28ch; } .use .all { display: inline-block; margin-top: 32px; font-weight: 600; text-underline-offset: 5px; }
 pre { background: var(--ink); color: #fff; border-radius: 20px; padding: clamp(20px, 2.6vw, 40px); overflow-x: auto; font: 500 clamp(13px, 1.15vw, 16px)/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; } pre mark { background: none; color: var(--lime); }
 footer { padding: 72px 0; } footer .in { display: flex; justify-content: space-between; align-items: end; gap: 32px; flex-wrap: wrap; } footer code { font: 600 clamp(20px, 2.6vw, 36px)/1 ui-monospace, Menlo, monospace; } footer nav { flex-wrap: wrap; gap: 12px 24px; } footer nav a { white-space: nowrap; color: #fff; text-decoration: underline; text-underline-offset: 5px; }
-@media (max-width: 820px) { .drop { min-height: 220px; margin-top: 28px; } .in { width: calc(100% - 32px); } .race { grid-template-columns: 2.6fr 1fr; gap: 0 12px; } .theirs .wall { padding-left: 12px; } .theirs .count { padding-left: 12px; } .theirs span { font-size: 12px; white-space: normal; line-height: 1.2; } .count { flex-wrap: wrap; gap: 4px 12px; } .count button { margin: 0; } .same .in, .result.on { grid-template-columns: 1fr; } .use .in, .dense .in { grid-template-columns: minmax(0, 1fr); } .dense .in > div:last-child { order: -1; } .tiles { grid-template-columns: 1fr 1fr; } .tiles .pair { transform: scale(.72); transform-origin: 0 100%; height: 140px; } .tiles .n { margin-top: 16px; } nav { gap: 16px; } }
+@media (max-width: 820px) { .drop { min-height: 200px; } .from { grid-template-columns: 1fr; gap: 16px; margin-top: 28px; } .phone { height: 200px; } .in { width: calc(100% - 32px); } .race { grid-template-columns: 2.6fr 1fr; gap: 0 12px; } .theirs .wall { padding-left: 12px; } .theirs .count { padding-left: 12px; } .theirs span { font-size: 12px; white-space: normal; line-height: 1.2; } .count { flex-wrap: wrap; gap: 4px 12px; } .count button { margin: 0; } .same .in, .result.on { grid-template-columns: 1fr; } .use .in, .dense .in { grid-template-columns: minmax(0, 1fr); } .dense .in > div:last-child { order: -1; } .tiles { grid-template-columns: 1fr 1fr; } .tiles .pair { transform: scale(.72); transform-origin: 0 100%; height: 140px; } .tiles .n { margin-top: 16px; } nav { gap: 16px; } }
 @media (prefers-reduced-motion: reduce) { .wall i.on { animation: none; } html { scroll-behavior: auto; } }</style>
 </head>
 <body>
 <div class="hero in">
 <header><a class="brand" href="./">Kotsubu</a><nav><a href="#try">Try it</a><a href="numbers.html">Numbers</a><a href="https://github.com/cp-20/kotsubu">GitHub</a></nav></header>
-<div class="title"><h1>One second.</h1><p>Each tile is a picture, made small for the web by a Cloudflare Worker.</p></div>
+<div class="title"><h1>One second.</h1><p>Each tile is a picture, made small by a Cloudflare Worker.</p></div>
 <div class="race" data-tiles="191"><div class="lane"><div class="wall" data-n="146" role="img" aria-label="146 pictures"></div><div class="count"><b class="n">146</b><span>Kotsubu</span><button type="button" id="again" hidden>Again</button></div></div><div class="lane theirs"><div class="wall" data-n="14" role="img" aria-label="14 pictures"></div><div class="count"><b class="n">14</b><span>wasm-image-optimization</span></div></div></div>
 </div>
 <main>
@@ -65,7 +66,8 @@ footer { padding: 72px 0; } footer .in { display: flex; justify-content: space-b
 <section class="dense"><div class="in"><div class="slide"><img src="pudding.avif" alt="Caramel pudding on a wooden table" loading="lazy"><img src="pudding-2x.avif" alt="" loading="lazy"><b><i>89 KB</i><small>For any screen</small></b><b><i>30 KB</i><small>For a sharp one</small></b><input type="range" aria-label="How much of each picture shows" min="0" max="100" value="50"></div>
 <div><h2>Sharp screens need less.</h2><p>Say <code>dpr: 2</code>, and photos take about half the bytes.</p></div></div></section>
 <section class="try in" id="try"><h2>Try <span>yours.</span></h2>
-<label class="drop"><span><b>Drop a picture here</b><small>Kotsubu runs in this page. Nothing leaves your computer.</small></span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/svg+xml"></label>
+<div class="from"><label class="drop"><span><b>Drop a picture here</b><small>Nothing leaves your computer.</small></span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,image/svg+xml"></label>
+<div class="phone"><button type="button" data-from="https://cdn.jsdelivr.net/gh/NeverMendel/heif-convert@d46bd3f1a1a3706d940d47870da18a9ac55e6217/tests/image.heic"><img src="iphone.avif" alt="A lake between mountains" loading="lazy"><b>Or this one,<br>straight from an iPhone.</b></button><a href="https://github.com/NeverMendel/heif-convert">NeverMendel, MIT</a></div></div>
 <div class="result"><div class="slide"><img alt="Your picture"><img alt=""><b><i></i><small>Yours</small></b><b><i></i><small>Kotsubu</small></b><input type="range" aria-label="How much of each picture shows" min="0" max="100" value="50"></div><div class="facts"><div><div class="n" id="less"></div><small id="what">smaller</small></div><div><div class="n" id="took"></div><small>on this computer</small></div><a id="save" download>Download</a></div></div></section>
 <section class="four"><div class="in"><h2>Then we did it 1,649 times.</h2><p class="what">The usual one, as a 360-pixel WebP:</p><div class="tiles">
 <div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.310"></i></div><div class="n">9.8×</div><p><b>as fast</b>6.9 ms, not 71 ms</p></div>
@@ -139,8 +141,8 @@ for (const slide of each(".slide")) find("input", slide).addEventListener("input
 const thread = `
 const at = "https://cdn.jsdelivr.net/npm/kotsubu@0.16.0/dist/", get = name => WebAssembly.compileStreaming(fetch(at + "wasm/" + name + ".wasm"));
 const open = async () => {
-    const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "write-webp", "avif-write"].map(get)]);
-    const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { writes: "webp" }, { writes: "avif", module: "avif" }];
+    const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "heic", "write-webp", "avif-write"].map(get)]);
+    const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { reads: "heic", module: "heic" }, { writes: "webp" }, { writes: "avif", module: "avif" }];
     return compose(kinds.map((kind, i) => ({ ...kind, wasm: wasm[i] })), list => joined(core, list.map(part => part.wasm)), part => () => instantiate(part.wasm));
 };
 let kotsubu;
@@ -148,6 +150,8 @@ onmessage = async ({ data: bytes }) => {
     try {
         kotsubu ??= open(); const { convert } = await kotsubu;
         if (!bytes) return;
+        // Most browsers can't show a HEIC file. Then this is the picture on the left, without losses.
+        if (bytes.show) return postMessage({ seen: (await convert(bytes.show, { width: 1549, height: 1549, lossless: true })).data });
         const options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
         // The first time has the start of the modules, too. The second one is what a warm Worker takes.
         await convert(bytes.slice(), options); const began = performance.now(), result = await convert(bytes, options);
@@ -159,13 +163,14 @@ let worker, file, shown = [];
 const ready = () => worker ??= Object.assign(new Worker(URL.createObjectURL(new Blob([thread], { type: "text/javascript" })), { type: "module" }), { onerror: () => show({ error: "Kotsubu didn't load" }) });
 // It starts to load when somebody gets close.
 for (const event of ["pointerenter", "focusin"]) drop.addEventListener(event, () => { if (!worker) ready().postMessage(null); }, { once: true });
-function show({ data, contentType, width, height, took, error }) {
+function show({ data, contentType, width, height, took, error, seen }) {
     if (!file) return;
+    if (seen) { shown.push(find("img", result).src = URL.createObjectURL(new Blob([seen], { type: "image/webp" }))); return; }
     drop.classList.remove("busy");
     if (error) { say.textContent = error.replace(/\.$/, ""); result.classList.remove("on"); return; }
     for (const url of shown) URL.revokeObjectURL(url);
-    const made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
-    shown = [file, made].map(blob => URL.createObjectURL(blob)); [before.src, after.src] = shown; from.textContent = size(file.size); to.textContent = size(data.length);
+    const now = file, made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
+    shown = [file, made].map(blob => URL.createObjectURL(blob)); [before.src, after.src] = shown; before.onerror = async () => { before.onerror = null; worker.postMessage({ show: new Uint8Array(await now.arrayBuffer()) }); }; from.textContent = size(file.size); find("b > small", result).textContent = file.name === "iphone.heic" ? "iPhone" : "Yours"; to.textContent = size(data.length);
     find(".slide", result).style.setProperty("--ratio", width / height); find("#less").textContent = `${Math.max(0, Math.floor(100 * less))}%`; find("#what").textContent = `smaller, as ${contentType.split("/")[1].replace("+xml", "").toUpperCase().replace("WEBP", "WebP")} with ${width} × ${height} pixels`; find("#took").textContent = took < 1000 ? `${took.toFixed(took < 9.95 ? 1 : 0)} ms` : `${(took / 1000).toFixed(1)} s`;
     Object.assign(find("#save"), { href: shown[1], download: `${file.name.replace(/\.[^.]*$/, "")}.${contentType.split("/")[1].replace("jpeg", "jpg").replace("svg+xml", "svg")}` });
     say.textContent = "Drop another one"; result.classList.add("on"); drop.classList.add("small"); result.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -176,6 +181,11 @@ async function take(chosen) {
     const bytes = new Uint8Array(await chosen.arrayBuffer()); worker.postMessage(bytes, [bytes.buffer]);
 }
 find("input", drop).addEventListener("change", e => take(e.target.files[0]));
+find(".phone button").addEventListener("click", async e => {
+    ready(); say.textContent = "One moment"; drop.classList.add("busy");
+    try { const answer = await fetch(e.currentTarget.dataset.from); if (!answer.ok) throw 0; take(Object.assign(await answer.blob(), { name: "iphone.heic" })); }
+    catch { file = {}; show({ error: "That photo didn't load" }); }
+});
 for (const name of ["dragover", "dragleave", "drop"]) drop.addEventListener(name, e => { e.preventDefault(); drop.classList.toggle("over", name === "dragover"); if (name === "drop") take(e.dataTransfer.files[0]); });</script>
 </body>
 </html>

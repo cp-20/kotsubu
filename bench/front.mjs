@@ -8,6 +8,8 @@ import { ms, size, timed, times } from "./stats.mjs";
 const example = { id: "photos/097", from: "flower.jpg", to: "flower.avif", about: "An orange dahlia" };
 /** The same picture for a screen with two pixels in each CSS pixel, without the option `dpr` and with it */
 const dense = { from: "pudding.avif", to: "pudding-2x.avif", about: "Caramel pudding on a wooden table" };
+/** For visitors without a picture at hand: a photo as an iPhone saves it. It comes from the repository of its author, through the server that also has the package. docs/iphone.avif is a small part of it. */
+const phone = { url: "https://cdn.jsdelivr.net/gh/NeverMendel/heif-convert@d46bd3f1a1a3706d940d47870da18a9ac55e6217/tests/image.heic", page: "https://github.com/NeverMendel/heif-convert", by: "NeverMendel, MIT", about: "A lake between mountains" };
 /** All that a Worker needs. The words between stars get the color. */
 const inWorker = `import { cloudflare, Images } from "kotsubu/cloudflare";
 import { serve } from "kotsubu/serve";
@@ -46,7 +48,7 @@ export function front(data, { style, script, bundle, files, tiles }) {
 <body>
 <div class="hero in">
 <header><a class="brand" href="./">Kotsubu</a><nav><a href="#try">Try it</a><a href="numbers.html">Numbers</a><a href="https://github.com/cp-20/kotsubu">GitHub</a></nav></header>
-<div class="title"><h1>One second.</h1><p>Each tile is a picture, made small for the web by a Cloudflare Worker.</p></div>
+<div class="title"><h1>One second.</h1><p>Each tile is a picture, made small by a Cloudflare Worker.</p></div>
 <div class="race" data-tiles="${tiles}">${lane("Kotsubu", rate[0])}${lane(other, rate[1], " theirs")}</div>
 </div>
 <main>
@@ -55,7 +57,8 @@ ${slide({ image: `src="${example.from}" alt="${example.about}"`, size: size(file
 <section class="dense"><div class="in">${slide({ image: `src="${dense.from}" alt="${dense.about}" loading="lazy"`, size: size(files[2]), name: "For any screen" }, { image: `src="${dense.to}" alt="" loading="lazy"`, size: size(files[3]), name: "For a sharp one" })}
 <div><h2>Sharp screens need less.</h2><p>Say <code>dpr: 2</code>, and photos take about half the bytes.</p></div></div></section>
 <section class="try in" id="try"><h2>Try <span>yours.</span></h2>
-<label class="drop"><span><b>Drop a picture here</b><small>Kotsubu runs in this page. Nothing leaves your computer.</small></span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/svg+xml"></label>
+<div class="from"><label class="drop"><span><b>Drop a picture here</b><small>Nothing leaves your computer.</small></span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,image/svg+xml"></label>
+<div class="phone"><button type="button" data-from="${phone.url}"><img src="iphone.avif" alt="${phone.about}" loading="lazy"><b>Or this one,<br>straight from an iPhone.</b></button><a href="${phone.page}">${phone.by}</a></div></div>
 <div class="result">${slide({ image: `alt="Your picture"`, size: "", name: "Yours" }, { image: `alt=""`, size: "", name: "Kotsubu" })}<div class="facts"><div><div class="n" id="less"></div><small id="what">smaller</small></div><div><div class="n" id="took"></div><small>on this computer</small></div><a id="save" download>Download</a></div></div></section>
 <section class="four"><div class="in"><h2>Then we did it ${whole(all.length)} times.</h2><p class="what">The usual one, as a 360-pixel WebP:</p><div class="tiles">
 ${tile([usual.time.k, usual.time.o], `${times(usual.faster)}×`, "as fast", `${ms(usual.time.k)}, not ${ms(usual.time.o)}`)}

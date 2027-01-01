@@ -47,7 +47,7 @@ function weak(d, own) {
     }
     for (const l of own) for (const [format, name] of [["webp", "WebP"], ["jpeg", "JPEG"]]) { const v = bytes(l.equal, format), won = than([0, ...v.map(x => -x)], x => x <= -.005); if (won.length && bytes(e, format).every(x => x < .005)) list.push([`${name} files from ${l.name}`, `Ours are ${larger(Math.max(...known(v)))} at the same quality`, names(won)]); }
     if (s && s.start.ffmpeg[1] < s.start.kotsubu[1]) list.push(["One process for each picture", `${ms(s.start.ffmpeg[1])} with the start of FFmpeg, instead of ${ms(s.start.kotsubu[1])} for Node.js with Kotsubu`, "FFmpeg"]);
-    return [...list, ["No crops, filters or video", "Kotsubu only makes pictures smaller, turns them upright and converts them", "sharp or FFmpeg"]];
+    return [...list, ["No filters or video", "Kotsubu only makes pictures smaller, cuts, turns and converts them", "sharp or FFmpeg"]];
 }
 
 const reference = "Both others make a picture smaller with a Lanczos filter, which is sharp and leaves halos. Kotsubu does the same for JPEG, WebP and AVIF, and takes averages for PNG and GIF. So the score (SSIMULACRA2) of a whole conversion depends on which way counts as right. The table has both.";

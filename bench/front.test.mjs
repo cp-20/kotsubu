@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Window } from "happy-dom";
+import { heic } from "../test/inputs.mjs";
 import { prepare, start } from "./report.mjs";
 import { pictures } from "./pictures.mjs";
 
@@ -36,7 +37,8 @@ test("the front page has few words, and everything that it shows is there", () =
     const readme = readFileSync("README.md", "utf8"), lines = page.match(/<pre>([^]*?)<\/pre>/)[1].replace(/<[^>]+>/g, "").replaceAll("&quot;", '"').split("\n").filter(line => /^(import|export \{|const)/.test(line));
     assert.equal(lines.length, 4); for (const line of lines) assert(readme.includes(line), line);
     // Only the package itself comes from another server, in the version whose numbers the page shows.
-    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), [`https://cdn.jsdelivr.net/npm/kotsubu@${data.version}/`]);
+    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), ["https://cdn.jsdelivr.net/", `https://cdn.jsdelivr.net/npm/kotsubu@${data.version}/`]);
+    assert.match(page, /cdn\.jsdelivr\.net\/gh\/NeverMendel\/heif-convert@[0-9a-f]{40}\//, "the photo of the iPhone is always the same file");
     assert.match(readFileSync("docs/third-party.md", "utf8"), new RegExp(`\\[${wall.length} others\\]`));
     // The list of authors has every picture of the wall.
     const known = new Set(data.pictures.map(p => p.id)), from = new Map(pictures.map(p => [p.id, p]));
@@ -69,6 +71,11 @@ test("a picture of a visitor goes to the thread, and the result onto the page", 
     assert(document.querySelector(".result").classList.contains("on"));
     assert.deepEqual([text("#less"), text("#what"), text("#took"), document.querySelector("#save").download], ["89%", "smaller, as AVIF with 300 × 200 pixels", "12 ms", "holiday.photo.avif"]);
     assert.deepEqual(all(".result b > i").map(e => e.textContent), ["200 KB", "20 KB"]);
+    // A browser that can't show the source gets it from the thread, as a picture without losses.
+    document.querySelector(".result img").dispatchEvent(new window.Event("error")); await new Promise(setImmediate); await new Promise(setImmediate);
+    assert.equal(threads[0].got.at(-1).show.length, 200_000);
+    threads[0].onmessage({ data: { seen: new Uint8Array(9) } });
+    assert.equal(text("#less"), "89%");
 }));
 
 test("the thread converts pictures of each kind with the files of this package", { skip: !existsSync("dist/wasm") && "no package was built" }, async () => {
@@ -80,10 +87,11 @@ test("the thread converts pictures of each kind with the files of this package",
     try {
         await import(`data:text/javascript,${encodeURIComponent(own)}`);
         const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><circle cx="20" cy="15" r="9" fill="red"/></svg>');
-        for (const bytes of [new Uint8Array(readFileSync("docs/flower.jpg")), new Uint8Array(readFileSync("docs/flower.avif")), svg, new Uint8Array(9)]) await globalThis.onmessage({ data: bytes });
+        for (const bytes of [new Uint8Array(readFileSync("docs/flower.jpg")), new Uint8Array(readFileSync("docs/flower.avif")), svg, new Uint8Array(9), new Uint8Array(heic), { show: new Uint8Array(heic) }]) await globalThis.onmessage({ data: bytes });
         assert.deepEqual(answers.slice(0, 2).map(a => [a.width, a.height, a.contentType]), [[1024, 1024, "image/avif"], [1024, 1024, "image/avif"]]);
         assert.equal(answers[0].data.length, readFileSync("docs/flower.avif").length, "docs/flower.avif is what the package makes now");
         assert(answers[0].took > 0); assert.match(answers[2].contentType, /^image\//); assert.match(answers[3].error, /\S/);
+        assert.deepEqual([answers[4].width, answers[4].height], [40, 64]); assert.equal(Buffer.from(answers[5].seen).toString("latin1", 0, 4), "RIFF");
     } finally {
         Object.assign(globalThis, scope);
     }
