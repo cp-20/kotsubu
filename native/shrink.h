@@ -53,7 +53,7 @@ PROMISE(
 	needs(1)
 	writes(heap)
 	gives(returned == NULL || (SHRINK(returned) && returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))
-	gives(returned != NULL || heap_can_fail || !REDUCES(w, h, out_w, out_h))
+	gives(returned != NULL || heap_can_fail || !CANVAS_REDUCES(w, h, out_w, out_h))
 	gives(returned == NULL || (heap_grew(SHRINK_BYTES(returned)) && heap_peak(SHRINK_BYTES(returned))))
 );
 void shrink_free(Shrink *s)

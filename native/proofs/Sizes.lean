@@ -18,11 +18,18 @@ theorem acceptable_iff (w h pixels : Nat) : acceptable w h pixels = 1 ↔
   show ordered [(1, w), (w, 8192), (1, h), (h, 8192), (w * h, pixels)] = 1 ↔ _
   simp [ordered_iff]
 
+theorem acceptable_large_iff (w h pixels : Nat) : acceptableLarge w h pixels = 1 ↔
+    1 ≤ w ∧ w ≤ 16384 ∧ 1 ≤ h ∧ h ≤ 16384 ∧ w * h ≤ pixels := by
+  show ordered [(1, w), (w, 16384), (1, h), (h, 16384), (w * h, pixels)] = 1 ↔ _
+  simp [ordered_iff]
+
 theorem resizable_iff (w h outW outH orientation padX padY : Nat) :
     resizable w h outW outH orientation padX padY = 1 ↔
-    1 ≤ outW ∧ outW ≤ w ∧ w ≤ 8192 ∧ 1 ≤ outH ∧ outH ≤ h ∧ h ≤ 8192 ∧
+    1 ≤ outW ∧ outW ≤ w ∧ outW ≤ 8192 ∧ w ≤ 16384 ∧ w ≤ 8192 * outW ∧
+    1 ≤ outH ∧ outH ≤ h ∧ outH ≤ 8192 ∧ h ≤ 16384 ∧ h ≤ 8192 * outH ∧
     1 ≤ orientation ∧ orientation ≤ 8 ∧ padX ≤ 7 ∧ padY ≤ 7 := by
-  show ordered [(1, outW), (outW, w), (w, 8192), (1, outH), (outH, h), (h, 8192),
+  show ordered [(1, outW), (outW, w), (outW, 8192), (w, 16384), (w, 8192 * outW),
+    (1, outH), (outH, h), (outH, 8192), (h, 16384), (h, 8192 * outH),
     (1, orientation), (orientation, 8), (0, padX), (padX, 7), (0, padY), (padY, 7)] = 1 ↔ _
   simp [ordered_iff]
 
@@ -358,26 +365,26 @@ theorem turned (r : Request) (hw : 1 ≤ r.w) (hh : 1 ≤ r.h) :
   · simp only [and_self]
   · exact ⟨trivial, trivial, fit_exchange r.w r.h _ _ hw hh (bounded_le r.w r.x hw).1 (bounded_le r.h r.y hh).1⟩
 
-theorem resizes (r : Request) (pixels orientation : Nat) (ok : acceptable r.w r.h pixels = 1)
-    (low : 1 ≤ orientation) (high : orientation ≤ 8) :
+theorem resizes (r : Request) (pixels orientation : Nat) (ok : acceptableLarge r.w r.h pixels = 1)
+    (wide : r.outW ≤ 8192 ∧ r.cutW ≤ 8192 * r.outW) (tall : r.outH ≤ 8192 ∧ r.cutH ≤ 8192 * r.outH) (low : 1 ≤ orientation) (high : orientation ≤ 8) :
     resizable r.cutW r.cutH r.outW r.outH orientation 0 0 = 1 := by
-  rw [acceptable_iff] at ok
+  rw [acceptable_large_iff] at ok
   have := fits r ok.1 ok.2.2.1
   rw [resizable_iff]
   omega
 
-theorem samples_most (r : Request) (ok : acceptable r.w r.h pixels = 1) :
+theorem samples_most (r : Request) (ok : acceptableLarge r.w r.h pixels = 1) :
     leastSamples r.cutW r.cutH r.outW r.outH ≤ 8 := by
-  rw [acceptable_iff] at ok
+  rw [acceptable_large_iff] at ok
   have fit := fits r ok.1 ok.2.2.1
   exact Nat.max_le.mpr ⟨least_most r.cutW r.outW (by omega) (by omega), least_most r.cutH r.outH (by omega) (by omega)⟩
 
-theorem resizes_reduced (r : Request) (pixels orientation samples : Nat) (ok : acceptable r.w r.h pixels = 1)
-    (low : 1 ≤ orientation) (high : orientation ≤ 8) (least : leastSamples r.cutW r.cutH r.outW r.outH ≤ samples)
+theorem resizes_reduced (r : Request) (pixels orientation samples : Nat) (ok : acceptableLarge r.w r.h pixels = 1)
+    (wide : r.outW ≤ 8192 ∧ r.cutW ≤ 8192 * r.outW) (tall : r.outH ≤ 8192 ∧ r.cutH ≤ 8192 * r.outH) (low : 1 ≤ orientation) (high : orientation ≤ 8) (least : leastSamples r.cutW r.cutH r.outW r.outH ≤ samples)
     (most : samples ≤ 8) :
     resizable (reduced r.cutW samples) (reduced r.cutH samples) r.outW r.outH orientation
       (padding r.cutW samples) (padding r.cutH samples) = 1 := by
-  rw [acceptable_iff] at ok
+  rw [acceptable_large_iff] at ok
   have fit := fits r ok.1 ok.2.2.1
   have both := Nat.max_le.mp least
   have across := enough r.cutW r.outW samples (by omega) (by omega) both.1 most
@@ -385,9 +392,9 @@ theorem resizes_reduced (r : Request) (pixels orientation samples : Nat) (ok : a
   rw [resizable_iff]
   omega
 
-theorem samples_own (r : Request) (pixels samples : Nat) (ok : acceptable r.w r.h pixels = 1)
+theorem samples_own (r : Request) (pixels samples : Nat) (ok : acceptableLarge r.w r.h pixels = 1)
     (least : leastSamples r.cutW r.cutH r.outW r.outH ≤ samples) : 8 * r.outW ≤ r.cutW * samples ∧ 8 * r.outH ≤ r.cutH * samples := by
-  rw [acceptable_iff] at ok
+  rw [acceptable_large_iff] at ok
   have fit := fits r ok.1 ok.2.2.1
   have both := Nat.max_le.mp least
   exact ⟨own_sample r.cutW r.outW samples (by omega) (by omega) both.1, own_sample r.cutH r.outH samples (by omega) (by omega) both.2⟩
@@ -400,6 +407,7 @@ theorem transform (least : Nat) (most : least ≤ 8) :
 
 theorem sizes : Sizes where
   pictures := acceptable_iff
+  largePictures := acceptable_large_iff
   animations := animations
   sums := sums
   whole := whole

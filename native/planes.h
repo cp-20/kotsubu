@@ -14,8 +14,8 @@
 typedef struct {
 	int before, after, samples, per, from;
 } Side;
-#define SIDE(s) ((s).after >= 1 && (s).after <= MOST_SAMPLES && (s).before >= 1 && (s).before <= 2 * MOST_SAMPLES && \
-	(s).samples >= 1 && (s).samples <= 64 && (s).per >= 1 && (s).per <= 64 && (s).from >= 1 && (s).from <= MOST_SAMPLES)
+#define SIDE(s) ((s).after >= 1 && (s).after <= MOST_SAMPLES && (s).before >= 1 && (s).before <= MOST_SOURCE && \
+	(s).samples >= 1 && (s).samples <= 64 && (s).per >= 1 && (s).per <= 64 && (s).from >= 1 && (s).from <= MOST_SOURCE)
 /* Colors can have half the size of the picture. */
 #define NEW_SAMPLES(side, half) ((half) ? ((side).after + 1) / 2 : (side).after)
 
@@ -62,8 +62,8 @@ typedef struct {
 #define NEXT_ROW(p) ((p)->flip ? (p)->h - 1 - (p)->done : (p)->done)
 
 /* What the proofs have to know about a plane. This stays the same: */
-#define PLANE_SIZES(p) ((p)->from >= 1 && (p)->from <= MOST_SAMPLES && (p)->w >= 1 && (p)->w <= MOST_SAMPLES && \
-	(p)->h >= 1 && (p)->h <= MOST_SAMPLES && (p)->y.from >= 1 && (p)->y.from <= MOST_SAMPLES && \
+#define PLANE_SIZES(p) ((p)->from >= 1 && (p)->from <= MOST_SOURCE && (p)->w >= 1 && (p)->w <= MOST_SAMPLES && \
+	(p)->h >= 1 && (p)->h <= MOST_SAMPLES && (p)->y.from >= 1 && (p)->y.from <= MOST_SOURCE && \
 	((p)->copy ? (p)->w == (p)->from && (p)->h == (p)->y.from : TWOS_SIZES((p)->down) && TWOS_SIZES((p)->across) && 2 * (p)->across.pairs <= (p)->from + 1) && \
 	(p)->stride >= ROUND_UP(PLANE_W(p), PLANE_BLOCK(p)) && (p)->stride <= 1 << 14)
 #define TWOS_SIZES(t) ((t).pairs >= 1 && (t).pairs <= MOST_PAIRS)
@@ -81,7 +81,7 @@ typedef struct {
 #define SUMS_BYTES(p) (8 * ROUND_UP((p)->from, 16) + 16 * (p)->across.pairs)
 #define NO_TWOS(t) ((t).windows == NULL && (t).weights == NULL)
 /* A table with so many windows */
-#define TWOS_TABLES(t, all) (TWOS_SIZES(t) && PRODUCT(all, (t).pairs) >= 1 && PRODUCT(all, (t).pairs) <= 1 << 25 && \
+#define TWOS_TABLES(t, all) (TWOS_SIZES(t) && PRODUCT(all, (t).pairs) >= 1 && PRODUCT(all, (t).pairs) <= 1 << 26 && \
 	object((t).windows, sizeof(Window) * (all)) && object((t).weights, sizeof(Two) * PRODUCT(all, (t).pairs)))
 /* All of these windows start inside of a row. */
 #define STARTS_INSIDE(windows, all, from) (any_entry >= (all) || (uint32_t) (windows)[any_entry].start < (from))
@@ -153,6 +153,7 @@ void plane_rows(Plane *p, const uint8_t *rows, size_t stride, int first, int end
 PROMISE(
 	needs(PLANE(p) && PLANE_OUT(p) && first >= 0 && first <= p->window.start && first <= end && end <= p->y.from)
 	needs(stride >= p->from + 15 && stride <= 1 << 16 && PRODUCT(end - first + 1, stride) <= 1 << 30)
+	needs(stride <= 1 << 15 || p->y.from <= MOST_SAMPLES)
 	needs(object(rows, PRODUCT(end - first, stride) + p->from + 15))
 	writes(p->done, p->window, whole(p->out); IF_ANY(p->sums); IF_ANY(p->lines))
 	gives(PLANE_STATE(p) && end < p->window.end)

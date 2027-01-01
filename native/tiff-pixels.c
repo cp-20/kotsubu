@@ -401,7 +401,7 @@ left_light(unsigned a, unsigned b)
 static void
 cmyk_row(const uint8_t *in, uint8_t *out, int count)
 PROMISE(
-	needs(count >= 1 && count <= 8192 && object(in, 4 * count + TIFF_SLACK) && object(out, 4 * (count + 16)))
+	needs(count >= 1 && count <= MOST_SOURCE && object(in, 4 * count + TIFF_SLACK) && object(out, 4 * (count + 16)))
 	writes(whole(out))
 )
 {
@@ -618,7 +618,7 @@ PROMISE(needs(ROW(p, in, row, count) && p->early) writes(whole(row)))
 /* The colors of transparent pixels are multiplied by their alpha. Undo that. */
 static void
 separate_alpha(uint8_t *row, int count)
-PROMISE(needs(count >= 1 && count <= 8192 && object(row, 4 * count)) writes(whole(row)))
+PROMISE(needs(count >= 1 && count <= MOST_SOURCE && object(row, 4 * count)) writes(whole(row)))
 {
 	for (int x = 0; x < count; x++)
 	COUNTS(x, count, whole(row))

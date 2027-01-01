@@ -19,7 +19,7 @@ typedef struct {
 	int whole;                 /* the weight of a complete source sample, or of one with a point */
 	int most;                  /* no sum of the weights of a new sample is larger */
 } Areas;
-#define AREAS(a) ((a).dst >= 1 && (a).dst <= (a).src && (a).src <= MOST_SAMPLES && ((a).points == 0 || (a).points == AREA_ROWS) && \
+#define AREAS(a) ((a).dst >= 1 && (a).dst <= (a).src && (a).dst <= MOST_SAMPLES && (a).src <= MOST_SOURCE && ((a).points == 0 || (a).points == AREA_ROWS) && \
 	(a).whole >= 1 && (a).whole <= (a).most && (a).most <= 1 << 14)
 
 /* The weights of a new sample have a sum of up to `most`. They are exact if
@@ -28,10 +28,10 @@ typedef struct {
  * of the difference between the darkest and the lightest sample. */
 Areas areas_axis(int src, int dst, int most)
 PROMISE(
-	needs(dst >= 1 && dst <= src && src <= MOST_SAMPLES && most >= AREA_ROWS && most <= 1 << 14)
+	needs(dst >= 1 && dst <= src && dst <= MOST_SAMPLES && src <= MOST_SOURCE && most >= AREA_ROWS && most <= 1 << 14)
 	writes()
 	gives(AREAS(returned) && returned.src == src && returned.dst == dst && returned.most == most)
-	gives(returned.points == (most < MOST_SAMPLES && src > AREA_ROWS * dst ? AREA_ROWS : 0))
+	gives(returned.points == (most < MOST_SOURCE && src > AREA_ROWS * dst ? AREA_ROWS : 0))
 );
 /* The source samples which are part of new sample i */
 Window areas_window(const Areas *a, int i)

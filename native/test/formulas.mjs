@@ -316,7 +316,7 @@ const stored = (pixels, size, step) => many(size, k => pixels[4 * Math.floor(k /
 // The reader refuses these headers before looking for a palette or any rows.
 proof("PNG", [
     [7, 8, 1, 1, 422], [PALETTE, 16, 1, 1, 422], [GRAY, 3, 1, 1, 422],
-    [RGBA, 8, 0, 1, 422], [RGBA, 8, 1, 0, 422], [RGB, 8, 8193, 1, 413], [RGB, 8, 1, 8193, 413],
+    [RGBA, 8, 0, 1, 422], [RGBA, 8, 1, 0, 422], [RGB, 8, 16385, 1, 413], [RGB, 8, 1, 16385, 413],
 ], function* png_rows(execute, type, depth, w, h, status) {
     const prepare = m => {
         m.write(PNG_HEADER, pngHeader(w, h, type, depth));
@@ -4779,7 +4779,7 @@ function opaquePixels(m, count, margin = 0) {
 
 // A bad size or orientation is refused before the first allocation or read of pixels.
 proof("RESIZE", [
-    [1, 1, 0, 1, 1], [1, 1, 1, 0, 1], [8193, 1, 1, 1, 1], [1, 8193, 1, 1, 1],
+    [1, 1, 0, 1, 1], [1, 1, 1, 0, 1], [8193, 1, 1, 1, 1], [1, 8193, 1, 1, 1], [16385, 1, 4, 1, 1], [1, 16385, 1, 4, 1],
     [1, 1, 2, 1, 1], [1, 1, 1, 2, 1], [1, 1, 1, 1, 0], [1, 1, 1, 1, 9],
 ], function* resize_areas(execute, w, h, newW, newH, orientation) {
     for (const m of execute(() => [IN, OUT, w, h, newW, newH, orientation, 0, 0, 0, 0])) {

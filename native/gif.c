@@ -103,7 +103,7 @@ typedef struct {
 
 /* No side of the result is longer than that of the canvas, so all of the reductions are possible. */
 #define SOURCE(img) ((img)->source_w >= 1 && (img)->source_w <= MOST_SAMPLES && (img)->source_h >= 1 && (img)->source_h <= MOST_SAMPLES && SIDES(img) && \
-	REDUCES((img)->source_w, (img)->source_h, (img)->width, (img)->height))
+	CANVAS_REDUCES((img)->source_w, (img)->source_h, (img)->width, (img)->height))
 /* After its start, a scan counts for the canvas of this picture. */
 #define SCAN_OF(img, s) (SOURCE(img) && (s)->sum.w == (img)->source_w && (s)->sum.h == (img)->source_h)
 

@@ -1821,7 +1821,7 @@ PROMISE(
 INLINE uint8_t *
 pixel_row(const PngReader *r, unsigned i)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= 8192 && PNG_PIXELS(r))
+	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= MOST_SOURCE && PNG_PIXELS(r))
 	writes()
 	gives(points(returned, PNG_PIXEL_AT(r, i)))
 )
@@ -1836,7 +1836,7 @@ PROMISE(
 static void
 png_in_order(uint32_t a, uint32_t b, uint32_t size)
 PROMISE(
-	needs(a <= 1 << 14 && b <= 1 << 14 && size <= 1 << 16)
+	needs(a <= 1 << 14 && b <= 1 << 14 && (size <= 1 << 16 || (b <= 2 * PNG_ROWS && size <= MOST_ROW_STRIDE)))
 	writes()
 	gives(a > b || (PRODUCT(a, size) <= PRODUCT(b, size) && PRODUCT(b, size) <= 1u << 30))
 	gives(a >= b || PRODUCT(a, size) + size <= PRODUCT(b, size))
@@ -1845,9 +1845,9 @@ PROMISE(
 {
 	if (a > b)
 		return;
-	product(a, size);
-	product(b, size);
-	product(b - a, size);
+	(void) rows_product(a, size);
+	(void) rows_product(b, size);
+	(void) rows_product(b - a, size);
 	adds_up(a, b - a, b, size);
 }
 
@@ -1868,10 +1868,13 @@ PROMISE(
 	const uint32_t size = r->pixel_stride, last = r->ring ? PNG_ROWS - 1 : r->full_h - 1, above = r->newest, next = NEXT_PLACE(r);
 	png_in_order(above, last, size);
 	for (uint32_t i = 0; i < 4; i++) {
+		if (next + i > last)
+			return;
 		png_in_order(next + i, last, size);
 		png_in_order(next + i, above, size);
 		png_in_order(above, next + i, size);
-		png_in_order(next + i, next + i + 1, size);
+		if (next + i < last)
+			png_in_order(next + i, next + i + 1, size);
 	}
 }
 #endif
@@ -2166,7 +2169,7 @@ PROMISE(
 INLINE int
 same_bytes(const uint8_t *a, const uint8_t *b, size_t n)
 PROMISE(
-	needs(n >= 1 && n <= 65537 && object(a, n) && object(b, n))
+	needs(n >= 1 && n <= 131073 && object(a, n) && object(b, n))
 	writes()
 	gives(!returned || PNG_SAME(a, b, n))
 )
@@ -2227,17 +2230,17 @@ PROMISE(
 #ifdef CBMC
 /* Appending up to four rows to a batch consumes exactly that many
  * strides. For a large stride, even the batch just before crossing
- * 32768 rows would be larger than a window. As in lines.h, do the
+ * 16384 rows would be larger than a window. As in lines.h, do the
  * multiplication in this proof only.
  * Proof: products */
 static void
 png_strides(size_t stride)
 PROMISE(
-	needs(stride <= 65537)
+	needs(stride <= 131073)
 	writes()
 	gives(!PRODUCT(0, stride) && PRODUCT(1, stride) == stride && PRODUCT(2, stride) == 2 * stride && PRODUCT(4, stride) == 4 * stride)
-	gives(stride < 8192 || (PRODUCT(32765, stride) > 1 << 19 && PRODUCT(32766, stride) > 1 << 19 &&
-		PRODUCT(32767, stride) > 1 << 19 && PRODUCT(32768, stride) > 1 << 19))
+	gives(stride < 8192 || (PRODUCT(16381, stride) > 1 << 19 && PRODUCT(16382, stride) > 1 << 19 &&
+		PRODUCT(16383, stride) > 1 << 19 && PRODUCT(16384, stride) > 1 << 19))
 )
 {
 	(void) stride;
@@ -2437,7 +2440,7 @@ PROMISE(
 #define INFO(r) (object(r, sizeof(PngReader)) && (r)->pos > 8 && PNG_HEADER(r))
 /* The status for a header with n bytes, for another chunk, and at the first image data */
 #define HEADER_STATUS(data, n) ((n) != 13 || !PNG_TYPE((data)[9]) || !PNG_FITS((data)[9], (data)[8]) ? 422 : \
-	PNG_NUMBER(data, 0) > 8192 || PNG_NUMBER(data, 4) > 8192 ? 413 : !PNG_NUMBER(data, 0) || !PNG_NUMBER(data, 4) ? 422 : 0)
+	PNG_NUMBER(data, 0) > MOST_SOURCE || PNG_NUMBER(data, 4) > MOST_SOURCE ? 413 : !PNG_NUMBER(data, 0) || !PNG_NUMBER(data, 4) ? 422 : 0)
 #define CHUNK_STATUS(chunk, n) (PNG_NUMBER(chunk, 4) == PNG_NAMED_ACTL && ((n) != 8 || PNG_NUMBER(chunk, 8) != 1) ? 416 : 0)
 #define IMAGE_STATUS(r) ((r)->type == PALETTE && !(r)->entries ? 422 : (r)->moving && !(r)->framed ? 416 : 0)
 /* What read_info() says at a chunk: more of it has to come, it's in the wrong place, or it has a status. */
@@ -2466,7 +2469,7 @@ PROMISE(
 	const int depth = data[8], type = data[9];
 	if (type > RGBA || !(depth & depths[type]) || depth & (depth - 1))
 		return 422;
-	if (w > 8192 || h > 8192)
+	if (w > MOST_SOURCE || h > MOST_SOURCE)
 		return 413;
 	if (!w || !h)
 		return 422;
@@ -2733,7 +2736,7 @@ PROMISE(
 	gives(returned || (r->pos + 12 <= len && PNG_IS_DATA(src + r->pos)))
 	gives(returned == r->answer)
 	gives(r->pos == 8 || HAS_SIDES(r, src, len))
-	gives(returned != 413 || (len >= 24 && (PNG_SIDE(src, 16) > 8192 || PNG_SIDE(src, 20) > 8192)))
+	gives(returned != 413 || (len >= 24 && (PNG_SIDE(src, 16) > MOST_SOURCE || PNG_SIDE(src, 20) > MOST_SOURCE)))
 )
 {
 	while (r->pos + EMPTY_CHUNK <= len)
@@ -2781,11 +2784,24 @@ PROMISE(
 
 /* ---- The image data ---- */
 
+/* The bytes of all rows, of which each has up to 64 bits for a pixel. Proof: products */
+static inline uint32_t
+rows_bytes(uint32_t h, uint32_t row, uint32_t w)
+PROMISE(
+	needs(h >= 1 && h <= MOST_SOURCE && w >= 1 && w <= MOST_SOURCE && row <= 8 * w && PRODUCT(w, h) <= 1 << 26)
+	writes()
+	gives(returned == PRODUCT(h, row) && returned >= row && returned <= 1 << 29)
+)
+{
+	(void) w;
+	return h * row;
+}
+
 /* Begin with rows of this size, the first of which has zeros above it. */
 static void
 begin_rows(PngReader *r, int w, int h)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && w >= 1 && w <= r->full_w && h >= 1 && h <= 8192)
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && w >= 1 && w <= r->full_w && h >= 1 && h <= MOST_SOURCE && PRODUCT(w, h) <= 1 << 26)
 	needs(r->direct ? r->lines == NULL : object(r->lines, 2 * (r->full_stride + SLACK)))
 	writes(r->w, r->h, r->stride, r->left, r->y; IF_ANY(r->lines))
 	gives(PNG_ROW(r) && r->w == w && r->h == h && r->left <= 1 << 30)
@@ -2795,7 +2811,7 @@ PROMISE(
 	r->w = w;
 	r->h = h;
 	r->stride = 1 + (r->depth < 8 ? (w * r->depth + 7) / 8 : w * r->step);
-	r->left = product(h, r->stride - 1) + h;
+	r->left = rows_bytes(h, r->stride - 1, w) + h;
 	r->y = 0;
 	if (r->lines)
 		memset(samples(r, r->newest), 0, r->stride);
@@ -2812,7 +2828,7 @@ PROMISE(
 static int
 next_pass(PngReader *r)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->pass >= 0 && r->pass <= LAST_PASS && r->full_h >= 1 && r->full_h <= 8192)
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->pass >= 0 && r->pass <= LAST_PASS && r->full_h >= 1 && r->full_h <= MOST_SOURCE && PNG_AREA(r))
 	needs(r->direct ? r->lines == NULL : object(r->lines, 2 * (r->full_stride + SLACK)))
 	needs(r->interlaced && !r->left && !r->waiting && !r->again && PNG_SAYS(r))
 	writes(PNG_PASS_CHANGES(r), r->left, r->y; IF_ANY(r->lines))
@@ -2843,6 +2859,7 @@ PROMISE(
 		next++;
 #endif
 		if (w > 0 && h > 0) {
+			grows(w, h, r->full_w, r->full_h);
 			begin_rows(r, w, h);
 #ifdef CBMC
 			__CPROVER_assert(begun == 1, "begin the first nonempty pass exactly once");
@@ -2900,13 +2917,13 @@ static int
 start_rows(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && r->full_w == r->w)
-	needs(r->h >= 1 && r->h <= 8192 && r->full_h == r->h && r->row == 0 && r->out == 0 && r->y == 0 && r->ring == (r->resizing || r->interlaced))
+	needs(r->h >= 1 && r->h <= MOST_SOURCE && PNG_AREA(r) && r->full_h == r->h && r->row == 0 && r->out == 0 && r->y == 0 && r->ring == (r->resizing || r->interlaced))
 	needs(NO_ROWS(r) && !r->broken && (!r->gamma || r->gamma >= 1000))
 	writes(r->w, r->h, r->stride, PNG_BEGINS(r), PNG_SHARED, heap)
 	gives(r->row == 0 && r->out == 0 && r->y == 0 && !r->broken && (!returned || NO_ROWS(r)))
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	gives(returned || r->left >= r->stride)
-	gives(r->w >= 1 && r->w <= 8192 && r->h >= 1 && r->h <= 8192)
+	gives(r->w >= 1 && r->w <= MOST_SOURCE && r->h >= 1 && r->h <= MOST_SOURCE)
 	gives(returned || (r->pixels != NULL && PNG_PLACES(r)))
 	PNG_STARTED(gives, r, !returned)
 	gives(returned || r->fed != 0 || PNG_FRESH(r))
@@ -2916,19 +2933,21 @@ PROMISE(
 	int begun = 0;
 	const uint32_t color_ = r->table[PNG_COLOR];
 #endif
-	const size_t most = (r->stride > ZLIB_HISTORY ? r->stride : ZLIB_HISTORY) + PNG_PART;
+	/* One more byte, because two rows of 16384 pixels have to fit as well: each has 65537 bytes, and complete_rows() waits for both. */
+	const size_t most = (r->stride > ZLIB_HISTORY ? r->stride + 1 : ZLIB_HISTORY) + PNG_PART;
 	/* Each row has a byte for the filter, too. */
-	r->left = product(r->h, r->stride - 1) + r->h;
+	r->left = rows_bytes(r->h, r->stride - 1, r->w) + r->h;
 	r->end = r->left < most && !r->interlaced ? r->left : most;
 	size_t size;
 	if (r->ring) {
 		r->pixel_stride = 4 * r->w + SLACK;
-		size = product(PNG_ROWS, r->pixel_stride);
-		r->last = line_start(PNG_ROWS - 1, PNG_ROWS, r->pixel_stride);
+		size = rows_product(PNG_ROWS, r->pixel_stride);
+		r->last = row_offset(PNG_ROWS - 1, PNG_ROWS, r->pixel_stride);
+		only_proof(adds_up(PNG_ROWS - 1, 1, PNG_ROWS, r->pixel_stride); (void) rows_product(PNG_ROWS - 1, r->pixel_stride); (void) rows_product(1, r->pixel_stride);)
 	}
 	else {
 		r->pixel_stride = 4 * r->w;
-		size = picture_size(r->w, r->h) + SLACK;
+		size = known_size(r->w, r->h) + SLACK;
 		r->last = size - SLACK - r->pixel_stride;
 	}
 	if (r->gamma) {
@@ -2954,8 +2973,9 @@ PROMISE(
 		/* The last pass has all odd rows in their order, so the resizer can take
 		 * them as they arrive, and only the others have to wait. */
 		const int rows = r->resizing ? (r->h + 1) / 2 : r->h;
-		r->canvas = malloc(picture_size(r->w, rows) + SLACK);
-		r->canvas_last = picture_size(r->w, rows) - 4 * r->w;
+		grows(r->w, rows, r->w, r->h);
+		r->canvas = malloc(known_size(r->w, rows) + SLACK);
+		r->canvas_last = known_size(r->w, rows) - 4 * r->w;
 	}
 	if (!r->z || !r->window || !r->zeros || !(r->direct || r->lines) || !r->pixels || (r->interlaced && !r->canvas)) {
 		free_rows(r);
@@ -2963,6 +2983,7 @@ PROMISE(
 	}
 	if (r->interlaced) {
 		r->pass = 0;
+		grows((r->w + 7) / 8, (r->h + 7) / 8, r->w, r->h);
 		begin_rows(r, (r->w + 7) / 8, (r->h + 7) / 8);
 	}
 #ifdef CBMC
@@ -2974,7 +2995,7 @@ PROMISE(
 		"begin with an empty ring and the first nonempty pass");
 	__CPROVER_assert(r->left == PRODUCT(r->h, r->stride - 1) + r->h, "the pass includes one filter byte per row");
 	__CPROVER_assert(r->ring || r->pixel_stride == 4 * r->full_w, "consecutive rows in a plain canvas");
-	const uint32_t row_ = png_says_stride(r->depth, r->step, r->full_w), most_ = (row_ > 32768 ? row_ : 32768) + 65536;
+	const uint32_t row_ = png_says_stride(r->depth, r->step, r->full_w), most_ = (row_ > 32768 ? row_ + 1 : 32768) + 65536;
 	__CPROVER_assert(r->end == (r->interlaced || r->said.left >= most_ ? most_ : r->said.left),
 		"the window has all rows, or one of them or the history, and room for more");
 	__CPROVER_assert(!r->interlaced || r->canvas_last ==
@@ -3000,13 +3021,14 @@ PROMISE(
 	needs(INFO(r) && (r->type != PALETTE || r->entries))
 	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len) && !img->pad_x && !img->pad_y)
 	writes(PNG_PLAN(r, img))
-	gives(returned == 0 || (returned == 413 && PNG_TOO_LARGE(r, img) && (uint32_t) r->w * (uint32_t) r->h > MOST_RARE_PIXELS))
+	gives(returned == 0 || (returned == 413 && PNG_TOO_LARGE(r, img) && (r->w > MOST_SAMPLES || r->h > MOST_SAMPLES || (uint32_t) r->w * (uint32_t) r->h > MOST_RARE_PIXELS)))
 	/* With an sRGB chunk, the gamma chunk does not count. */
 	gives(returned || r->gamma == (before(r->known) ? 0 : before(r->gamma)))
 	gives(returned || (PNG_ROW(r) && PNG_KEY(r) && SIDES(img) &&
 		(!r->resizing || img->width != r->w || img->height != r->h || r->orientation > 1)))
 	gives(r->full_w == r->w && r->full_h == r->h)
-	gives(returned || PNG_SIZES(r, img))
+	gives(returned || (PNG_SIZES(r, img) && PNG_AREA(r)))
+	gives(returned || img->resized || (img->part.w == img->width && img->part.h == img->height))
 	gives(returned || (r->ring == (r->resizing || r->interlaced)))
 	gives(returned || !r->resizing == !((r->full_w > 512 || r->full_h > 512) && (img->resized || r->orientation > 1)))
 	gives(returned || PNG_READY(r))
@@ -3021,10 +3043,7 @@ PROMISE(
 	const int orientation = r->orientation ? r->orientation : 1;
 	img->transpose = orientation >= 5;
 	img->orientation = orientation;
-	if (dimensions_limit(img, r->w, r->h, MOST_PNG_PIXELS))
-		return 413;
-	/* The largest ones are only for small results. */
-	if (r->w * r->h > MOST_PIXELS && (r->interlaced || orientation > 1 || larger(r->w, r->h) > 4096 || larger(img->width, img->height) > 1024))
+	if (dimensions_limit(img, r->w, r->h, MOST_STILL_PIXELS) || PNG_TOO_LONG(img))
 		return 413;
 	describe_rows(r);
 	r->resizing = (r->w > CANVAS || r->h > CANVAS) && (img->resized || orientation != 1);
@@ -3044,7 +3063,7 @@ static int
 start_part(const PngReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && IMAGE_EMPTY(img) && STAYS_IN(img, r->full_w, r->full_h))
-	needs(r->full_w <= MOST_SAMPLES && r->full_h <= MOST_SAMPLES)
+	needs(r->full_w <= MOST_SOURCE && r->full_h <= MOST_SOURCE && img->part.w <= MOST_SAMPLES && img->part.h <= MOST_SAMPLES)
 	writes(pointer(img->frame), pointer(img->filter), heap)
 	gives(returned ? missing(img->frame) && missing(img->filter) : FILTER(img->filter) && PRODUCT(img->part.w, img->part.h) <= 1 << 26 && object(img->frame, 4 * PRODUCT(img->part.w, img->part.h)) &&
 		img->filter->out_w == img->part.w && img->filter->out_h == img->part.h && FILTER_ACROSS(img->filter) <= r->full_w)
@@ -3069,10 +3088,11 @@ PROMISE(
 static int
 start_filter(PngReader *r, Image *img)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->full_h >= 1 && r->full_h <= 8192)
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->full_h >= 1 && r->full_h <= MOST_SOURCE)
 	needs(object(img, sizeof(Image)) && IMAGE_EMPTY(img) && SIDES(img))
 	needs(img->cut || img->width != r->full_w || img->height != r->full_h || r->orientation > 1)
 	needs(PNG_SIZES(r, img) && STAYS_IN(img, r->full_w, r->full_h))
+	needs(img->resized || (img->part.w == img->width && img->part.h == img->height))
 	writes(r->kept, img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
 	/* A part that is kept isn't the result yet, see finish_part(). */
 	gives(returned ? points(img->frame, NULL) : r->kept ? img->cut && object(img->frame, 4 * PRODUCT(img->part.w, img->part.h)) : FRAME(img))
@@ -3239,7 +3259,7 @@ PROMISE(
 INLINE uint8_t *
 canvas_row(const PngReader *r, unsigned y)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= 8192 && PNG_ON_CANVAS(r))
+	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= MOST_SOURCE && PNG_ON_CANVAS(r))
 	writes()
 	gives(points(returned, PNG_CANVAS_AT(r, y)))
 )
@@ -3255,7 +3275,7 @@ PROMISE(
 static void
 add_pass_row(const PngReader *r, const uint8_t *in, unsigned y)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= 8192 && r->pass >= 0 && r->pass <= LAST_PASS)
+	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= MOST_SOURCE && r->pass >= 0 && r->pass <= LAST_PASS)
 	needs(PNG_ON_CANVAS(r) && object(in, 4 * r->full_w))
 	writes(whole(r->canvas), drawn)
 	gives(PNG_UNDRAWN(r, before(r->canvas[any_canvas_byte])))
@@ -3279,7 +3299,7 @@ PROMISE(
 		writes(x, at, whole(out), copied)
 		keeps(PNG_UNDRAWN(r, was))
 		keeps(x >= at && x <= bytes + 32 && x % 4 == 0 && at >= 0 && at % 4 == 0)
-		keeps(copied <= 8192 && copied <= PNG_ACROSS(r, shape) &&
+		keeps(copied <= MOST_SOURCE && copied <= PNG_ACROSS(r, shape) &&
 			at == 4 * copied && x == 4 * (shape.column + copied * shape.right))
 		lessens(bytes + 32 - x)
 	)
@@ -3413,7 +3433,7 @@ PROMISE(
 	if (!r->interlaced) {
 		if (count) {
 			adds_up(place, count - 1, r->newest, r->pixel_stride);
-			(void) product(count - 1, r->pixel_stride);
+			(void) rows_product(count - 1, r->pixel_stride);
 			resize_rows(f, r->pixels + row_offset(place, PNG_ROWS, r->pixel_stride), r->pixel_stride, count, frame);
 		}
 		if (again) {
@@ -3584,7 +3604,7 @@ static int
 finish_part(const PngReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && SIDES(img) && missing(img->scratch) && ANY_FILTER(img->filter) && STAYS_IN(img, r->full_w, r->full_h))
-	needs(r->full_w <= MOST_SAMPLES && r->full_h <= MOST_SAMPLES && PRODUCT(img->part.w, img->part.h) >= 1 && PRODUCT(img->part.w, img->part.h) <= 1 << 26 && object(img->frame, 4 * PRODUCT(img->part.w, img->part.h)))
+	needs(r->full_w <= MOST_SOURCE && r->full_h <= MOST_SOURCE && img->part.w <= MOST_SAMPLES && img->part.h <= MOST_SAMPLES && PRODUCT(img->part.w, img->part.h) >= 1 && PRODUCT(img->part.w, img->part.h) <= 1 << 26 && object(img->frame, 4 * PRODUCT(img->part.w, img->part.h)))
 	writes(img->width, img->height, img->kernel, img->cut, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
 	frees(FILTER_MEMORY(img->filter))
 	gives(ANY_FILTER(img->filter) && ANY_BLOCK(img->scratch) && (returned ? img->frame == NULL : FRAME(img)))
@@ -3606,8 +3626,8 @@ PROMISE(
 static int
 finish_canvas(PngReader *r, Image *img)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && r->full_w >= 1 && r->full_w <= 8192 && PNG_PIXELS(r))
-	needs(r->full_h >= 1 && r->full_h <= 8192 && PNG_ALL_ROWS(r, r->last) && SIDES(img) && IMAGE_EMPTY(img))
+	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && r->full_w >= 1 && r->full_w <= MOST_SOURCE && PNG_PIXELS(r))
+	needs(r->full_h >= 1 && r->full_h <= MOST_SOURCE && PNG_AREA(r) && PNG_ALL_ROWS(r, r->last) && SIDES(img) && IMAGE_EMPTY(img))
 	needs(PNG_SIZES(r, img))
 	writes(pointer(r->pixels), pointer(img->scratch), pointer(img->frame), pointer(img->filter), img->width, img->height, img->kernel, heap)
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
@@ -3617,7 +3637,7 @@ PROMISE(
 	gives(img->scratch != NULL || points(img->frame, before(r->pixels)))
 )
 {
-	const size_t size = picture_size(r->full_w, r->full_h);
+	const size_t size = known_size(r->full_w, r->full_h);
 	/* Opaque pictures often have an alpha channel. */
 	const int alpha = r->alpha && !canvas_opaque(r->pixels, size);
 #ifdef CBMC

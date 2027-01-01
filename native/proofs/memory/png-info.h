@@ -34,7 +34,7 @@ png_info_refuses_header(const uint8_t *data, uint32_t n)
 	if (n != 13 || !PNG_TYPE(data[9]) || !PNG_FITS(data[9], data[8]))
 		return 422;
 	const uint32_t w = PNG_NUMBER(data, 0), h = PNG_NUMBER(data, 4);
-	return w > 8192 || h > 8192 ? 413 : !w || !h ? 422 : 0;
+	return w > MOST_SOURCE || h > MOST_SOURCE ? 413 : !w || !h ? 422 : 0;
 }
 
 /* How many colors have so many bits, if there can be a table for them */

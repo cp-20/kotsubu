@@ -152,7 +152,7 @@ palette_art(const uint8_t *bgra, size_t pixels)
 /* Three facts for proofs. The first two are about numbers as PRODUCT() has them, see lines.h. Proof: products */
 static inline void
 side_product(int a, int b)
-PROMISE(needs(a >= 0 && a <= 2 * MOST_SAMPLES && b >= 0 && b <= 2 * MOST_SAMPLES) writes() gives(PRODUCT(a, b) == (uint32_t) (a * b)))
+PROMISE(needs(a >= 0 && a <= MOST_SOURCE && b >= 0 && b <= MOST_SOURCE) writes() gives(PRODUCT(a, b) == (uint32_t) (a * b)))
 {
 	(void) a, (void) b;
 }
@@ -161,7 +161,7 @@ PROMISE(needs(a >= 0 && a <= 2 * MOST_SAMPLES && b >= 0 && b <= 2 * MOST_SAMPLES
 static inline void
 rounds_down(int all, int part)
 PROMISE(
-	needs(all >= 0 && all <= 1 << 28 && part >= 1 && part <= 2 * MOST_SAMPLES)
+	needs(all >= 0 && all <= 1 << 28 && part >= 1 && part <= MOST_SOURCE)
 	writes()
 	gives(PRODUCT(all / part, part) <= (uint32_t) all)
 	gives(all / part <= 1 << 15 || PRODUCT(1 << 15, part) <= (uint32_t) all)
@@ -174,7 +174,7 @@ PROMISE(
 static inline void
 not_longer(int side, int bound, int other)
 PROMISE(
-	needs(side >= 1 && side <= 2 * MOST_SAMPLES && other >= 1 && other <= 2 * MOST_SAMPLES && bound >= 0 && bound <= other)
+	needs(side >= 1 && side <= MOST_SOURCE && other >= 1 && other <= MOST_SOURCE && bound >= 0 && bound <= other)
 	writes()
 	gives(side * bound / other <= side)
 )
@@ -197,7 +197,7 @@ PROMISE(
 static __attribute__((noinline)) int
 part_dimensions(Image *img, int w, int h)
 PROMISE(
-	needs(object(img, sizeof(Image)) && w >= 1 && w <= 2 * MOST_SAMPLES && h >= 1 && h <= 2 * MOST_SAMPLES)
+	needs(object(img, sizeof(Image)) && w >= 1 && w <= MOST_SOURCE && h >= 1 && h <= MOST_SOURCE)
 	writes(FINDS_SIDES(img))
 	gives(returned == 0 || returned == 413)
 	gives(returned || SIDES(img))
@@ -224,8 +224,9 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 {
 	if (w < 1 || h < 1)
 		return 422;
-	if (pixels == MOST_LARGE_JPEG_PIXELS ? !acceptable_large(w, h) : !acceptable(w, h, pixels))
+	if (pixels > MOST_PIXELS ? !acceptable_large(w, h, pixels) : !acceptable(w, h, pixels))
 		return 413;
+	side_product(w, h);
 	/* Fit in display coordinates first. The resizer applies EXIF after
 	 * filtering, so the two bounds must be exchanged before filtering. */
 	const int x = bounded(w, img->transpose ? img->bound_h : img->bound_w);
@@ -387,7 +388,7 @@ typedef struct {
 #define WHOLE_H(t) (t)->h
 #define TAKES_ROWS(needs, t) \
 	needs(object(t, sizeof(WebpRows)) && object((t)->img, sizeof(Image)) && FRAME((t)->img)) \
-	needs((t)->w >= 1 && (t)->w <= MOST_SAMPLES && (t)->h >= 1 && (t)->h <= MOST_SAMPLES) \
+	needs((t)->w >= 1 && (t)->w <= MOST_SOURCE && (t)->h >= 1 && (t)->h <= MOST_SOURCE) \
 	needs(HAS_FILTER((t)->img) ? FILTER_OF((t)->img) && FILTER_ACROSS((t)->img->filter) <= (t)->w : \
 		missing((t)->img->filter) && (t)->w == (t)->img->width && (t)->h == (t)->img->height) \
 	needs((t)->part.x >= 0 && (t)->part.w >= 1 && (t)->part.w <= WHOLE_W(t) && (t)->part.x <= WHOLE_W(t) - (t)->part.w) \
@@ -399,7 +400,7 @@ typedef struct {
 /* The bits that all pixels of a row have */
 static uint32_t
 common_bits(const uint32_t *row, int w)
-PROMISE(needs(w >= 1 && w <= MOST_SAMPLES && object(row, sizeof(*row) * w)) writes())
+PROMISE(needs(w >= 1 && w <= MOST_SOURCE && object(row, sizeof(*row) * w)) writes())
 {
 	uint32_t all = ~0u;
 	WIDE_LOOP
@@ -510,6 +511,7 @@ PROMISE(
 	needs(t->row != NULL ? object(t->row, 4 * WHOLE_W(t)) : missing(t->row))
 	needs(t->row != NULL || t->part.w == WHOLE_W(t))
 	needs(t->img->len <= 1 << 28 && object(t->img->src, t->img->len) && object(p, sizeof(*p)) && PICTURE(*p, t->img->len))
+	needs(p->w <= VP8L_MOST_SIDE && p->h <= VP8L_MOST_SIDE)
 	needs(p->w == t->part.w && p->h == t->part.h && t->y == t->part.y)
 	writes(heap, TAKES_CHANGES(t); IF_ANY(t->row))
 	gives(returned || (t->y >= t->part.y && t->y <= t->part.y + t->part.h && (t->img->cut || t->y == t->part.y + t->part.h)))
@@ -552,6 +554,7 @@ PROMISE(
 	TAKES_ROWS(needs, t)
 	needs(w == WHOLE_W(t) && h == WHOLE_H(t))
 	needs(t->img->len <= 1 << 28 && object(t->img->src, t->img->len) && object(p, sizeof(*p)) && PICTURE(*p, t->img->len))
+	needs(p->w <= VP8L_MOST_SIDE && p->h <= VP8L_MOST_SIDE)
 	needs(p->w == t->part.w && p->h == t->part.h && t->y == 0)
 	writes(heap, pointer(t->row), TAKES_CHANGES(t))
 	gives(TAKES_STATE(t))
@@ -579,7 +582,7 @@ read_webp_pixels(Image *img, const WebpFrame *f, int w, int h, int orientation, 
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
 	needs(img->len <= 1 << 28 && object(img->src, img->len) && object(f, sizeof(*f)) && PICTURE(f->picture, img->len))
-	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && orientation >= 1 && orientation <= 8)
+	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && orientation >= 1 && orientation <= 8)
 	needs(!img->cut || STAYS_IN(img, w, h))
 	needs(f->place.x >= 0 && f->place.w >= 1 && f->place.w <= w && f->place.x <= w - f->place.w && f->picture.w == f->place.w)
 	needs(f->place.y >= 0 && f->place.h >= 1 && f->place.h <= h && f->place.y <= h - f->place.h && f->picture.h == f->place.h)
@@ -590,6 +593,7 @@ PROMISE(
 	const int status = prepare(img, w, h, orientation, alpha);
 	if (status)
 		return status;
+	below_limit(h, w);
 	const uint32_t most = most_again(product(h, w), 1);
 	WebpRows to = { .img = img, .again = most, .opaque = alpha ? 0 : 0xff000000, .look = f->picture.lossless && !alpha, .all = 0xff000000, .part = f->place, .w = w, .h = h };
 	const int whole = f->place.w == w && f->place.h == h, result = whole ? read_webp_rows(&to, &f->picture) : read_part(&to, &f->picture, w, h);
@@ -628,7 +632,7 @@ read_webp_planes(Image *img, const WebpPicture *p, int w, int h, int orientation
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && w == img->width && h == img->height && img->planes == NULL && img->frame == NULL)
 	needs(img->len <= 1 << 28 && object(img->src, img->len) && object(p, sizeof(*p)) && PICTURE(*p, img->len) && orientation >= 1 && orientation <= 8)
-	needs(p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES && STAYS_IN(img, p->w, p->h))
+	needs(p->w <= MOST_SOURCE && p->h <= MOST_SOURCE && STAYS_IN(img, p->w, p->h))
 	writes(img->width, img->height, img->whole_colors, pointer(img->planes), pointer(img->frame), heap)
 	gives(img->whole_colors == before(img->whole_colors))
 	gives(returned ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
@@ -682,7 +686,9 @@ PROMISE(
 		return status;
 	img->transpose = orientation >= 5;
 	img->orientation = orientation;
-	if ((status = dimensions(img, f.w, f.h)))
+	if (larger(f.w, f.h) > VP8L_MOST_SIDE)
+		return 413;
+	if ((status = dimensions_limit(img, f.w, f.h, MOST_STILL_PIXELS)))
 		return status;
 	const int w = img->width, h = img->height;
 	/* At its full size, a picture gets to a JPEG file faster through pixels. */

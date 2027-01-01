@@ -137,7 +137,7 @@ PROMISE(
 static inline Window
 samples_above(int start, int end, int from, int to)
 PROMISE(
-	needs(start >= 0 && start < MOST_SAMPLES + 16 && end >= 0 && end <= from && from >= 1 && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES)
+	needs(start >= 0 && start < MOST_SOURCE + 16 && end >= 0 && end <= from && from >= 1 && from <= MOST_SOURCE && to >= 1 && to <= MOST_SOURCE)
 	writes()
 	gives(returned.start >= 0 && returned.start < returned.end && returned.end <= to)
 )

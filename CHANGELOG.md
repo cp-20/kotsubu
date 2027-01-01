@@ -47,6 +47,16 @@ Most of what is cut off isn't read or made smaller first. So this also saves tim
 - We don't look for the best part. For 112 public pictures, a fixed `y: 0.3` lost what matters less often than `attention` of sharp did. [The numbers, and when to use the middle](docs/api.md#cut-to-a-shape)
 - Without `fit`, all files stay the same, byte for byte, and take no longer.
 
+### Larger pictures
+
+**PNG, WebP, TIFF and AVIF files can have 50 megapixels now, instead of 12 or 16.** Each side can have 16384 pixels instead of 8192, or 16368 in a WebP file. So panoramas and the screenshots of very long
+pages fit, if the result has at most 8192 pixels on a side. Before, PNG and TIFF files with more than 12 megapixels also needed a result of at most 1024 pixels, and the usual orientation.
+
+- **Most of these files need little memory,** because their rows are reduced one after the other. With 1,200 pixels, our files with 50 megapixels take 11 to 31 MiB, and an AVIF photo 40 MiB.
+- **Some still need the picture as a whole:** interlaced PNG files, for example, which fit up to about 24 megapixels. If it's too much, `convert` reports `LIMIT_EXCEEDED`, as before.
+- **All pictures that fitted before have the same bytes.**
+- For JPEG files, nothing changes: 200 megapixels, with results of at most half the size above 50.
+
 ## 0.16.0
 
 ### Large pictures on the free plan of Cloudflare

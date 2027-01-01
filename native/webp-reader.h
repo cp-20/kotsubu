@@ -111,7 +111,7 @@ typedef struct {
  * vp8_colored_pixels() takes them. lobes: of the kernel, see Lanczos. */
 int webp_read_planes(const uint8_t *file, const WebpPicture *p, const Reduced *to, int orientation, enum PlanesFor use, int lobes, uint8_t *out)
 PROMISE(
-	needs(object(p, sizeof(*p)) && PICTURE(*p, 1 << 28) && p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES)
+	needs(object(p, sizeof(*p)) && PICTURE(*p, 1 << 28) && p->w <= MOST_SOURCE && p->h <= MOST_SOURCE)
 	needs(object(file, p->data.at + p->data.size) && object(to, sizeof(Reduced)) && to->w >= 1 && to->w <= MOST_SAMPLES && to->h >= 1 && to->h <= MOST_SAMPLES)
 	needs(IN_CANVAS(to->part, p->w, p->h) && to->part.w >= 1 && to->part.h >= 1)
 	needs((lobes == 2 || lobes == 3) && orientation >= 1 && orientation <= 8 && object(out, REDUCED_SIZE(orientation >= 5 ? to->h : to->w, orientation >= 5 ? to->w : to->h) * (use == FOR_WEBP ? 1 : 2)))

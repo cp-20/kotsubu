@@ -39,7 +39,7 @@ export default [
     ["long color profiles are skipped", file, "png_read_profile", "if (!at || (!(type & RGB) && !*gamma))", "if (!at || n > 4096 || (!(type & RGB) && !*gamma))"],
     ["profiles above 64 KB only switch off the gamma", file, "png_read_profile", "size > MOST_PROFILE)\n\t\t\t*gamma = 0;", "size > 65536)\n\t\t\t*gamma = 0;"],
     ["nobody reads the profile in a long chunk", file, "start", "if (!status && r->profile_size)", "if (!status && r->profile_size && r->profile_size < 4096)"],
-    ["pictures with more than 1000 pixels are only for small results", file, "plan_image", "r->w * r->h > MOST_PIXELS &&", "r->w * r->h > 1000 &&"],
+    ["no picture can have more than 20,000,000 pixels", file, "plan_image", "r->h, MOST_STILL_PIXELS)", "r->h, 20000000)"],
     ["wide rows are too large", file, "start_rows", "|| (r->interlaced && !r->canvas)) {", "|| (r->interlaced && !r->canvas) || r->full_w > 5000) {"],
     ["parts of the image data have at most 64 KB", file, "read_image_data", "if (n > CHUNK_LIMIT)\n", "if (n > CHUNK_LIMIT || (type == IDAT && n > 65536))\n"],
     ["a file without its last rows is complete", file, "read_image_data", "if (type != IDAT && r->left >= r->stride)\n", "if (type != IDAT && r->left >= r->stride && r->interlaced)\n"],

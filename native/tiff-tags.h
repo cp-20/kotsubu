@@ -75,9 +75,9 @@ typedef struct {
 /* and the pictures which can be read */
 #define TIFF_FILE(t) (object(t, sizeof(Tiff)) && (t)->size <= 1 << 28 && object((t)->file, (t)->size))
 #define TIFF(t) (TIFF_SIDES(t) && TIFF_SAMPLES(t) && TIFF_UNITS(t) && TIFF_KIND(t) && TIFF_ROW(t) && TIFF_LISTS(t))
-#define TIFF_SIDES(t) ((t)->w >= 1 && (t)->w <= 8192 && (t)->h >= 1 && (t)->h <= 8192 && \
+#define TIFF_SIDES(t) ((t)->w >= 1 && (t)->w <= MOST_SOURCE && (t)->h >= 1 && (t)->h <= MOST_SOURCE && PRODUCT((t)->h, (t)->w) <= 1 << 26 && \
 	(t)->part_w >= 1 && (t)->part_w <= 1 << 20 && (t)->part_h >= 1 && (t)->part_h <= 1 << 20 && \
-	(t)->columns >= 1 && (t)->columns <= 8192 && (t)->rows >= 1 && (t)->rows <= 8192 && ((t)->columns > 1) == ((t)->part_w < (t)->w))
+	(t)->columns >= 1 && (t)->columns <= MOST_SOURCE && (t)->rows >= 1 && (t)->rows <= MOST_SOURCE && ((t)->columns > 1) == ((t)->part_w < (t)->w))
 #define TIFF_IS_LOG(t) ((t)->compression == TIFF_LOG || (t)->compression == TIFF_LOG24)
 #define TIFF_BITS(t) ((t)->bits == 1 || (t)->bits == 2 || (t)->bits == 4 || (t)->bits == 8 || (t)->bits == 16 || (t)->bits == 32)
 #define TIFF_SAMPLES(t) (TIFF_BITS(t) && (t)->samples >= (t)->channels && (t)->samples <= 65535 && (t)->alpha <= TIFF_STRAIGHT && \
@@ -124,7 +124,7 @@ typedef struct {
 static inline void
 few_samples(uint32_t w, uint32_t step)
 PROMISE(
-	needs(w <= 8192)
+	needs(w <= MOST_SOURCE)
 	writes()
 	gives(step != 1 || PRODUCT(w, step) == w)
 	gives(step != 2 || PRODUCT(w, step) == 2 * w)
@@ -186,7 +186,7 @@ tiff_step(const Tiff *t)
 /* Find out how long the rows of a strip or tile are. Returns 413 if they are too long. */
 int tiff_measure(Tiff *t)
 PROMISE(
-	needs(object(t, sizeof(Tiff)) && t->part_w >= 1 && t->part_w <= 1 << 20 && t->w >= 1 && t->w <= 8192 && TIFF_SAMPLES(t) && TIFF_UNITS(t))
+	needs(object(t, sizeof(Tiff)) && t->part_w >= 1 && t->part_w <= 1 << 20 && t->w >= 1 && t->w <= MOST_SOURCE && TIFF_SAMPLES(t) && TIFF_UNITS(t))
 	writes(t->line, t->row_bytes)
 	gives(returned || TIFF_ROW(t))
 );

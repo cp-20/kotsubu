@@ -16,7 +16,7 @@ structure Steady (i : Info) : Prop where
   depth : i.depth ∈ depthsOf i.type
   grays : i.type = 0 → i.depth < 8 → i.entries ≠ 0
   gamma : usefulGamma i.gamma = i.gamma
-  sides : 0 < i.w ∧ 0 < i.h ∧ i.w ≤ 8192 ∧ i.h ≤ 8192
+  sides : 0 < i.w ∧ 0 < i.h ∧ i.w ≤ 16384 ∧ i.h ≤ 16384
 
 theorem useful_twice (n : Nat) : usefulGamma (usefulGamma n) = usefulGamma n := by
   unfold usefulGamma; split <;> simp_all
@@ -27,7 +27,7 @@ theorem steady_begin {data : File} {i : Info} (ok : Info.begin data = .ok i) : S
   · rw [ite_eq_right (by simpa using a)] at ok
     by_cases b : (depthsOf (data.get! 9).toNat).contains (data.get! 8).toNat
     · simp only [b, not_true_eq_false, ite_false] at ok
-      by_cases c : big32 data 0 > 8192 ∨ big32 data 4 > 8192
+      by_cases c : big32 data 0 > 16384 ∨ big32 data 4 > 16384
       · simp only [c, ite_true] at ok; cases ok
       · by_cases d : big32 data 0 = 0 ∨ big32 data 4 = 0
         · simp only [c, d, ite_true, ite_false] at ok; cases ok

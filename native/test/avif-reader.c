@@ -71,7 +71,7 @@ read_other(Other *o, const uint8_t *data, size_t size)
 		status = status_of(avifDecoderParse(d));
 	if (status)
 		return status;
-	if (d->image->width > 8192 || d->image->height > 8192 || d->image->width * d->image->height > MOST_PIXELS)
+	if (d->image->width > 16384 || d->image->height > 16384 || d->image->width * d->image->height > MOST_STILL_PIXELS)
 		return 413;
 	const avifImage *const im = d->image;
 	const int turn = im->transformFlags & AVIF_TRANSFORM_IROT ? im->irot.angle : 0;

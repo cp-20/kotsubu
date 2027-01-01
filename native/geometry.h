@@ -10,7 +10,7 @@ enum {
 	MOST_JPEG_PIXELS = 52428800,
 	MOST_LARGE_JPEG_PIXELS = 209715200,
 	MOST_RARE_PIXELS = 2097152,
-	MOST_PNG_PIXELS = 16777216,
+	MOST_STILL_PIXELS = 52428800,
 	MOST_WHOLE_PIXELS = 4194304,
 	MOST_CANVAS = 6000000,
 	MOST_RESULT = 6000000,
@@ -38,9 +38,9 @@ acceptable(int w, int h, int pixels)
 }
 
 static inline int
-acceptable_large(int w, int h)
+acceptable_large(int w, int h, int pixels)
 {
-	return 1 <= w && w <= 16384 && 1 <= h && h <= 16384 && w * h <= 209715200;
+	return 1 <= w && w <= 16384 && 1 <= h && h <= 16384 && w * h <= pixels;
 }
 
 static inline int
@@ -119,7 +119,8 @@ padding(int side, int samples)
 static inline int
 resizable(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y)
 {
-	return 1 <= out_w && out_w <= w && w <= 8192 && 1 <= out_h && out_h <= h && h <= 8192 &&
+	return 1 <= out_w && out_w <= w && out_w <= 8192 && w <= 16384 && w <= 8192 * out_w &&
+		1 <= out_h && out_h <= h && out_h <= 8192 && h <= 16384 && h <= 8192 * out_h &&
 		1 <= orientation && orientation <= 8 && 0 <= pad_x && pad_x <= 7 && 0 <= pad_y &&
 		pad_y <= 7;
 }

@@ -317,7 +317,7 @@ theorem single {f : File} {movie : Movie} {picture : Grid Light} (ok : readPng f
     | none => rw [acts] at ok; obtain ⟨found, moves, ok⟩ := bind_ok.mp ok; exact ⟨found, moves, (pure_ok.mp ok).symm⟩
     | some actl => rw [acts] at ok; obtain ⟨found, moves, ok⟩ := bind_ok.mp ok; exact ⟨found, moves, (pure_ok.mp ok).symm⟩
   dsimp only at one cover wide high
-  have info := info_statement cs h l order image head look' wide high
+  have info := info_statement cs h l order image head look' (by omega) (by omega)
   have front : (fun c : Chunk => decide (c.type ≠ "IDAT")) = fun c => c.type != "IDAT" := by funext c; by_cases is : c.type = "IDAT" <;> simp [is]
   -- The picture is that of the image data, and the reader doesn't answer 416.
   have right : l.image h.w h.h (join cs "IDAT") = .ok (.pixels picture) ∧ ∃ i, readInfo cs = .ok i ∧ i.Shows l := by

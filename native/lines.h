@@ -6,6 +6,12 @@
 #include <stdint.h>
 #include "contracts.h"
 
+/* The longest side of a picture that becomes a smaller one, and of a result or an animation. Lean says the same in acceptableLarge()
+ * and acceptable(), see geometry.h. */
+enum { MOST_SOURCE = 16384, MOST_SAMPLES = 8192 };
+/* The most bytes from one row of pixels to the next one: some have room behind them that a vector can change. */
+enum { MOST_ROW_STRIDE = 4 * MOST_SOURCE + 16 };
+
 /* PRODUCT(lines, size) is how many entries so many lines have. Promises have
  * to use it, because multiplying two variables takes the solver much too
  * long. In most proofs it comes from an endless table with any numbers. What
@@ -40,6 +46,19 @@ PROMISE(
 	return lines * size;
 }
 
+/* The same for so many rows of pixels. Proof: products */
+static inline uint32_t
+rows_product(uint32_t rows, uint32_t stride)
+PROMISE(
+	needs(rows <= 1 << 14 && stride <= MOST_ROW_STRIDE)
+	writes()
+	gives(returned == PRODUCT(rows, stride) && returned <= (1u << 30) + (1u << 18) && (rows > 8 || returned <= 1 << 20) && (rows > 16 || returned <= 1 << 21) && (stride > 1 << 16 || returned <= 1 << 30))
+	gives(FEW(returned, rows, stride) && (rows == 0 || returned >= stride))
+)
+{
+	return rows * stride;
+}
+
 /* Facts for a proof. These functions do nothing. */
 
 /* Proof: products */
@@ -69,7 +88,7 @@ PROMISE(needs(a <= 1 << 13 && b <= 1 << 13 && real == (size_t) a * b) writes() g
 /* The same for where a row begins. Proof: products */
 static inline void
 is_offset(uint32_t a, size_t stride, size_t real)
-PROMISE(needs(a <= 1 << 13 && stride <= 1 << 16 && real == a * stride) writes() gives(PRODUCT(a, stride) == real))
+PROMISE(needs(a <= 1 << 14 && stride <= MOST_ROW_STRIDE && real == a * stride) writes() gives(PRODUCT(a, stride) == real))
 {
 	(void) a, (void) stride, (void) real;
 }
@@ -83,6 +102,14 @@ PROMISE(
 	gives(b > 1 << 14 || PRODUCT(a, b) <= 1 << 28)
 	gives(a > 8192 + 15 || b > 3 * 8192 + 16 || PRODUCT(a, b) < 1 << 28)
 )
+{
+	(void) a, (void) b;
+}
+
+/* The same for the weights of pairs of new samples, which are at most half as many. Proof: products */
+static inline void
+below_half(uint32_t a, uint32_t b)
+PROMISE(needs(a <= 1 << 12 && b <= 1 << 15) writes() gives(PRODUCT(a, b) <= 1 << 27))
 {
 	(void) a, (void) b;
 }
@@ -221,7 +248,7 @@ PROMISE(
 static inline uint32_t
 row_offset(uint32_t i, uint32_t count, uint32_t stride)
 PROMISE(
-	needs(i < count && count <= 1 << 14 && stride <= 1 << 16)
+	needs(i < count && count <= 1 << 14 && stride <= MOST_ROW_STRIDE)
 	writes()
 	gives(returned <= PRODUCT(count - 1, stride))
 	gives(i == count - 1 || (stride <= PRODUCT(count - 1, stride) && returned <= PRODUCT(count - 1, stride) - stride))
@@ -230,15 +257,15 @@ PROMISE(
 {
 	const uint32_t rest = count - 1 - i;
 	adds_up(i, rest, count - 1, stride);
-	(void) product(rest, stride);
-	return product(i, stride);
+	(void) rows_product(rest, stride);
+	return rows_product(i, stride);
 }
 
 /* The same for n rows from row i on, which end where the last one of them does */
 static inline uint32_t
 rows_offset(uint32_t i, uint32_t n, uint32_t count, uint32_t stride)
 PROMISE(
-	needs(n >= 1 && n <= count && i <= count - n && count <= 1 << 14 && stride <= 1 << 16)
+	needs(n >= 1 && n <= count && i <= count - n && count <= 1 << 14 && stride <= MOST_ROW_STRIDE)
 	writes()
 	gives(returned == PRODUCT(i, stride) && (i > 0 || returned == 0))
 	gives(PRODUCT(n - 1, stride) <= PRODUCT(count - 1, stride) && returned <= PRODUCT(count - 1, stride) - PRODUCT(n - 1, stride))
@@ -246,8 +273,8 @@ PROMISE(
 {
 	(void) row_offset(i + n - 1, count, stride);
 	adds_up(i, n - 1, i + n - 1, stride);
-	(void) product(n - 1, stride);
-	return product(i, stride);
+	(void) rows_product(n - 1, stride);
+	return rows_product(i, stride);
 }
 
 /* The bytes of a picture with four for each pixel */
@@ -258,6 +285,19 @@ PROMISE(
 	needs(w <= 1 << 13 && h >= 1 && h <= 1 << 13)
 	writes()
 	gives(returned == 4 * PRODUCT(w, h) && returned == 4 * PRODUCT(h, w) && PRODUCT(w, h) <= 1 << 26)
+	gives(returned == PRODUCT(h - 1, 4 * w) + 4 * w && PRODUCT(h - 1, 4 * w) <= 1 << 28)
+)
+{
+	return 4 * w * h;
+}
+
+/* The same for longer sides, if it's known that there aren't too many pixels. Proof: products */
+static inline uint32_t
+known_size(uint32_t w, uint32_t h)
+PROMISE(
+	needs(w <= 1 << 14 && h >= 1 && h <= 1 << 14 && PRODUCT(w, h) <= 1 << 26)
+	writes()
+	gives(returned == 4 * PRODUCT(w, h) && returned == 4 * PRODUCT(h, w))
 	gives(returned == PRODUCT(h - 1, 4 * w) + 4 * w && PRODUCT(h - 1, 4 * w) <= 1 << 28)
 )
 {

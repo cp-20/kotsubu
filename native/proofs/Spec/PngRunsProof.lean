@@ -585,7 +585,7 @@ theorem statement : Statement := by
   have start : Fronted f cs i {} := ⟨none, [], cs, rfl, ⟨rfl, f.size, s.all⟩, fun _ h => (List.not_mem_nil h).elim, s.reads⟩
   -- What the walk over the chunks shows about the samples, holds for all of the picture.
   have known : Steady i ∧ (i.type = 3 → i.entries ≠ 0) := reads_steady s.reads
-  have g : Ground setup f picture cs l i data stop := ⟨right, small, s.all, s.order, s.image, inflated, s.shows, s.known, known.1, known.2, few⟩
+  have g : Ground setup f picture cs l i data stop := ⟨right, small, s.all, s.order, s.image, inflated, s.shows, s.known, known.1, known.2, few, s.sides.1 ▸ wide, s.sides.2 ▸ high⟩
   have turn := turn_right small ok s.all
   have good {n : Now} (r : Reaches setup f none n) : Good f movie picture cs i (Runs.planned setup f i) n := by
     induction r with

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { convert, metadata, optimize, KotsubuError } from "kotsubu";
 import * as lite from "kotsubu/lite";
+import sharp from "sharp";
 import { animated, apng, apngOf, chunk, flat, flatJpeg, fullApng, movie, png, riff, squares, tiff } from "./inputs.mjs";
 
 // Two files give the same result.
@@ -445,8 +446,8 @@ test("damaged files are not called unsupported or too large", async () => {
 
 // The last size that is accepted for each kind, and the first that is not
 for (const [name, w, h, frames] of [
-    ["jpeg", 16384, 12800], ["progressive", 16384, 12800], ["png", 4096, 4096], ["interlaced", 4000, 3000],
-    ["webp", 4000, 3000], ["gif", 4000, 3000], ["tiffFax", 4096, 4096], ["animated", 3000, 2000, 2], ["movie", 4000, 3000, 2],
+    ["jpeg", 16384, 12800], ["progressive", 16384, 12800], ["png", 16384, 3200], ["png", 3200, 16384],
+    ["webp", 8192, 6400], ["gif", 4000, 3000], ["tiffFax", 16384, 3200], ["animated", 3000, 2000, 2], ["movie", 4000, 3000, 2],
 ]) test(`the largest ${name} file with ${w} pixels in a row`, async () => {
     const most = flat[name](w, h, frames), more = flat[name](w, h + 1, frames), bounds = { width: 100 };
     assert.deepEqual(await info(most), [w, h, frames ?? 1]);
@@ -470,12 +471,23 @@ test("large files of rare kinds convert if there is enough memory", async () => 
     assert.equal((await optimize(large, { width: 2500 })).action, "original");
 });
 
-for (const kind of ["png", "tiffFax"]) test(`a ${kind} file with more than 12 million pixels needs a small result`, async () => {
-    const file = flat[kind](4000, 3001);
-    assert.deepEqual(await info(file), [4000, 3001, 1]);
-    assert.equal((await convert(file, { width: 1024 })).width, 1024);
-    await assert.rejects(convert(file, { width: 1025 }), code("LIMIT_EXCEEDED"));
-    assert.equal((await convert(flat[kind](4000, 3000), { width: 1025 })).width, 1025);
+for (const kind of ["png", "webp", "tiffFax"]) test(`a ${kind} file with 50 megapixels can become a large picture`, async () => {
+    for (const [w, h, options, size] of [[8192, 6400, { width: 2770 }, [2770, 2164]], [8192, 6400, { width: 2770, format: "jpeg" }, [2770, 2164]], [16368, 3200, { width: 5000 }, [5000, 977]], [3200, 16368, { height: 5000, format: "png" }, [977, 5000]], [9000, 40, { width: 8192 }, [8192, 36]], [16368, 1, { width: 2 }, [2, 1]], [8192, 1, { width: 1 }, [1, 1]]]) {
+        const { data, width, height } = await convert(flat[kind](w, h), options);
+        assert.deepEqual([width, height], size, `${w} × ${h}`);
+        const { channels } = await sharp(data).stats();
+        for (const { min, max } of channels) assert(max - min <= 2, `${w} × ${h} isn't flat: ${min} to ${max}`);
+    }
+    if (kind !== "webp") for (const [w, h] of [[16385, 1], [1, 16385]]) await assert.rejects(convert(flat[kind](w, h), { width: 1, height: 1 }), code("LIMIT_EXCEEDED"));
+    // The result has the usual limits.
+    await assert.rejects(convert(flat[kind](8193, 2)), code("LIMIT_EXCEEDED"));
+});
+
+test("an interlaced PNG file with many pixels needs the memory for them", async () => {
+    assert.equal((await convert(flat.interlaced(5000, 4000), { width: 1000 })).width, 1000);
+    const file = flat.interlaced(8192, 6400);
+    await assert.rejects(convert(file, { width: 1000 }), code("LIMIT_EXCEEDED"));
+    assert.equal((await optimize(file, { width: 1000 })).action, "original");
 });
 
 test("the largest results", async () => {

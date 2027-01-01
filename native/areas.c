@@ -11,7 +11,7 @@ areas_axis(int src, int dst, int most)
 	Areas a = { .src = src, .dst = dst, .most = most };
 	const int divisor = common_divisor(src, dst), parts = src / divisor;
 	int whole;
-	if (most < MOST_SAMPLES && src > AREA_ROWS * dst) {
+	if (most < MOST_SOURCE && src > AREA_ROWS * dst) {
 		a.points = AREA_ROWS;
 		whole = most / AREA_ROWS;
 	}

@@ -34,10 +34,10 @@ save_profile(Image *img, const uint8_t *profile, size_t size)
 int
 dimensions_limit(Image *img, int w, int h, int pixels)
 {
-	if (w > 8192 || h > 8192 || w * h > pixels)
+	if (w > 16384 || h > 16384 || w * h > pixels)
 		return 413;
-	img->source_w = w;
-	img->source_h = h;
+	img->source_w = img->width = w;
+	img->source_h = img->height = h;
 	img->part = (Rect) { 0, 0, w, h };
 	return 0;
 }
@@ -153,7 +153,7 @@ reference(const uint8_t *file, size_t size)
 	png_read_info(png, info);
 	r.w = png_get_image_width(png, info);
 	r.h = png_get_image_height(png, info);
-	if (r.w > 8192 || r.h > 8192 || r.w * r.h > 12000000)
+	if (r.w > 16384 || r.h > 16384 || r.w * r.h > 52428800)
 		stop(png, NULL);
 	png_charp name;
 	png_bytep profile;
@@ -423,7 +423,7 @@ make(char *name, size_t room)
 	/* With a side of more than 512 pixels, the resizer takes the rows. */
 	const int narrow = some(3);
 	const int depth = type == 3 ? 1 << some(4) : type ? 8 << !some(wide ? 2 : 4) : 1 << some(5);
-	const int w = wide ? 8192 - some(9) : (narrow == 0 ? 500 : 1) + some(large ? 700 : 70);
+	const int w = wide ? (some(2) ? 8192 : 16384) - some(9) : (narrow == 0 ? 500 : 1) + some(large ? 700 : 70);
 	const int h = (narrow == 1 && !wide ? 500 : 1) + some(wide ? 6 : large ? 500 : 40);
 	const int bits = channels[type] * depth, step = (bits + 7) / 8, entries = type != 3 ? 0 : some(3) ? 1 << depth : 1 + some(1 << depth);
 	/* An index can be behind the palette. */

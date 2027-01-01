@@ -66,7 +66,7 @@ short_kernel(vec x, const Constants *k)
 static Lanczos
 axis_without_whole(int from, int to, int num, int den, double before, int one)
 PROMISE(
-	needs(from >= 1 && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES && num >= 1 && den >= 1)
+	needs(from >= 1 && from <= MOST_SOURCE && to >= 1 && to <= MOST_SAMPLES && num >= 1 && den >= 1)
 	writes()
 	gives(AXIS(returned) && returned.from == from && returned.to == to && returned.period <= den && returned.shift <= num && returned.whole == 0)
 )
@@ -150,7 +150,7 @@ PROMISE(TABLE_OF(a, i, table, pairs) writes(whole(table)))
 STEP double
 correct_ends(const Lanczos *a, int i, int first, int n, double *values)
 PROMISE(
-	needs(object(a, sizeof(*a)) && AXIS(*a) && first >= 0 && first <= 2 * MOST_SAMPLES)
+	needs(object(a, sizeof(*a)) && AXIS(*a) && first >= 0 && first <= 2 * MOST_SOURCE)
 	needs(n >= 0 && n <= VALUES && object(values, VALUES * sizeof(*values)))
 	writes(whole(values))
 )

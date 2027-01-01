@@ -978,7 +978,7 @@ typedef struct {
 INLINE vec
 column_sums(const int16_t *sums, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, const AreaConstants *k)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
+	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 26 && object(table, sizeof(Pair) * all))
 	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && pairs <= all)
 	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, pairs, table, all) && object(k, sizeof(*k)))
 	writes(pointer(*at))
@@ -1037,7 +1037,7 @@ PROMISE(
 INLINE vec
 canvas_column(const int16_t *sums, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, const AreaConstants *k)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
+	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 26 && object(table, sizeof(Pair) * all))
 	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && pairs <= all)
 	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, pairs, table, all) && object(k, sizeof(*k)))
 	writes(pointer(*at))
@@ -1065,7 +1065,7 @@ clean(vec pixels)
 INLINE vec
 average_four(const int16_t *sums, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, const AreaConstants *k)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
+	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 26 && object(table, sizeof(Pair) * all))
 	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && 4 * (uint32_t) pairs <= all)
 	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, 4 * pairs, table, all) && object(k, sizeof(*k)))
 	writes(pointer(*at))
@@ -1335,7 +1335,7 @@ Shrink *
 shrink_new(int w, int h, int out_w, int out_h)
 {
 	/* This is true for all canvases that the reader accepts, as in resize_new(). */
-	if (!resizable(w, h, out_w, out_h, 1, 0, 0))
+	if (larger(w, h) > MOST_SAMPLES || !resizable(w, h, out_w, out_h, 1, 0, 0))
 		return NULL;
 	Shrink *const s = calloc(1, planned_constant(sizeof(*s), PLAN_FILTER));
 	if (!s)

@@ -21,6 +21,7 @@ structure Ground (setup : Setup) (f : File) (picture : Grid Light) (cs : List Ch
   steady : Steady i
   colors : i.type = 3 → i.entries ≠ 0
   few : i.w * i.h ≤ 12000000
+  narrow : i.w ≤ 8192 ∧ i.h ≤ 8192
 
 abbrev planned (setup : Setup) (f : File) (i : Info) : Plan := (planOf setup f i).1
 

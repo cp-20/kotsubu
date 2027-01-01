@@ -93,7 +93,7 @@ typedef struct PngReader {
 /* The size of a row, as it is from the first image data on: with a byte for
  * the filter in front of it. Pixels with less than a byte are looked up. Those of
  * the whole picture are the largest. */
-#define PNG_ROW(r) ((r)->w >= 1 && (r)->w <= (r)->full_w && (r)->full_w <= 8192 && PNG_KIND(r) && \
+#define PNG_ROW(r) ((r)->w >= 1 && (r)->w <= (r)->full_w && (r)->full_w <= MOST_SOURCE && PNG_KIND(r) && \
 	(r)->stride == PNG_STRIDE(r, (r)->w) && (r)->full_stride == PNG_STRIDE(r, (r)->full_w))
 #define PNG_KIND(r) ((r)->entries >= 0 && (r)->entries <= 256 && ( \
 	(r)->direct ? (r)->depth == 8 && ((r)->step == 3 || (r)->step == 4) && !(r)->entries : \
@@ -133,7 +133,7 @@ typedef struct PngReader {
 #define PNG_COLORED(r) (!(r)->entries || PNG_COLOR >= 1u << (r)->depth || (r)->table[PNG_COLOR] == (r)->knows.color)
 #define PNG_KEYED(r) ((r)->depth == 16 ? 256u * (r)->key[2 * PNG_KEY_PLACE] + (r)->key[2 * PNG_KEY_PLACE + 1] : (r)->key[PNG_KEY_PLACE])
 #define PNG_PROFILE(r, end) ((r)->profile <= (end) && (r)->profile_size <= (end) - (r)->profile)
-#define PNG_HEADER(r) ((!(r)->gamma || (r)->gamma >= 1000) && (r)->w >= 1 && (r)->w <= 8192 && (r)->h >= 1 && (r)->h <= 8192 && ( \
+#define PNG_HEADER(r) ((!(r)->gamma || (r)->gamma >= 1000) && (r)->w >= 1 && (r)->w <= MOST_SOURCE && (r)->h >= 1 && (r)->h <= MOST_SOURCE && ( \
 	(r)->type == 0 ? PNG_BITS(r) ? (r)->entries == 1 << (r)->depth && !(r)->keyed : PNG_BYTES(r) : \
 	(r)->type == 2 ? PNG_BYTES(r) : \
 	(r)->type == 3 ? (PNG_BITS(r) || (r)->depth == 8) && (r)->entries >= 0 && (r)->entries <= 1 << (r)->depth && !(r)->keyed : \
@@ -160,7 +160,7 @@ typedef struct PngReader {
 #define PNG_ON_CANVAS(r) ((r)->canvas_last <= 1 << 28 && object((r)->canvas, (r)->canvas_last + 4 * (r)->full_w + PNG_SLACK))
 #define PNG_CANVAS(needs, r, when) \
 	needs(!(when) || (r)->pixels == NULL || ((r)->interlaced ? PNG_LARGE(r) && PNG_ON_CANVAS(r) : points((r)->canvas, NULL))) \
-	needs(!(when) || ((r)->pass >= 0 && (r)->pass <= 6 && (r)->full_h >= 1 && (r)->full_h <= 8192))
+	needs(!(when) || ((r)->pass >= 0 && (r)->pass <= 6 && (r)->full_h >= 1 && (r)->full_h <= MOST_SOURCE))
 /* The window has the row that is still incomplete, and either everything
  * behind that or the history and room for more. */
 #define PNG_WINDOW(r) ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK) && PNG_FILLED(r))
@@ -222,7 +222,7 @@ typedef struct PngReader {
  * begun. So without rows that are left, all of them are where they belong: Machine.finished in
  * Spec/PngReading.lean. */
 #define PNG_DELIVERED(r) (!(r)->ring || (r)->left || (!(r)->waiting && !(r)->again && (!(r)->interlaced || (r)->pass == 6)))
-#define PNG_LARGE(r) ((r)->end >= (r)->full_stride + PNG_PART && (r)->end >= ZLIB_HISTORY + PNG_PART)
+#define PNG_LARGE(r) ((r)->end >= (r)->full_stride + ((r)->full_stride > ZLIB_HISTORY) + PNG_PART && (r)->end >= ZLIB_HISTORY + PNG_PART)
 #define PNG_LINES(r) (object((r)->zeros, 4 * (r)->full_w + PNG_SLACK) && \
 	((r)->direct ? (r)->lines == NULL : object((r)->lines, 2 * ((r)->full_stride + PNG_SLACK))))
 /* What each part of the image data changes, unless `lines` is NULL also that, and
@@ -244,17 +244,21 @@ typedef struct PngReader {
 	PNG_FILTER(needs, (img)->filter, (when) && (r)->resizing) \
 	needs(!(when) || !(r)->resizing || ((r)->ring && (img)->filter->w == (r)->full_w && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img)))
 /* The resizer accepts these sizes, because the result isn't larger than the picture. */
-#define PNG_SIZES(r, img) (!(img)->pad_x && !(img)->pad_y && (img)->width <= (r)->full_w && (img)->height <= (r)->full_h && \
+#define PNG_SIZES(r, img) (!PNG_TOO_LONG(img) && !(img)->pad_x && !(img)->pad_y && (img)->width <= (r)->full_w && (img)->height <= (r)->full_h && \
 	(r)->orientation >= 0 && (r)->orientation <= 8)
+/* The resizer can't make a single sample from more than 8192: NOT_TOO_SMALL in lanczos.h. */
+#define PNG_TOO_LONG(img) ((uint32_t) (img)->part.w > MOST_SAMPLES * (uint32_t) (img)->width || (uint32_t) (img)->part.h > MOST_SAMPLES * (uint32_t) (img)->height)
 #define PNG_FILTER(needs, f, when) needs(!(when) || FILTER(f))
+/* A whole picture can have that many pixels. */
+#define PNG_AREA(r) (PRODUCT((r)->full_w, (r)->full_h) <= 1 << 26)
 /* Only ring slots include the padding. An interlaced picture has a
  * separate canvas, with only the even rows when it goes to the resizer. */
-#define PNG_PLACES(r) ((r)->full_w >= 1 && (r)->full_w <= 8192 && (r)->full_h >= 1 && (r)->full_h <= 8192 && \
-	(r)->ring == ((r)->resizing || (r)->interlaced) && \
+#define PNG_PLACES(r) ((r)->full_w >= 1 && (r)->full_w <= MOST_SOURCE && (r)->full_h >= 1 && (r)->full_h <= MOST_SOURCE && \
+	PNG_AREA(r) && (r)->ring == ((r)->resizing || (r)->interlaced) && \
 	((r)->ring ? (r)->pixel_stride == 4 * (r)->full_w + PNG_SLACK && (r)->last == PRODUCT(PNG_ROWS - 1, (r)->pixel_stride) : \
 		(r)->pixel_stride == 4 * (r)->full_w && PNG_ALL_ROWS(r, (r)->last)) && \
 	(!(r)->interlaced || (r)->canvas_last == PRODUCT(((r)->resizing ? ((r)->full_h + 1) / 2 : (r)->full_h) - 1, 4 * (r)->full_w)))
-#define PNG_RING(r) ((r)->full_w >= 1 && (r)->full_w <= 8192 && (r)->full_h >= 1 && (r)->full_h <= 8192 && \
+#define PNG_RING(r) ((r)->full_w >= 1 && (r)->full_w <= MOST_SOURCE && (r)->full_h >= 1 && (r)->full_h <= MOST_SOURCE && PNG_AREA(r) && \
 	(r)->pass >= 0 && (r)->pass <= 6 && (r)->pixel_stride == 4 * (r)->full_w + PNG_SLACK && (r)->last == PRODUCT(PNG_ROWS - 1, (r)->pixel_stride))
 #define PNG_ALL_ROWS(r, last) ((last) == PRODUCT((r)->full_h - 1, 4 * (r)->full_w))
 #define IMAGE_EMPTY(img) ((img)->scratch == NULL && (img)->frame == NULL && (img)->filter == NULL)
@@ -281,9 +285,8 @@ typedef struct PngReader {
 	gives(!(when) || !(r)->interlaced || (img)->scratch == NULL || points((img)->scratch, before((r)->canvas))) \
 	gives(!(when) || !(r)->interlaced || (img)->scratch != NULL || points((img)->frame, before((r)->canvas)))
 
-/* Why a picture is too large. docs/api.md says the same. The largest ones are only for small results. */
-#define PNG_TOO_LARGE(r, img) (SIZE_TOO_LARGE(img, (r)->full_w, (r)->full_h, MOST_PNG_PIXELS) || ((r)->full_w * (r)->full_h > MOST_PIXELS && \
-	((r)->interlaced || (r)->orientation > 1 || (r)->full_w > 4096 || (r)->full_h > 4096 || (img)->width > 1024 || (img)->height > 1024)))
+/* Why a picture is too large. docs/api.md says the same. */
+#define PNG_TOO_LARGE(r, img) (SIZE_TOO_LARGE(img, (r)->full_w, (r)->full_h, MOST_STILL_PIXELS) || PNG_TOO_LONG(img))
 
 /* Its memory at any time */
 #define PNG_OWNED(r) (((r)->z == NULL || (object((r)->z, sizeof(ZlibReader)) && object((r)->z->kept, ZLIB_KEPT + ZLIB_STEP))) && \

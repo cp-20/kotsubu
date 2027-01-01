@@ -4,7 +4,7 @@
 
 **Turn large pictures into small files with your own Worker, also on the free plan of Cloudflare.** Each browser gets the smallest file
 that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG and HEIC photos can have 200 megapixels and 32 MiB, and
-[most others 12 megapixels](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). Kotsubu runs its codecs in
+[PNG, WebP, TIFF and AVIF files 50 megapixels](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). Kotsubu runs its codecs in
 WebAssembly, in Cloudflare Workers, Node.js, Bun and Deno. It needs no image service, and has no other npm packages.
 
 ```sh

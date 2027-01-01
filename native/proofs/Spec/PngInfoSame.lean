@@ -100,7 +100,7 @@ theorem begin_same (any : Any) (s : State) (f : File) {data : File} {d : Nat →
   have twelve := has 12 (by omega)
   have answer : pngInfoRefusesHeader any s d data.size =
       if ¬(data.get! 8).toNat ∈ depthsOf (data.get! 9).toNat then 422
-      else if big32 data 0 > 8192 ∨ big32 data 4 > 8192 then 413 else if big32 data 0 = 0 ∨ big32 data 4 = 0 then 422 else 0 := by
+      else if big32 data 0 > 16384 ∨ big32 data 4 > 16384 then 413 else if big32 data 0 = 0 ∨ big32 data 4 = 0 then 422 else 0 := by
     unfold pngInfoRefusesHeader
     rw [Bool.or_assoc, depth_fits, size, wide, high, eight, nine]
     simp
@@ -109,7 +109,7 @@ theorem begin_same (any : Any) (s : State) (f : File) {data : File} {d : Nat →
   rw [ite_eq_right (by simpa using size)]
   by_cases fits : (data.get! 8).toNat ∈ depthsOf (data.get! 9).toNat
   case neg => simp [fits]; rfl
-  by_cases large : big32 data 0 > 8192 ∨ big32 data 4 > 8192
+  by_cases large : big32 data 0 > 16384 ∨ big32 data 4 > 16384
   · simp only [List.contains_eq_mem, fits, large]; simp; rfl
   by_cases none' : big32 data 0 = 0 ∨ big32 data 4 = 0
   · simp only [List.contains_eq_mem, fits, large, none']; simp; rfl
@@ -485,7 +485,7 @@ theorem begin_refuses {data : File} {status : Nat} (wrong : Info.begin data = .e
   · rw [ite_eq_right (by simpa using a)] at wrong
     by_cases b : (depthsOf (data.get! 9).toNat).contains (data.get! 8).toNat
     · simp only [b, not_true_eq_false, ite_false] at wrong
-      by_cases c : big32 data 0 > 8192 ∨ big32 data 4 > 8192
+      by_cases c : big32 data 0 > 16384 ∨ big32 data 4 > 16384
       · simp only [c, ite_true] at wrong; cases wrong; decide
       · by_cases d : big32 data 0 = 0 ∨ big32 data 4 = 0
         · simp only [c, d, ite_true, ite_false] at wrong; cases wrong; decide
@@ -556,7 +556,7 @@ theorem learned {any : Any} {s : State} {f : File} {cs : List Chunk} {now : PngK
     knows is what the definition says. The only other answer is 416, for an animation. A larger picture gets 413. -/
 theorem learned_shows {any : Any} {s : State} {f : File} {cs : List Chunk} {now : PngKnown} {h : Header} {l : Look} (small : f.size < 2 ^ 32)
     (all : chunks f f.size 8 = .ok cs) (order : ordered cs = .ok ()) (image : ∃ c ∈ cs, c.type = "IDAT")
-    (head : header ((find cs "IHDR").getD .empty) = .ok h) (known : look h cs = .ok l) (wide : h.w ≤ 8192) (high : h.h ≤ 8192)
+    (head : header ((find cs "IHDR").getD .empty) = .ok h) (known : look h cs = .ok l) (wide : h.w ≤ 16384) (high : h.h ≤ 16384)
     (learns : Learns any s f now) (here : typeAt f now.at "IDAT" = true) :
     (pngInfoEnds any s now = 0 ∧ ∃ i, readInfo cs = .ok i ∧ Knows any f now i ∧ i.Shows l) ∨
       (pngInfoEnds any s now = 416 ∧ (find (cs.takeWhile (·.type ≠ "IDAT")) "acTL").isSome) := by

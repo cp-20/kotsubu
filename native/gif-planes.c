@@ -718,7 +718,7 @@ copy_words(const Planes *p, const Canvas *canvas, int line, int from, int to)
 
 /* ---- Tables ---- */
 
-#define AXIS_OF(a) (object(a, sizeof(Areas)) && AREAS(*(a)))
+#define AXIS_OF(a) (object(a, sizeof(Areas)) && AREAS(*(a)) && (a)->src <= MOST_SAMPLES)
 
 /* The next sample of a new pixel, and the sum of the weights before it. The weights of columns are exact, so each of its samples has one. */
 typedef struct {
@@ -1094,7 +1094,7 @@ PROMISE(
 Planes *
 planes_new(int w, int h, int out_w, int out_h)
 {
-	if (!resizable(w, h, out_w, out_h, 1, 0, 0))
+	if (larger(w, h) > MOST_SAMPLES || !resizable(w, h, out_w, out_h, 1, 0, 0))
 		return NULL;
 	const int blocks = (out_w + PLANES_BLOCK - 1) / PLANES_BLOCK, lines = (out_h + 1) / 2, stride = 16 * MARK_WORDS(out_w);
 	const uint32_t quarter = product(lines, stride / 2);

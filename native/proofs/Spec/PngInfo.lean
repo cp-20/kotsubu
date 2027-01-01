@@ -60,7 +60,7 @@ def Info.begin (data : File) : Step Info := do
   let depth := (data.get! 8).toNat
   let type := (data.get! 9).toNat
   if ¬(depthsOf type).contains depth then throw 422
-  if w > 8192 ∨ h > 8192 then throw 413
+  if w > 16384 ∨ h > 16384 then throw 413
   if w = 0 ∨ h = 0 then throw 422
   let gray (k : Nat) : Color := let v := (k * (255 / (2 ^ depth - 1))).toUInt8; ⟨v, v, v, 255⟩
   let few := type = 0 ∧ depth < 8
@@ -142,11 +142,11 @@ structure Info.Shows (i : Info) (l : Look) : Prop where
 
 /-- For all chunks that the definition accepts, the reader knows the same as the definition when the
     image data begins. Only one with an animation can get another answer: 416, which means that the
-    reader for animations has to take it. Larger pictures than 8192 pixels on a side get 413. -/
+    reader for animations has to take it. Larger pictures than 16384 pixels on a side get 413. -/
 def InfoStatement : Prop :=
   ∀ (cs : List Chunk) (h : Header) (l : Look),
     ordered cs = .ok () → (∃ c ∈ cs, c.type = "IDAT") → header ((find cs "IHDR").getD .empty) = .ok h →
-    look h cs = .ok l → h.w ≤ 8192 → h.h ≤ 8192 →
+    look h cs = .ok l → h.w ≤ 16384 → h.h ≤ 16384 →
       match readInfo cs with
       | .ok i => i.Shows l
       | .error status => status = 416 ∧ (find (cs.takeWhile (·.type ≠ "IDAT")) "acTL").isSome
@@ -480,7 +480,7 @@ theorem depths_of (t : Nat) : depthsOf t = ((colorTypes.lookup t).map (·.2)).ge
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 => rfl
   | n + 7 => rfl
 
-theorem begin_ok {data : File} {h : Header} (ok : header data = .ok h) (hw : h.w ≤ 8192) (hh : h.h ≤ 8192) :
+theorem begin_ok {data : File} {h : Header} (ok : header data = .ok h) (hw : h.w ≤ 16384) (hh : h.h ≤ 16384) :
     ∃ type, Allowed type h ∧ Info.begin data = .ok (Info.fresh h type) := by
   unfold header at ok
   obtain ⟨size, ok⟩ := rule_ok.mp ok

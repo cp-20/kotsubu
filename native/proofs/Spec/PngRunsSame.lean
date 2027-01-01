@@ -50,7 +50,7 @@ theorem Ground.planned (g : Ground setup f picture cs l i data stop) : Planned (
   have bits := g.bits
   have depth := g.shows.sides.2.2.1
   have kind := kinds g.known
-  refine ⟨sides.2.2.1, sides.2.2.2, ⟨sides.1, sides.2.1⟩, ?_, ?_, fun direct => ?_, ?_⟩
+  refine ⟨g.narrow.1, g.narrow.2, ⟨sides.1, sides.2.1⟩, ?_, ?_, fun direct => ?_, ?_⟩
   · change Same.Kind (i.depth : Nat) (((Runs.planned setup f i).bits + 7) / 8 : Nat) (Runs.planned setup f i).bits
     rw [bits, depth]; exact kind
   · change 0 < ((Runs.planned setup f i).bits + 7) / 8

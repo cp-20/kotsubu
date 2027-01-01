@@ -62,7 +62,7 @@ save_profile(Image *img, const uint8_t *profile, size_t size)
 int
 dimensions_limit(Image *img, int w, int h, int pixels)
 {
-	if (w > 8192 || h > 8192 || w * h > pixels)
+	if (w > 16384 || h > 16384 || w * h > pixels)
 		return 413;
 	img->width = w;
 	img->height = h;

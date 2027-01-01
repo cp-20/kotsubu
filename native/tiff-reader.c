@@ -14,7 +14,7 @@ enum {
 	BATCH = 8,                     /* rows of pixels at a time */
 	BATCH_BYTES = 65536,           /* or fewer, if they are long */
 	MOST_PARTS = 65536,
-	MOST_RAW = 1 << 28,            /* the bytes of all rows before their conversion */
+	MOST_RAW = 1 << 29,            /* the bytes of all rows before their conversion */
 	MOST_BAND = 1 << 22,           /* the pixels of a row of tiles */
 };
 
@@ -42,7 +42,7 @@ typedef struct {
 /* ---- Promises ---- */
 
 #define READER_BATCH(r, t) ((t)->down_y >= 1 && (r)->batch >= (t)->down_y && (r)->batch <= BATCH && (r)->batch % (t)->down_y == 0)
-#define READER_ROOM(r, t) ((r)->room >= 1 && (r)->room <= 8192 && PRODUCT((r)->room, (t)->w) <= 1 << 26 && \
+#define READER_ROOM(r, t) ((r)->room >= 1 && (r)->room <= MOST_SOURCE && PRODUCT((r)->room, (t)->w) <= 1 << 26 && \
 	((r)->whole ? (r)->room == (t)->h : (r)->room >= ((t)->columns == 1 ? BATCH : (t)->part_h < (t)->h ? (t)->part_h : (t)->h)))
 #define READER_SIZES(r, t) (READER_BATCH(r, t) && READER_ROOM(r, t))
 #define READER_PIXELS(p, t) (PIXELS(p) && (t)->channels <= 4 && (p)->step == TIFF_USED_STEP(t) && (p)->wide == TIFF_WIDE(t) && \
@@ -118,7 +118,7 @@ place(const Reader *r, int x, int y)
 static void
 join_vectors(uint8_t *out, const uint8_t *a, const uint8_t *b, const uint8_t *c, const uint8_t *d, int w)
 PROMISE(
-	needs(w >= 1 && w <= 8192 && object(out, (d ? 4 : 3) * w + TIFF_SLACK))
+	needs(w >= 1 && w <= MOST_SOURCE && object(out, (d ? 4 : 3) * w + TIFF_SLACK))
 	needs(object(a, w + 16) && object(b, w + 16) && object(c, w + 16))
 	needs(d == NULL || object(d, w + 16))
 	writes(whole(out))
@@ -145,7 +145,7 @@ PROMISE(
 static void
 join_plane(uint8_t *out, const uint8_t *from, int w, int n, int i, int wide)
 PROMISE(
-	needs(w >= 1 && w <= 8192 && n >= 1 && n <= TIFF_MOST_USED && i >= 0 && i < n && PRODUCT(w, n) <= TIFF_MOST_LINE)
+	needs(w >= 1 && w <= MOST_SOURCE && n >= 1 && n <= TIFF_MOST_USED && i >= 0 && i < n && PRODUCT(w, n) <= TIFF_MOST_LINE)
 	needs(object(out, (wide ? 2 : 1) * (size_t) PRODUCT(w, n)) && object(from, (wide ? 2 : 1) * w))
 	writes(whole(out))
 )
@@ -173,7 +173,7 @@ plane_samples(const Reader *r, int i)
 static void
 join_chroma(uint8_t *out, const uint8_t *cb, const uint8_t *cr, int w, int across)
 PROMISE(
-	needs(w >= 1 && w <= 8192 && SHARES(across))
+	needs(w >= 1 && w <= MOST_SOURCE && SHARES(across))
 	needs(object(out, 3 * w) && object(cb, (w - 1) / across + 1) && object(cr, (w - 1) / across + 1))
 	writes(whole(out))
 )
@@ -308,7 +308,8 @@ PROMISE(
 	if (!n)
 		return;
 	(void) lines_start(0, n, r->room, r->t->w);
-	(void) picture_size(r->t->w, n);
+	exchanged(n, r->t->w);
+	(void) known_size(r->t->w, n);
 	resize_rows(r->filter, r->out, 4 * r->t->w, n, r->frame);
 	r->first = y;
 }
@@ -450,7 +451,7 @@ static void
 copy_part_rows(const Reader *r, const uint8_t *pixels, int k, int n, int rows, int x, int y)
 PROMISE(
 	needs(object(r, sizeof(Reader)) && object(r->t, sizeof(Tiff)) && TIFF_SIDES(r->t) && READER_SIZES(r, r->t) && READER_OUT(r, r->t))
-	needs(r->t->part_w <= MOST_SAMPLES && rows >= 1 && rows <= 8192 && k >= 0 && n >= 1 && n <= rows && k <= rows - n)
+	needs(r->t->part_w <= MOST_SAMPLES && rows >= 1 && rows <= MOST_SOURCE && k >= 0 && n >= 1 && n <= rows && k <= rows - n)
 	needs(PRODUCT(rows, r->t->part_w) <= 1 << 26 && object(pixels, 4 * (size_t) PRODUCT(rows, r->t->part_w)))
 	needs(PLACE(r, r->t, n, x, y))
 	writes(whole(r->out))
@@ -854,6 +855,7 @@ PROMISE(
 	c->part_w /= x;
 	c->part_h /= y;
 	c->sub_x = c->sub_y = 0;
+	grows(c->h, c->w, t->h, t->w);
 	return tiff_measure(c);
 }
 
@@ -878,15 +880,20 @@ PROMISE(
 	Reader *const r = malloc(planned_constant(sizeof(Reader), PLAN_TIFF_READER));
 	if (!r)
 		return 413;
+	below_limit(t->h, t->w);
 	*r = (Reader) { .t = t, .chroma = t->sub_x ? &chroma : NULL, .pixels = malloc(planned_constant(sizeof(TiffPixels), PLAN_TIFF_READER)), .again = most_again(product(t->h, t->w), 1) };
 	int status = r->pixels ? tiff_pixels_start(r->pixels, t) : 413;
-	(void) product(TIFF_WIDTH(t), t->planar ? tiff_used(t) : 1);
+	/* A row of joined planes has at most eight samples for a pixel. */
+	const int width = TIFF_WIDTH(t), used = t->planar ? tiff_used(t) : 1;
+	exchanged(width, used);
+	grows(used, width, 8, width);
+	(void) product(8, width);
 	if (!status && !(status = start_canvas(r, img)) && !(status = start_memory(r)))
 		status = read_down(r, img);
 	const int whole = r->whole;
 	free_reader(r);
-	(void) picture_size(t->w, t->h);
 	exchanged(t->w, t->h);
+	(void) known_size(t->w, t->h);
 	if (!status && whole)
 		status = from_pixels(img, t->w, t->h, t->orientation, t->alpha != TIFF_OPAQUE);
 	return status;
@@ -969,10 +976,7 @@ decode_tiff(Image *img)
 	img->general = 1;
 	img->transpose = t.orientation >= 5;
 	img->orientation = t.orientation;
-	if (dimensions_limit(img, t.w, t.h, MOST_PNG_PIXELS))
-		return 413;
-	/* The largest ones are only for small results, like PNG files. */
-	if (t.w * t.h > MOST_PIXELS && (t.orientation > 1 || larger(t.w, t.h) > 4096 || larger(img->width, img->height) > 1024))
+	if (dimensions_limit(img, t.w, t.h, MOST_STILL_PIXELS))
 		return 413;
 	const uint64_t raw = (uint64_t) t.row_bytes * ((t.h + t.down_y - 1) / t.down_y) * t.columns * (t.planar ? tiff_used(&t) : 1);
 	if ((uint64_t) t.rows * t.columns > MOST_PARTS || raw > MOST_RAW)

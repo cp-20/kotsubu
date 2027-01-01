@@ -49,8 +49,9 @@ def mostLossless := 2400000
     fail. -/
 def mostRarePixels := 2 * 2 ^ 20
 
-/-- PNG and TIFF files may have more pixels if both sides and the result are small. -/
-def mostPngPixels := 16 * 2 ^ 20
+/-- PNG, TIFF, AVIF and WebP files with a single picture can have more pixels than that, and longer sides. Most of
+    them go to the resizer row by row. If a file needs the picture as a whole, that can take too much memory. -/
+def mostStillPixels := 50 * 2 ^ 20
 /-- BMP files and some TIFF files are in memory as a whole, and so is the canvas of a WebP
     animation. -/
 def mostWholePixels := 4 * 2 ^ 20
@@ -76,17 +77,18 @@ structure Limit where
 namespace Limit
 def jpeg : Limit := ⟨"JPEG", mostJpegPixels, mostLargeJpegPixels⟩
 def rareJpeg : Limit := ⟨"JPEG with more than 128 scans", mostRarePixels, mostLargeJpegPixels⟩
-def png : Limit := ⟨"PNG", mostPixels, mostPngPixels⟩
-def still : Limit := ⟨"WebP and GIF with a single frame", mostPixels, mostPixels⟩
+def png : Limit := ⟨"PNG", mostPixels, mostStillPixels⟩
+def webpStill : Limit := ⟨"WebP with a single frame", mostPixels, mostStillPixels⟩
+def gifStill : Limit := ⟨"GIF with a single frame", mostPixels, mostPixels⟩
 def gif : Limit := ⟨"Animated GIF", mostRarePixels, mostPixels⟩
 def webp : Limit := ⟨"Animated WebP", mostRarePixels, mostCanvas⟩
 def apng : Limit := ⟨"APNG", mostRarePixels, mostRarePixels⟩
-def tiff : Limit := ⟨"TIFF", mostRarePixels, mostPngPixels⟩
+def tiff : Limit := ⟨"TIFF", mostRarePixels, mostStillPixels⟩
 def bmp : Limit := ⟨"BMP", mostWholePixels, mostWholePixels⟩
 end Limit
 
 def limits : List Limit :=
-  [.jpeg, .rareJpeg, .png, .still, .gif, .webp, .apng, .tiff, .bmp]
+  [.jpeg, .rareJpeg, .png, .webpStill, .gifStill, .gif, .webp, .apng, .tiff, .bmp]
 
 section
 variable {α : Type} [Add α] [Sub α] [Mul α] [Div α] [Number α]
@@ -97,8 +99,8 @@ instance (priority := low) (n : Nat) : OfNat α n := ⟨num n⟩
 
 def acceptable (w h pixels : α) : α :=
   all [(1, w), (w, 8192), (1, h), (h, 8192), (w * h, pixels)]
-def acceptableLarge (w h : α) : α :=
-  all [(1, w), (w, 16384), (1, h), (h, 16384), (w * h, num mostLargeJpegPixels)]
+def acceptableLarge (w h pixels : α) : α :=
+  all [(1, w), (w, 16384), (1, h), (h, 16384), (w * h, pixels)]
 
 /-- The pixels of the frames of an animation so far, with one more that can change `part` pixels of its
     canvas. The rest of the canvas also takes a little time, but no frame counts more than all of it.
@@ -146,7 +148,8 @@ def reduced (side samples : α) : α := (side * samples + 7) / 8
 def padding (side samples : α) : α := 8 * reduced side samples - side * samples
 
 def resizable (w h outW outH orientation padX padY : α) : α :=
-  all [(1, outW), (outW, w), (w, 8192), (1, outH), (outH, h), (h, 8192),
+  all [(1, outW), (outW, w), (outW, 8192), (w, 16384), (w, 8192 * outW),
+    (1, outH), (outH, h), (outH, 8192), (h, 16384), (h, 8192 * outH),
     (1, orientation), (orientation, 8), (0, padX), (padX, 7), (0, padY), (padY, 7)]
 
 /- ---- The smaller file ---- -/

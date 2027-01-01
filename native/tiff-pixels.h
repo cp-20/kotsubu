@@ -40,7 +40,7 @@ struct TiffPixels {
 		((p)->early && ((p)->colors == TIFF_GRAY || (p)->colors == TIFF_RGB))))
 #define PIXELS_UNITS(p) (SHARES((p)->across) && SHARES((p)->down))
 /* and a row of samples */
-#define ROW(p, samples, out, count) (PIXELS(p) && count >= 1 && count <= 8192 && PRODUCT(count, (p)->step) <= TIFF_MOST_LINE && \
+#define ROW(p, samples, out, count) (PIXELS(p) && count >= 1 && count <= MOST_SOURCE && PRODUCT(count, (p)->step) <= TIFF_MOST_LINE && \
 	object(samples, ((p)->wide ? 2 : 1) * (size_t) PRODUCT(count, (p)->step) + TIFF_SLACK) && object(out, 4 * (count + 16)))
 
 /* Prepare the tables. Returns 415 if the numbers in the file don't describe colors. */
@@ -57,7 +57,7 @@ PROMISE(needs(ROW(p, samples, out, count)) writes(whole(out)));
 /* Convert row k of units with shared colors. */
 void tiff_shared_pixels(const TiffPixels *p, const uint8_t *units, int k, uint8_t *out, int count)
 PROMISE(
-	needs(PIXELS(p) && k >= 0 && k < p->down && count >= 1 && count <= 8192)
+	needs(PIXELS(p) && k >= 0 && k < p->down && count >= 1 && count <= MOST_SOURCE)
 	needs(object(units, TIFF_UNIT_BYTES(p->across, p->down, count)) && object(out, 4 * (count + 16)))
 	writes(whole(out))
 );

@@ -11,8 +11,7 @@
 enum { MOST_ROWS_TOGETHER = 16,
 	/* and so many bytes behind the pixels of each one can change. */
 	ROW_SLACK = 64,
-	/* A row and the slack have 64 kB at most. WebP pictures could have 16 more pixels, but only
-	 * parts of TIFF files get here with more than 8192. */
+	/* A row and the slack have 64 kB at most. WebP pictures could have 15 more pixels. */
 	VP8L_MOST_SIDE = (1 << 14) - 16 };
 
 /* In promises: the size of a row, a place for `count` of them, and what they are made

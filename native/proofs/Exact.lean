@@ -34,13 +34,19 @@ macro "steps" rule:ident : tactic => `(tactic| simp only [$rule:ident, Checked.v
   Checked.value_mul, Checked.ok_mul, Checked.value_div, Checked.ok_div, Checked.value_larger, Checked.ok_larger,
   Checked.value_pick, Checked.ok_pick, Checked.ok_none, Checked.ok_all, implies_true, and_true])
 
-theorem product (a b : Nat) (ha : a ≤ 8192) (hb : b ≤ 8192) : a * b ≤ 8192 * 8192 := Nat.mul_le_mul ha hb
+theorem product (a b : Nat) (ha : a ≤ 16384) (hb : b ≤ 16384) : a * b ≤ 16384 * 16384 := Nat.mul_le_mul ha hb
 
 /- This one is for whatever a file claims. -/
 theorem acceptable_ok (w h pixels : Nat) (hw : w < 2 ^ 31) (hh : h < 2 ^ 31) (hp : pixels < 2 ^ 31) :
     (acceptable (int w) (int h) (int pixels)).ok := by
   have := product w h
   steps acceptable
+  omega
+
+theorem acceptable_large_ok (w h pixels : Nat) (hw : w < 2 ^ 31) (hh : h < 2 ^ 31) (hp : pixels < 2 ^ 31) :
+    (acceptableLarge (int w) (int h) (int pixels)).ok := by
+  have := product w h
+  steps acceptableLarge
   omega
 
 theorem add_ok (sum canvas part most : Nat) (hs : sum ≤ most + 1) (hc : canvas ≤ 2 ^ 26) (hp : part ≤ canvas) (hm : most ≤ 2 ^ 29) :
@@ -55,8 +61,8 @@ theorem frames_ok (frames pixels results : Nat) (hf : frames < 2 ^ 31) (hp : pix
   simp only [num, mostFrames, mostFramePixels, mostFrameResults]
   omega
 
-theorem pictures_ok (frames w h outW outH : Nat) (hf : frames < 2 ^ 31) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h ≤ 8192)
-    (hx : 1 ≤ outW ∧ outW ≤ 8192) (hy : 1 ≤ outH ∧ outH ≤ 8192) :
+theorem pictures_ok (frames w h outW outH : Nat) (hf : frames < 2 ^ 31) (hw : 1 ≤ w ∧ w ≤ 16384) (hh : 1 ≤ h ∧ h ≤ 16384)
+    (hx : 1 ≤ outW ∧ outW ≤ 16384) (hy : 1 ≤ outH ∧ outH ≤ 16384) :
     (acceptablePictures (int frames) (int w) (int h) (int outW) (int outH)).ok := by
   have a := product w h hw.2 hh.2
   have b := product outW outH hx.2 hy.2
@@ -71,7 +77,7 @@ theorem bounded_ok (side bound : Nat) (hs : side < 2 ^ 31) (hb : bound < 2 ^ 31)
   steps bounded
   omega
 
-theorem fit_ok (w h x y : Nat) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h ≤ 8192) (hx : x ≤ 8192) (hy : y ≤ 8192) :
+theorem fit_ok (w h x y : Nat) (hw : 1 ≤ w ∧ w ≤ 16384) (hh : 1 ≤ h ∧ h ≤ 16384) (hx : x ≤ 16384) (hy : y ≤ 16384) :
     (fitWidth (int w) (int h) (int x) (int y)).ok ∧ (fitHeight (int w) (int h) (int x) (int y)).ok := by
   have a := product x h hx hh.2
   have b := product y w hy hw.2
@@ -104,8 +110,8 @@ theorem begins_same (side part place : Nat) :
   show ((side - part) * place + (num 32768 : Checked).value) / (num 65536 : Checked).value = _
   simp only [num]
 
-theorem samples_ok (w h outW outH : Nat) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h ≤ 8192)
-    (across : 1 ≤ outW ∧ outW ≤ 8192) (down : 1 ≤ outH ∧ outH ≤ 8192) :
+theorem samples_ok (w h outW outH : Nat) (hw : 1 ≤ w ∧ w ≤ 16384) (hh : 1 ≤ h ∧ h ≤ 16384)
+    (across : 1 ≤ outW ∧ outW ≤ 16384) (down : 1 ≤ outH ∧ outH ≤ 16384) :
     (leastSamples (int w) (int h) (int outW) (int outH)).ok := by
   have a := Nat.div_le_self (8 * outW - 1) w
   have b := Nat.div_le_self (8 * outH - 1) h
@@ -116,7 +122,7 @@ theorem next_ok (least : Nat) (small : least < 2 ^ 31) : (nextSamples (int least
   steps nextSamples
   omega
 
-theorem reduced_ok (side samples : Nat) (hs : side ≤ 8192) (small : samples ≤ 8) :
+theorem reduced_ok (side samples : Nat) (hs : side ≤ 16384) (small : samples ≤ 8) :
     (reduced (int side) (int samples)).ok ∧ (padding (int side) (int samples)).ok := by
   have a := product side samples hs (by omega)
   constructor
@@ -132,14 +138,15 @@ theorem resizable_ok (w h outW outH orientation padX padY : Nat) (hw : w < 2 ^ 3
   steps resizable
   omega
 
-theorem largest_ok (w h : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) : (largestFrame (int w) (int h)).ok := by
-  have pixels : 4 * w * h ≤ 4 * 8192 * 8192 := Nat.mul_le_mul (by omega) hh
+theorem largest_ok (w h : Nat) (hw : w ≤ 16384) (hh : h ≤ 16384) : (largestFrame (int w) (int h)).ok := by
+  have pixels : 4 * w * h ≤ 4 * 16384 * 16384 := Nat.mul_le_mul (by omega) hh
   steps largestFrame
   omega
 
 /- The values are the same by definition. -/
 theorem exact : Exact where
   acceptable w h pixels hw hh hp := ⟨acceptable_ok w h pixels hw hh hp, rfl⟩
+  acceptableLarge w h pixels hw hh hp := ⟨acceptable_large_ok w h pixels hw hh hp, rfl⟩
   addFrame s c p m hs hc hp hm := ⟨add_ok s c p m hs hc hp hm, rfl⟩
   acceptableFrames f p r hf hp hr := ⟨frames_ok f p r hf hp hr, rfl⟩
   acceptablePictures f w h x y hf hw hh hx hy := ⟨pictures_ok f w h x y hf hw hh hx hy, rfl⟩

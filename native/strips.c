@@ -19,7 +19,7 @@
 STEP void
 widen(const uint8_t *row, int16_t *out, int w, int alpha)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(row, 4 * w) && object(out, 8 * PADDED(w)))
+	needs(w >= 1 && w <= MOST_SOURCE && object(row, 4 * w) && object(out, 8 * PADDED(w)))
 	writes(whole(out))
 )
 {
@@ -197,12 +197,12 @@ add_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int
 }
 
 /* So many pairs of blocks */
-#define MOST_BLOCK_PAIRS (MOST_SAMPLES / 4)
+#define MOST_BLOCK_PAIRS (MOST_SOURCE / 4)
 #define ADDS_BLOCKS(name, side, alpha) \
 	STEP void \
 	name(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int bits, int new) \
 	PROMISE( \
-		needs(n >= 2 && n <= MOST_BLOCK && (side) == n && pairs >= 0 && pairs <= MOST_BLOCK_PAIRS && step <= 1 << 16) \
+		needs(n >= 2 && n <= MOST_BLOCK && (side) == n && pairs >= 0 && pairs <= MOST_BLOCK_PAIRS && step <= MOST_ROW_STRIDE) \
 		needs(object(row, step + 8 * n * pairs + 4 * BEHIND(n)) && object(sums, 16 * pairs) && bits >= 2 && bits <= 7) \
 		writes(whole(sums)) \
 	) \
@@ -224,7 +224,7 @@ ADDS_BLOCKS(add_any_clear_blocks, n, 1)
 static void
 add_pairs_of_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits, int new)
 PROMISE(
-	needs(n >= 2 && n <= MOST_BLOCK && pairs >= 0 && pairs <= MOST_BLOCK_PAIRS && step <= 1 << 16)
+	needs(n >= 2 && n <= MOST_BLOCK && pairs >= 0 && pairs <= MOST_BLOCK_PAIRS && step <= MOST_ROW_STRIDE)
 	needs(object(row, step + 8 * n * pairs + 4 * BEHIND(n)) && object(sums, 16 * pairs) && bits >= 2 && bits <= 7)
 	writes(whole(sums))
 )
@@ -278,7 +278,7 @@ PROMISE(
 static void
 add_few_blocks(const Strips *s, const uint8_t *row, size_t step, int16_t *sums, int block, int pairs)
 PROMISE(
-	needs(STRIPS_BLOCKS(s) && s->block.w >= 2 && step <= 1 << 16 && object(row, step + 4 * s->w) && object(sums, BLOCK_ROW(s)))
+	needs(STRIPS_BLOCKS(s) && s->block.w >= 2 && step <= MOST_ROW_STRIDE && object(row, step + 4 * s->w) && object(sums, BLOCK_ROW(s)))
 	needs(pairs >= 1 && pairs <= 2 && block >= 0 && block % 2 == 0 && block / 2 + pairs <= (s->blocks + 1) / 2)
 	writes(whole(sums))
 )
@@ -327,7 +327,7 @@ PROMISE(
 static void
 add_to_blocks(const Strips *s, const uint8_t *row, size_t step, int16_t *sums, int new)
 PROMISE(
-	needs(STRIPS_BLOCKS(s) && s->block.w >= 2 && step <= 1 << 16)
+	needs(STRIPS_BLOCKS(s) && s->block.w >= 2 && step <= MOST_ROW_STRIDE)
 	needs(object(row, step + 4 * s->w) && object(sums, BLOCK_ROW(s)))
 	writes(whole(sums))
 )
@@ -359,7 +359,7 @@ enum { NEVER = 32767 };
 typedef struct {
 	int first, pairs;
 } Span;
-#define SPAN(s, span) ((span).first >= 0 && (span).first <= MOST_SAMPLES && (span).first % 2 == 0 && (span).pairs >= (s)->column_pairs && (span).pairs <= MOST_PAIRS && \
+#define SPAN(s, span) ((span).first >= 0 && (span).first <= MOST_SOURCE && (span).first % 2 == 0 && (span).pairs >= (s)->column_pairs && (span).pairs <= MOST_PAIRS && \
 	(span).first + 2 * (span).pairs <= EVEN((s)->blocks))
 
 /* All of these limits hold anyway. This is what makes sure of it. */
@@ -454,7 +454,7 @@ pack_rows(const uint8_t *rows, const uint32_t *at, int pairs, int w, uint8_t *ou
 }
 
 #define PACKS(rows, at, pairs, w, out) PROMISE( \
-	needs((pairs) >= 1 && (pairs) <= MOST_PAIRS && (w) >= 1 && (w) <= MOST_SAMPLES && 2 * (pairs) <= (w) + 1 && PLACES(at)) \
+	needs((pairs) >= 1 && (pairs) <= MOST_PAIRS && (w) >= 1 && (w) <= MOST_SOURCE && 2 * (pairs) <= (w) + 1 && PLACES(at)) \
 	needs(object(rows, LAST_PLACE(at) + 4 * (w)) && object(out, PACKED_BYTES(pairs))) \
 	writes(whole(out)) \
 )
@@ -533,7 +533,7 @@ times_opaque(vec sum, vec half)
 
 /* The weights for the columns of a strip */
 #define STRIP_TABLE(table, pairs, n) ((n) >= 1 && (n) <= STRIP && (pairs) >= 1 && (pairs) <= MOST_PAIRS && \
-	PRODUCT(EVEN(n), pairs) >= (uint32_t) (pairs) && PRODUCT(EVEN(n), pairs) <= 1 << 25 && object(table, sizeof(Pair) * PRODUCT(EVEN(n), pairs)))
+	PRODUCT(EVEN(n), pairs) >= (uint32_t) (pairs) && PRODUCT(EVEN(n), pairs) <= 1 << 26 && object(table, sizeof(Pair) * PRODUCT(EVEN(n), pairs)))
 /* A group for them */
 #define NEW_GROUP(out, alpha) object(out, 2 * GROUP_NUMBERS(alpha))
 #define PACKED_COLUMNS(packed, size, table, pairs, n, out, alpha) PROMISE( \
@@ -997,7 +997,7 @@ static void
 spread_weights(Strips *s, Groups g)
 PROMISE(
 	needs(STRIPS_SELF(s) && STRIPS_BEGIN(s) && object(s->partial, 2 * (2 * s->row_pairs + 1)) && object(s->lanes, 16 * s->room))
-	needs(GROUPS_THERE(s, g) && s->window.start >= 0 && s->window.start <= MOST_SAMPLES)
+	needs(GROUPS_THERE(s, g) && s->window.start >= 0 && s->window.start <= MOST_SOURCE)
 	writes(whole(s->lanes))
 )
 {
@@ -1122,7 +1122,7 @@ compare_pixels(const uint8_t *a, const uint8_t *b, int n, int *where)
 STEP int
 same_pixels(const uint8_t *a, const uint8_t *b, int n, int *where)
 PROMISE(
-	needs(n >= 1 && n <= 4 * MOST_SAMPLES && object(a, 4 * n) && object(b, 4 * n) && object(where, sizeof(*where)))
+	needs(n >= 1 && n <= 4 * MOST_SOURCE && object(a, 4 * n) && object(b, 4 * n) && object(where, sizeof(*where)))
 	writes(*where)
 )
 {
@@ -1133,7 +1133,7 @@ PROMISE(
 STEP int
 same_behind(const uint8_t *p, size_t step, int n, int *where)
 PROMISE(
-	needs(n >= 1 && n <= 4 * MOST_SAMPLES && step <= 1 << 16 && object(p, step + 4 * n) && object(where, sizeof(*where)))
+	needs(n >= 1 && n <= 4 * MOST_SOURCE && step <= MOST_ROW_STRIDE && object(p, step + 4 * n) && object(where, sizeof(*where)))
 	writes(*where)
 )
 {
@@ -1145,7 +1145,7 @@ PROMISE(
 STEP void
 compare_rows(const uint8_t *above, const uint8_t *rows, size_t stride, int n, int w, uint64_t *differ)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(above, 4 * w) && n >= 1 && n <= MOST_LINES && SOURCE_ROWS(rows, stride, n, w) && object(differ, 8 * STRIPS_CHUNKS(w)))
+	needs(w >= 1 && w <= MOST_SOURCE && object(above, 4 * w) && n >= 1 && n <= MOST_LINES && SOURCE_ROWS(rows, stride, n, w) && object(differ, 8 * STRIPS_CHUNKS(w)))
 	writes(whole(differ))
 )
 {
@@ -1209,7 +1209,7 @@ PROMISE(
 static uint32_t
 next_four(uint32_t mask, int line, int *row, int16_t *begin)
 PROMISE(
-	needs(mask && mask >> MOST_LINES == 0 && line >= 0 && line <= MOST_SAMPLES && object(row, 4 * sizeof(*row)) && object(begin, 4 * sizeof(*begin)))
+	needs(mask && mask >> MOST_LINES == 0 && line >= 0 && line <= MOST_SOURCE && object(row, 4 * sizeof(*row)) && object(begin, 4 * sizeof(*begin)))
 	writes(whole(row), whole(begin))
 	gives(HAS(mask, row[0]) && HAS(mask, row[1]) && HAS(mask, row[2]) && HAS(mask, row[3]))
 	gives(returned < mask && (returned & ~mask) == 0 && GROUPS(returned) == GROUPS(mask) - 1)
@@ -1242,7 +1242,7 @@ PROMISE(
 static void
 add_wide_strip(Strips *s, int i, int first, const uint32_t *rows, const int16_t *begin)
 PROMISE(
-	needs(PIXEL_STRIPS(s) && s->alpha && object(s->wide, STRIPS_WIDE(s->w)) && i >= 0 && i < s->count && first >= 0 && first <= MOST_SAMPLES)
+	needs(PIXEL_STRIPS(s) && s->alpha && object(s->wide, STRIPS_WIDE(s->w)) && i >= 0 && i < s->count && first >= 0 && first <= MOST_SOURCE)
 	needs(object(rows, 4 * sizeof(*rows)) && rows[0] <= 24 * PADDED(s->w) && rows[1] <= 24 * PADDED(s->w) && rows[2] <= 24 * PADDED(s->w) && rows[3] <= 24 * PADDED(s->w))
 	needs(object(begin, 4 * sizeof(*begin)) && choose(any_strip, i) && HAS_ROOM(s, i, 1))
 	writes(STRIP_CHANGES(s, i))
@@ -1262,7 +1262,7 @@ PROMISE(
 static void
 add_packed_strip(Strips *s, int i, int first, const int16_t *begin)
 PROMISE(
-	needs(PIXEL_STRIPS(s) && object(s->packed, STRIPS_PACKED(s->w)) && i >= 0 && i < s->count && first >= 0 && first <= MOST_SAMPLES && object(begin, 4 * sizeof(*begin)))
+	needs(PIXEL_STRIPS(s) && object(s->packed, STRIPS_PACKED(s->w)) && i >= 0 && i < s->count && first >= 0 && first <= MOST_SOURCE && object(begin, 4 * sizeof(*begin)))
 	needs(choose(any_strip, i) && HAS_ROOM(s, i, 1))
 	writes(STRIP_CHANGES(s, i))
 	gives(ONE_MORE(s, i))
@@ -1286,7 +1286,7 @@ PROMISE(
 static void
 add_packed_strips(Strips *s, int from, int end, int first, const int16_t *begin, int left)
 PROMISE(
-	needs(PIXEL_STRIPS(s) && object(s->packed, STRIPS_PACKED(s->w)) && from >= 0 && from < end && end <= s->count && first >= 0 && first <= MOST_SAMPLES)
+	needs(PIXEL_STRIPS(s) && object(s->packed, STRIPS_PACKED(s->w)) && from >= 0 && from < end && end <= s->count && first >= 0 && first <= MOST_SOURCE)
 	needs(object(begin, 4 * sizeof(*begin)) && left >= 0 && left < MOST_LINES / 4 && ROOM_FROM(s, from, from, end, left))
 	writes(GROUP_CHANGES(s))
 	gives(ROOM_FROM(s, from, end, end, left))
@@ -1306,7 +1306,7 @@ PROMISE(
 static void
 add_wide_strips(Strips *s, int from, int end, int first, const uint32_t *rows, const int16_t *begin, int left)
 PROMISE(
-	needs(PIXEL_STRIPS(s) && s->alpha && object(s->wide, STRIPS_WIDE(s->w)) && from >= 0 && from < end && end <= s->count && first >= 0 && first <= MOST_SAMPLES)
+	needs(PIXEL_STRIPS(s) && s->alpha && object(s->wide, STRIPS_WIDE(s->w)) && from >= 0 && from < end && end <= s->count && first >= 0 && first <= MOST_SOURCE)
 	needs(object(rows, 4 * sizeof(*rows)) && rows[0] <= 24 * PADDED(s->w) && rows[1] <= 24 * PADDED(s->w) && rows[2] <= 24 * PADDED(s->w) && rows[3] <= 24 * PADDED(s->w))
 	needs(object(begin, 4 * sizeof(*begin)) && left >= 0 && left < MOST_LINES / 4 && ROOM_FROM(s, from, from, end, left))
 	writes(GROUP_CHANGES(s))
@@ -1347,7 +1347,7 @@ static void
 add_groups(Strips *s, const uint8_t *rows, size_t stride, int n, uint32_t mask, int from, int end)
 PROMISE(
 	needs(TAKING_ROWS(s) && n >= 1 && n <= MOST_LINES && SOURCE_ROWS(rows, stride, n, s->w) && mask >> n == 0)
-	needs(s->lines >= 0 && s->lines <= MOST_SAMPLES && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
+	needs(s->lines >= 0 && s->lines <= MOST_SOURCE && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
 	needs(from >= 0 && from < end && end <= s->count && ROOM_FROM(s, from, end, end, GROUPS(mask)))
 	writes(s->wait, s->longer, GROUP_CHANGES(s), whole(s->packed); s->alpha: whole(s->wide))
 	gives(s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256 && STRIPS_FIT(s))
@@ -1405,7 +1405,7 @@ static void
 take_rows(Strips *s, const uint8_t *rows, size_t stride, int n)
 PROMISE(
 	needs(TAKING_ROWS(s) && object(s->last, 4 * s->w) && object(s->differ, 8 * STRIPS_CHUNKS(s->w)) && n >= 1 && n <= MOST_LINES && SOURCE_ROWS(rows, stride, n, s->w))
-	needs(STRIPS_FIT(s) && s->lines >= 0 && s->lines <= MOST_SAMPLES - n && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
+	needs(STRIPS_FIT(s) && s->lines >= 0 && s->lines <= MOST_SOURCE - n && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
 	writes(s->lines, s->wait, s->longer, GROUP_CHANGES(s), whole(s->packed), whole(s->last), whole(s->differ); s->alpha: whole(s->wide))
 	gives(STRIPS_FIT(s) && s->lines == before(s->lines) + n && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
 )
@@ -1557,7 +1557,7 @@ rows_of(const Strips *s, int line)
 PROMISE(
 	needs(STRIPS_SELF(s) && s->block.w >= 2 && line >= 0 && line < s->down.from)
 	writes()
-	gives(returned.start >= 0 && returned.end > returned.start && returned.end - returned.start <= s->block.h && returned.start <= MOST_SAMPLES)
+	gives(returned.start >= 0 && returned.end > returned.start && returned.end - returned.start <= s->block.h && returned.start <= MOST_SOURCE)
 )
 {
 	const int h = s->block.h, start = block_start(s->h, h, s->down.from, line);
@@ -1567,7 +1567,7 @@ PROMISE(
 /* Sums with alpha begin here. */
 static void
 start_sums(int16_t *sums, uint32_t n)
-PROMISE(needs(n >= 8 && n % 8 == 0 && n <= 4 * MOST_SAMPLES && object(sums, 2 * n)) writes(whole(sums)))
+PROMISE(needs(n >= 8 && n % 8 == 0 && n <= 4 * MOST_SOURCE && object(sums, 2 * n)) writes(whole(sums)))
 {
 	for (uint32_t x = 0; x < n; x += 8)
 	LOOP(writes(x, whole(sums)) keeps(x <= n && x % 8 == 0) lessens(n - x))
@@ -1640,7 +1640,7 @@ PROMISE(
 	{
 		const uint8_t *const row = rows + row_offset(i, n, stride);
 		const int same = i ? !stride || same_behind(rows + row_offset(i - 1, n, stride), stride, s->w, &s->where) : s->fed && same_pixels(s->last, row, s->w, &s->where);
-		equal[i] = s->equal = same ? between(0, s->equal, MOST_SAMPLES) + 1 : 0;
+		equal[i] = s->equal = same ? between(0, s->equal, MOST_SOURCE) + 1 : 0;
 	}
 }
 
@@ -1709,7 +1709,7 @@ places(uint32_t count, uint32_t room)
 PROMISE(
 	needs(count >= 1 && count <= MOST_SAMPLES / STRIP && room >= 1 && room <= MOST_GROUPS)
 	writes()
-	gives(returned == PRODUCT(count, room) && returned >= 1 && returned <= 1 << 21)
+	gives(returned == PRODUCT(count, room) && returned >= 1 && returned <= 1 << 22)
 )
 {
 	return count * room;
@@ -1719,8 +1719,8 @@ PROMISE(
 static int
 allocate_tables(Strips *s, int pad_x, int pad_y, int lobes)
 PROMISE(
-	needs(object(s, sizeof(Strips)) && s->w >= 1 && s->w <= MOST_SAMPLES && s->h >= 1 && s->h <= MOST_SAMPLES)
-	needs(s->out_w >= 1 && s->out_w <= MOST_SAMPLES && s->out_h >= 1 && s->out_h <= MOST_SAMPLES)
+	needs(object(s, sizeof(Strips)) && s->w >= 1 && s->w <= MOST_SOURCE && s->h >= 1 && s->h <= MOST_SOURCE)
+	needs(s->out_w >= 1 && s->out_w <= MOST_SAMPLES && s->out_h >= 1 && s->out_h <= MOST_SAMPLES && NOT_TOO_SMALL(s->h, s->out_h))
 	needs(pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7 && (lobes == 2 || lobes == 3))
 	writes(s->block, s->blocks, s->down, s->column_pairs, s->row_pairs, s->count, s->room, pointer(s->columns), pointer(s->rows), heap)
 	gives(returned ? STRIPS_SIZES(s) && STRIPS_COLUMNS(s) && PAIR_TABLE(s->rows, s->out_h, s->row_pairs) : OWNED(s->columns) && OWNED(s->rows))
@@ -1749,7 +1749,7 @@ PROMISE(
 static inline void
 many_groups(uint32_t strips, uint32_t room)
 PROMISE(
-	needs(strips <= 1 << 10 && room <= 1 << 12)
+	needs(strips <= 1 << 10 && room <= 1 << 13)
 	writes()
 	gives(PRODUCT(STRIP * strips, 2 * room) == 2 * STRIP * PRODUCT(strips, room))
 )

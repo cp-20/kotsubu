@@ -17,7 +17,7 @@ struct TiffJpeg {
 /* In promises: the reader is behind its start, or there is none, and then all rows are empty. */
 #define TIFF_JPEG(j) (object(j, sizeof(TiffJpeg)) && TIFF_JPEG_STAYS(j))
 #define TIFF_JPEG_STAYS(j) (OWNED((j)->owned) && TIFF_JPEG_READY(j))
-#define TIFF_JPEG_READY(j) ((j)->reader == NULL ? (j)->next >= 0 && (j)->rows == 0 : (j)->next >= 0 && (j)->rows <= MOST_SAMPLES && \
+#define TIFF_JPEG_READY(j) ((j)->reader == NULL ? (j)->next >= 0 && (j)->rows == 0 : (j)->next >= 0 && (j)->rows <= MOST_SOURCE && \
 	object((j)->reader, sizeof(JpegReader)) && READER_INPUT((j)->reader) && SAMPLES_READY((j)->reader) && (j)->bytes == SAMPLES_BYTES((j)->reader))
 /* For the next row. This doesn't mention the block of an old tile, because the data is in there, and object() means different ones. */
 #define TIFF_JPEG_ROWS(j) (object(j, sizeof(TiffJpeg)) && TIFF_JPEG_READY(j))
@@ -305,7 +305,7 @@ same_header(const uint8_t *a, const Header *ha, const uint8_t *b, const Header *
 /* How much memory a file with all strips needs, or 0 if this doesn't work */
 static size_t
 strips_room(const Tiff *t)
-PROMISE(needs(TIFF_FILE(t) && TIFF(t)) writes() gives(returned <= t->size + START_ROOM + 2 * 8192))
+PROMISE(needs(TIFF_FILE(t) && TIFF(t)) writes() gives(returned <= t->size + START_ROOM + 2 * MOST_SOURCE))
 {
 	size_t used = t->tables.count;
 	for (int i = 0; i < t->rows; i++)
@@ -798,7 +798,7 @@ PROMISE(
 int
 tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
 {
-	/* Each strip has at least one of up to 8192 rows, and all samples are together here. So a list with more than
+	/* Each strip has at least one of up to 16384 rows, and all samples are together here. So a list with more than
 	 * 65536 entries, see docs/api.md, isn't one of a picture. */
 	if (t->planar || t->columns > 1 || t->places.count > 65536)
 		return 415;
@@ -848,13 +848,14 @@ PROMISE(
 )
 {
 	*file = NULL;
-	if (t->part_w > 8192 || t->part_h > 8192 || size > MOST_FILE)
+	if (t->part_w > MOST_SAMPLES || t->part_h > MOST_SAMPLES || size > MOST_FILE)
 		return 413;
 	Tiff tile = *t;
 	tile.w = t->part_w;
 	tile.h = t->part_h;
 	tile.columns = tile.rows = tile.orientation = 1;
 	tile.places.count = 0;
+	(void) product(tile.h, tile.w);
 	few_samples(tile.w, tiff_step(t));
 	const Pieces p = { .size = size, .front = size, .at = at };
 	Writer w = { .room = START_ROOM + TABLES_ROOM + 64 + size };

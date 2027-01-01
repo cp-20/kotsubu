@@ -63,7 +63,7 @@ int tiff_part_rows(const Tiff *t, int y)
 PROMISE(
 	needs(object(t, sizeof(Tiff)) && TIFF_SIDES(t) && TIFF_UNITS(t) && y >= 0 && y < t->h)
 	writes()
-	gives(returned >= 1 && returned <= 8192)
+	gives(returned >= 1 && returned <= MOST_SOURCE)
 );
 
 /* Get the memory for all parts of a plane. Up to `batch` rows are decompressed at a time.
@@ -98,7 +98,7 @@ PROMISE(
 /* Start with so many rows of a part. */
 int tiff_rows_start(TiffRows *r, uint32_t part, int rows)
 PROMISE(
-	needs(object(r, sizeof(TiffRows)) && TIFF_FILE(r->t) && TIFF(r->t) && rows >= 1 && rows <= 8192)
+	needs(object(r, sizeof(TiffRows)) && TIFF_FILE(r->t) && TIFF(r->t) && rows >= 1 && rows <= MOST_SOURCE)
 	needs(TIFF_JOINED(r->t))
 	needs(ZLIB_TABLES_RIGHT)
 	needs_rows(r)

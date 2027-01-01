@@ -65,7 +65,7 @@ follow(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
 
 #define zlib_new() ((ZlibReader *) allotted(1))
 #define png_orientation(data, size) 0
-#define dimensions_limit(img, w, h, most) 0
+#define dimensions_limit(img, w, h, most) ((img)->part = (Rect) { 0, 0, (w), (h) }, (img)->width = (w), (img)->height = (h), 0)
 #define prepare(img, w, h, orientation, alpha) 0
 #define from_pixels(img, w, h, orientation, alpha) (alpha)
 #define resize_rows(filter, rows, stride, count, out) follow(filter, rows, stride, count, out)

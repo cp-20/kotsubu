@@ -253,7 +253,7 @@ static void
 put_cut(Plane *p, const uint8_t *rows, int stride, int room, int first, int end, int left, int top)
 PROMISE(
 	needs(PLANE(p) && PLANE_OUT(p) && first >= 0 && first <= end && end <= 1 << 14 && end - first <= room && room >= 1 && room <= 1 << 14)
-	needs(left >= 0 && left <= MOST_SAMPLES && top >= 0 && top <= MOST_SAMPLES && (p->done == p->h || first <= top || first - top <= p->window.start))
+	needs(left >= 0 && left <= MOST_SOURCE && top >= 0 && top <= MOST_SOURCE && (p->done == p->h || first <= top || first - top <= p->window.start))
 	needs(stride >= left + p->from + 15 && stride <= 1 << 15 && PRODUCT(room, stride) <= 1 << 29 && object(rows, PRODUCT(room, stride) + stride))
 	writes(p->done, p->window, whole(p->out); IF_ANY(p->sums); IF_ANY(p->lines))
 	gives(WAITS(p, ROWS_KNOWN(p, end, top)))
@@ -286,7 +286,7 @@ PROMISE(
 #define IF_BUFFERS(p) IF_ANY(p->sums); IF_ANY(p->lines)
 
 /* Two columns and rows share a color, so a part begins with both. */
-#define PART_BEGINS(part) ((part).x >= 0 && (part).x <= MOST_SAMPLES && (part).x % 2 == 0 && (part).y >= 0 && (part).y <= MOST_SAMPLES && (part).y % 2 == 0)
+#define PART_BEGINS(part) ((part).x >= 0 && (part).x <= MOST_SOURCE && (part).x % 2 == 0 && (part).y >= 0 && (part).y <= MOST_SOURCE && (part).y % 2 == 0)
 
 /* Reduce the next rows of a color. */
 static void
@@ -354,7 +354,7 @@ static int
 read_planes(const uint8_t *file, const WebpPicture *p, Rect part, int plain, Plane *light, Plane *blue, Plane *red)
 PROMISE(
 	needs(object(p, sizeof(*p)) && PICTURE(*p, 1 << 28) && object(file, p->data.at + p->data.size))
-	needs(p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES && PLANES_PART(part, p->w, p->h) && THREE_PLANES(light, blue, red, part.w, part.h))
+	needs(p->w <= MOST_SOURCE && p->h <= MOST_SOURCE && PLANES_PART(part, p->w, p->h) && THREE_PLANES(light, blue, red, part.w, part.h))
 	writes(heap, ALL_CHANGED(light, blue, red))
 )
 {

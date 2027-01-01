@@ -26,12 +26,12 @@ anything(png_held);
 
 #define PNG_CHANGE(r, field, old) ((r)->field - old((r)->field))
 /* The window is shorter than 2^19 bytes. Even for the widest rows
- * (stride <= 65537), the product below must fit in 32 bits. */
+ * (stride <= 131073), the product below must fit in 32 bits. */
 #define PNG_PROCESSED(r, old) ( \
 	(r)->row >= old((r)->row) && (r)->left <= old((r)->left) && \
 	PNG_CHANGE(r, row, old) == old((r)->left) - (r)->left && \
 	PNG_CHANGE(r, y, old) <= PNG_CHANGE(r, row, old) && \
-	((r)->stride < 8192 || PNG_CHANGE(r, y, old) <= 32768) && \
+	((r)->stride < 8192 || PNG_CHANGE(r, y, old) <= 16384) && \
 	PNG_CHANGE(r, waiting, old) <= PNG_CHANGE(r, y, old) && \
 	PNG_CHANGE(r, again, old) <= PNG_CHANGE(r, y, old) && \
 	PNG_CHANGE(r, waiting, old) + PNG_CHANGE(r, again, old) == PNG_CHANGE(r, y, old) && \

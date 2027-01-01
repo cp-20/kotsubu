@@ -32,11 +32,7 @@ enum {
 enum {
 	/* The entry of an item has this many bytes at least. */
 	LEAST_ITEM = 20,
-#ifdef HEIC
 	LONGEST = 16384,
-#else
-	LONGEST = 8192,
-#endif
 	MOST_ITEMS = 1 << 16, MOST_FRAMES = 2000,
 	/* The start of the description of the frames, before its properties */
 	DESCRIPTION = 78,

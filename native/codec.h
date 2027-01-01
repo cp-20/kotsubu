@@ -136,12 +136,12 @@ PROMISE(needs(object(config, sizeof(Settings))) writes())
 	return config->exactness != LOSSLESS_NEVER && (config->quality >= FINE_QUALITY || config->colors == COLORS_FINE);
 }
 
-/* In promises: how long the sides of a source can be. Only those of the largest JPEG files are longer than those of a result. */
-#define SOURCE_SIDE(pixels) ((pixels) == MOST_LARGE_JPEG_PIXELS ? 2 * MOST_SAMPLES : MOST_SAMPLES)
+/* In promises: how long the sides of a source can be. Those of an animation and of a BMP file aren't longer than those of a result. */
+#define SOURCE_SIDE(pixels) ((pixels) > MOST_PIXELS ? MOST_SOURCE : MOST_SAMPLES)
 /* And why a picture with these sides gets 413. docs/api.md has the same numbers. Unless the source is
  * too large, the size of the result is already there. */
 #define SIZE_TOO_LARGE(img, w, h, pixels) ((w) > SOURCE_SIDE(pixels) || (h) > SOURCE_SIDE(pixels) || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
-	((pixels) == MOST_LARGE_JPEG_PIXELS && ((img)->width > MOST_SAMPLES || (img)->height > MOST_SAMPLES)) || RESULT_TOO_LARGE(img))
+	((pixels) > MOST_PIXELS && ((img)->width > MOST_SAMPLES || (img)->height > MOST_SAMPLES)) || RESULT_TOO_LARGE(img))
 #define RESULT_TOO_LARGE(img) ((uint32_t) (img)->width * (uint32_t) (img)->height > (uint32_t) ((img)->lossless ? MOST_LOSSLESS : MOST_RESULT))
 /* A result is never larger than its source. So a source with fewer pixels than any limit never gets 413. */
 #define SOURCE_TOO_LARGE(w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
@@ -150,7 +150,7 @@ PROMISE(needs(object(config, sizeof(Settings))) writes())
 #define FINDS_SIDES(img) (img)->source_w, (img)->source_h, (img)->width, (img)->height, (img)->resized, (img)->part, (img)->cut
 #define TURN_OF(img) (img)->transpose, (img)->orientation
 /* The part of a picture with w x h pixels that stays. The result never has more pixels in any direction. */
-#define STAYS_IN(img, w_, h_) ((img)->part.w >= 1 && (img)->part.h >= 1 && IN_CANVAS((img)->part, w_, h_) && (w_) <= 2 * MOST_SAMPLES && (h_) <= 2 * MOST_SAMPLES && \
+#define STAYS_IN(img, w_, h_) ((img)->part.w >= 1 && (img)->part.h >= 1 && IN_CANVAS((img)->part, w_, h_) && (w_) <= MOST_SOURCE && (h_) <= MOST_SOURCE && \
 	((img)->cut || PART_WHOLE(img, w_, h_)))
 #define PART_WHOLE(img, w_, h_) ((img)->part.x == 0 && (img)->part.y == 0 && (img)->part.w == (w_) && (img)->part.h == (h_))
 /* Check the size of the source, and choose that of the result. Returns 0, 413 if one of them is too large, or 422 if a
@@ -160,6 +160,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && pixels >= 1)
 	writes(FINDS_SIDES(img))
 	gives(returned || (w >= 1 && w <= SOURCE_SIDE(pixels) && h >= 1 && h <= SOURCE_SIDE(pixels) && SIDES(img)))
+	gives(returned || pixels > 1 << 26 || PRODUCT(w, h) <= 1 << 26)
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, pixels))
@@ -261,8 +262,8 @@ PROMISE(
 /* Only this part of a picture with w columns stays, at the start of the same memory. */
 void keep_part(uint32_t *pixels, int w, Rect part)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && part.w >= 1 && part.w <= w && part.x >= 0 && part.x <= w - part.w)
-	needs(part.h >= 1 && part.h <= MOST_SAMPLES && part.y >= 0 && part.y <= MOST_SAMPLES - part.h)
+	needs(w >= 1 && w <= MOST_SOURCE && part.w >= 1 && part.w <= w && part.x >= 0 && part.x <= w - part.w)
+	needs(part.h >= 1 && part.h <= MOST_SOURCE && part.y >= 0 && part.y <= MOST_SOURCE - part.h)
 	needs(PRODUCT(part.y + part.h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(part.y + part.h, w)))
 	writes(whole(pixels))
 );
@@ -271,7 +272,7 @@ PROMISE(
 int from_pixels(Image *img, int w, int h, int orientation, int alpha)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
-	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
+	needs(w >= 1 && w <= MOST_SOURCE && h >= 1 && h <= MOST_SOURCE)
 	needs(PRODUCT(w, h) <= 1 << 26 && object(img->scratch, 4 * PRODUCT(w, h)))
 	needs(!img->cut || STAYS_IN(img, w, h))
 	writes(img->width, img->height, img->kernel, img->cut, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap; img->cut: whole(img->scratch))

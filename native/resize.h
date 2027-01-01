@@ -118,13 +118,13 @@ typedef struct Filter {
 #define FILTER_STRIPS(f) (STRIPS((f)->strips) && (f)->strips->w == (f)->w && (f)->strips->h == (f)->h && \
 	(f)->strips->out_w == (f)->out_w && (f)->strips->out_h == (f)->out_h)
 
-#define FILTER_SIDES(f) ((f)->out_w >= 1 && (f)->out_w <= (f)->w && (f)->w <= MOST_SAMPLES && \
-	(f)->out_h >= 1 && (f)->out_h <= (f)->h && (f)->h <= MOST_SAMPLES && (f)->orientation >= 1 && (f)->orientation <= 8)
+#define FILTER_SIDES(f) ((f)->out_w >= 1 && (f)->out_w <= (f)->w && (f)->out_w <= MOST_SAMPLES && (f)->w <= MOST_SOURCE && \
+	(f)->out_h >= 1 && (f)->out_h <= (f)->h && (f)->out_h <= MOST_SAMPLES && (f)->h <= MOST_SOURCE && NOT_TOO_SMALL((f)->w, (f)->out_w) && NOT_TOO_SMALL((f)->h, (f)->out_h) && (f)->orientation >= 1 && (f)->orientation <= 8)
 #define COLUMN_GROUPS(columns, w) ((columns).start >= 0 && (columns).start < (columns).end && (columns).end <= (w) && \
 	(columns).start % 4 == 0 && ((columns).end % 4 == 0 || (columns).end == (w)))
 /* So many pixels are in the rows that come. */
 #define FILTER_ACROSS(f) ((f)->left + (f)->w)
-#define FILTER_SIZES(f) (FILTER_SIDES(f) && (f)->left >= 0 && (f)->left <= MOST_SAMPLES - (f)->w && (f)->way >= WAY_COPY && (f)->way <= WAY_LANCZOS && \
+#define FILTER_SIZES(f) (FILTER_SIDES(f) && (f)->left >= 0 && (f)->left <= MOST_SOURCE - (f)->w && (f)->way >= WAY_COPY && (f)->way <= WAY_LANCZOS && \
 	((f)->way != WAY_COPY || ((f)->w == (f)->out_w && (f)->h == (f)->out_h)) && \
 	((f)->way != WAY_HALF || ((f)->w == 2 * (f)->out_w && (f)->h == 2 * (f)->out_h)) && \
 	((f)->way != WAY_AREA || (AREAS((f)->x) && AREAS((f)->y) && (f)->y.src == (f)->h && (f)->y.dst == (f)->out_h)))

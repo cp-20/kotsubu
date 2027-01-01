@@ -7,9 +7,9 @@
 
 /* In promises: what a reader for the rows of `t` has */
 #define IS_TURNED(t) ((t)->reversed && !IS_JPEG(t))
-enum { TIFF_MOST_BYTES = 1 << 28 };
+enum { TIFF_MOST_BYTES = 1 << 29 };
 #define ROWS_SIZES(r, t) ((r)->all <= TIFF_MOST_BYTES && (r)->most >= (t)->row_bytes && (r)->most <= TIFF_MOST_BATCH * 2 * TIFF_MOST_ROW && \
-	(r)->most_data <= (t)->size && (r)->end <= TIFF_MOST_BYTES && (IS_DEFLATE(t) || (r)->end == (r)->most))
+	(r)->most_data <= (t)->size && (r)->end <= ZLIB_MOST && (IS_DEFLATE(t) || (r)->end == (r)->most))
 #define with_rows(so, r, t) \
 	with_space(so, r, t) \
 	with_decoder(so, r, t) \

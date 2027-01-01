@@ -77,7 +77,7 @@ export default [
     ["the screen of a movie can have another size", "webp.c", "movie_screen", "m->leaves && m->width == img->width && m->height == img->height ?", "m->leaves ?", value],
     ["a canvas for video has the words of one for pixels", "gif-reader.c", "gif_to_video", "	set_words(g);\n	return 1;", "	return 1;", value],
     ["clear rows begin at another column", "resize.c", "add_group", "add_part(rows + 4 * from,", "add_part(rows + 4 * whole,", some],
-    ["a wide column takes just the midpoints", "areas.c", "areas_axis", "most < MOST_SAMPLES && src > AREA_ROWS * dst", "src > AREA_ROWS * dst", value],
+    ["a wide column takes just the midpoints", "areas.c", "areas_axis", "most < MOST_SOURCE && src > AREA_ROWS * dst", "src > AREA_ROWS * dst", value],
     ["a row of exactly 64 samples counts as sparse", "areas.c", "areas_axis", "src > AREA_ROWS * dst", "src >= AREA_ROWS * dst", value],
     ["a new pair has its first weight in the second place", "areas.c", "area_pairs", "out[pairs - 1].weight[j - open] = weight;", "out[pairs - 1].weight[1 - (j - open)] = weight;", value],
     // Requests for memory that succeed, but not for these sizes

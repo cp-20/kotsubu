@@ -81,7 +81,7 @@ export const NEVER = [
     ["resize_new", "false: (local.get $4)", ALLOCATED],
     ["resize_new", "false: (local.get $8)", DIMENSIONS],
     ["resize_new", "false: (local.get $9)", DIMENSIONS],
-    ["resize_new", "false: (i32.le_s (local.tee * (i32.div_s (local.get *) (local.get *))) (i32.const 16384))", "The width divided by its common divisor with the output width is at most MOST_SAMPLES, or 8192."],
+    ["resize_new", "false: (i32.le_s (local.tee * (i32.div_s (local.get *) (local.get *))) (i32.const 16384))", "The width divided by its common divisor with the output width is at most MOST_SOURCE, or 16384."],
     ["resize_new", "false: (i32.eqz (local.tee * (i32.load offset=92 (local.get *))))", "A new filter has no saved rows. Only resize_repeats can add them later."],
     ["resize_new", "true: (i32.le_s (local.tee * (i32.mul (i32.load offset=68 *) (i32.and *)) (i32.const 0))", "areas_table gives at least one pair for every column. The padded width is positive, and the product fits."],
     ["resize_update", "false: (i32.ne (local.tee * (i32.load offset=24 (local.get *))) (i32.const 3))", AVERAGES],

@@ -573,7 +573,7 @@ choose_less(Reader *r)
 	const int sides = (cut_x ? 0 : f->x | f->w) | (cut_y ? 0 : f->y | f->h) | (p->across > 1 ? p->cell_w >> 3 | (p->cell_w & 7) : 0) | (p->cell_h < p->h ? p->cell_h : 0);
 	int less = 0;
 	while (!r->translucent && !r->pile && less < 2 && !(sides & ((2 << less) - 1))) {
-		/* The resizer can't take longer rows. */
+		/* The resizer can take longer rows, but needs less memory for averages of them. */
 		const int more = less + (f->w >> less > MOST_SAMPLES || f->h >> less > MOST_SAMPLES ? 1 : 2);
 		if (r->out_w << more > f->w || r->out_h << more > f->h)
 			break;
@@ -746,9 +746,9 @@ readable(int w, int h)
 {
 #ifdef HEIC
 	/* As many pixels as in a JPEG file, because cameras make these, too */
-	return acceptable_large(w, h);
+	return acceptable_large(w, h, MOST_LARGE_JPEG_PIXELS);
 #else
-	return acceptable(w, h, MOST_PIXELS);
+	return acceptable_large(w, h, MOST_STILL_PIXELS);
 #endif
 }
 

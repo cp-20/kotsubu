@@ -73,6 +73,9 @@ structure Sizes : Prop where
   /-- Pictures have 1 to 8192 pixels in both directions, and not too many. -/
   pictures : ∀ w h pixels : Nat, acceptable w h pixels = 1 ↔
     1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192 ∧ w * h ≤ pixels
+  /-- The sides of some still pictures can be longer, see `Limit`. -/
+  largePictures : ∀ w h pixels : Nat, acceptableLarge w h pixels = 1 ↔
+    1 ≤ w ∧ w ≤ 16384 ∧ 1 ≤ h ∧ h ≤ 16384 ∧ w * h ≤ pixels
   /-- Animations have up to 2000 frames, whose sums of pixels are limited. -/
   animations : ∀ frames pixels results : Nat, acceptableFrames frames pixels results = 1 ↔
     1 ≤ frames ∧ frames ≤ 2000 ∧ pixels ≤ mostFramePixels ∧ results ≤ mostFrameResults
@@ -114,21 +117,21 @@ structure Sizes : Prop where
     side.cutW = r.cutH ∧ side.cutH = r.cutW ∧ side.outW = r.outH ∧ side.outH = r.outW
   /-- The resizer accepts every picture that the readers accept, for each box and
       orientation. resize_new() fails if it doesn't, or if there is no memory. -/
-  resizes : ∀ (r : Request) (pixels orientation : Nat), acceptable r.w r.h pixels = 1 →
-    1 ≤ orientation → orientation ≤ 8 → resizable r.cutW r.cutH r.outW r.outH orientation 0 0 = 1
+  resizes : ∀ (r : Request) (pixels orientation : Nat), acceptableLarge r.w r.h pixels = 1 →
+    r.outW ≤ 8192 ∧ r.cutW ≤ 8192 * r.outW → r.outH ≤ 8192 ∧ r.cutH ≤ 8192 * r.outH → 1 ≤ orientation → orientation ≤ 8 → resizable r.cutW r.cutH r.outW r.outH orientation 0 0 = 1
   /-- The same is true for a JPEG picture that was reduced while decoding, with any
       number of samples from the least one to 8: jpeg_scale() takes the next one
       that the reader has a transform for, or 8. -/
-  resizesReduced : ∀ (r : Request) (pixels orientation samples : Nat), acceptable r.w r.h pixels = 1 →
-    1 ≤ orientation → orientation ≤ 8 → leastSamples r.cutW r.cutH r.outW r.outH ≤ samples → samples ≤ 8 →
+  resizesReduced : ∀ (r : Request) (pixels orientation samples : Nat), acceptableLarge r.w r.h pixels = 1 →
+    r.outW ≤ 8192 ∧ r.cutW ≤ 8192 * r.outW → r.outH ≤ 8192 ∧ r.cutH ≤ 8192 * r.outH → 1 ≤ orientation → orientation ≤ 8 → leastSamples r.cutW r.cutH r.outW r.outH ≤ samples → samples ≤ 8 →
     resizable (reduced r.cutW samples) (reduced r.cutH samples) r.outW r.outH orientation
       (padding r.cutW samples) (padding r.cutH samples) = 1
   /-- That one is in the same range, and the reader has a transform for it. -/
-  transform : ∀ (r : Request) (pixels : Nat), acceptable r.w r.h pixels = 1 →
+  transform : ∀ (r : Request) (pixels : Nat), acceptableLarge r.w r.h pixels = 1 →
     let least := leastSamples r.cutW r.cutH r.outW r.outH
     least ≤ nextSamples least ∧ nextSamples least ∈ [1, 2, 4, 8]
   /-- With the least number, or more, no new pixel is smaller than a sample. -/
-  samples : ∀ (r : Request) (pixels samples : Nat), acceptable r.w r.h pixels = 1 →
+  samples : ∀ (r : Request) (pixels samples : Nat), acceptableLarge r.w r.h pixels = 1 →
     leastSamples r.cutW r.cutH r.outW r.outH ≤ samples → 8 * r.outW ≤ r.cutW * samples ∧ 8 * r.outH ≤ r.cutH * samples
 
 /- ---- Numbers in C ---- -/
@@ -163,9 +166,9 @@ instance : Number Checked where
 def int (n : Nat) : Checked := ⟨n, n < 2 ^ 31⟩
 
 def anyInt (n : Nat) : Prop := n < 2 ^ 31
+/-- The side of a result, and of a source -/
 def aSide (n : Nat) : Prop := 1 ≤ n ∧ n ≤ 8192
-/-- One of a source, which can be longer if it's a large JPEG file -/
-def aSourceSide (n : Nat) : Prop := 1 ≤ n ∧ n ≤ 16384
+def aSource (n : Nat) : Prop := 1 ≤ n ∧ n ≤ 16384
 
 /-- C calculates what the claims are about: the values are the same as for natural
     numbers, and no step overflows. Files can claim to have a picture of any size.
@@ -174,39 +177,42 @@ structure Exact : Prop where
   acceptable : ∀ w h pixels, anyInt w → anyInt h → anyInt pixels →
     (Rules.acceptable (int w) (int h) (int pixels)).ok ∧
     (Rules.acceptable (int w) (int h) (int pixels)).value = Rules.acceptable w h pixels
+  acceptableLarge : ∀ w h pixels, anyInt w → anyInt h → anyInt pixels →
+    (Rules.acceptableLarge (int w) (int h) (int pixels)).ok ∧
+    (Rules.acceptableLarge (int w) (int h) (int pixels)).value = Rules.acceptableLarge w h pixels
   addFrame : ∀ sum canvas part most, sum ≤ most + 1 → canvas ≤ 2 ^ 26 → part ≤ canvas → most ≤ 2 ^ 29 →
     (Rules.addFrame (int sum) (int canvas) (int part) (int most)).ok ∧
     (Rules.addFrame (int sum) (int canvas) (int part) (int most)).value = Rules.addFrame sum canvas part most
   acceptableFrames : ∀ frames pixels results, anyInt frames → anyInt pixels → anyInt results →
     (Rules.acceptableFrames (int frames) (int pixels) (int results)).ok ∧
     (Rules.acceptableFrames (int frames) (int pixels) (int results)).value = Rules.acceptableFrames frames pixels results
-  acceptablePictures : ∀ frames w h outW outH, anyInt frames → aSide w → aSide h → aSide outW → aSide outH →
+  acceptablePictures : ∀ frames w h outW outH, anyInt frames → aSource w → aSource h → aSource outW → aSource outH →
     (Rules.acceptablePictures (int frames) (int w) (int h) (int outW) (int outH)).ok ∧
     (Rules.acceptablePictures (int frames) (int w) (int h) (int outW) (int outH)).value =
       Rules.acceptablePictures frames w h outW outH
   bounded : ∀ side bound, anyInt side → anyInt bound →
     (Rules.bounded (int side) (int bound)).ok ∧ (Rules.bounded (int side) (int bound)).value = Rules.bounded side bound
-  fitWidth : ∀ w h x y, aSide w → aSide h → aSide x → aSide y →
+  fitWidth : ∀ w h x y, aSource w → aSource h → aSource x → aSource y →
     (Rules.fitWidth (int w) (int h) (int x) (int y)).ok ∧
     (Rules.fitWidth (int w) (int h) (int x) (int y)).value = Rules.fitWidth w h x y
-  fitHeight : ∀ w h x y, aSide w → aSide h → aSide x → aSide y →
+  fitHeight : ∀ w h x y, aSource w → aSource h → aSource x → aSource y →
     (Rules.fitHeight (int w) (int h) (int x) (int y)).ok ∧
     (Rules.fitHeight (int w) (int h) (int x) (int y)).value = Rules.fitHeight w h x y
-  partSide : ∀ w h x y, aSourceSide w → aSourceSide h → aSide x → aSide y →
+  partSide : ∀ w h x y, aSource w → aSource h → aSide x → aSide y →
     (Rules.partSide (int w) (int h) (int x) (int y)).ok ∧
     (Rules.partSide (int w) (int h) (int x) (int y)).value = Rules.partSide w h x y
-  partBegins : ∀ side part place, aSourceSide side → part ≤ side → place ≤ 65536 →
+  partBegins : ∀ side part place, aSource side → part ≤ side → place ≤ 65536 →
     (Rules.partBegins (int side) (int part) (int place)).ok ∧
     (Rules.partBegins (int side) (int part) (int place)).value = Rules.partBegins side part place
-  leastSamples : ∀ w h outW outH, aSide w → aSide h → aSide outW → aSide outH →
+  leastSamples : ∀ w h outW outH, aSource w → aSource h → aSource outW → aSource outH →
     (Rules.leastSamples (int w) (int h) (int outW) (int outH)).ok ∧
     (Rules.leastSamples (int w) (int h) (int outW) (int outH)).value = Rules.leastSamples w h outW outH
   nextSamples : ∀ least, anyInt least →
     (Rules.nextSamples (int least)).ok ∧ (Rules.nextSamples (int least)).value = Rules.nextSamples least
-  reduced : ∀ side samples, aSide side → samples ≤ 8 →
+  reduced : ∀ side samples, aSource side → samples ≤ 8 →
     (Rules.reduced (int side) (int samples)).ok ∧
     (Rules.reduced (int side) (int samples)).value = Rules.reduced side samples
-  padding : ∀ side samples, aSide side → samples ≤ 8 →
+  padding : ∀ side samples, aSource side → samples ≤ 8 →
     (Rules.padding (int side) (int samples)).ok ∧
     (Rules.padding (int side) (int samples)).value = Rules.padding side samples
   resizable : ∀ w h outW outH orientation padX padY, anyInt w → anyInt h → anyInt outW → anyInt outH →
@@ -214,7 +220,7 @@ structure Exact : Prop where
     (Rules.resizable (int w) (int h) (int outW) (int outH) (int orientation) (int padX) (int padY)).ok ∧
     (Rules.resizable (int w) (int h) (int outW) (int outH) (int orientation) (int padX) (int padY)).value =
       Rules.resizable w h outW outH orientation padX padY
-  largestFrame : ∀ w h, aSide w → aSide h →
+  largestFrame : ∀ w h, aSource w → aSource h →
     (Rules.largestFrame (int w) (int h)).ok ∧ (Rules.largestFrame (int w) (int h)).value = Rules.largestFrame w h
 
 /- ---- What malloc() does ---- -/
@@ -378,8 +384,8 @@ structure Memories : Prop where
   /-- With more than 128 scans -/
   rareJpeg : ∀ r : Request, r.Accepted Limit.rareJpeg.always →
     Reads r.bytes r (readRareJpeg r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
-  webp : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readWebp r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
-  gif : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readGif r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
+  webp : ∀ r : Request, r.Accepted Limit.webpStill.always → Reads r.bytes r (readWebp r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
+  gif : ∀ r : Request, r.Accepted Limit.gifStill.always → Reads r.bytes r (readGif r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   bmp : ∀ r : Request, r.Accepted Limit.bmp.always → Reads r.bytes r (readBmp r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   /-- With one frame -/
   apng : ∀ r : Request, r.Accepted Limit.apng.always → Reads r.bytes r (readApng r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)

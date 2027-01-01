@@ -42,7 +42,7 @@ def pngInfoRefusesHeader (any : Any) (s : State) (data : Nat → Nat) (n : Nat) 
   else
     let w : Nat := ((((((((16777216 * (data 0)) % 2 ^ 32) + ((65536 * (data 1)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (data 2)) % 2 ^ 32)) % 2 ^ 32) + (data 3)) % 2 ^ 32)
     let h : Nat := ((((((((16777216 * (data 4)) % 2 ^ 32) + ((65536 * (data 5)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (data 6)) % 2 ^ 32)) % 2 ^ 32) + (data 7)) % 2 ^ 32)
-    ((if ((decide (w > 8192)) || (decide (h > 8192))) then 413 else ((if ((!(w != 0)) || (!(h != 0))) then 422 else 0) : Int)) : Int)
+    ((if ((decide (w > 16384)) || (decide (h > 16384))) then 413 else ((if ((!(w != 0)) || (!(h != 0))) then 422 else 0) : Int)) : Int)
 
 /-- png_info_colors() -/
 def pngInfoColors (any : Any) (s : State) (depth : Nat) : Nat :=

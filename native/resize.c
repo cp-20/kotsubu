@@ -32,8 +32,8 @@ enum {
 INLINE vec
 column(const int16_t *row, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, vec total)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && pairs >= 1 && pairs <= MOST_PAIRS && object(row, AREA_ROW(w, pairs)))
-	needs(all <= 1 << 25 && object(table, sizeof(Pair) * all) && PLACED(table, all, w, 8) && pairs <= all)
+	needs(w >= 1 && w <= MOST_SOURCE && pairs >= 1 && pairs <= MOST_PAIRS && object(row, AREA_ROW(w, pairs)))
+	needs(all <= 1 << 26 && object(table, sizeof(Pair) * all) && PLACED(table, all, w, 8) && pairs <= all)
 	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, pairs, table, all))
 	writes(pointer(*at))
 	gives(points(*at, before(*at) + pairs))
@@ -63,8 +63,8 @@ PROMISE(
 INLINE vec
 column_in_order(const int16_t *row, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, vec total)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && pairs >= 1 && pairs <= MOST_PAIRS && object(row, AREA_ROW(w, pairs)))
-	needs(all <= 1 << 25 && object(table, sizeof(Pair) * all) && PLACED(table, all, w, 8) && pairs <= all)
+	needs(w >= 1 && w <= MOST_SOURCE && pairs >= 1 && pairs <= MOST_PAIRS && object(row, AREA_ROW(w, pairs)))
+	needs(all <= 1 << 26 && object(table, sizeof(Pair) * all) && PLACED(table, all, w, 8) && pairs <= all)
 	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, pairs, table, all))
 	writes(pointer(*at))
 	gives(points(*at, before(*at) + pairs))
@@ -111,7 +111,7 @@ half4(vec a0, vec a1, vec b0, vec b1, const HalfConstants *k)
  * first row can be a copy in `held`. If that is NULL, the second one begins
  * `stride` bytes behind the first one. */
 #define HALVES_ROWS(rows, held, stride, out, n) PROMISE( \
-	needs((n) >= 0 && (n) <= MOST_SAMPLES / 2 && (n) % 4 == 0 && (stride) <= 1 << 16 && object(out, 4 * (n))) \
+	needs((n) >= 0 && (n) <= MOST_SOURCE / 2 && (n) % 4 == 0 && (stride) <= MOST_ROW_STRIDE && object(out, 4 * (n))) \
 	needs((held) ? object(held, 8 * (n)) && object(rows, 8 * (n)) : object(rows, (stride) + 8 * (n))) \
 	writes(whole(out)) \
 )
@@ -199,7 +199,7 @@ HALVES_ROWS(rows, held, stride, out, n)
  * sums of 16 bits. The rows begin at these offsets. */
 #define ADDS_ROWS(rows, at, weights, sums, w) PROMISE(ADDING_ROWS(rows, at, weights, sums, w))
 #define ADDING_ROWS(rows, at, weights, sums, w) \
-	needs((w) >= 0 && (w) <= MOST_SAMPLES && (w) % 4 == 0 && object(at, 4 * sizeof(*(at))) && object(weights, 4 * sizeof(*(weights)))) \
+	needs((w) >= 0 && (w) <= MOST_SOURCE && (w) % 4 == 0 && object(at, 4 * sizeof(*(at))) && object(weights, 4 * sizeof(*(weights)))) \
 	needs((at)[0] <= 1 << 29 && (at)[1] <= 1 << 29 && (at)[2] <= 1 << 29 && (at)[3] <= 1 << 29) \
 	needs(object(rows, LARGER(LARGER((at)[0], (at)[1]), LARGER((at)[2], (at)[3])) + 4 * (w)) && object(sums, 8 * (w))) \
 	writes(whole(sums))
@@ -395,7 +395,7 @@ dot_rows(const uint8_t *rows, size_t stride, int count, const int16_t *weights, 
 #define DOT_ROWS(name, n) STEP int \
 name(const uint8_t *rows, size_t stride, int count, const int16_t *weights, int16_t *sums, int w, int start) \
 PROMISE( \
-	needs(w >= 0 && w <= MOST_SAMPLES && w % 4 == 0 && count >= 1 && count <= n) \
+	needs(w >= 0 && w <= MOST_SOURCE && w % 4 == 0 && count >= 1 && count <= n) \
 	needs(SOURCE_ROWS(rows, stride, count, w) && object(weights, MOST_DOTS * sizeof(*weights)) && object(sums, 8 * w)) \
 	needs(every(i, MOST_DOTS, weights[i] >= 0 && weights[i] <= SMALL_WEIGHT)) \
 	writes(whole(sums)) \
@@ -496,7 +496,7 @@ ADDS_ROWS(rows, at, weights, sums, w)
 STEP void
 add_clear_again(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start, int again)
 PROMISE(
-	needs(again >= 1 && again <= MOST_SAMPLES)
+	needs(again >= 1 && again <= MOST_SOURCE)
 	ADDING_ROWS(rows, at, weights, sums, w)
 )
 {
@@ -555,7 +555,7 @@ add_group(Filter *f, const uint8_t *rows, size_t stride, int count, const Group 
 PROMISE(
 	needs(AREA_FILTER(f) && AREA_TOTAL(f) && count >= 1 && SOURCE_ROWS(rows, stride, count, f->w))
 	needs(object(g, sizeof(*g)) && GROUP(*g, count) && (g->n == 1 || g->n == 2 || g->n == 4) && g->sum <= f->y.most - f->total)
-	needs(clear >= MASKED && clear <= MOST_SAMPLES)
+	needs(clear >= MASKED && clear <= MOST_SOURCE)
 	writes(whole(f->sums), f->total)
 	gives(f->total == before(f->total) + before(g->sum))
 )
@@ -579,7 +579,7 @@ PROMISE(
  * have only 0 and 255 for alpha, but need to discard hidden colors. */
 STEP int
 row_kind(const uint8_t *row, int w)
-PROMISE(needs(w >= 1 && w <= MOST_SAMPLES && object(row, 4 * w)) writes())
+PROMISE(needs(w >= 1 && w <= MOST_SOURCE && object(row, 4 * w)) writes())
 {
 	const vec opaque = SPLAT32(0xff000000), zero = wasm_i32x4_const(0, 0, 0, 0);
 	/* Most rows are opaque. Stop at the first group that isn't. */
@@ -940,7 +940,7 @@ PROMISE(needs(AREA_COLUMNS(f)) writes(whole(f->line)))
 static inline uint32_t
 pixel_place(int x, int line, int w, int h, int orientation)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && x >= 0 && x < w && line >= 0 && line < h)
+	needs(w >= 1 && w <= MOST_SOURCE && h >= 1 && h <= MOST_SOURCE && x >= 0 && x < w && line >= 0 && line < h)
 	needs(orientation >= 1 && orientation <= 8)
 	writes()
 	gives(returned < PRODUCT(w, h) && returned == PLACE(x, line, w, h, orientation))
@@ -1039,7 +1039,7 @@ static void
 half_row(const Filter *f, const uint8_t *rows, size_t stride)
 PROMISE(
 	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && f->way == WAY_HALF && object(f->held, 4 * f->w) && NEW_ROW(f))
-	needs(stride <= 1 << 16 && object(rows, (f->fed & 1 ? 0 : stride) + 4 * f->w))
+	needs(stride <= MOST_ROW_STRIDE && object(rows, (f->fed & 1 ? 0 : stride) + 4 * f->w))
 	writes(whole(f->line))
 )
 {
@@ -1104,7 +1104,7 @@ PROMISE(
 static Window
 column_groups(Window columns, int w)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && columns.start >= 0 && columns.start < columns.end && columns.end <= w)
+	needs(w >= 1 && w <= MOST_SOURCE && columns.start >= 0 && columns.start < columns.end && columns.end <= w)
 	writes()
 	gives(COLUMN_GROUPS(returned, w) && returned.start <= columns.start && returned.end >= columns.end)
 )
@@ -1499,7 +1499,7 @@ void
 resize_frame(Filter *f, const uint8_t *pixels, uint8_t *out)
 {
 	restart(f);
-	(void) picture_size(f->w, f->h);
+	(void) known_size(f->w, f->h);
 	add_source(f, pixels, 4 * f->w, f->h, out);
 }
 
@@ -1533,7 +1533,7 @@ resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 		const int n = from.end - from.start;
 		const uint32_t stride = 4 * f->w;
 		/* The last row ends before the picture does. */
-		(void) picture_size(f->w, f->h);
+		(void) known_size(f->w, f->h);
 		inside(from.start, n - 1, f->h - 1, stride);
 		add_source(f, pixels + product(from.start, stride), stride, n, picture);
 	}

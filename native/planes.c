@@ -42,7 +42,7 @@ enum { ONE = 1 << 14, LUMA_ONE = 14071, COLOR_ONE = 14392, FROM_LUMA_ONE = 19077
 STEP void
 sum_rows(const uint8_t *rows, size_t stride, const Two *weights, int pairs, int16_t *out, int n)
 PROMISE(
-	needs(n >= 1 && n <= MOST_SAMPLES && pairs >= 1 && pairs <= MOST_PAIRS && stride >= n + 15 && stride <= 1 << 16)
+	needs(n >= 1 && n <= MOST_SOURCE && pairs >= 1 && pairs <= MOST_PAIRS && stride >= n + 15 && stride <= 1 << 16)
 	needs(PRODUCT(2 * pairs, stride) <= 1 << 30 && object(rows, PRODUCT(2 * pairs - 1, stride) + n + 15))
 	needs(object(weights, sizeof(Two) * pairs) && object(out, 8 * ROUND_UP(n, 16)))
 	writes(whole(out))
@@ -116,7 +116,7 @@ typedef struct {
 INLINE Columns
 sum_columns(const int16_t *sums, int from, const Window *windows, int w, const Window *at, const Two *weights, int pairs, vec start)
 PROMISE(
-	needs(from >= 1 && from <= MOST_SAMPLES && w >= 1 && w <= MOST_SAMPLES && pairs >= 1 && pairs <= MOST_PAIRS)
+	needs(from >= 1 && from <= MOST_SOURCE && w >= 1 && w <= MOST_SAMPLES && pairs >= 1 && pairs <= MOST_PAIRS)
 	needs(object(sums, 8 * from + 16 * pairs) && object(weights, sizeof(Two) * pairs))
 	needs(NEXT_COLUMNS(at, windows, w, from))
 	writes()
@@ -450,6 +450,7 @@ PROMISE(
 		}
 	/* There are never more than the limit: see Weights in proofs/Claims.lean. Memory relies on this line. */
 	const int found = (most + 1) / 2, limit = PLAN_TWOS_EACH(a->whole), room = t->pairs = found < limit ? found : limit;
+	below_half(all, limit);
 	grows(all, room, all, limit);
 	Two *const weights = t->weights = calloc(planned_each(product(all, room), sizeof(*weights), PLAN_TWOS(all, limit)));
 	if (windows && weights)

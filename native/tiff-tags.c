@@ -2,6 +2,7 @@
  * programs accept, this does the same as libtiff. */
 #include "tiff-tags.h"
 #include <string.h>
+#include "geometry.h"
 
 /* In a classic TIFF directory the count has two bytes (section 2). Only known tags take space here. */
 enum { MOST_TAGS = UINT16_MAX };
@@ -508,7 +509,7 @@ has_shared_prediction(const Tiff *t)
 static int
 line_samples(uint32_t part_w, uint32_t w, uint32_t step)
 PROMISE(
-	needs(w >= 1 && w <= part_w && w <= 8192 && part_w <= 1 << 20 && step >= 1 && step <= 65535)
+	needs(w >= 1 && w <= part_w && w <= MOST_SOURCE && part_w <= 1 << 20 && step >= 1 && step <= 65535)
 	writes()
 	gives(returned >= 0 && returned <= TIFF_MOST_LINE)
 	gives(returned == 0 || TIFF_LINE(returned, (int) part_w, w, step))
@@ -619,7 +620,7 @@ tiff_tags(Tiff *t, const uint8_t *file, size_t size)
 	t->black_white = tag_values(t, &tags, t->colors == TIFF_CMYK ? TAG_DOT_RANGE : TAG_BLACK_WHITE);
 	if ((status = check_depth(t)) || (status = check_compression(t)) || (status = read_sharing(t, &tags)))
 		return status;
-	if (w > 8192 || h > 8192)
+	if (w > MOST_SOURCE || h > MOST_SOURCE || product(h, w) > MOST_STILL_PIXELS)
 		return 413;
 	if ((status = read_grid(t, &tags)))
 		return status;

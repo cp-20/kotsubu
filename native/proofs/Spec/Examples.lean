@@ -414,7 +414,8 @@ def white (job : Job) (change : Movie → Movie) (say : Result → Result := id)
 #guard white png ({ · with animated := true }) = ["only animations say that they move"]
 #guard white png ({ · with orientation := 3 }) = ["the picture isn't turned any more"]
 -- A picture can be too large.
-#guard white png id (size := (8193, 1)) = ["the result isn't too large", "the source isn't too large"]
+#guard white png id (size := (8193, 1)) = ["the result isn't too large"]
+#guard white png id (size := (16385, 1)) = ["the result isn't too large", "the source isn't too large"]
 
 /-- A damaged source of this kind can have any result, but only with the right form. -/
 def recovered (job : Job) (target : Movie) (source : Kind := .gif) : List String :=

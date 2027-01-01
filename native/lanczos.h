@@ -7,14 +7,18 @@
 #include "planned.h"
 
 enum {
-	MOST_SAMPLES = 8192,       /* on a side of a picture */
-	MOST_PAIRS = MOST_SAMPLES / 2,
+	MOST_PAIRS = MOST_SOURCE / 2,
 	MOST_BLOCK = 11,           /* samples in a block, because the sums of 11 x 11 pixels have 16 bits */
 };
 
 /* In promises: resizable() in geometry.h. No side can grow, and the proofs show that nothing else is refused as long as
  * there is memory. */
-#define REDUCES(w, h, out_w, out_h) ((out_w) >= 1 && (out_w) <= (w) && (w) <= MOST_SAMPLES && (out_h) >= 1 && (out_h) <= (h) && (h) <= MOST_SAMPLES)
+/* Each new sample can have so many of the source. The tables of weights and their plans count with that. */
+#define NOT_TOO_SMALL(from, to) ((from) <= MOST_SAMPLES * (to))
+#define REDUCES(w, h, out_w, out_h) ((out_w) >= 1 && (out_w) <= (w) && (out_w) <= MOST_SAMPLES && (w) <= MOST_SOURCE && NOT_TOO_SMALL(w, out_w) && \
+	(out_h) >= 1 && (out_h) <= (h) && (out_h) <= MOST_SAMPLES && (h) <= MOST_SOURCE && NOT_TOO_SMALL(h, out_h))
+/* The same for an animation, whose canvas can't be so large */
+#define CANVAS_REDUCES(w, h, out_w, out_h) ((out_w) >= 1 && (out_w) <= (w) && (w) <= MOST_SAMPLES && (out_h) >= 1 && (out_h) <= (h) && (h) <= MOST_SAMPLES)
 #define RESIZABLE(w, h, out_w, out_h, orientation, pad_x, pad_y) (REDUCES(w, h, out_w, out_h) && (orientation) >= 1 && (orientation) <= 8 && \
 	(pad_x) >= 0 && (pad_x) <= 7 && (pad_y) >= 0 && (pad_y) <= 7)
 
@@ -30,7 +34,7 @@ typedef struct {
 #define PADDED(n) (((n) + 3) & ~3)
 #define ALL_PAIRS(samples, pairs) PRODUCT(PADDED(samples), pairs)
 #define TABLE_BYTES(samples, pairs) (sizeof(Pair) * ALL_PAIRS(samples, pairs))
-#define PAIR_TABLE(table, samples, pairs) (ALL_PAIRS(samples, pairs) >= 1 && ALL_PAIRS(samples, pairs) <= 1 << 25 && \
+#define PAIR_TABLE(table, samples, pairs) (ALL_PAIRS(samples, pairs) >= 1 && ALL_PAIRS(samples, pairs) <= 1 << 26 && \
 	object(table, TABLE_BYTES(samples, pairs)))
 /* The offsets in a table are inside of a source with this number of samples,
  * which have so many bytes. */
@@ -38,7 +42,7 @@ typedef struct {
 	(any_entry >= (all) || (uint32_t) (table)[any_entry].offset <= ((from) - 1) * (size))
 
 /* Rows of a picture with nothing behind the last one */
-#define SOURCE_ROWS(rows, stride, count, w) ((count) >= 0 && (count) <= MOST_SAMPLES && (stride) <= 1 << 16 && \
+#define SOURCE_ROWS(rows, stride, count, w) ((count) >= 0 && (count) <= MOST_SOURCE && (stride) <= MOST_ROW_STRIDE && \
 	((count) == 0 || (BEFORE_LAST(stride, count) <= 1 << 29 && object(rows, BEFORE_LAST(stride, count) + 4 * (w)))))
 #define BEFORE_LAST(stride, count) ((count) <= 1 ? 0 : PRODUCT((count) - 1, stride))
 
@@ -55,7 +59,7 @@ typedef struct {
 } Lanczos;
 
 /* What the proofs have to know about it */
-#define AXIS(a) ((a).from >= 1 && (a).from <= MOST_SAMPLES && (a).to >= 1 && (a).to <= MOST_SAMPLES && \
+#define AXIS(a) ((a).from >= 1 && (a).from <= MOST_SOURCE && (a).to >= 1 && (a).to <= MOST_SAMPLES && \
 	(a).period >= 1 && (a).shift >= 0 && (a).lack >= 0 && (a).lack < 1 && (a).whole >= 0 && (a).whole <= (a).from / 2 && \
 	((a).lobes == 2 || (a).lobes == 3))
 
@@ -74,7 +78,7 @@ between(int low, int v, int high)
  * one is in front of the picture. */
 Lanczos lanczos_axis(int from, int to, int num, int den, double before, int one)
 PROMISE(
-	needs(from >= 1 && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES && num >= 1 && den >= 1)
+	needs(from >= 1 && from <= MOST_SOURCE && to >= 1 && to <= MOST_SAMPLES && num >= 1 && den >= 1)
 	writes()
 	gives(AXIS(returned) && returned.from == from && returned.to == to && returned.period <= den && returned.shift <= num && returned.whole <= num / den)
 );
@@ -94,9 +98,9 @@ center(const Lanczos *a, int i)
 static inline int
 block_count(int samples, int block)
 PROMISE(
-	needs(samples >= 1 && samples <= MOST_SAMPLES && block >= 1 && block <= MOST_BLOCK)
+	needs(samples >= 1 && samples <= MOST_SOURCE && block >= 1 && block <= MOST_BLOCK)
 	writes()
-	gives(returned >= 1 && returned <= samples && (block == 1 ? returned == samples : returned <= MOST_SAMPLES / 2 && 2 * returned <= samples + 2))
+	gives(returned >= 1 && returned <= samples && (block == 1 ? returned == samples : returned <= MOST_SOURCE / 2 && 2 * returned <= samples + 2))
 	gives(returned * block >= samples && returned * block < samples + 2 * block)
 )
 {
@@ -115,7 +119,7 @@ block_out(int samples, int block, int blocks)
 static inline int
 block_start(int samples, int block, int blocks, int i)
 PROMISE(
-	needs(samples >= 1 && samples <= MOST_SAMPLES && block >= 1 && block <= MOST_BLOCK && blocks >= 1 && blocks <= samples && i >= 0 && i <= blocks)
+	needs(samples >= 1 && samples <= MOST_SOURCE && block >= 1 && block <= MOST_BLOCK && blocks >= 1 && blocks <= samples && i >= 0 && i <= blocks)
 	writes()
 	gives(returned >= 0 && returned <= samples)
 )
@@ -131,7 +135,7 @@ PROMISE(
 static inline Window
 limited_window(double start, double end, int from, int most)
 PROMISE(
-	needs(from >= 1 && from <= MOST_SAMPLES && most >= 1)
+	needs(from >= 1 && from <= MOST_SOURCE && most >= 1)
 	writes()
 	gives(returned.start >= 0 && returned.start < returned.end && returned.end <= from)
 	gives(returned.end - returned.start <= most)
@@ -217,7 +221,7 @@ PROMISE(
 /* Change all offsets in a table from samples to bytes. */
 void place_pairs(Pair *table, int all, int from, int size)
 PROMISE(
-	needs(all >= 0 && all <= 1 << 25 && from >= 1 && from <= MOST_SAMPLES && size >= 1 && size <= 8)
+	needs(all >= 0 && all <= 1 << 26 && from >= 1 && from <= MOST_SOURCE && size >= 1 && size <= 8)
 	needs(object(table, sizeof(Pair) * all))
 	writes(whole(table))
 	gives(PLACED(table, all, from, size))

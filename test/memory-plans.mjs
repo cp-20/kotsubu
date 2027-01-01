@@ -4,12 +4,13 @@ export const firstAddress = 1350000;
 export const limits = {
     "JPEG": { always: 52428800, accepted: 209715200 },
     "JPEG with more than 128 scans": { always: 2097152, accepted: 209715200 },
-    "PNG": { always: 12000000, accepted: 16777216 },
-    "WebP and GIF with a single frame": { always: 12000000, accepted: 12000000 },
+    "PNG": { always: 12000000, accepted: 52428800 },
+    "WebP with a single frame": { always: 12000000, accepted: 52428800 },
+    "GIF with a single frame": { always: 12000000, accepted: 12000000 },
     "Animated GIF": { always: 2097152, accepted: 12000000 },
     "Animated WebP": { always: 2097152, accepted: 6000000 },
     "APNG": { always: 2097152, accepted: 2097152 },
-    "TIFF": { always: 2097152, accepted: 16777216 },
+    "TIFF": { always: 2097152, accepted: 52428800 },
     "BMP": { always: 4194304, accepted: 4194304 },
 };
 

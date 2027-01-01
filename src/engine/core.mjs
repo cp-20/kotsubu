@@ -26,15 +26,15 @@ export function join(v, i) {
 }
 
 // Read a Result of codec.c: words, then the file. With an AVIF file of more than `most` bytes, belowAvif() may find a better WebP file, if this isn't 0.
-// `p` is what somebody asked for.
-export function result(v, at, p) {
+// `p` is what somebody asked for, and only large JPEG files have a limit for that.
+export function result(v, at, p, jpeg) {
     const h = v.HEAPU32, i = at >>> 2;
     const [status, width, height, originalWidth, originalHeight, frames, general] = h.subarray(i, i + 7);
     if (status) {
         v._free_output();
         // The reader of JPEG files has taken the size of the source, but it's one of those that only become much smaller pictures.
         const source = Math.max(originalWidth, originalHeight), part = p?.place ? Math.max(Math.min(originalWidth, originalHeight * p.width / p.height), Math.min(originalHeight, originalWidth * p.height / p.width)) : source;
-        return { status, half: status === 413 && (source > 8192 || originalWidth * originalHeight > 52428800) && 2 * Math.max(width, height) > part };
+        return { status, half: jpeg && status === 413 && (source > 8192 || originalWidth * originalHeight > 52428800) && 2 * Math.max(width, height) > part };
     }
     const data = join(v, i + 7), [colors, length, most, target] = h.subarray(i + 13, i + 17);
     // What the colors of samples mean, for the module that writes AVIF files
@@ -58,7 +58,7 @@ export function convert(v, bytes, kind, p, raw) {
     // This frees the block, whose size is the second argument.
     return result(v, v._proxy_convert(ptr, size, ...boundsOf(p), qualityOf(p), target | p.ways,
          raw?.width ?? 0, raw?.height ?? 0, raw?.orientation ?? 1,
-        raw?.frames > 1 ? 1 : 0, p.careful), p);
+        raw?.frames > 1 ? 1 : 0, p.careful), p, bytes[0] === 0xff && bytes[1] === 0xd8);
 }
 
 // The size of an AVIF file is known now. A WebP file without losses is the result if it's shorter, or with the

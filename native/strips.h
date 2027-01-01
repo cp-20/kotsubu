@@ -43,7 +43,7 @@ typedef struct {
 static inline int
 side_of_blocks(int samples, int to)
 PROMISE(
-	needs(samples >= 1 && samples <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES)
+	needs(samples >= 1 && samples <= MOST_SOURCE && to >= 1 && to <= MOST_SAMPLES)
 	writes()
 	gives(returned >= 1 && returned <= MOST_BLOCK && (returned == 1 || 2 * returned <= samples))
 )
@@ -55,7 +55,7 @@ PROMISE(
 static inline PixelBlock
 resize_block(int w, int h, int out_w, int out_h)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES)
+	needs(w >= 1 && w <= MOST_SOURCE && h >= 1 && h <= MOST_SOURCE && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES)
 	writes()
 	gives(PIXEL_BLOCK(returned) && returned.one >= LANCZOS_ONE && returned.one < 2 * LANCZOS_ONE)
 	gives(returned.w == 1 || 2 * returned.w <= w)
@@ -76,7 +76,7 @@ PROMISE(
 static inline void
 fewer_blocks(uint32_t samples, uint32_t to, uint32_t pad, uint32_t block)
 PROMISE(
-	needs(samples >= 1 && samples <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES && block >= 1 && block <= MOST_BLOCK && pad <= 7)
+	needs(samples >= 1 && samples <= MOST_SOURCE && to >= 1 && to <= MOST_SAMPLES && block >= 1 && block <= MOST_BLOCK && pad <= 7)
 	writes()
 	gives((8 * samples - pad) / (8 * to * block) <= samples / to)
 )
@@ -88,10 +88,10 @@ PROMISE(
 static inline Lanczos
 blocks_axis(int samples, int to, int pad, int block, int one)
 PROMISE(
-	needs(samples >= 1 && samples <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES && block >= 1 && block <= MOST_BLOCK && pad >= 0 && pad <= 7)
+	needs(samples >= 1 && samples <= MOST_SOURCE && to >= 1 && to <= MOST_SAMPLES && block >= 1 && block <= MOST_BLOCK && pad >= 0 && pad <= 7)
 	writes()
 	gives(AXIS(returned) && returned.to == to && returned.period <= 8 * to * block && returned.shift <= 8 * samples)
-	gives(returned.from <= samples && (block == 1 ? returned.from == samples : returned.from <= MOST_SAMPLES / 2 && 2 * returned.from <= samples + 2))
+	gives(returned.from <= samples && (block == 1 ? returned.from == samples : returned.from <= MOST_SOURCE / 2 && 2 * returned.from <= samples + 2))
 	gives(returned.from * block >= samples && returned.from * block < samples + 2 * block)
 	gives(returned.whole <= samples / to)
 )
@@ -164,14 +164,14 @@ enum { MOST_GROUPS = STRIPS_ROOM(MOST_PAIRS) };
 #define STRIPS_WIDE(w) (4 * 8 * PADDED(w))
 
 /* What the proofs have to know about it. The sizes and the buffers stay the same: */
-#define STRIPS_SIZES(s) ((s)->w >= 1 && (s)->w <= MOST_SAMPLES && (s)->h >= 1 && (s)->h <= MOST_SAMPLES && \
-	(s)->out_w >= 1 && (s)->out_w <= MOST_SAMPLES && (s)->out_h >= 1 && (s)->out_h <= MOST_SAMPLES && \
+#define STRIPS_SIZES(s) ((s)->w >= 1 && (s)->w <= MOST_SOURCE && (s)->h >= 1 && (s)->h <= MOST_SOURCE && \
+	(s)->out_w >= 1 && (s)->out_w <= MOST_SAMPLES && (s)->out_h >= 1 && (s)->out_h <= MOST_SAMPLES && NOT_TOO_SMALL((s)->h, (s)->out_h) && \
 	PIXEL_BLOCK((s)->block) && (s)->block.one >= LANCZOS_ONE && (s)->block.one < 2 * LANCZOS_ONE && (s)->blocks >= 1 && STRIPS_BLOCKS_FIT(s) && \
 	AXIS((s)->down) && (s)->down.from <= (s)->h && ((s)->block.w > 1 || (s)->down.from == (s)->h) && (s)->down.to == (s)->out_h && \
 	(s)->column_pairs >= 1 && (s)->column_pairs <= MOST_PAIRS && 2 * (s)->column_pairs <= (s)->blocks + 1 && \
 	(s)->row_pairs >= 1 && (s)->row_pairs <= MOST_PAIRS && \
 	(s)->count == ((s)->out_w + STRIP - 1) / STRIP && (s)->room == STRIPS_ROOM((s)->row_pairs))
-#define STRIPS_BLOCKS_FIT(s) ((s)->block.w == 1 ? (s)->blocks == (s)->w : (s)->blocks <= MOST_SAMPLES / 2 && (s)->blocks <= ((s)->w + 2) / 2 && \
+#define STRIPS_BLOCKS_FIT(s) ((s)->block.w == 1 ? (s)->blocks == (s)->w : (s)->blocks <= MOST_SOURCE / 2 && (s)->blocks <= ((s)->w + 2) / 2 && \
 	2 * (s)->block.w <= (s)->w && (s)->blocks <= (s)->w && (s)->blocks * (s)->block.w >= (s)->w && (s)->blocks * (s)->block.w < (s)->w + 2 * (s)->block.w)
 #define STRIPS_SELF(s) (object(s, sizeof(Strips)) && STRIPS_SIZES(s))
 /* These numbers change with source rows and new ones. */
@@ -201,7 +201,7 @@ anything(any_strip);
 #define STRIPS_BLOCKS(s) STRIPS_SELF(s)
 #define STRIPS_PLACES(s) PRODUCT((s)->count, (s)->room)
 #define STRIPS_GROUPS(s) (object((s)->strip, sizeof(ColumnStrip) * (s)->count) && STRIPS_BEGIN(s) && object((s)->values, 2 * GROUP_NUMBERS((s)->alpha) * STRIPS_PLACES(s)))
-#define STRIPS_BEGIN(s) (STRIPS_PLACES(s) >= 1 && STRIPS_PLACES(s) <= 1 << 21 && object((s)->begin, 8 * STRIPS_PLACES(s)))
+#define STRIPS_BEGIN(s) (STRIPS_PLACES(s) >= 1 && STRIPS_PLACES(s) <= 1 << 22 && object((s)->begin, 8 * STRIPS_PLACES(s)))
 #define STRIPS_CHANGES(s) STRIPS_NUMBERS(s), whole((s)->strip), whole((s)->values), whole((s)->begin), whole((s)->partial), whole((s)->lanes), whole((s)->last); \
 	IF_ANY((s)->held); IF_ANY((s)->differ); IF_ANY((s)->packed); IF_ANY((s)->wide)
 #define STRIPS_BLOCKS_OWNED(s) (OWNED((s)->columns) && OWNED((s)->rows) && OWNED((s)->strip) && OWNED((s)->values) && OWNED((s)->begin) && OWNED((s)->partial) && \
@@ -227,7 +227,7 @@ anything(any_strip);
  * strips_restart(). */
 Strips *strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y, int lobes)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES)
+	needs(w >= 1 && w <= MOST_SOURCE && h >= 1 && h <= MOST_SOURCE && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES && NOT_TOO_SMALL(h, out_h))
 	needs(pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7 && (lobes == 2 || lobes == 3))
 	writes(heap)
 	gives(returned == NULL || (STRIPS(returned) && returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))

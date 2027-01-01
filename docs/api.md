@@ -756,8 +756,8 @@ untrusted uploads.
 
 ### Resource bounds
 
-A file can have 32 MiB, and each side of an image 8192 pixels, or 16384 in a JPEG or HEIC file. Up to 8 MiB, the guarantees
-below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much
+A file can have 32 MiB. Each side of a JPEG, HEIC, PNG, TIFF or AVIF picture can have 16384 pixels, and 16368 in a WebP file. In all other files and in
+animations it's 8192. Up to 8 MiB and 8192 pixels, the guarantees below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much
 memory. BMP files and animated PNG files can only have 8 MiB. The table is about the
 number of pixels in the source. For an animation, that is the size of its canvas.
 
@@ -774,14 +774,15 @@ assume for that.
 | --- | --- | --- |
 | JPEG | 52,428,800 | 209,715,200 |
 | JPEG with more than 128 scans | 2,097,152 | 209,715,200 |
-| PNG | 12,000,000 | 16,777,216 |
-| WebP and GIF with a single frame | 12,000,000 | 12,000,000 |
+| PNG | 12,000,000 | 52,428,800 |
+| WebP with a single frame | 12,000,000 | 52,428,800 |
+| GIF with a single frame | 12,000,000 | 12,000,000 |
 | Animated GIF | 2,097,152 | 12,000,000 |
 | Animated WebP | 2,097,152 | 6,000,000 |
 | APNG | 2,097,152 | 2,097,152 |
-| TIFF | 2,097,152 | 16,777,216 |
+| TIFF | 2,097,152 | 52,428,800 |
 | BMP | 4,194,304 | 4,194,304 |
-| AVIF | 4,194,304 (measured) | 12,000,000 |
+| AVIF | 4,194,304 (measured) | 52,428,800 |
 | Animated AVIF | 750,000 (measured) | 4,194,304 |
 | HEIC | 52,428,800 (measured) | 209,715,200 |
 | SVG | No guarantee | A result of 2,097,152 |
@@ -790,11 +791,12 @@ For AVIF and HEIC, the first number comes from measurements and not from a proof
 file with a single frame counts as a PNG file, unless it has another picture for
 programs that don't know APNG.
 
-- A JPEG file with more than 52,428,800 pixels, or a JPEG or HEIC file with a side above 8192, needs a result with
+- A JPEG file with more than 52,428,800 pixels, or with a side above 8192, needs a result with
   at most half of its width and height, or of those of the part that stays with `fit: "cover"`. Lossless JPEG files can't have so many.
-- PNG and TIFF files with more than 12,000,000 pixels need sides up to 4096 and a
-  result with sides up to 1024. Their orientation has to be the normal one, without a
-  rotation or reflection, and PNG files cannot be interlaced.
+- The rows of most PNG, WebP and TIFF files are reduced one after the other, so they need little memory. These files need more, because the
+  picture has to be there as a whole: interlaced PNG files, lossless WebP files that refer to rows far above, and a few
+  kinds of TIFF files. An interlaced PNG file with 24 million pixels still fits.
+- If a side has more than 8192 pixels, a result with a single pixel there can be refused. TIFF files with JPEG data follow the rule for JPEG files, and some of them can only have 8192.
 - The first number for TIFF is for files with up to 65,536 strips or tiles. Each one can
   have 2,097,152 pixels, sides up to 8192 and 16 bytes per pixel. JPEG data with
   separate strips or tiles for each sample isn't included. If strips or tiles share

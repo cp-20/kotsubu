@@ -42,7 +42,7 @@ PROMISE(
  * all of its rows, which must be freed. Returns 415 if its rows have to be read. */
 int tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t **pixels)
 PROMISE(
-	needs(object(img, sizeof(Image)) && TIFF_FILE(t) && TIFF(t) && rows >= 1 && rows <= 8192 && object(pixels, sizeof(*pixels)))
+	needs(object(img, sizeof(Image)) && TIFF_FILE(t) && TIFF(t) && rows >= 1 && rows <= MOST_SOURCE && object(pixels, sizeof(*pixels)))
 	writes(pointer(*pixels), heap)
 	gives(returned || (t->part_w <= MOST_SAMPLES && rows <= t->part_h && PRODUCT(rows, t->part_w) <= 1 << 26 && object(*pixels, 4 * (size_t) PRODUCT(rows, t->part_w))))
 );
