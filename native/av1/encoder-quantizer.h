@@ -205,6 +205,16 @@ largest(vec x)
 	return wasm_u16x8_extract_lane(x, 0);
 }
 
+/* The number of the last level that isn't zero, from the places of all others */
+INLINE int
+largest_byte(vec x)
+{
+	x = wasm_u8x16_max(x, swap_halves(x));
+	x = wasm_u8x16_max(x, wasm_u64x2_shr(x, 32));
+	x = wasm_u8x16_max(x, wasm_u32x4_shr(x, 16));
+	return wasm_u8x16_extract_lane(wasm_u8x16_max(x, wasm_u16x8_shr(x, 8)), 0);
+}
+
 /* Section 7.12.3: the waves that a decoder gets */
 INLINE vec
 values_of(vec level, vec step, int halved)

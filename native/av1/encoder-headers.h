@@ -108,6 +108,9 @@ is_lossless(const Av1Settings *s)
 	return s->quality == 100;
 }
 
+/* Whether all shapes of blocks are searched, see encoder-search.h */
+#define SEARCHED(s) ((s)->searched && (s)->effort == EFFORT_SMALL && !(s)->animated && !is_lossless(s))
+
 static int
 is_halved(const Av1Settings *s)
 {
@@ -359,7 +362,7 @@ frame_header(const Av1Settings *s, int number, int quantizer, const Weights *w, 
 			if (colors)
 				add_bits(&b, f->colors, 6);
 		}
-		add_bits(&b, 1, 1);      /* blocks choose the size of their transforms */
+		add_bits(&b, !SEARCHED(s), 1); /* whether blocks choose the size of their transforms, or always take the largest one */
 	}
 	if (number)
 		add_bits(&b, 0, 1);  /* one frame for each prediction */

@@ -8,6 +8,18 @@
 
 enum { MOST_BYTES = 12 << 20 };
 
+/* What the search for the smallest files takes for each pixel of a photo, in ms on Cloudflare. Who wants them within a shorter time gets the best file
+ * without it. Cloudflare stops everything after 30 s, and some pictures take longer than usual, so it's never more than 10 s. */
+#define SEARCH_TIME 1.3e-3f
+#define MOST_SEARCH_TIME 1e4f
+
+static int
+has_time_for_search(int pixels, int time)
+{
+	const float most = time == NO_LIMIT ? MOST_SEARCH_TIME : __builtin_fminf((float) time / 10, MOST_SEARCH_TIME);
+	return SEARCH_TIME * (float) pixels <= most;
+}
+
 static struct {
 	uint8_t *pixels;
 	int width, height;
@@ -43,7 +55,8 @@ still_write(int both, int ways)
 	if (LOOK_IN(ways) && quality < 100)
 		quality = avif_quality(&(Looks) { still.pixels, inputs[still.input], still.width, still.height, still.input != AVIF_PIXELS, { NULL }, seen_together(DENSE_IN(both)) }, halved, 0, EFFORT_IN(ways), usual_quality(quality, DENSE_IN(both)));
 	const AvifSettings settings = { .width = still.width, .height = still.height, .quality = quality, .input = still.input, .halved = halved, .frames = 1, .plays = 1,
-		.effort = EFFORT_IN(ways), .colors = still.pixels + avif_input_size(still.width, still.height, still.input), .colors_size = still.colors_size };
+		.effort = EFFORT_IN(ways), .searched = has_time_for_search(still.width * still.height, TIME_IN(ways)),
+		.colors = still.pixels + avif_input_size(still.width, still.height, still.input), .colors_size = still.colors_size };
 	AvifWriter *const w = avif_new(&settings);
 	/* The file of a larger picture without a loss could need too many bytes. */
 	const int fits = quality < 100 || still.width * still.height <= MOST_LOSSLESS;

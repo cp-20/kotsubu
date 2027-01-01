@@ -57,6 +57,31 @@ pages fit, if the result has at most 8192 pixels on a side. Before, PNG and TIFF
 - **All pictures that fitted before have the same bytes.**
 - For JPEG files, nothing changes: 200 megapixels, with results of at most half the size above 50.
 
+### Much smaller AVIF files if there is time
+
+**With `effort: "small"`, a still AVIF file takes about 8 times as long as in 0.16.0. Photos are then about 10 % smaller than with the usual effort at the same look, instead of 4 to 5 %, and
+screenshots and drawings 14 to 21 % instead of 3 to 5 %.** If you use `"small"` and want the time of before, add `cpuMs: 100`. Then only pictures with up to about 77,000 pixels,
+such as 320 × 240, take the new way, and all others become the same files as before.
+
+| `effort: "small"`, compared with the usual effort | Bytes: 0.16.0 | 0.17.0 | Time: usual effort | 0.16.0 | 0.17.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Photos, 360 pixels | -4.3 % | -9.7 % | 5 ms | 10 ms | 64 ms |
+| Photos, 1000 pixels | -5.0 % | -10.4 % | 15 ms | 48 ms | 394 ms |
+| Screenshots and charts, 360 pixels | -3.4 % | -14.3 % | 3 ms | 6 ms | 37 ms |
+| Screenshots and charts, 1000 pixels | -4.4 % | -18.2 % | 11 ms | 24 ms | 181 ms |
+| Drawings, 360 pixels | -4.1 % | -17.4 % | 3 ms | 6 ms | 39 ms |
+| Drawings, 1000 pixels | -4.9 % | -20.6 % | 11 ms | 22 ms | 130 ms |
+
+The bytes are for 80 points of SSIMULACRA 2, on average for 8 to 59 public pictures of each kind that we didn't use to develop this. The times are for whole conversions of 8 to 13 pictures on
+an EPYC 9V74. Expect twice as much on Cloudflare.
+
+- **The encoder now tries blocks of all shapes:** squares, halves, stripes and mixtures of them, each with many predictions and transforms. It counts the bits and the errors of each
+  way, and keeps the best one.
+- **`kotsubu/cloudflare` uses it,** because a Durable Object has the time. Pass `effort: "balanced"` for the usual files.
+- The slowest picture that we could make, noise with 6 megapixels, took 6.5 s on our server.
+- **With the usual effort, nothing changes,** and animations stay the same with `"small"`, too.
+- A Worker that writes AVIF files gets 35 KB larger after gzip.
+
 ### White stays white at the edge of AVIF files
 
 **A product on a white ground no longer shows as a box on a white page.** An AVIF file could make its white a little darker up to the edge, such as 254 or 252 instead of 255. Now still

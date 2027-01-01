@@ -16,6 +16,7 @@ typedef struct {
 	int halved;                  /* one color for 2 x 2 pixels, unless it is without loss */
 	int alpha;                   /* the transparency of the pixels instead of their colors */
 	enum Effort effort;
+	int searched;                /* for a still picture with EFFORT_SMALL: blocks of all shapes, see encoder-search.h */
 	int animated;                /* More than one picture follows. */
 	uint8_t primaries, transfer; /* Numbers of ITU-T H.273 for what the colors mean, or 0 for sRGB */
 } Av1Settings;

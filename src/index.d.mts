@@ -54,7 +54,7 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
      * With format "auto", the result looks about as good as a lossy WebP file with this number, whatever its format is.
      */
     quality?: number | "auto";
-    /** Time against bytes, for about the same look. "fast" also makes pictures smaller with a shorter filter, so pixels differ slightly, and promises nothing about the losses of lossy files. "small" is smaller in total, but takes longer: often about twice as long for animations without losses, and 6 times for some small ones. Default "balanced". */
+    /** Time against bytes, for about the same look. "fast" also makes pictures smaller with a shorter filter, so pixels differ slightly, and promises nothing about the losses of lossy files. "small" is smaller in total, but takes longer: 12 to 25 times as long for still AVIF files, unless `cpuMs` is too short for that, often about twice as long for animations without losses, and 6 times for some small ones. Default "balanced". */
     effort?: "fast" | "balanced" | "small";
     /**
      * How many milliseconds a conversion should take on Cloudflare, like the limit `cpu_ms` of a Worker: a number above 0, or Infinity. Default 10, as on the

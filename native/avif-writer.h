@@ -26,6 +26,7 @@ typedef struct {
 	int frames;                  /* more than one for an animation */
 	unsigned plays;              /* of an animation, or 0 if it never ends */
 	enum Effort effort;
+	int searched;                /* for a still picture with EFFORT_SMALL: try all shapes of blocks, which takes about 8 times as long */
 	int opaque;                  /* avif_add() refuses pixels that are transparent */
 	/* What the colors mean, if it isn't sRGB: an ICC profile, or two numbers of ITU-T H.273 for the primary colors and the
 	 * curve. This has to stay until the end. A file without loss should get a profile. It has red, green and blue instead of brightness, and FFmpeg

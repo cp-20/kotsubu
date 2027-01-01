@@ -85,7 +85,7 @@ returns the original, a repacked JPEG file or a vector.
 | A banner, or tiles of the same size | [`fit: "cover"`](#cut-to-a-shape) with `width` and `height` | What is outside of this shape |
 | A smaller file | A low `quality`, such as 50 | The look |
 | A smaller file for phones and other dense screens | [`dpr: 2`](#dense-screens) and half the `width` | Details that only show if somebody enlarges the picture |
-| A smaller file with the same look | `effort: "small"` saves 1 to 4 % for WebP, 4 to 7 % for still AVIF files, 3 to 5 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 10 % for small WebP pictures, 20 % for large ones and 30 % for large photos, 70 % for drawings as PNG and 100 to 230 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
+| A smaller file with the same look | `effort: "small"` saves about 10 % for photos and 14 to 21 % for screenshots and drawings as still AVIF files, 1 to 4 % for WebP, 3 to 5 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 10 % for small WebP pictures, 20 % for large ones and 30 % for large photos, and 70 % for drawings as PNG. Still AVIF files take 12 to 25 times as long, such as 0.4 s instead of 0.015 for a photo with 1000 pixels on our server, unless [`cpuMs`](#how-long-a-conversion-should-take) says that this is too much. Animations as AVIF take up to twice as long. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Smaller files from SVG | `cpuMs: Infinity` with [`accept`](#the-smallest-format) saves 22 %: then there is time for an AVIF file, too | Time: about 30 ms instead of 8 on our server. The files have losses more often |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 3 to 5 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
@@ -260,6 +260,8 @@ The times are for about 40 % of these pictures, in Node.js on an AMD EPYC 9V74. 
 - **What it decides:** whether a picture or an opaque animation can become AVIF with [`format: "auto"`](#the-smallest-format), whether it makes a lossless WebP file next to the AVIF file and takes the smaller one, up to which size `optimize` [repacks a
   JPEG file](#repacked-jpeg-files), how long the encoder looks for copies in lossless WebP files, and whether a still picture is also tried as a [lossless WebP file with
   fewer colors](#formats). All of these limits grow by the same factor. With a fixed `format`, only WebP files can change, and photos hardly ever do.
+- **With `effort: "small"`, it also decides how a still AVIF file is made.** The [search for the smallest one](#formats) takes about 1.3 ms for 1000 pixels. So with
+  `cpuMs: 100`, only pictures with up to 320 × 240 pixels get it, and with 1000, those with up to 1000 × 750. Without a number, all do.
 - **`effort` is something else:** it decides how hard the encoder tries at each step, whatever time there is. `effort: "small"` also means `cpuMs: Infinity`, unless you
   set a number.
 - With less than 10, more becomes WebP, and fewer files are repacked.
@@ -375,7 +377,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/write/webp` | 125 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 117 KB | |
+| `kotsubu/write/avif` | 153 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
@@ -513,9 +515,11 @@ shows on a page with this color. White and black usually stay exactly the same, 
 With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
 the next, and codes each block in the way that seems best at first. Files of photos are then about 4 % larger, those of screenshots
 15 to 20 % and those of drawings 40 to 60 %. Pictures that get smaller also have the shorter
-filter. With `"small"`, it codes many areas of a picture twice, with one large block and with four small ones, and keeps
-what costs less. It also tries more ways for each small block, and even smaller ones in screenshots and drawings. Still pictures
-are then 4 to 7 % smaller, and take 2 to 2.6 times as long, or 3.3 times for photos with 1000 pixels. At Q100, all pixels stay exact. The transparency of an animation always does.
+filter. With `"small"`, it searches for the smallest file: it codes each part of a still picture with blocks of all shapes,
+such as squares, halves and stripes, each in many ways, and keeps what costs the fewest bits for its errors. Photos are then about 10 % smaller, screenshots 14 to 18 %
+and drawings 17 to 21 %. This takes 12 to 25 times as long. If [`cpuMs`](#how-long-a-conversion-should-take) has too little time for that, it only codes many areas twice,
+with one large block and with four small ones, and tries more ways for each small block. Files are then 4 to 7 % smaller, and take 2 to 3.3 times as long.
+At Q100, all pixels stay exact, and the search isn't used. The transparency of an animation always stays exact, too.
 
 Each part of an animation can move on its own: people, leaves, or a window over another one. A block of 8, 16, 32 or 64 pixels
 then tells how far it went since the last frame, in quarters of a pixel. By default, the encoder only looks for that where much changed, and pauses for some

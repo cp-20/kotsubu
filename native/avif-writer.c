@@ -145,7 +145,7 @@ settings_for(const AvifSettings *s, int track)
 	const uint8_t *const numbers = !s->colors_size || (has_profile(s) && s->quality == 100) ? NULL : has_profile(s) ? (const uint8_t[]) { 2, 2 } : s->colors;
 	/* Transparency nearly always is all or nothing in animations, and without a loss that takes few bytes. */
 	return (Av1Settings) { .width = s->width, .height = s->height, .quality = animated && alpha ? 100 : s->quality, .halved = s->halved, .alpha = alpha,
-		.animated = animated, .effort = s->effort, .primaries = numbers ? numbers[0] : 0, .transfer = numbers ? numbers[1] : 0 };
+		.animated = animated, .effort = s->effort, .searched = s->searched, .primaries = numbers ? numbers[0] : 0, .transfer = numbers ? numbers[1] : 0 };
 }
 
 /* The still picture, or the first one of an animation. `offsets` say where the

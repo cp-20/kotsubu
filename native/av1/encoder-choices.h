@@ -217,6 +217,45 @@ static const Search search_of_photo = { 200, INT_MAX, 100, 0.8f, 0.5f, 2, 300, 2
 /* Letters and lines need the best prediction more. */
 static const Search search_of_drawn = { 200, 300, 100, 0.8f, 0.5f, 2, 100, 100, 0, 0, 0.2f, 0, 3 };
 
+/* How much encoder-search.h tries for a block. Tests try anything. */
+#ifndef SEARCH_SETTING
+#define SEARCH_SETTING static const
+#endif
+typedef struct {
+	int ways;                    /* predictions of the brightness that are really coded, by their estimates */
+	int colors;                  /* and of the colors */
+	int color_modes;             /* predictions of colors besides the flat one, that of the brightness and those that follow it */
+	int kinds;                   /* of transforms that are really coded, by their estimates */
+	int near, near_kinds;        /* but only predictions and kinds whose estimates are at most so many % above the best one */
+	int by_slope, by_slope4;     /* directions to try around the one that the source shows, on both sides, and for blocks of 4 x 4 */
+	int modes4;                  /* the other predictions for these */
+	int looks, color_looks;      /* how many predictions get estimates by their waves, of the brightness and of the colors */
+	int patience;                /* A division is given up if its parts so far and so many % of what the others probably cost are more than the best one, */
+	int trust;                   /* and before a part is coded, if so many % of its estimate are too much. */
+	int whole;                   /* A busy square is only tried as one block if at most so many of its quarters are divided. */
+	int busy;                    /* so many % of the square of a step is a busy change of brightness from pixel to pixel */
+	int paints;                  /* palettes for the brightness of a block */
+	int color_paints;            /* whether there are some for the colors */
+	int price_of_places;         /* what the number of a color costs for each pixel of a palette with n colors, about: this times n - 1, in 1 / 800 bits */
+	int flat, more_for_flat;     /* Errors count up to so many % more below this change from pixel to pixel, in % as above, and as much less above it. */
+	/* Where divisions often help. Found by trying all of them everywhere. */
+	int enough[3];               /* A square that costs at most this as one block isn't divided, with sides of 8, 16 and 32. */
+	int halves[3], stripes[3];   /* They are tried if four blocks cost at least so many % of one, */
+	int quarters[3];             /* and only if so many of the four blocks together cost less than one. */
+	int thirds;                  /* Two quarters and a half are tried if they probably cost less than so many % of the best way. */
+} Care;
+enum { NEVER = 1 << 20 };
+SEARCH_SETTING Care care_of_photos = { .ways = 3, .colors = 1, .color_modes = 2, .kinds = 2, .near = 4, .near_kinds = 6, .by_slope = 2, .by_slope4 = 1, .modes4 = 5, .looks = 4,
+	.color_looks = 3, .patience = 50, .trust = 80, .whole = 2, .busy = 50, .flat = 10, .more_for_flat = 20,
+	.enough = { 55 * 8, 40 * 8, 40 * 8 }, .halves = { 70, 70, 85 }, .stripes = { NEVER, NEVER, NEVER }, .quarters = { 3, 3, 3 }, .thirds = 101 };
+/* Drawn pictures take less time, because large parts of them are flat. So more is tried where there is something. */
+SEARCH_SETTING Care care_of_drawings = { .ways = 4, .colors = 3, .color_modes = 4, .kinds = 2, .near = 100, .near_kinds = 25, .by_slope = 2, .by_slope4 = 2, .modes4 = 7, .looks = 8,
+	.color_looks = 6, .patience = 50, .trust = 80, .whole = 4, .busy = 50, .paints = 3, .color_paints = 1, .price_of_places = 60, .flat = 10, .more_for_flat = 20,
+	.enough = { 16 * 8, 16 * 8, 16 * 8 }, .halves = { 60, 0, 60 }, .stripes = { NEVER, 0, NEVER }, .quarters = { 2, 2, 2 }, .thirds = 101 };
+
+/* What a difference costs, roughly, in 1 / 8 bits for a step of 1 */
+enum { PRICE_OF_ROUGH = 96 };
+
 /* A list of colors, each of them, and each pixel that has the most likely one or another one */
 #ifndef COST_OF_PALETTE
 #define COST_OF_PALETTE 40
@@ -251,8 +290,9 @@ static const Search search_of_drawn = { 200, 300, 100, 0.8f, 0.5f, 2, 100, 100, 
 #define FILTERED 1
 #endif
 
-/* Still pictures with only one color at their edge keep it, see code_ground(). White and black always stay exactly the same. */
-enum { EXACT = 2 };
+/* Still pictures with only one color at their edge keep it, see code_ground(). White and black always stay exactly the same. What it costs to leave 8 pixels at
+ * the edge with another color, where a prediction can't avoid that, in 1 / 8 bits */
+enum { EXACT = 2, PRICE_OF_STAIN = 30 * 8 };
 
 /* How strong the filter between blocks of a drawing is at most */
 #define MOST_EDGES 8

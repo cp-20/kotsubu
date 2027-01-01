@@ -27,7 +27,7 @@ done
 # Without -flto here, only our files get relaxed SIMD instructions, and nothing of the library for C: there, the results
 # would depend on the CPU.
 declare -A files=(
-    [avif-write]='av1/encoder av1/encoder-angles avif-look avif-writer complete/avif-moving complete/avif-still look output'
+    [avif-write]='av1/encoder av1/encoder-angles av1/encoder-guesses avif-look avif-writer complete/avif-moving complete/avif-still look output'
     [avif-read]='areas av1/coefficients av1/decoder av1/headers av1/later-modes av1/later-vectors av1/modes av1/motion av1/movie av1/noise
         av1/transforms av1/transforms-wide
         avif-cell avif-colors avif-file avif-fit avif-reader complete/avif-read lanczos marks resize shrink strips'

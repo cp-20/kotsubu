@@ -1,4 +1,5 @@
 /* Pictures of AV1. See encoder.h. */
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "encoder.h"
@@ -11,6 +12,7 @@
 #include "encoder-later.h"
 #include "encoder-vectors.h"
 #include "encoder-levels.h"
+#include "encoder-shapes.h"
 #include "encoder-sizes.h"
 
 /* Tests look at the pixels of a superblock when it is complete. */
@@ -85,6 +87,7 @@ struct Av1 {
 	int trying, overfull;
 	int price;                   /* of the last area if both ways were tried there, or -1 */
 	Exact exact;
+	struct Finder *search;      /* for the smallest still pictures, or NULL */
 	uint32_t words[MOST_WORDS + 3]; /* price_of_words() reads the last ones, but doesn't use them. */
 };
 
@@ -1023,6 +1026,8 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	return a->lossless ? code_block_exactly(a, to, x, y, log, predictions) : code_block(a, to, x, y, log, number);
 }
 
+#include "encoder-search.h"
+
 /* The pixels of a superblock and those around it */
 STEP void
 load_superblock(Av1 *a, const Av1Picture *p)
@@ -1348,6 +1353,10 @@ code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 		for (int i = 0; i < SIDE / 8; i++)
 			a->left[i] = (Note) { .side = 6, .rest = 6 };
 		memset(a->sums_left, 0, sizeof(a->sums_left));
+		if (a->search) {
+			for (int i = 0; i < SIDE / 4; i++)
+				a->search->left[i] = (Near) { .side = 6 };
+		}
 		a->bottom = at_most(a->height - a->y, SIDE);
 		for (a->x = first; a->x < end; a->x += SIDE) {
 			a->right = at_most(a->width - a->x, SIDE);
@@ -1375,7 +1384,10 @@ code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 			}
 			if (!stays && a->number && a->later->guides && a->later->guides->used)
 				find_vectors(a->later, &a->scene, &a->settings, p, a->x, a->y, a->planes, PRICE_OF_BIT(step_of(ac_steps, a->quantizer)), mask_of(a));
-			flush(a, code_area(a, a->words, 0, 0, 6, 0));
+			if (a->search)
+				search_superblock(a);
+			else
+				flush(a, code_area(a, a->words, 0, 0, 6, 0));
 			if (a->later && (!stays || a->later->moves))
 				keep_superblock(a);
 			AFTER_SUPERBLOCK(a);
@@ -1473,7 +1485,12 @@ av1_new(const Av1Settings *settings)
 		a->sets = aligned_alloc(16, CHANGES * sizeof(*a->sets));
 	if (settings->animated)
 		a->later = later_new(a);
-	if (a->lines && (a->sets || a->lossless) && (a->later || !settings->animated))
+	const int searched = SEARCHED(settings);
+	if (searched) {
+		a->search = aligned_alloc(16, sizeof(*a->search));
+		prepare_shapes();
+	}
+	if (a->lines && (a->sets || a->lossless) && (a->later || !settings->animated) && (a->search || !searched))
 		return a;
 	av1_free(a);
 	return NULL;
@@ -1485,6 +1502,7 @@ av1_free(Av1 *a)
 	if (a) {
 		free(a->lines);
 		free(a->sets);
+		free(a->search);
 		later_free(a->later);
 		free(a);
 	}
@@ -1741,6 +1759,11 @@ av1_picture(Av1 *a, const Av1Picture *p, Output *out)
 	for (int i = 0; i < a->width / 8; i++)
 		a->above[i] = (Note) { .side = 6, .rest = 6 };
 	memset(a->sums_above, 0, sizeof(a->sums_above));
+	if (a->search) {
+		memset(a->search, 0, offsetof(Finder, words));
+		for (int i = 0; i < a->width / 4; i++)
+			a->search->above[i] = (Near) { .side = 6 };
+	}
 	a->out = out;
 	a->from = a->at = a->end = NULL;
 	a->failed = 0;

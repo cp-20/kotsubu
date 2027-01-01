@@ -133,7 +133,7 @@ and use `result.contentType` when serving bytes. For untrusted uploads, prefer
 | If | Set |
 | --- | --- |
 | small details are missing | `quality: 90`. WebP files get about 1.7 times as large |
-| a file is too large | `effort: "small"`, which saves 1 to 3 % for the same look, or 4 to 7 % for AVIF, and takes longer. Or a low `quality`, such as 50 |
+| a file is too large | `effort: "small"`, which saves 1 to 3 % for the same look and takes longer. Photos as AVIF get 10 % smaller, in up to 25 times the time. Or a low `quality`, such as 50 |
 | you have more than the 10 ms of a free Worker | `cpuMs: Infinity`, or a number as a limit. More pictures become AVIF files with `accept`, and `optimize` gets more JPEG files smaller |
 | a conversion takes too long | a smaller `width` or `height`. For PNG files, `effort: "fast"` saves 7 to 17 % |
 | thin colored lines look dirty | `colors: "fine"`, for JPEG files and GIF recordings |

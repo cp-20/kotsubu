@@ -466,6 +466,7 @@ of the common one. These tests run for each change, with sanitizers:
   decode each file, and get exactly the pixels that the encoder expected. Some have settings
   that no conversion uses. In animations, parts of the picture move, also by quarters of a pixel, come back, change completely, a little or not at all.
   In many of them, blocks of all sizes get any vectors that can be written, up to the edges of the picture.
+  The search for the smallest files also gets random settings, so that it chooses blocks, predictions and transforms that it hardly ever would otherwise.
   The encoder knows what comes back unchanged by a number with 64 bits for each 8 × 8 pixels. Others could have the same number and
   then look wrong, but that is as unlikely as one in 2^64 for two random squares.
 - Pictures with one color all around have to keep it at their edge: exactly if it's white or black, and about for others. [Another script](../bench/edges.mjs)

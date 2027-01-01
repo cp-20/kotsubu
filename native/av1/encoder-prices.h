@@ -91,16 +91,6 @@ prepare_price_list(PriceList *l, const uint16_t *tables, int lines)
 	}
 }
 
-/* The number of the last level that isn't zero, from the places of all others */
-INLINE int
-largest_byte(vec x)
-{
-	x = wasm_u8x16_max(x, swap_halves(x));
-	x = wasm_u8x16_max(x, wasm_u64x2_shr(x, 32));
-	x = wasm_u8x16_max(x, wasm_u32x4_shr(x, 16));
-	return wasm_u8x16_extract_lane(wasm_u8x16_max(x, wasm_u16x8_shr(x, 8)), 0);
-}
-
 /* What a transform with a side of 2^log costs if its waves are x eighths of their steps: its levels, and the squares of all errors */
 INLINE int
 price(const vec *x, const Prices *p, int log, int lines)

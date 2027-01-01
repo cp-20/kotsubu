@@ -96,8 +96,9 @@ The configuration only needs the name of the class, and no binding for it:
 
 - **Each data center has four objects,** and the same picture always goes to the same one. So it's only converted once if many
   visitors want it at the same time. `cloudflare({ each: 8 })` makes it eight. We haven't compared these numbers.
-- **An object has time, so it uses `effort: "small"`.** For 1,497 public still pictures with `accept`, all files together get 2 % smaller than with the usual effort. 7 % of
-  them get larger, and about 12 by more than 2 %. Set `effort: "balanced"` if you want the usual one.
+- **An object has time, so it uses `effort: "small"`.** With that, 1,498 public still pictures with `accept` get 7 % smaller on average than with the
+  usual effort, and look a bit better. 100 of them get larger with 360 pixels and 139 with 1000, and 13 and 29 by more than 2 %. A photo with 1000 pixels
+  takes about 0.8 s instead of 0.04, by our estimate. Set `effort: "balanced"` if you want the usual one, or `cpuMs: 100` for something between them.
 - **With more time, some pictures become another kind of file.** Within 10 ms, 62 of these pictures with 360 pixels, and 204 with 1000, become WebP files without losses. They are
   drawings and parts of screens. An object makes files with losses from them. If no pixel may change, set `lossless: true`.
 - **Files above 8 MiB have an object for themselves, which makes one after another.** Such a photo can need most of the 128 MB that Cloudflare gives. The

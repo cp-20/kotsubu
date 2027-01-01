@@ -415,21 +415,61 @@ put_palette(uint32_t *to, const Palette *p, int colors, int log, const KnownColo
 	return colors ? put_partners(to, p->colors[1], p->count) : to;
 }
 
-/* Which color each pixel has: along diagonals, from their upper right end. `large` is the palette of 16 x 16 pixels, or NULL. */
-STEP uint32_t *
-put_pixels(uint32_t *to, const Palette *p, int colors, const LargePalette *large)
+/* What is the same in all words for pixels that have one of n colors */
+typedef struct {
+	vec place, rate, most, wide;
+} PlaceWords;
+
+INLINE PlaceWords
+words_for_places(int n, int colors)
 {
 	static const uint8_t tables[MOST_COLORS + 1][2] = {
 		[2] = { AT_INDEX2 - AT_INDEX2, 5 }, [3] = { AT_INDEX3 - AT_INDEX2, 5 }, [4] = { AT_INDEX4 - AT_INDEX2, 5 }, [5] = { AT_INDEX5 - AT_INDEX2, 5 },
 		[6] = { AT_INDEX6 - AT_INDEX2, 5 }, [7] = { AT_INDEX7 - AT_INDEX2, 5 }, [8] = { AT_INDEX8 - AT_INDEX2, 10 },
 	};
-	const int n = p->count;
-	/* The first one has a code of its own, where the last numbers take one bit more. */
-	const int first = p->first, bits = bits_below(n), rest = (1 << bits) - n;
-	to = first < rest ? put_bits(to, first, bits - 1) : put_bits(to, first + rest, bits);
 	const uint32_t base = WORD(AT_INDEX2 + tables[n][0] + (colors ? tables[n][1] : 0), n);
-	const vec place = wasm_i16x8_splat(base >> WORD_PLACE), rate = bytes_of(base), most = bytes_of(base >> WORD_LEAST);
-	const vec wide = bytes_of(n == 8 ? 7 << 4 : 0);
+	return (PlaceWords) { .place = wasm_i16x8_splat(base >> WORD_PLACE), .rate = bytes_of(base), .most = bytes_of(base >> WORD_LEAST), .wide = bytes_of(n == 8 ? 7 << 4 : 0) };
+}
+
+/* The words for 16 pixels with these symbols and tables */
+INLINE void
+put_words_for_places(uint32_t *to, vec x, const PlaceWords *w)
+{
+	const vec twice = wasm_i8x16_add(x, x), least = wasm_i8x16_sub(w->most, wasm_v128_and(wasm_i8x16_add(twice, twice), SPLAT8(7 << 2)));
+	const vec offset = wasm_i8x16_add(twice, wasm_v128_and(twice, w->wide));
+	const vec a = zip_low8(w->rate, least), b = zip_high8(w->rate, least);
+	const vec c = wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(offset), w->place), d = wasm_i16x8_add(wasm_u16x8_extend_high_u8x16(offset), w->place);
+	wasm_v128_store(to + 12, zip_high16(b, d));
+	wasm_v128_store(to + 8, zip_low16(b, d));
+	wasm_v128_store(to + 4, zip_high16(a, c));
+	wasm_v128_store(to, zip_low16(a, c));
+}
+
+/* The first pixel has a code of its own, where the last numbers take one bit more. */
+INLINE uint32_t *
+put_first_place(uint32_t *to, int first, int n)
+{
+	const int bits = bits_below(n), rest = (1 << bits) - n;
+	return first < rest ? put_bits(to, first, bits - 1) : put_bits(to, first + rest, bits);
+}
+
+/* Which of n colors each pixel has: the number of the first one, and `count` symbols with their tables for all others in their order */
+STEP uint32_t *
+put_places(uint32_t *to, const uint8_t *symbols, int count, int n, int first, int colors)
+{
+	const PlaceWords words = words_for_places(n, colors);
+	to = put_first_place(to, first, n);
+	for (int i = 0; i < count; i += 16)
+		put_words_for_places(to + i, wasm_v128_load(symbols + i), &words);
+	return to + count;
+}
+
+/* Which color each pixel has: along diagonals, from their upper right end. `large` is the palette of 16 x 16 pixels, or NULL. */
+STEP uint32_t *
+put_pixels(uint32_t *to, const Palette *p, int colors, const LargePalette *large)
+{
+	const PlaceWords words = words_for_places(p->count, colors);
+	to = put_first_place(to, p->first, p->count);
 	const int count = large ? 256 : PIXELS_OF_PALETTE;
 	uint8_t all[256];
 	all[255] = 0;
@@ -448,14 +488,7 @@ put_pixels(uint32_t *to, const Palette *p, int colors, const LargePalette *large
 			x = wasm_v128_or(x, wasm_i8x16_swizzle(p->symbols[2], wasm_i8x16_sub(order, SPLAT8(32))));
 			x = wasm_v128_or(x, wasm_i8x16_swizzle(p->symbols[3], wasm_i8x16_sub(order, SPLAT8(48))));
 		}
-		const vec twice = wasm_i8x16_add(x, x), least = wasm_i8x16_sub(most, wasm_v128_and(wasm_i8x16_add(twice, twice), SPLAT8(7 << 2)));
-		const vec offset = wasm_i8x16_add(twice, wasm_v128_and(twice, wide));
-		const vec a = zip_low8(rate, least), b = zip_high8(rate, least);
-		const vec c = wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(offset), place), d = wasm_i16x8_add(wasm_u16x8_extend_high_u8x16(offset), place);
-		wasm_v128_store(to + i + 12, zip_high16(b, d));
-		wasm_v128_store(to + i + 8, zip_low16(b, d));
-		wasm_v128_store(to + i + 4, zip_high16(a, c));
-		wasm_v128_store(to + i, zip_low16(a, c));
+		put_words_for_places(to + i, x, &words);
 	}
 	return to + count - 1;
 }

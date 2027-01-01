@@ -104,6 +104,9 @@ const MODES = [
     ["DISTANCE_BIT", 2, ["Mv_Bit", "Mv_Bit"]],
     ["DISTANCE_PART_FIRST", 4, ["Mv_Class0_Fr"]],
     ["DISTANCE_PART", 4, ["Mv_Fr"]],
+    // For blocks of all shapes, which only the smallest files have: palettes by the size of the block
+    ["PALETTE_OF_ALL", 2, ["Palette_Y_Mode"]],
+    ["PALETTE_SIZE_OF_ALL", 7, ["Palette_Y_Size", "Palette_Uv_Size"]],
 ];
 // Name, number of symbols, name in the specification, and which tables of each quantizer are needed:
 // those of square transforms up to 32 x 32. Only the brightness of blocks up to 8 x 8 has transforms along one direction, whose
@@ -122,6 +125,13 @@ const LEVELS = [
     ["BASE", 4, "Coeff_Base", (i) => i < 4 * 2 * 42 && (i % 42 < 11 || (i % 42 > 20 && i % 42 < 26))],
     ["BASE_LINES", 4, "Coeff_Base", (i) => i < 4 * 42 && i % 84 >= 26 && i % 84 < 41],
     ["MORE", 4, "Coeff_Br", (i) => i < 4 * 2 * 21],
+    // For transforms of all shapes: the brightness with waves in both directions and in one, then the same for the colors
+    // The first two rows or columns along the longer side have contexts of their own. Prices are read for 16 of them at once, so this isn't the end.
+    ["BASE_SIDES", 4, "Coeff_Base", (i) => i >= 2 * 42 && i < 4 * 2 * 42 && i % 42 > 10 && i % 42 < 21],
+    ["BASE_LINES16", 4, "Coeff_Base", (i) => i >= 4 * 42 + 26 && i < 4 * 42 + 41],
+    ["END32", 6, "Eob_Pt_32"],
+    ["END128", 8, "Eob_Pt_128"],
+    ["END512", 10, "Eob_Pt_512"],
 ];
 
 /** For a counter, symbols - 1 numbers and a zero: one vector, or an even number of them */
@@ -201,12 +211,22 @@ for (const set of [...LUMA.map((level) => 2 * level), ...COLORS.map((level) => 2
             chosen.push(at(x, y));
         }
     }
+// The same for transforms with different sides, each first with the longer side down and then the other way round
+const sides = [];
+for (const set of [...LUMA.map((level) => 2 * level), ...COLORS.map((level) => 2 * level + 1)])
+    for (const [w, h, start] of [[4, 8, 1360], [8, 16, 1424], [16, 32, 1680], [4, 16, 2704], [8, 32, 2832]])
+        for (let x = 0; x < w; x++) for (let y = 0; y < Math.min(h, 16); y++) {
+            const weight = weights[set * all + start + y * w + x];
+            assert.equal(weight, weights[set * all + start + w * h + x * h + y]);
+            sides.push(weight);
+        }
 print(`
 /* Where the weights of a side of 2^log start, and how many there are of all sizes */
 enum { WEIGHTS4 = 0, WEIGHTS8 = 16, WEIGHTS16 = 80, WEIGHTS32 = 336, ALL_WEIGHTS = 592 };
 /* The first weights of a level, for the brightness (${LUMA.join(", ")}) or the colors (${COLORS.join(", ")}) */
 #define WEIGHTS_AT(level, colors) (((colors) ? ${LUMA.length} + (level) / 2 : (level) / 2 - 1) * ALL_WEIGHTS)`);
 show("uint8_t", "wave_weights", chosen, "Weights of the steps for each wave in 1 / 32");
+show("uint8_t", "side_weights", sides, "The same for transforms with different sides: 4 x 8, 8 x 16, 16 x 32, 4 x 16 and 8 x 32, one column after the other");
 
 // prepare_orders() in encoder-quantizer.h relies on this order of the waves: along diagonals, and every second one
 // the other way round.

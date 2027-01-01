@@ -72,6 +72,8 @@ static int wild;
 static int filtered;
 #define FILTERED filtered
 #define LEAST_CONTRAST 64.0f
+/* A search for the smallest files can try anything, see any_search(). */
+#define SEARCH_SETTING static
 
 #include "../av1/encoder-moves.h"
 static Shift
@@ -91,6 +93,34 @@ static void keep(const struct Av1 *a);
 static int unknown = -1;
 #define UNKNOWN(x) memset(&(x), unknown, unknown < 0 ? 0 : sizeof(x))
 #include "../av1/encoder.c"
+
+/* What the search tries for a wild picture: shapes of blocks, predictions and kinds of transforms that it hardly ever chooses otherwise */
+static void
+any_search(void)
+{
+	static Care usual[2];
+	Care *const cares[2] = { &care_of_photos, &care_of_drawings };
+	for (int i = 0; i < 2; i++) {
+		if (!usual[i].ways)
+			usual[i] = *cares[i];
+		*cares[i] = usual[i];
+		if (!wild)
+			continue;
+		Care c = { .ways = 1 + some(4), .colors = 1 + some(3), .color_modes = some(5), .kinds = 1 + some(4), .near = some(200), .near_kinds = some(200), .by_slope = some(4),
+			.by_slope4 = some(3), .modes4 = 3 + some(5), .looks = 1 + some(8), .color_looks = 1 + some(5), .patience = some(150), .trust = 1 + some(200), .whole = some(5),
+			.busy = some(100), .paints = some(4), .color_paints = some(2), .price_of_places = some(120), .flat = 1 + some(200), .more_for_flat = some(100), .thirds = some(2) ? 1000 : some(200) };
+		for (int k = 0; k < 3; k++) {
+			c.enough[k] = some(3) ? 0 : some(4000);
+			c.halves[k] = some(3) ? 0 : some(200);
+			c.stripes[k] = some(3) ? 0 : some(200);
+			c.quarters[k] = some(5);
+		}
+		/* Only drawn pictures have palettes. */
+		if (!i)
+			c.paints = c.color_paints = 0;
+		*cares[i] = c;
+	}
+}
 
 /* In wild pictures, squares of 8, 16, 32 or 64 pixels of a superblock have any vector that is possible: with parts of a pixel or without
  * them, often as far as it goes, up to the edges of the picture, or one that another square had. The first call for a superblock has
@@ -211,13 +241,16 @@ paint(uint8_t *rgba, int width, int height, int kind)
 		return;
 	}
 	const int parts[8] = { some(256), some(256), some(256), some(256), some(256), some(256), some(256), some(256) };
+	/* Noise of only black and white has the largest waves that no palette takes. */
+	const int hard = kind == 0 && !some(3);
 	const int period = 1 + some(40), slope = some(64), size = 4 << some(4), u = some(size), v = some(size), inner = 1 + some(size);
 	for (int y = 0; y < height; y++) {
 		for (int x = 0; x < width; x++) {
+			const int one = hard ? 255 * some(2) : 0;
 			for (int k = 0; k < 4; k++) {
 				const double wave = sin((x * (slope - 32) + y * (32 - k) + parts[k]) / (32.0 * period));
 				const double largest = cos((2 * (x % size) + 1) * u * M_PI / (2 * size)) * cos((2 * (y % size) + 1) * v * M_PI / (2 * size));
-				rgba[4 * (y * width + x) + k] = kind == 0 ? some(256) : kind == 1 ? 128 + 120 * wave + some(8) :
+				rgba[4 * (y * width + x) + k] = hard ? one : kind == 0 ? some(256) : kind == 1 ? 128 + 120 * wave + some(8) :
 					kind == 2 ? parts[(x / period + y / (slope + 1)) % 2 * 4 + k] : kind == 3 ? parts[k] :
 					kind == 4 ? (largest > 0 && (x % size < inner || k & 1) ? 255 : 0) : 128 + ((int) some(256) - 128) * x / width;
 			}
@@ -302,7 +335,8 @@ same_picture(const char *name, const Av1 *a, const aom_image_t *image, const uin
 		}
 		/* The superblocks with the most contrast have the largest steps, and the weights multiply those of fast waves. */
 		const double step = step_of(ac_steps, in_range(a->quantizer + MOST_MORE * STEP_OF_INDEX + (plane ? 30 : 0))) / 8.0, mean = errors / (seen + !seen);
-		if (!a->lossless && !wild && seen >= 256 >> 2 * half && mean > step * step + 2)
+		/* The search takes smaller levels if the waves don't fit 16 bits otherwise, which only happens with patterns. */
+		if (!a->lossless && !wild && seen >= 256 >> 2 * half && mean > step * step * (a->search ? 1.5 : 1) + 2)
 			fail("%s: the mean squared error of plane %d is %.1f, with steps of %.1f", name, plane, mean, step);
 	}
 	return 1;
@@ -313,7 +347,7 @@ static void
 check_again(void)
 {
 	const int width = 16 + some(120), height = 16 + some(120), kind = some(KINDS);
-	const Av1Settings settings = { .width = width, .height = height, .quality = 10 + some(90), .halved = some(3) > 0, .alpha = !some(8), .effort = some(3) ? EFFORT_SMALL : some(2) };
+	const Av1Settings settings = { .width = width, .height = height, .quality = 10 + some(90), .halved = some(3) > 0, .alpha = !some(8), .effort = some(3) ? EFFORT_SMALL : some(2), .searched = some(3) > 0 };
 	uint8_t *const rgba = malloc((size_t) 4 * width * height);
 	paint(rgba, width, height, kind);
 	/* Without colors, 128 is what these planes have, so nothing hides that an unknown value counts. */
@@ -366,9 +400,10 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 	uint8_t *const states = malloc((size_t) 4 * width * height * STATES);
 	for (int i = 0; i < STATES && returns; i++)
 		paint(states + (size_t) 4 * width * height * i, width, height, some(KINDS));
-	/* The smallest animations use the most ways. */
-	const enum Effort effort = frames > 1 && some(2) ? EFFORT_SMALL : some(3);
-	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .effort = effort, .animated = frames > 1 });
+	/* The smallest animations use the most ways, and patterns need the widest numbers in the search for still pictures. */
+	const enum Effort effort = (frames > 1 && some(2)) || kind >= KINDS ? EFFORT_SMALL : some(3);
+	any_search();
+	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .effort = effort, .searched = some(4) > 0, .animated = frames > 1 });
 	/* The encoder doesn't know the pixels after the filters. */
 	filtered = frames == 1 && !a->lossless && some(8) == 0;
 	for (int i = 0, right = 1; i < frames && right; i++) {
@@ -435,8 +470,9 @@ check_frame(aom_codec_ctx_t *decoder)
 	paint_margin(rgba, width, height, margin, color);
 	const int strict = (!color[0] || color[0] == 255) && color[1] == color[0] && color[2] == color[0];
 	wild = 0, filtered = 1;
+	any_search();
 	const enum Effort effort = some(3);
-	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .effort = effort });
+	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .effort = effort, .searched = some(4) > 0 });
 	Output out = { 0 };
 	av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .bottom = height }, &out);
 	uint8_t *const data = malloc(out.size);
@@ -457,8 +493,8 @@ check_frame(aom_codec_ctx_t *decoder)
 	}
 	const int rest = width % 8 > height % 8 ? width % 8 : height % 8, wide = margin >= 8 + rest, most = wide ? strict ? 0 : quality < 40 ? 9 : 6 : 12;
 	if (own > most || shown > (most ? most : 2))
-		fail("%d x %d, quality %d, halved %d, effort %d, kind %d, margin %d: the edge with %d, %d, %d is off by %.1f, and %.1f after the filters", width, height, quality, halved,
-			effort, kind, margin, color[0], color[1], color[2], own, shown);
+		fail("%d x %d, quality %d, halved %d, effort %d, searched %d, kind %d, margin %d: the edge with %d, %d, %d is off by %.1f, and %.1f after the filters", width, height, quality, halved,
+			effort, a->settings.searched, kind, margin, color[0], color[1], color[2], own, shown);
 	output_clear(&out);
 	av1_free(a);
 	free(data);
@@ -732,8 +768,10 @@ main(int argc, char **argv)
 		check_frame(&decoder);
 	/* The largest changes that there can be */
 	for (int i = 0; i < PATTERNS; i++) {
-		for (int quality = 1; quality <= 100; quality += 33)
+		for (int quality = 1; quality <= 100; quality += 33) {
 			check(&decoder, 64 + i % 5, 64, quality, i & 1, !(i % 7), KINDS + i, 3, 0);
+			check(&decoder, 64 + i % 5, 64, 1 + some(99), i & 1, !(i % 7), KINDS + i, 1, 0);
+		}
 	}
 	for (int i = 0; i < n; i++) {
 		wild = i % 4 != 0;
