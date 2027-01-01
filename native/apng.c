@@ -370,7 +370,9 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 {
 	*a = (Animation) { .data = data, .size = size, .is_png = 1, .rgba = rgba };
 	uint32_t w, h;
-	if (size < 8 || size > MOST_FILE || !read_start(a, &w, &h))
+	if (size > MOST_FILE)
+		return 413;
+	if (size < 8 || !read_start(a, &w, &h))
 		return 422;
 	if (w > 8192 || h > 8192 || !acceptable(w, h, MOST_RARE_PIXELS))
 		return 413;

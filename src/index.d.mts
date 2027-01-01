@@ -117,7 +117,7 @@ export class KotsubuError extends Error {
     readonly code: ErrorCode;
     constructor(code: ErrorCode, message: string, options?: ErrorOptions);
 }
-export const MAX_INPUT_BYTES: 8388608;
+export const MAX_INPUT_BYTES: 33554432;
 
 /**
  * The formats of an Accept header or a list, always in the same order. A cache can use them as a part of its key, because

@@ -183,7 +183,7 @@ coefficients in JPEG files, and levels in WebP files.
 - **Refused files.** CBMC proves that the reader only refuses a file for one of these
   reasons: a chunk in front of the image data has a mistake, or the file is an animation.
   The picture or the result is above the [limits](api.md#resource-bounds), or a request for
-  memory fails. A chunk has more than 8 MiB. The decompressor finds a mistake or an end
+  memory fails. A chunk has more than 32 MiB. The decompressor finds a mistake or an end
   before the last row. The file ends before its last chunk, or other chunks begin before the
   image data is complete.
 

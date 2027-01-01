@@ -270,7 +270,7 @@ theorem answer_said {f : File} (small : f.size < 2 ^ 32) (rows : Bool) (i : Nat)
   change typeAt f i "IEND" = true ↔ big32 f (i + 4) = 1229278788 at ending
   change typeAt f i "IDAT" = true ↔ big32 f (i + 4) = 1229209940 at image
   rw [show (f.size - i + (2 ^ 32 - 12)) % 2 ^ 32 = f.size - i - 12 by omega]
-  by_cases large : 8 * 2 ^ 20 < lengthAt f i
+  by_cases large : 32 * 2 ^ 20 < lengthAt f i
   · rw [ite_eq_left (by simp; omega)]; simp [short, large]
   by_cases low : f.size < i + 12 + lengthAt f i
   · rw [ite_eq_left (by simp; omega)]; simp [short, large, low]

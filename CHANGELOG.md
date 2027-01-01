@@ -2,7 +2,7 @@
 
 ## 0.16.0
 
-### Pictures of any size on the free plan of Cloudflare
+### Large pictures on the free plan of Cloudflare
 
 **`kotsubu/serve` answers requests for pictures.** It gets the source, converts it for this browser, and keeps the result in a cache. It only uses web standards,
 so it runs in Cloudflare Workers, Node.js, Bun and Deno. [How to use it](docs/serve.md)
@@ -13,7 +13,21 @@ so it runs in Cloudflare Workers, Node.js, Bun and Deno. [How to use it](docs/se
 - **With `kotsubu/nodejs`, threads do it,** so that other requests go on.
 - **Or it's a function of your own,** for another Worker, a queue or another server.
 - We sent 95 requests to Cloudflare with a free account. The Worker needed 2 ms in the median, and 8 at most. Two requests took 6 and 11 s, and 11 got the
-  picture as it was. With eight at once to a new Worker, it needed 3 ms on average and 7 at most. [All numbers, and what went wrong](docs/limits.md#any-size-on-the-free-plan)
+  picture as it was. With eight at once to a new Worker, it needed 3 ms on average and 7 at most. [All numbers, and what went wrong](docs/limits.md#large-pictures-on-the-free-plan)
+
+### Files of up to 32 MiB
+
+**A file can have 32 MiB now, instead of 8.** That was too little for the photos that phones take with 48 or 50 megapixels. `MAX_INPUT_BYTES` is 33,554,432 now. If you
+use it to refuse uploads, yours can get four times as large.
+
+- We took 15 such photos from Wikimedia Commons, with 9 to 29 MiB, from 12 phones of seven brands. Each one becomes a file with 1200 pixels: as WebP in 50 to 113 ms, and as AVIF in
+  63 to 141 ms, on an Intel Xeon Platinum 8573C. That is far above the 10 ms of a Worker on the free plan, so use `kotsubu/cloudflare` there.
+- **The limits for the number of pixels are the same:** 52 megapixels for JPEG, and [less for the others](docs/api.md#resource-bounds). BMP files and animated PNG files can only have 8 MiB.
+- Up to 8 MiB, there is always enough memory, as before. A larger file is tried, and is an error with the code `LIMIT_EXCEEDED` if it needs too much.
+- With `kotsubu/cloudflare` and `kotsubu/nodejs`, files above 8 MiB are converted one after another, because one of them can need most of the memory that Cloudflare gives. Without `heavy`, `serve()` only takes up to
+  8 MiB.
+- Smaller files give the same results, and take the same time and memory.
+- The Go package has the same limits.
 
 ### Half the bytes for dense screens
 

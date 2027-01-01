@@ -1,4 +1,6 @@
-export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
+export const MAX_INPUT_BYTES = 32 * 1024 * 1024;
+// Up to here, there is always enough memory. Larger files are tried, and somebody who reads several at once has to take them one by one.
+export const SURE_BYTES = 8 * 1024 * 1024;
 
 export class KotsubuError extends Error {
     constructor(code, message, options) {

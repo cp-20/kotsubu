@@ -2,9 +2,10 @@
 
 [日本語](https://github.com/cp-20/kotsubu/blob/main/README.ja.md) · [API](https://github.com/cp-20/kotsubu/blob/main/docs/api.md) · [Benchmarks](https://cp-20.github.io/kotsubu/) · [Build from source](https://github.com/cp-20/kotsubu/blob/main/CONTRIBUTING.md)
 
-**Serve pictures of any size, also on the free plan of Cloudflare.** Each browser gets the smallest file that it can show, such as
-AVIF for photos, and animated GIFs stay animated. Kotsubu runs its codecs in WebAssembly, in Cloudflare Workers, Node.js, Bun and
-Deno. It needs no image service, and has no other npm packages.
+**Turn large pictures into small files with your own Worker, also on the free plan of Cloudflare.** Each browser gets the smallest file
+that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG photos can have 50 megapixels and 32 MiB, and
+[most others 12 megapixels](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). Kotsubu runs its codecs in
+WebAssembly, in Cloudflare Workers, Node.js, Bun and Deno. It needs no image service, and has no other npm packages.
 
 ```sh
 npm install kotsubu
@@ -40,9 +41,9 @@ Name the class in `wrangler.json`:
 
 Then `/photo.jpg?w=800` is `https://example.com/photo.jpg` with a width of 800 pixels. A Worker on the free plan only has 10 ms of CPU time for
 a request, which is too little for many pictures. So Kotsubu converts them in a Durable Object, which has 30 s. With a domain of your own, the
-result stays in Cloudflare's cache. A file above 8 MiB, or one that can't be converted, comes back as it is.
+result stays in Cloudflare's cache. A file above 32 MiB, or one that can't be converted, comes back as it is.
 [All options, and files of R2](https://github.com/cp-20/kotsubu/blob/main/docs/serve.md) ·
-[What we measured on the free plan](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md#any-size-on-the-free-plan)
+[What we measured on the free plan](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md#large-pictures-on-the-free-plan)
 
 ### In Node.js
 
@@ -88,8 +89,8 @@ width of 400. Photos then take about half the bytes. [When to use it](https://gi
 
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
-Node.js `Buffer` or a readable stream of byte chunks, up to **8 MiB**, or 1 MiB
-for SVG files.
+Node.js `Buffer` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
+for SVG files. [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
 
 To install Kotsubu without a network later, download the compiled `.tgz` from
 [GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)

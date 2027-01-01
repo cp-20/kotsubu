@@ -1,3 +1,4 @@
+import { SURE_BYTES } from "../errors.mjs";
 import { CLEAN, DRAW, belowAvif, convert, convertSvg, repack } from "./core.mjs";
 import { readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
@@ -67,7 +68,7 @@ export function createOptimizer(m, writes) {
     }
 
     // `again.first` is the common module of the first attempt, if the careful one can still use it.
-    async function attempt(work, p, again = { keeps: !p.careful }) {
+    async function attempt(work, p, again = { keeps: !p.careful, large: p.large }) {
         const refused = new Set();
         const use = (names, work) => m.use(names, work, refused, again);
         let result;
@@ -79,7 +80,7 @@ export function createOptimizer(m, writes) {
         const failed = [413, 422, 500].includes(result.status), less = failed && refused.has("core");
         // The common module can work with less memory. This is slower.
         if (less && !p.careful) return attempt(work, { ...p, careful: true }, { first: again.first });
-        m.done(again.first);
+        m.done(again.first, p.large);
         // Only a new instance surely has all of its memory in one piece. Nothing stays for a fourth attempt.
         if (less && again.first) return attempt(work, p, {});
         return failed && refused.size ? { ...result, status: 413 } : result;
@@ -95,6 +96,7 @@ export function createOptimizer(m, writes) {
     }
 
     return async function run(bytes, kind, p, operation) {
+        if (bytes.length > SURE_BYTES) p = { ...p, large: true };
         if (operation === "metadata") return attempt((use, p) => measure(use, bytes, kind, p), p);
         const minimize = operation === "optimize";
         const needed = !minimize ? DRAW : p.format === "svg" ? CLEAN : DRAW | CLEAN;

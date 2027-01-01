@@ -11,6 +11,7 @@ import { convert, metadata } from "kotsubu";
 import sharp from "sharp";
 import { kept } from "../dist/engine/kept.mjs";
 import { light } from "../dist/engine/light.mjs";
+import { inLine } from "../dist/engine/line.mjs";
 import { serve } from "../dist/serve.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
 
@@ -21,10 +22,13 @@ cpSync(here("serve"), folder, { recursive: true });
 const [W, H] = [1200, 900], noise = Buffer.alloc(3 * W * H, 0).map((_, i) => 128 + 100 * Math.sin(i / 997) + i * 7919 % 31);
 const photo = await sharp(noise, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 92 }).toBuffer(), small = await sharp(photo).resize(300).jpeg().toBuffer();
 const film = await sharp(Buffer.concat(Array.from({ length: 6 }, (_, n) => Buffer.alloc(3 * 200 * 150, 0).map((_, i) => (i + 9000 * n) % 251))), { raw: { width: 200, height: 900, channels: 3, pageHeight: 150 } }).gif({ delay: 100 }).toBuffer();
+// The same photo with 9 MB of segments that nobody needs
+const heavy = Buffer.concat([photo.subarray(0, 2), ...Array(144).fill(Buffer.concat([Buffer.from([0xff, 0xef, 0xff, 0xff]), Buffer.alloc(65533, 7)])), photo.subarray(2)]);
 const files = {
+    "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
     "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
-    "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
+    "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, "BM")], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
 };
 const got = {}, origin = createServer((request, response) => {
     const name = request.url.slice(1), [type, data, more] = files[name] ?? [];
@@ -116,6 +120,15 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
             assert.equal(got[file] - before, more, `${server} ${file}`);
         }
     });
+    await t.test("files above 8 MiB, also if nobody says their size, and only with heavy", async () => {
+        const right = await bytes(await ask("usual", "photo.jpg", { width: 210 }));
+        for (const answer of await Promise.all(["heavy.jpg", "heavy-large.jpg", "heavy.jpg", "heavy-large.jpg", "photo.jpg"].map((file, i) => ask("usual", file, { width: 210, height: 1000 + i })))) {
+            assert.equal(answer.headers.get("X-Kotsubu-Error"), null);
+            assert.deepEqual(await bytes(answer), right);
+        }
+        const same = await ask("here", "heavy.jpg", { width: 210 });
+        assert.deepEqual([same.headers.get("X-Kotsubu-Error"), (await bytes(same)).length], ["LIMIT_EXCEEDED", heavy.length]);
+    });
     await t.test("what can't be converted comes as it is, and harmless", async () => {
         for (const [file, code] of [["broken.png", "DECODE_FAILED"], ["large.bmp", "LIMIT_EXCEEDED"], ["bad.svg", "DECODE_FAILED"]]) for (const again of [false, true]) {
             const answer = await ask("usual", file, { width: 70 });
@@ -204,4 +217,38 @@ test("the same work only once", async () => {
     await work("c", { ...body, size: 101 });
     await work("c", { ...body, size: 101 });
     assert.equal(count, 6);
+});
+
+test("files above 8 MiB wait for each other, and nobody reads them before", async () => {
+    const MiB = 1 << 20, log = [], ends = {}, pause = () => new Promise(done => setTimeout(done, 20));
+    const body = (name, size) => {
+        let left = size;
+        return new ReadableStream({ pull(c) { if (left === size) log.push("reads " + name); if (!left) return c.close(); const n = Math.min(left, MiB); left -= n; c.enqueue(new Uint8Array(n)); }, cancel() { log.push("cancels " + name); } }, { highWaterMark: 0 });
+    };
+    const make = inLine((bytes, name) => { log.push(`makes ${name} with ${bytes.length / MiB}`); return new Promise((done, fail) => { ends[name] = { done, fail }; }); });
+    const all = [["a", 9, 9], ["b", 9, 9], ["small", 2, 2], ["unknown", 10, 0], ["wrong", 9, 1], ["c", 9, 20]].map(([name, size, says]) => make(body(name, size * MiB), name, says * MiB).catch(error => error));
+    await pause();
+    // Those who haven't said that they are large only stop after 8 MiB.
+    assert.deepEqual(log.splice(0).sort(), ["makes a with 9", "makes small with 2", "reads a", "reads small", "reads unknown", "reads wrong"]);
+    ends.small.done("small");
+    await pause();
+    assert.deepEqual(log.splice(0), []);
+    const broken = new Error("broken");
+    ends.a.fail(broken);
+    await pause();
+    assert.deepEqual(log.splice(0), ["reads b", "makes b with 9"]);
+    for (const [name, next, size] of [["b", "c", 9], ["c", "unknown", 10], ["unknown", "wrong", 9]]) {
+        ends[name].done(name);
+        await pause();
+        assert.deepEqual(log.splice(0).filter(line => line.startsWith("makes")), [`makes ${next} with ${size}`]);
+    }
+    ends.wrong.done("wrong");
+    assert.deepEqual(await Promise.all(all), [broken, "b", "small", "unknown", "wrong", "c"]);
+    // The line is free again after a file that is too large, and after one that breaks off.
+    await assert.rejects(make(body("huge", 33 * MiB), "huge", 33 * MiB), { code: "LIMIT_EXCEEDED" });
+    await assert.rejects(make(new ReadableStream({ pull() { throw broken; } }), "cut", 9 * MiB), broken);
+    const last = make(body("last", 9 * MiB), "last", 9 * MiB);
+    await pause();
+    ends.last.done("last");
+    assert.equal(await last, "last");
 });

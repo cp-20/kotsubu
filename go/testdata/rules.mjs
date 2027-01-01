@@ -2,6 +2,7 @@
 // what to do when memory runs out. Each has a name, the file, an operation and its options.
 import sharp from "sharp";
 import { flatJpeg, png, svg } from "../../test/inputs.mjs";
+import { kinds as above, MiB, small as eight } from "../../test/large-files.mjs";
 import { source } from "../../test/memory-cases.mjs";
 import { moving } from "./films.mjs";
 
@@ -97,5 +98,8 @@ export const rules = [
     ...moving,
     // This only fits with ways that need less memory.
     ["an animation of the largest size", source("fullDeepMovie", 1448, 1448), "convert", { width: 1447, quality: 100 }],
-    ["too much", Buffer.alloc((8 << 20) + 1, "BM"), "convert", {}],
+    ["too much", Buffer.alloc((32 << 20) + 1, "BM"), "convert", {}],
+    // Just above 8 MiB, because all of these files are in one list
+    ["a large JPEG file", above.jpeg[1](8.5 * MiB), "convert", { width: 200 }],
+    ...Object.entries(eight).map(([kind, make]) => [`a large ${kind} file`, make(8.5 * MiB), "convert", { width: 20 }]),
 ];

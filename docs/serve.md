@@ -14,7 +14,7 @@ const response = await images(request, { source, width: 800 });
 | For `serve()` | What it is |
 | --- | --- |
 | `heavy` | A function that makes a picture [somewhere else](#somewhere-else), where it has more time or stops nobody |
-| `convert` | `convert` of `kotsubu` or of a smaller entry. Without `heavy`, it makes all pictures right here. With both, it makes those that are probably light |
+| `convert` | `convert` of `kotsubu` or of a smaller entry. Without `heavy`, it makes all pictures right here, from files of up to 8 MiB. With both, it makes those that are probably light |
 | `cache` | [Where results stay](#the-cache). Without it, each request makes its picture again |
 | `onError` | Gets the error and the request when a visitor gets a picture as it was. By default, that's `console.error` |
 
@@ -41,7 +41,7 @@ You need `heavy`, `convert` or both. Two entries have the rest for a platform:
 ## When a picture can't be converted
 
 The visitor gets it as it is, which is better than none, and the header `X-Kotsubu-Error` has [the code of the
-error](api.md#errors). That is so for damaged files, for files above 8 MiB, and if `heavy` fails twice. Of the 1,649 public pictures
+error](api.md#errors). That is so for damaged files, for files above 32 MiB, or above 8 MiB without `heavy`, and if `heavy` fails twice. Of the 1,649 public pictures
 of our benchmark, 10 come back like this with 360 or 1000 pixels, and all others are converted.
 
 - Such a file could have scripts, above all as SVG. So it gets a `Content-Security-Policy` that runs none.
@@ -56,7 +56,7 @@ read from others. Nor should they choose each `width`: give them a list with `wi
 ## Cloudflare Workers
 
 `kotsubu/cloudflare` makes every picture in a [Durable Object](https://developers.cloudflare.com/durable-objects/). It has 30 s
-of CPU time for each, also on the free plan, where a Worker has 10 ms. [What we measured there](limits.md#any-size-on-the-free-plan)
+of CPU time for each, also on the free plan, where a Worker has 10 ms. [What we measured there](limits.md#large-pictures-on-the-free-plan)
 
 ```js
 import { cloudflare, fromR2, Images } from "kotsubu/cloudflare";
@@ -85,6 +85,8 @@ The configuration only needs the name of the class, and no binding for it:
 
 - **Each data center has four objects,** and the same picture always goes to the same one. So it's only converted once if many
   visitors want it at the same time. `cloudflare({ each: 8 })` makes it eight. We haven't compared these numbers.
+- **Files above 8 MiB have an object for themselves, which makes one after another.** Such a photo can need most of the 128 MB that Cloudflare gives. The
+  others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB.
 - **The cache needs a domain of your own.** On `workers.dev`, expect that each request makes its picture again.
 - **The Worker stays small in time, not in bytes.** It starts in 2 to 3 ms, because it compiles no codec before a picture needs it. It only
   runs its own code once, so that the first visitor doesn't pay for that. It has all codecs, so it's about as
@@ -109,14 +111,15 @@ createServer(listener(site)).listen(3000);
 ```
 
 Bun and Deno take the function itself: `Bun.serve({ fetch: site })` and `Deno.serve(site)`. `threads(4)` starts up to four threads. By default, it's one
-less than the computer has CPUs. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know relaxed SIMD. 1.5.0 can.
+less than the computer has CPUs. Files above 8 MiB wait for each other here, too. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
+relaxed SIMD. 1.5.0 can.
 
 ## Somewhere else
 
 `heavy` is one function. It gets a job, and gives `{ data, contentType }`. So another Worker, a queue or another server can do the work:
 
 ```js
-const heavy = async ({ key, body, options, request }) => {
+const heavy = async ({ key, body, size, options, request }) => {
     const response = await fetch("https://other.example/convert", { method: "POST", body, duplex: "half", headers: { "x-options": JSON.stringify(options) } });
     if (!response.ok) throw new Error("The other server says " + response.status);
     return { data: new Uint8Array(await response.arrayBuffer()), contentType: response.headers.get("Content-Type") };
@@ -125,6 +128,7 @@ const heavy = async ({ key, body, options, request }) => {
 
 - `body` is the source: a stream that nobody has read, or a `Uint8Array`. `options` are those for `convert`. In JSON, `cpuMs: Infinity` becomes
   `null`, so leave it out there and set it at the other end.
+- `size` says how many bytes the source has, or 0 if nobody knows it. A file above 8 MiB can need most of 128 MB, so don't make several at once in one Worker.
 - `key` is the same for the same work. `request` is that of the visitor.
 - If the function fails, it gets a second chance with a new `body`. An error with the `code` of a
   [`KotsubuError`](api.md#errors) that no second try can change, such as `DECODE_FAILED`, has none.

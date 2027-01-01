@@ -177,7 +177,7 @@ test("options and invalid inputs fail before encoding",async()=>{
     await throwsCode(()=>convert(new Uint8Array()),"INVALID_INPUT");
     await throwsCode(()=>optimize(new Uint8Array([1,2,3])),"UNSUPPORTED_FORMAT");
     await throwsCode(()=>optimize(png().subarray(0,18)),"DECODE_FAILED");
-    assert.equal(MAX_INPUT_BYTES,8388608);
+    assert.equal(MAX_INPUT_BYTES,33554432);
     await throwsCode(()=>convert(new Uint8Array(MAX_INPUT_BYTES+1)),"LIMIT_EXCEEDED");
     webp(await convert(png()));
 });

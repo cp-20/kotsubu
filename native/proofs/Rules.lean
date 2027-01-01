@@ -29,6 +29,9 @@ open Number
 /-- The most bytes of a file, and of a color profile, which is ignored if it is
     larger -/
 def mostFile := 8 * 2 ^ 20
+/-- Larger files are accepted, too, but there isn't always enough memory for them. BMP files
+    and animated PNG files can't have more than `mostFile`. -/
+def mostInput := 32 * 2 ^ 20
 def mostProfile := 256 * 2 ^ 10
 
 /-- The most pixels of a source, of a JPEG source, of a result, and of a lossless

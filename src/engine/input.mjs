@@ -1,4 +1,4 @@
-import { MAX_INPUT_BYTES, KotsubuError } from "../errors.mjs";
+import { MAX_INPUT_BYTES, SURE_BYTES, KotsubuError } from "../errors.mjs";
 
 // A different realm has its own constructors. The built-in getters still
 // recognize its bytes, and distinguish ArrayBuffer from shared memory.
@@ -33,13 +33,13 @@ function unknown() {
 }
 
 function checkLength(n) {
-    if (n > MAX_INPUT_BYTES) throw new KotsubuError("LIMIT_EXCEEDED", "Input exceeds 8 MiB.");
+    if (n > MAX_INPUT_BYTES) throw new KotsubuError("LIMIT_EXCEEDED", "Input exceeds 32 MiB.");
     if (!n) throw new KotsubuError("INVALID_INPUT", "The input image is empty.");
 }
 
 // The first buffer for a stream, which is enough for most files. It stays for the next
 // one, because new memory of this size takes 0.2 ms, and a small drawing only needs
-// 1.3 ms in all. For a larger file it grows four times, but by at most 2 MiB at once.
+// 1.3 ms in all. For a larger file it grows four times, but by at most 2 MiB at once, and by half above 8 MiB.
 const START = 512 << 10, STEP = 2 << 20;
 let spare;
 
@@ -60,17 +60,28 @@ function open(stream) {
     return reader;
 }
 
-async function readStream(stream) {
+async function readStream(stream, { size = 0, turn } = {}) {
     const reader = open(stream), direct = !!reader.readAtLeast;
     let bytes = new Uint8Array(0), used = 0;
     // Make room for at least this many bytes. transfer() can often extend a large
     // block where it is, so this is faster than a copy.
     function grow(needed) {
-        const size = Math.max(needed, Math.min(MAX_INPUT_BYTES, 4 * used, used + STEP));
+        const size = Math.max(needed, needed > SURE_BYTES ? Math.min(MAX_INPUT_BYTES, used + (used >> 1)) : Math.min(SURE_BYTES, 4 * used, used + STEP));
         bytes = new Uint8Array(bytes.buffer.transfer(size));
     }
+    async function wait() {
+        const ready = turn?.();
+        turn = undefined;
+        await ready;
+    }
     try {
+        if (size > SURE_BYTES) {
+            await wait();
+            // One more, so that the end shows before there has to be more room
+            bytes = new Uint8Array(Math.min(size, MAX_INPUT_BYTES) + 1);
+        }
         for (;;) {
+            if (used >= SURE_BYTES && turn) await wait();
             if (direct) {
                 if (!bytes.length) {
                     // Another stream that arrives at the same time gets one of its own.
@@ -117,13 +128,15 @@ async function readStream(stream) {
     }
 }
 
-export function readInput(input) {
+// `size` is what somebody has said about a stream. It doesn't have to be true. `turn` is called once before more than SURE_BYTES are in memory,
+// and the rest stays where it is until its promise is fulfilled.
+export function readInput(input, told) {
     if (isBytes(input)) {
         checkLength(input.byteLength);
         return input;
     }
     // Streams can come from another realm or from another implementation.
-    if (typeof input?.getReader === "function") return readStream(input);
+    if (typeof input?.getReader === "function") return readStream(input, told);
     if (isArrayBuffer(input)) {
         checkLength(input.byteLength);
         return new Uint8Array(input);

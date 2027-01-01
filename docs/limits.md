@@ -3,8 +3,8 @@
 [API](api.md) · [Performance](../bench/README.md) · [What is
 proven](correctness.md)
 
-**With [`kotsubu/serve`](serve.md), you don't need to know this:** it makes pictures of any size on the free plan, because it
-sends them to a [Durable Object](#any-size-on-the-free-plan). This page is for everybody who calls `convert` in a Worker.
+**With [`kotsubu/serve`](serve.md), you don't need to know this:** it makes large pictures on the free plan, too, because it
+sends them to a [Durable Object](#large-pictures-on-the-free-plan). This page is for everybody who calls `convert` in a Worker.
 
 Workers Free allows [10 ms of CPU
 time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) for
@@ -87,7 +87,7 @@ const { data, contentType } = await convert(input, { width: 360 });
 - **If you have seconds, look at the pixels:** `frames * width * height`, with the `width` and `height` of the result from `metadata(input, { width: 360 })`.
   With up to 20,000,000, each of these recordings took at most 0.16 s on that server as WebP. AVIF takes 3 to 4 times as long.
 
-## Any size on the free plan
+## Large pictures on the free plan
 
 [Cloudflare's
 limits](https://developers.cloudflare.com/durable-objects/platform/limits/) give

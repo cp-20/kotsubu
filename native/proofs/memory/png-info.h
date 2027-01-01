@@ -173,7 +173,7 @@ png_info_look(const uint8_t *chunk, uint32_t there)
 static int
 png_info_answer(const uint8_t *chunk, uint32_t there, uint32_t rows, uint32_t broken)
 {
-	return there < 12 || PNG_NUMBER(chunk, 0) > 8388608 || PNG_NUMBER(chunk, 0) > there - 12 ? 422 :
+	return there < 12 || PNG_NUMBER(chunk, 0) > 33554432 || PNG_NUMBER(chunk, 0) > there - 12 ? 422 :
 		PNG_NUMBER(chunk, 4) == PNG_NAMED_IDAT ? (broken ? 422 : -1) : !rows ? 422 : PNG_NUMBER(chunk, 4) == PNG_NAMED_IEND ? 0 : -1;
 }
 

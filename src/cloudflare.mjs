@@ -1,6 +1,8 @@
 // What serve.mjs needs on Cloudflare: a Durable Object has 30 s of CPU time for each request, also on the free plan, where a Worker has 10 ms.
 import { DurableObject, exports, waitUntil } from "cloudflare:workers";
 import { kept } from "./engine/kept.mjs";
+import { inLine } from "./engine/line.mjs";
+import { SURE_BYTES } from "./errors.mjs";
 import { digest, serve } from "./serve.mjs";
 import { convert, KotsubuError } from "./worker.mjs";
 
@@ -13,30 +15,31 @@ await serve({ heavy: async () => ({ data: null, contentType: "image/webp", tag: 
 /** Export this class from the main module, and name it in the migrations of the Worker. */
 export class Images extends DurableObject {
     // Errors lose their properties on the way, so the code is a part of the result.
-    #make = kept(async (body, options) => {
+    #convert = inLine(convert);
+    #make = kept(async (...picture) => {
         try {
-            const { data, contentType } = await convert(body, options);
+            const { data, contentType } = await this.#convert(...picture);
             return { data, contentType, tag: await digest(data) };
         } catch (error) {
             return { code: error.code ?? "CODEC_ERROR", message: error.message };
         }
     });
-    convert(key, body, options) { return this.#make(key, body, options); }
+    convert(key, ...picture) { return this.#make(key, ...picture); }
 }
 
 const spread = text => { let n = 0; for (let i = 0; i < text.length; i++) n = Math.imul(n, 31) + text.charCodeAt(i) >>> 0; return n; };
 
 /**
  * `heavy` and `cache` for serve(). An object works on one picture at a time, so there are several for each data center. The same picture
- * always goes to the same one.
+ * always goes to the same one. Those above 8 MiB have one for themselves, which makes them one by one.
  */
 export function cloudflare({ objects, each = 4 } = {}) {
     return {
-        async heavy({ key, body, options, request }) {
+        async heavy({ key, body, size, options, request }) {
             const all = objects ?? exports.Images;
             // Without the migration, it's only a class that nobody can start.
             if (!all?.idFromName || !(all.idFromName(key) instanceof Object)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
-            const { code, message, ...made } = await all.getByName(`${request.cf?.colo} ${spread(key) % each}`).convert(key, body, options);
+            const { code, message, ...made } = await all.getByName(`${request.cf?.colo} ${size > SURE_BYTES ? "large" : spread(key) % each}`).convert(key, body, options, size);
             if (code) throw new KotsubuError(code, message);
             return made;
         },

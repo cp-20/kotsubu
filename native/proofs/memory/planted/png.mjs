@@ -110,7 +110,7 @@ export default [
 
 const program = "proofs/memory/png-info.h", rows = "proofs/memory/png-row.h", exif = "proofs/memory/exif-says.h";
 export const programs = [
-    ["the last chunk has no checksum", program, "Spec.ExifSame", "PNG_NUMBER(chunk, 0) > 8388608 || PNG_NUMBER(chunk, 0) > there - 12", "PNG_NUMBER(chunk, 0) > 8388608 || PNG_NUMBER(chunk, 0) > there - 8"],
+    ["the last chunk has no checksum", program, "Spec.ExifSame", "PNG_NUMBER(chunk, 0) > 33554432 || PNG_NUMBER(chunk, 0) > there - 12", "PNG_NUMBER(chunk, 0) > 33554432 || PNG_NUMBER(chunk, 0) > there - 8"],
     ["the file can end before its last row", program, "Spec.ExifSame", ": !rows ? 422 :", ":"],
     ["nothing ends the search for the orientation", program, "Spec.ExifSame", " || PNG_NUMBER(chunk, 4) == PNG_NAMED_IEND ? 1 :", " ? 1 :"],
     ["the two orders of bytes are exchanged", exif, "Spec.ExifSame", "== 0x4d4d002a ? 1 :", "== 0x4d4d002a ? 2 :"],

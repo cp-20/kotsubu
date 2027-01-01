@@ -52,7 +52,7 @@ try {
         const names = ["KotsubuError", "MAX_INPUT_BYTES", "accepted", "convert", "metadata", "optimize", "warmUp"];
         for (const entry of [full, lite, webpOnly, avifOnly]) {
             assert.deepEqual(Object.keys(entry).sort(), names);
-            assert.equal(entry.MAX_INPUT_BYTES, 8388608);
+            assert.equal(entry.MAX_INPUT_BYTES, 33554432);
             assert.equal(entry.KotsubuError, KotsubuError);
         }
         assert.deepEqual(await createKotsubu([png, webp]).convert(read("input.png")), await full.convert(read("input.png")));

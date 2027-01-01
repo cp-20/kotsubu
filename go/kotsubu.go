@@ -15,8 +15,9 @@ import (
 	"sync"
 )
 
-// MaxInputBytes is the largest size of a file. SVG files can only have 1 MiB.
-const MaxInputBytes = 8 << 20
+// MaxInputBytes is the largest size of a file. Up to 8 MiB, there is always enough memory. A larger file is tried, and the error
+// is ErrLimitExceeded if it needs too much. BMP files and animated PNG files can only have 8 MiB, and SVG files 1 MiB.
+const MaxInputBytes = 32 << 20
 
 // Action tells what Optimize has chosen.
 type Action string
@@ -79,7 +80,7 @@ func check(src []byte, options *Options, op operation) (Format, settings, error)
 	}
 	switch {
 	case len(src) > MaxInputBytes:
-		return "", s, &Error{Code: ErrLimitExceeded, Message: "The image has more than 8 MiB."}
+		return "", s, &Error{Code: ErrLimitExceeded, Message: "The image has more than 32 MiB."}
 	case len(src) == 0:
 		return "", s, &Error{Code: ErrInvalidInput, Message: "The image is empty."}
 	}

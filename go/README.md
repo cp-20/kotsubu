@@ -30,7 +30,7 @@ means WebP in the same size, with the quality that this picture needs to look go
 | `Optimize` | The smallest of the original, a new file and, for SVG, a shorter drawing. A JPEG source can also come back [with the same pixels in fewer bytes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#repacked-jpeg-files). That one and the original can be larger than the bounds. |
 | `Metadata` | Format, dimensions and number of frames |
 
-It reads JPEG, PNG, GIF, WebP, TIFF, BMP and SVG files up to 8 MiB (SVG: 1 MiB), and writes WebP, AVIF, JPEG and PNG.
+It reads JPEG, PNG, GIF, WebP, TIFF, BMP and SVG files up to 32 MiB (BMP and animated PNG: 8 MiB, SVG: 1 MiB), and writes WebP, AVIF, JPEG and PNG.
 **It can't read AVIF and HEIC.** The npm package can.
 
 ## Smaller files

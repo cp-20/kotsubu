@@ -32,7 +32,7 @@ enum {
 	 * Larger ones go to the resizer row by row. */
 	CANVAS = 512,
 	SLACK = PNG_SLACK,
-	CHUNK_LIMIT = 8 << 20,
+	CHUNK_LIMIT = MOST_INPUT,
 	/* No status: the resizer has to take the rows in the ring. */
 	RING_FULL = 200,
 };

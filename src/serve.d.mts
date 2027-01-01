@@ -6,6 +6,8 @@ export interface Job {
     key: string;
     /** The source, which nobody has read yet if it's a stream. */
     body: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>;
+    /** The bytes of the source, if it says its Content-Length, or else 0. Above 8 MiB, one can need most of 128 MB of memory. */
+    size: number;
     /** For convert() */
     options: ConvertOptions & { format?: OutputFormat; accept?: readonly AutoFormat[] };
     /** What the visitor has sent, for example to choose a place nearby. */
@@ -24,7 +26,7 @@ export interface Results {
     put(key: string, response: Response): unknown;
 }
 export interface ServeOptions {
-    /** convert() of kotsubu or of any smaller entry. Without `heavy`, it makes all pictures. */
+    /** convert() of kotsubu or of any smaller entry. Without `heavy`, it makes all pictures whose files have up to 8 MiB. */
     convert?(input: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>, options: any): Promise<Made>;
     /** Makes the pictures that would take too long here, or all of them without `convert`. An error should have the `code` of a KotsubuError. */
     heavy?(job: Job): Promise<Made>;

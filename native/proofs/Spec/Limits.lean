@@ -106,8 +106,12 @@ def Kind.most (k : Kind) (moving : Bool) : Nat :=
   | .bmp | .avif | .heic => 4194304
   | .svg => 2097152
 
-/-- The bytes that a file can have -/
-def mostBytes (k : Option Kind) : Nat := if k = some .svg then 2 ^ 20 else 8 * 2 ^ 20
+/-- The bytes that a file can have, if it's an animation or not. Above `sureBytes`, a program can run out of memory. -/
+def mostBytes (k : Option Kind) (moving : Bool := false) : Nat :=
+  if k = some .svg then 2 ^ 20 else if k = some .bmp || (k = some .png && moving) then 8 * 2 ^ 20 else 32 * 2 ^ 20
+
+/-- Up to here, every program has enough memory for a file. -/
+def sureBytes (k : Kind) : Nat := if k = .svg then 2 ^ 20 else 8 * 2 ^ 20
 
 /- ---- Animations ---- -/
 
@@ -146,19 +150,20 @@ def leastPixels (w h frames : Nat) : Nat := w * h + (frames - 1) * (w * h / 16)
 
 /-- Can there be such a source, if pictures have at most so many pixels, and all frames together
     have `total`? -/
-def Request.within (r : Request) (kind : Kind) (w h frames total pixels : Nat) : Bool :=
-  r.file.size ≤ mostBytes kind &&
+def Request.within (r : Request) (kind : Kind) (bytes w h frames total pixels : Nat) : Bool :=
+  r.file.size ≤ bytes &&
   1 ≤ w && w ≤ 8192 && 1 ≤ h && h ≤ 8192 && w * h ≤ pixels &&
   (frames = 1 || (kind.moves && 2 ≤ frames && frames ≤ 2000 && total ≤ 2 ^ 29))
 
 /-- Can every program read a source of this size? -/
 def Request.sure (r : Request) (m : Movie) : Bool :=
-  r.within m.kind m.w m.h m.steps.length m.pixels m.sure &&
+  r.within m.kind (sureBytes m.kind) m.w m.h m.steps.length m.pixels m.sure &&
   !(m.kind = .webp && hasManyGroups r.file m.animated (min (m.w * m.h * m.steps.length) (2 ^ 26)))
 
 /-- May any of them read it? -/
 def Request.allowed (r : Request) (m : Movie) : Bool :=
-  r.within m.kind m.w m.h m.steps.length m.pixels (m.kind.most (m.steps.length > 1 || m.cover))
+  let moving := m.steps.length > 1 || m.cover
+  r.within m.kind (mostBytes m.kind moving) m.w m.h m.steps.length m.pixels (m.kind.most moving)
 
 /- ---- Results ---- -/
 

@@ -60,7 +60,7 @@ const drawing = await lite.optimize(bytes, { format: "svg" });
 if (drawing.action === "svg") drawing.contentType satisfies "image/svg+xml";
 const err = new KotsubuError("LIMIT_EXCEEDED", "Too large");
 const code: ErrorCode = err.code;
-const limits: 8388608[] = [MAX_INPUT_BYTES, lite.MAX_INPUT_BYTES];
+const limits: 33554432[] = [MAX_INPUT_BYTES, lite.MAX_INPUT_BYTES];
 const input: lite.ImageInput = new Blob([bytes]).stream();
 const info = await lite.metadata(input, { width: 10, height: 20, dpr: 1.5 });
 const original: [number, number, number] = [info.originalWidth, info.originalHeight, info.byteLength];

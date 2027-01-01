@@ -52,7 +52,7 @@ def orientationOf (f : File) : (steps at' : Nat) → Nat
 def answer (f : File) (rows : Bool) (at' : Nat) : Option Nat :=
   let n := lengthAt f at'
   if f.size < at' + 12 then some 422
-  else if 8 * 2 ^ 20 < n then some 422
+  else if 32 * 2 ^ 20 < n then some 422
   else if f.size < at' + 12 + n then some 422
   else if typeAt f at' "IDAT" then none
   else if ¬rows then some 422

@@ -2,7 +2,7 @@
 
 [English](README.md) · [APIリファレンス](docs/api.md) · [ベンチマーク](https://cp-20.github.io/kotsubu/) · [ビルド手順](CONTRIBUTING.md)
 
-**どんな大きさの画像でも、Cloudflareの無料プランで配信できます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Denoで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
+**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGの写真は5,000万画素・32 MiBまで、[ほかのほとんどの形式は1,200万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Denoで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
 
 ```sh
 npm install kotsubu
@@ -36,7 +36,7 @@ export default {
 }
 ```
 
-これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにしたものになります。無料プランのWorkerが1リクエストに使えるCPU時間は10msで、足りない画像が多くあります。そこでKotsubuは、30秒使えるDurable Objectの中で変換します。独自ドメインなら、結果はCloudflareのキャッシュに残ります。8MiBを超えるファイルと、変換できないファイルは、元のまま返します。[すべてのオプションと、R2のファイルの使い方](docs/serve.md) (英語) · [無料プランで測った結果](docs/limits.md#any-size-on-the-free-plan) (英語)
+これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにしたものになります。無料プランのWorkerが1リクエストに使えるCPU時間は10msで、足りない画像が多くあります。そこでKotsubuは、30秒使えるDurable Objectの中で変換します。独自ドメインなら、結果はCloudflareのキャッシュに残ります。8MiBを超えるファイルと、変換できないファイルは、元のまま返します。[すべてのオプションと、R2のファイルの使い方](docs/serve.md) (英語) · [無料プランで測った結果](docs/limits.md#large-pictures-on-the-free-plan) (英語)
 
 ### Node.jsで
 

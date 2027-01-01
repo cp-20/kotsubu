@@ -1028,7 +1028,7 @@ PROMISE(
 	int status = configuration(&config, both, ways, img.lossless);
 	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target > AVIF_OUT)
 		status = 400;
-	if (!status && !rw && len > MOST_FILE)
+	if (!status && !rw && len > MOST_INPUT)
 		status = 413;
 	/* Pixels can come from an AVIF file. */
 	if (!status && !rw && (target == JPEG_OUT || target == BASELINE_OUT))
@@ -1079,7 +1079,7 @@ proxy_repack(uint8_t *data, size_t len, int ways)
 {
 	Output out = { 0 };
 	RepackedSize s = { 0 };
-	const int status = len > MOST_FILE ? 413 : jpeg_repack(data, len, ways, &out, &s);
+	const int status = len > MOST_INPUT ? 413 : jpeg_repack(data, len, ways, &out, &s);
 	free(data);
 	if (status)
 		output_clear(&out);

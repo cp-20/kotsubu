@@ -54,7 +54,7 @@ test("streams that arrive together or one after another keep their own bytes", a
             assert.deepEqual(await (await ask(order, Buffer.concat(files), { headers: { sizes: files.map(file => file.length).join() } })).json(), expected, order);
 });
 
-test("exactly 8 MiB are fine, and one byte more is refused before the rest arrives", async () => {
+test("exactly 32 MiB are fine, and one byte more is refused before the rest arrives", async () => {
     const file = body(MAX_INPUT_BYTES);
     for (const source of ["request", "made", "ordinary"]) {
         const { bytes, digest: found } = await read(source, file);

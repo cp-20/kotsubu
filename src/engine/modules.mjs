@@ -3,6 +3,8 @@
 // more than what it needs itself: 20 MiB of new pages take 9 ms. The modules that write and read
 // AVIF files usually need less than 16 MiB. The library for HEIC doesn't stay.
 const limits = { core: 32 << 20, avif: 16 << 20, avifRead: 16 << 20 };
+// After a file above 8 MiB, the next one is often as large. A new instance would then be there while the old one still is.
+const afterLarge = 48 << 20;
 
 // The modules for AVIF and HEIC can take 64 MiB and 48 MiB while they work, and
 // an isolate has 128 MB for everything. So less of the common module stays
@@ -41,7 +43,8 @@ export function modules(factories) {
         // Call `work` with instances of these modules. It may not wait for
         // anything, nor keep them. `refused` gets the names of those that had too little memory. With `again.keeps`, the common module
         // stays for another attempt if `work` has returned, because its blocks are free then. A new instance next to it could be too
-        // much for a Worker, which only has 128 MB: the memory of the old one stays until the garbage collector finds it.
+        // much for a Worker, which only has 128 MB: the memory of the old one stays until the garbage collector finds it. `again.large` says that
+        // the source is large, and then the common module also stays next to others.
         async use(names, work, refused, again = {}) {
             const found = {};
             let returned = false;
@@ -60,7 +63,7 @@ export function modules(factories) {
                     found[name] = active[name];
                 }
                 // This can take the instance that was just found. Then get another one.
-                if (names.some(name => name !== "core")) trim("core", besides);
+                if (names.some(name => name !== "core")) trim("core", again.large ? afterLarge : besides);
                 // The other way round, for a conversion that has written an AVIF file and needs the common module again
                 else for (const name in active) if (name !== "core") trim(name);
                 // Nothing that waits stays next to a module that is too large to stay itself.
@@ -93,10 +96,10 @@ export function modules(factories) {
             core._free(start);
         }),
         // `used` is an instance that once had too little memory. It doesn't stay.
-        done(used) {
+        done(used, large) {
             if (running) reset();
             if (used && active.core === used) delete active.core;
-            for (const name in active) trim(name);
+            for (const name in active) trim(name, large && name === "core" ? afterLarge : undefined);
         },
     };
     return pool;

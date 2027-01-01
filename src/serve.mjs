@@ -1,7 +1,7 @@
 // A server for pictures, as a function from a Request to a Response. Nothing here belongs to one platform.
 import { accepted } from "./engine/accept.mjs";
 import { LIGHT_BYTES, light } from "./engine/light.mjs";
-import { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
+import { KotsubuError, MAX_INPUT_BYTES, SURE_BYTES } from "./errors.mjs";
 
 const invalid = message => { throw new KotsubuError("INVALID_OPTIONS", message); };
 // These will never work, so nobody has to try them again. Everything else may work a minute later.
@@ -48,6 +48,8 @@ const next = (value, list) => { const all = [...list].sort((a, b) => a - b); ret
  */
 export function serve({ convert, heavy, cache, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
     if (!convert && !heavy) invalid("serve() needs convert, heavy, or both.");
+    // Without `heavy`, many files can be in memory at once, and nobody knows the others.
+    const most = heavy ? MAX_INPUT_BYTES : SURE_BYTES;
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
     async function make(file, options, key, request) {
@@ -58,7 +60,7 @@ export function serve({ convert, heavy, cache, onError = (error, request) => con
             body = new Uint8Array(await file.arrayBuffer());
             if (light(body, options)) return convert(body, options);
         }
-        return heavy({ key, body, options: big, request });
+        return heavy({ key, body, size: file.size, options: big, request });
     }
 
     /** The answer for a picture. `source` is an address, or a function that gives a Response. All other options are those of convert(). */
@@ -95,9 +97,9 @@ export function serve({ convert, heavy, cache, onError = (error, request) => con
         if (!file.ok || !file.body) return refuse(file.ok ? 404 : file.status, file);
         const headers = { "Cache-Control": cacheControl ?? file.headers.get("Cache-Control") ?? "public, max-age=86400", "X-Content-Type-Options": "nosniff", ...vary.length && { Vary: vary.join(", ") }, ...vary.includes("Sec-CH-DPR") && { "Accept-CH": "Sec-CH-DPR" } };
         let made, problem = before ?? "LIMIT_EXCEEDED", original = file;
-        if (!before && length > MAX_INPUT_BYTES) onError(new KotsubuError(problem, "The source has more than 8 MiB."), request);
+        if (!before && length > most) onError(new KotsubuError(problem, `The source has more than ${most >> 20} MiB.`), request);
         // Somewhere else, a call can fail for reasons that are gone right after that. So it gets a second chance.
-        for (let left = before || length > MAX_INPUT_BYTES ? 0 : heavy ? 2 : 1; left && !made && original.ok && original.body; left--) try {
+        for (let left = before || length > most ? 0 : heavy ? 2 : 1; left && !made && original.ok && original.body; left--) try {
             const own = original;
             made = await make({ body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() }, settings, name, request);
         } catch (error) {

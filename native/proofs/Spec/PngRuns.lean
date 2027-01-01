@@ -206,7 +206,7 @@ def Now.over (n : Now) (status : Nat) (outcome : Outcome := { status }) : Now :=
 /-- read_info(), start(): a chunk in front of the image data -/
 def front (setup : Setup) (f : File) (n : Now) (info : Option Info) : Now :=
   let size := lengthAt f n.at'
-  if f.size < n.at' + 12 ∨ 8 * 2 ^ 20 < size ∨ typeAt f n.at' "IHDR" ≠ info.isNone then n.over 422
+  if f.size < n.at' + 12 ∨ 32 * 2 ^ 20 < size ∨ typeAt f n.at' "IHDR" ≠ info.isNone then n.over 422
   else if typeAt f n.at' "IDAT" then
     match info with
     | none => n.over 422

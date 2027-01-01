@@ -653,9 +653,11 @@ PROMISE(
 	writes(READS_FILE(img), img->general, heap, bitmap_status)
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
-	gives(returned == 0 || returned == bitmap_status || (returned == 413 && (heap_can_fail || RESULT_TOO_LARGE(img))))
+	gives(returned == 0 || returned == bitmap_status || (returned == 413 && (heap_can_fail || img->len > MOST_FILE || RESULT_TOO_LARGE(img))))
 )
 {
+	if (img->len > MOST_FILE)
+		return 413;
 	Bitmap b;
 	int status = read_bitmap(&b, img->src, img->len);
 	bitmap_says(status);

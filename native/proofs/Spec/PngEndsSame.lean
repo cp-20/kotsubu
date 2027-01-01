@@ -229,7 +229,7 @@ theorem answer_of {f : File} {i : Nat} {c : Chunk} (small : f.size ≤ 8 * 2 ^ 2
   obtain ⟨_, inside, names⟩ := chunk_of one
   have image := names "IDAT" rfl
   have last := names "IEND" rfl
-  simp only [answer, ite_eq_right (show ¬f.size < i + 12 by omega), ite_eq_right (show ¬8 * 2 ^ 20 < lengthAt f i by omega),
+  simp only [answer, ite_eq_right (show ¬f.size < i + 12 by omega), ite_eq_right (show ¬32 * 2 ^ 20 < lengthAt f i by omega),
     ite_eq_right (show ¬f.size < i + 12 + lengthAt f i by omega), image, last]
   cases rows <;> simp
 

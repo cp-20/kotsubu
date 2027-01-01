@@ -3,8 +3,8 @@ import { availableParallelism } from "node:os";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
-import { readInput } from "./engine/input.mjs";
 import { kept } from "./engine/kept.mjs";
+import { inLine } from "./engine/line.mjs";
 import { KotsubuError } from "./errors.mjs";
 
 /** `heavy` for serve(): each thread works on one picture at a time. They start when somebody needs them, and don't keep the process alive. */
@@ -33,11 +33,8 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
         if (job) finish(job);
         next();
     }
-    const make = kept(async (body, options) => {
-        const bytes = await readInput(body);
-        return new Promise((resolve, reject) => { waiting.push({ body: bytes, options, resolve, reject }); next(); });
-    });
-    return ({ key, body, options }) => make(key, body, options);
+    const make = kept(inLine((body, options) => new Promise((resolve, reject) => { waiting.push({ body, options, resolve, reject }); next(); })));
+    return ({ key, body, size, options }) => make(key, body, options, size);
 }
 
 /** A function for http.createServer() that answers as `handler` does, which gets a Request and gives a Response. */

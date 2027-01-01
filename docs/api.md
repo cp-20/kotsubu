@@ -37,16 +37,16 @@ There is no URL fetch or base64 decoding. Convert a `Blob` with `blob.stream()`.
 Views respect their byte offsets. Keep the input unchanged until the promise
 settles. Shared memory is unsupported.
 
-The input limit is `MAX_INPUT_BYTES` (8,388,608 bytes), and 1,048,576 bytes for
-SVG files. An empty image is an error. Streams are consumed once. A stream that
-exceeds 8,388,608 bytes or emits an invalid chunk is cancelled and its reader is
-released. The limit for SVG files is only checked when the whole stream is there.
+The input limit is `MAX_INPUT_BYTES` (33,554,432 bytes). It is 8,388,608 bytes for
+BMP files and animated PNG files, and 1,048,576 for SVG files. An empty image is an error.
+Streams are consumed once. A stream that exceeds 33,554,432 bytes or emits an invalid
+chunk is cancelled and its reader is released. The lower limits are only checked when the whole stream is there.
 Errors from the transport propagate to the caller.
 
 In a Worker, pass `request.body`, or the body of a response or an R2 object, as
 it is. Kotsubu reads such streams in large pieces. In our measurements, this took
 about as much CPU time as `await request.arrayBuffer()`, or a little less for
-large files. It also stops at 8 MiB, without waiting for the rest.
+large files. It also stops at 32 MiB, without waiting for the rest.
 A stream that went through a `TransformStream` can have small pieces, which take
 longer.
 
@@ -719,7 +719,9 @@ untrusted uploads.
 
 ### Resource bounds
 
-A file can have 8 MiB, and each side of an image 8192 pixels. The table is about the
+A file can have 32 MiB, and each side of an image 8192 pixels. Up to 8 MiB, the guarantees
+below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much
+memory. BMP files and animated PNG files can only have 8 MiB. The table is about the
 number of pixels in the source. For an animation, that is the size of its canvas.
 
 - The first number is the guaranteed limit. Up to there, a valid file should convert if
