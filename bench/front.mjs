@@ -63,7 +63,7 @@ ${tile(memory, fraction(memory[0] / memory[1]), "of the memory", `${size(memory[
 ${code ? tile([code.usual.gzip, code.other.gzip], fraction(code.usual.gzip / code.other.gzip), "of the code", `${size(code.usual.gzip)}, not ${size(code.other.gzip)}`) : ""}
 ${tile([same.bytes, 1], change(same.bytes - 1).replace(/\.\d/, ""), "file size", `at the same look${auto ? `, or ${change(auto.bytes[0] - 1).replace(/\.\d/, "")} with AVIF` : ""}`)}
 </div><a class="all" href="numbers.html">All pictures and numbers</a></div></section>
-<section class="use"><div class="in"><div><h2>Even on the free plan.</h2><p>The smallest file for each browser, in Workers, Node.js, Bun and Deno.</p><a class="all" href="https://github.com/cp-20/kotsubu/blob/main/docs/serve.md">How to serve pictures</a></div>
+<section class="use"><div class="in"><div><h2>Even on the free plan.</h2><p>The smallest file for each browser, in Workers, Node.js, Bun and Deno. A photo with 200 megapixels took 2.5 seconds.</p><a class="all" href="https://github.com/cp-20/kotsubu/blob/main/docs/serve.md">How to serve pictures</a></div>
 <pre><code>${html(inWorker).replace(/\*(.+?)\*/g, "<mark>$1</mark>")}</code></pre></div></section>
 </main>
 <footer><div class="in"><code>npm install kotsubu</code><nav><a href="compare.html">On a server</a><a href="numbers.html#list">Who made the pictures</a></nav></div></footer>

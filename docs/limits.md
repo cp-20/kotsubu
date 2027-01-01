@@ -11,20 +11,20 @@ time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) for
 each request, and stops a Worker that often needs more. By our estimate, 67 % of
 the 1,649 public pictures of [the benchmark](https://cp-20.github.io/kotsubu/numbers.html) stay
 within that when they become a WebP of at most 360 × 360 pixels, and
-42 % with at most 1000 × 1000:
+43 % with at most 1000 × 1000:
 
 | Source | 360 × 360 | 1000 × 1000 | What decides |
 | --- | --- | --- | --- |
-| Photos as JPEG, up to 4 megapixels | 244 of 301 | 32 of 301 | The size of the file. For the small result, 236 of 241 up to 0.5 MB fit, 8 of 34 up to 1 MB, and none of the 26 larger ones |
+| Photos as JPEG, up to 4 megapixels | 251 of 301 | 34 of 301 | The size of the file. For the small result, 240 of 241 up to 0.5 MB fit, 11 of 34 up to 1 MB, and none of the 26 larger ones |
 | Camera photos as JPEG, from 8 megapixels on | 18 of 114 | 7 of 114 | The same: 15 of 16 up to 0.5 MB, 3 of 8 up to 1 MB, and none of the 90 larger ones |
-| Photos as WebP | 35 of 100 | 18 of 100 | The same: 33 of 40 up to 50 KB, 2 of 28 up to 100 KB, and none of the 32 larger ones |
-| Photos as AVIF, about 0.8 megapixels | 0 of 75 | 0 of 75 | All of them need more. The usual one takes 30 ms, and 45 ms for the large result |
-| Scans and prints as JPEG | 42 of 86 | 10 of 86 | The size of the file: 34 of 35 up to 0.5 MB, 8 of 23 up to 1 MB, and none of the 28 larger ones |
-| Screenshots, mostly PNG | 274 of 334 | 221 of 334 | The pixels, and how much detail they have |
-| Screenshots as lossless WebP | 48 of 60 | 33 of 60 | The same |
-| Charts and icons, mostly PNG | 154 of 170 | 141 of 170 | The same |
-| Drawings as SVG | 246 of 264 | 202 of 264 | What they draw. Of the 18 that don't fit, Kotsubu refuses 5, and only 4 have more than 600 KB |
-| Recordings of screens as GIF | 25 of 105 | 15 of 105 | How many pixels change in all frames together |
+| Photos as WebP | 40 of 100 | 18 of 100 | The same: 36 of 40 up to 50 KB, 4 of 28 up to 100 KB, and none of the 32 larger ones |
+| Photos as AVIF, about 0.8 megapixels | 0 of 75 | 0 of 75 | All of them need more. The usual one takes 29 ms, and 43 ms for the large result |
+| Scans and prints as JPEG | 42 of 86 | 10 of 86 | The size of the file: all 35 up to 0.5 MB, 7 of 23 up to 1 MB, and none of the 28 larger ones |
+| Screenshots, mostly PNG | 276 of 334 | 222 of 334 | The pixels, and how much detail they have |
+| Screenshots as lossless WebP | 50 of 60 | 33 of 60 | The same |
+| Charts and icons, mostly PNG | 154 of 170 | 143 of 170 | The same |
+| Drawings as SVG | 247 of 264 | 209 of 264 | What they draw. Of the 17 that don't fit, Kotsubu refuses 5, and only 4 have more than 600 KB |
+| Recordings of screens as GIF | 23 of 105 | 15 of 105 | How many pixels change in all frames together |
 | Small animations as GIF, WebP and PNG | 12 of 40 | 12 of 40 | The same |
 
 A picture that Kotsubu refuses counts as one that doesn't fit. Photos as HEIC take longer than
@@ -36,7 +36,7 @@ multiply these times by 2, so a picture counts as fitting if it takes at most 5 
 
 The factor comes from a trial on Cloudflare on 2026-12-28, with version 0.3.0 and nine of the pictures.
 Most took 1.8 to 2.3 times as long as on that server. With 1.8, 71 % of the pictures would fit
-into 10 ms with the small result, and with 2.3, 61 %. The factor can be further off, because
+into 10 ms with the small result, and with 2.3, 62 %. The factor can be further off, because
 these were few pictures, and Cloudflare tells whole milliseconds. It only belongs to times of
 the tool of the benchmark.
 
