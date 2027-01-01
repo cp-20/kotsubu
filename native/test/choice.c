@@ -94,8 +94,7 @@ fewer_colors(void)
 		fail("fewer colors in a huge picture");
 }
 
-/* Next to an AVIF file: a short lossless file is enough. With the usual time, it may be a quarter longer, and with more of it, only the bytes
- * count, so that an AVIF file is always made first. */
+/* Next to an AVIF file: a short lossless file is enough, and a longer one may be a fifth longer. With more time than usual, an AVIF file is always made first. */
 static void
 next_to_avif(void)
 {
@@ -111,14 +110,19 @@ next_to_avif(void)
 		fail("a wrong choice if an AVIF file is late");
 	if (avif_pays_until(&g, 5000) >= avif_pays_until(&g, 6000))
 		fail("a longer lossless file isn't worse");
-	if (!lossless_may_be_smaller(&g, 3000) || lossless_may_be_smaller(&g, 1000) || !fewer_colors_may_be_smaller(&g, 3000, 5000) || fewer_colors_may_be_smaller(&g, 3000, 9000))
+	if (!lossless_may_fit(&g, 3000) || lossless_may_fit(&g, 1000) || !fewer_colors_may_fit(&g, 3000, 8000) || fewer_colors_may_fit(&g, 3000, 9000))
 		fail("a wrong choice of files after an AVIF file");
+	/* The guess for a picture that repeats is too large. */
+	g.repeats = 1;
+	if (!lossless_may_fit(&g, 600) || lossless_may_fit(&g, 400))
+		fail("a wrong choice of files after an AVIF file with a pattern");
+	g.repeats = 0;
 	g.smooth = 1;
 	/* Nobody tries fewer colors here, so this is only about the exact file. */
-	const uint32_t most = avif_pays_until(&g, 10000);
-	if (most != 8000 || most * DEARER != 10000)
-		fail("an exact file of 10000 bytes counts from an AVIF file of %u bytes on", most);
-	if (fewer_colors_may_be_smaller(&g, 3000, 5000))
+	const uint32_t most = avif_pays_until(&g, 12000);
+	if (most < 9999 || most > 10000)
+		fail("an exact file of 12000 bytes counts from an AVIF file of %u bytes on", most);
+	if (fewer_colors_may_fit(&g, 3000, 5000))
 		fail("fewer colors in a smooth picture, next to an AVIF file");
 }
 

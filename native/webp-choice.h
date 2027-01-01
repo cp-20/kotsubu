@@ -73,17 +73,17 @@ PROMISE(needs(object(g, sizeof(Guess)) && object(simpler, sizeof(Guess))) writes
 /* The same next to an AVIF file: whether to begin with the lossless file, and whether one with this size is enough, so that nobody makes
  * the AVIF file. A lossless file is chosen up to DEARER times the bytes, because it looks better. If the AVIF file is `late`, and only
  * that, there is one less often. */
-#define DEARER 1.25f
+#define DEARER 1.2f
 int lossless_before_avif(const Guess *g, int late);
 int lossless_beats_avif(const Guess *g, size_t lossless, int late);
 /* Whether such a file is short enough if there is no more time for an AVIF file after it */
 int lossless_will_do(const Guess *g, size_t lossless);
 /* From so many bytes of the AVIF file on, a lossless file may pay, or one with fewer colors. 0 if it can't. `exact` is as above. */
 uint32_t avif_pays_until(const Guess *g, size_t exact);
-/* With more time than usual, only the bytes count: whether to make a lossless file as well after an AVIF file of this size, and one with
- * fewer colors after these two */
-int lossless_may_be_smaller(const Guess *g, size_t avif);
-int fewer_colors_may_be_smaller(const Guess *g, size_t avif, size_t exact);
+/* With more time than usual, an AVIF file always comes first: whether to make a lossless file as well if it may have at most so many bytes, and then one with
+ * fewer colors. `exact` is as above. */
+int lossless_may_fit(const Guess *g, size_t most);
+int fewer_colors_may_fit(const Guess *g, size_t most, size_t exact);
 /* Like fewer_colors_pay(), after an AVIF file of this size */
 int fewer_colors_beat_avif(const Guess *g, size_t avif, size_t exact);
 

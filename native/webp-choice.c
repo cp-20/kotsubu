@@ -225,8 +225,12 @@ take_simpler(Guess *g, const Guess *simpler)
 /* If an AVIF file is late, it has to be much smaller. */
 #define SURE 0.9f
 #define SIMPLER_THAN_AVIF 0.55f
-/* A guess can be so many times too large. */
+/* A guess can be so many times too large, also in a picture that repeats, such as a pattern of lines or a drawing with large shapes. Files of these take
+ * little time. */
 #define ROUGHLY 3
+#define ROUGHLY_WITH_COPIES 8
+/* A file with fewer colors rarely has less than one of so many bytes of the exact one. */
+#define MOST_SAVED 3
 
 int
 lossless_before_avif(const Guess *g, int late)
@@ -248,16 +252,15 @@ lossless_will_do(const Guess *g, size_t lossless)
 }
 
 int
-lossless_may_be_smaller(const Guess *g, size_t avif)
+lossless_may_fit(const Guess *g, size_t most)
 {
-	return g->even || g->lossless < (g->repeats ? PATTERN : ROUGHLY) * (float) avif;
+	return g->even || g->lossless < (g->repeats ? ROUGHLY_WITH_COPIES : ROUGHLY) * (float) most;
 }
 
 int
-fewer_colors_may_be_smaller(const Guess *g, size_t avif, size_t exact)
+fewer_colors_may_fit(const Guess *g, size_t most, size_t exact)
 {
-	const size_t best = exact && exact < avif ? exact : avif;
-	return !g->smooth && (exact ? (float) exact : g->lossless) < SAVED * (float) best;
+	return !g->smooth && (exact ? (float) exact : g->lossless) < MOST_SAVED * (float) most;
 }
 
 /* From so many bytes of the AVIF file on, one with fewer colors is worth its time. This is fewer_colors_pay(), solved for the size of

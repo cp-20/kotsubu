@@ -27,6 +27,7 @@ const kinds = {
     drawing: () => { const step = 8 + random(40), colors = Array.from({ length: 5 }, () => [random(256), random(256), random(256), 255]); return (x, y) => colors[(Math.floor(x / step) * 3 + Math.floor(y / step)) % 5]; },
     shape: () => { const r = 10 + random(90), color = [random(256), random(256), random(256)]; return (x, y) => [...color, Math.max(0, Math.min(255, 128 + 60 * (r - Math.hypot(x - 60, y - 50))))]; },
     gradient: () => { const a = 1 + random(4), b = 1 + random(4); return (x, y) => [(a * x + b * y) / 4 & 255, x / 3 & 255, 90, 255]; },
+    lines: () => { const step = 30 + random(30), tone = random(100); return (x, y) => { const v = Math.max(tone, 255 * (Math.abs((x + 400 - y) % step - step / 2) - 0.4)); return [v, v, v, 255]; }; },
 };
 function picture(kind, width, height) {
     const color = kinds[kind](), data = Buffer.alloc(4 * width * height);
@@ -105,20 +106,44 @@ test("each result has a format that was accepted, looks like its source, and is 
     assert(bytes.auto < 1.05 * Math.min(bytes.webp, bytes.avif), JSON.stringify(bytes));
 });
 
-test("without a limit for the time, the smallest file of all wins", async () => {
+/** With more time than usual, there are an AVIF file and one without losses where that could be good enough. It looks better, so it wins with up to a fifth more bytes. */
+async function rightOfBoth(file, options, label) {
+    const all = await convert(file, { ...options, accept: chrome, cpuMs: Infinity }), avif = await convert(file, { ...options, accept: ["avif"], cpuMs: Infinity });
+    const exact = await convert(file, { width: options.width, format: "webp", lossless: true, cpuMs: Infinity }), most = 1.2 * avif.data.length;
+    // With lossless: true, a small file has up to 14 other bytes, also next to one for format: "webp". And there can be one with fewer colors, which is smaller.
+    const said = `${label} ${JSON.stringify(options)}: ${all.format} with ${all.data.length} bytes, AVIF ${avif.data.length}, WebP ${exact.data.length}`;
+    if (all.format === "webp") assert(all.data.length <= Math.min(most, exact.data.length + 20), said);
+    else assert(all.data.length === avif.data.length && exact.data.length + 20 > most, said);
+    return { all, least: Math.min(avif.data.length, exact.data.length), said };
+}
+
+test("without a limit for the time, a file without losses wins with up to a fifth more bytes, or else the AVIF file", async () => {
     // Not for "gradient": rows that repeat at a slant take 200 bytes without losses, but the guess expects thousands, so nobody makes that file.
     let smaller = 0;
     for (let i = 0; i < 30; i++) {
         const kind = ["drawing", "shape"][i % 2], file = await picture(kind, 150 + random(350), 150 + random(350)), options = { quality: i % 4 < 2 ? "auto" : 50 + random(45) };
-        const usual = await convert(file, { ...options, accept: chrome }), all = await convert(file, { ...options, accept: chrome, cpuMs: Infinity });
-        const avif = await convert(file, { ...options, accept: ["avif"] }), exact = await convert(file, { format: "webp", lossless: true, cpuMs: Infinity });
-        const least = Math.min(avif.data.length, exact.data.length), label = `${i} ${kind} ${JSON.stringify(options)}: ${all.format} with ${all.data.length} bytes, AVIF ${avif.data.length}, WebP ${exact.data.length}, usually ${usual.data.length}`;
-        // With lossless: true, a small file has up to 14 other bytes, also next to one for format: "webp".
-        assert(all.data.length <= least + 20, label);
-        assert(usual.data.length <= 1.3 * least || usual.format === "webp", label);
+        const usual = await convert(file, { ...options, accept: chrome }), { all, least, said } = await rightOfBoth(file, options, `${i} ${kind}`);
+        assert(usual.data.length <= 1.3 * least || usual.format === "webp", `${said}, usually ${usual.data.length}`);
         smaller += all.data.length < usual.data.length;
     }
     assert(smaller, "more time never helps");
+});
+
+// The guess for a file without losses is up to eight times too large for such pictures. An AVIF file with effort "small" is short enough to seem better then.
+test("with effort small, thin slanted lines stay without losses", async () => {
+    for (let i = 0; i < 12; i++) {
+        const { all, said } = await rightOfBoth(await picture("lines", 200 + random(120), 200 + random(120)), { effort: "small" }, `${i} lines`);
+        assert.equal(all.format, "webp", said);
+    }
+});
+
+test("with effort small, a large picture with a few rectangles stays without losses", async () => {
+    for (let i = 0; i < 16; i++) {
+        const rectangles = Array.from({ length: 4 }, () => `<rect x="${random(20)}" y="${random(20)}" width="${2 + random(12)}" height="${2 + random(12)}"/>`);
+        const file = new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#e33"><rect width="24" height="24" fill="#eee"/>${rectangles.join("")}</svg>`);
+        const { all, said } = await rightOfBoth(file, { effort: "small", width: 1000 }, `${i} ${rectangles.join("")}`);
+        assert.equal(all.format, "webp", said);
+    }
 });
 
 test("exact pixels stay exact in the smallest format that can keep them", async () => {

@@ -82,6 +82,24 @@ an EPYC 9V74. Expect twice as much on Cloudflare.
 - **With the usual effort, nothing changes,** and animations stay the same with `"small"`, too.
 - A Worker that writes AVIF files gets 35 KB larger after gzip.
 
+### Exact files stay exact if they are about as small
+
+**With `accept` and more time than usual, a file without losses now wins if it's up to a fifth larger than the AVIF file,** because it looks better. That is so with `effort: "small"`, in `kotsubu/cloudflare`
+and with a higher number for `cpuMs`. Until now, only the bytes counted there, so a drawing could lose 14 points of SSIMULACRA 2 to save less than 1 % of its bytes.
+
+| 1,498 public still pictures, with 360 and with 1000 pixels | `effort: "small"` | `cpuMs: Infinity` |
+| --- | ---: | ---: |
+| Results that become files without losses, or with fewer colors | 160 of 2,996 | 190 |
+| Their points, on average | +9.1 | +10.3 |
+| Bytes of all results | +0.10 % | +0.13 % |
+| Time of screenshots and drawings with 1000 pixels on an EPYC 9V74 | 132 → 132 ms | 13.0 → 13.5 ms |
+
+- **So more line drawings and screenshots become WebP.** With `"small"`, 67 of the 160 keep each pixel exactly as it was. In the others, colors that are nearly the same become one.
+- Two of them, the same picture in both sizes, lose 1.3 points with `cpuMs: Infinity`. All others look better or the same.
+- **Some files had losses for nothing:** 15 and 21 of these results get no larger. Kotsubu hadn't even tried a file without losses, because its guess was up to eight times too large. These
+  are pictures with thin slanted lines, drawings with a few large shapes, and small screenshots.
+- **With the usual settings, hardly anything changes.** The limit is a fifth there, too, instead of a quarter. That changes only 3 of the 2,996 results: two get 29 % smaller and look the same, and one gets 13 % smaller and loses 8 points.
+
 ### White stays white at the edge of AVIF files
 
 **A product on a white ground no longer shows as a box on a white page.** An AVIF file could make its white a little darker up to the edge, such as 254 or 252 instead of 255. Now still

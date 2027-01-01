@@ -61,8 +61,8 @@ export function convert(v, bytes, kind, p, raw) {
         raw?.frames > 1 ? 1 : 0, p.careful), p, bytes[0] === 0xff && bytes[1] === 0xd8);
 }
 
-// The size of an AVIF file is known now. A WebP file without losses is the result if it's shorter, or with the
-// usual time only a little longer. See webp-choice.h.
+// The size of an AVIF file is known now. A WebP file without losses is the result if it's shorter, or only a
+// little longer. See webp-choice.h.
 export function belowAvif(v, raw, p, avif) {
     const { data, colors = [] } = raw, size = data.length + colors.length, ptr = v._malloc(size);
     if (!ptr) return { status: 413 };
