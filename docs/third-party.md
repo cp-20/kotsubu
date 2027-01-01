@@ -56,7 +56,8 @@ The lite entry omits the HEIC runtime module.
 Packages that only the tests and the benchmark use do not run inside Kotsubu.
 The benchmark downloads public pictures. [Its list](../bench/pictures.json)
 names the author and the license of each one, and so does the
-[published page](https://cp-20.github.io/kotsubu/numbers.html#list). The website has one of them, a photo by
-[Sheila Sund](https://www.flickr.com/photos/sheila_sund/15183868531) under CC BY 2.0, and
+[published page](https://cp-20.github.io/kotsubu/numbers.html#list). The website has two of them, photos by
+[Sheila Sund](https://www.flickr.com/photos/sheila_sund/15183868531) under CC BY 2.0 and
+[swethabc9](https://wordpress.org/photos/photo/4616ac6295/) under CC0, and
 [191 others](../bench/results/wall.json) cut to small squares, each under its own license. The npm package has none. For its own benchmark, the Go package has
 [two pictures](../go/testdata/pictures/README.md).

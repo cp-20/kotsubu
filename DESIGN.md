@@ -7,6 +7,7 @@ instead of telling, with fewer than 200 words, and a test counts them:
 | --- | --- |
 | One second | A wall of real pictures that grows in real time, next to that of wasm-image-optimization |
 | In and out | The same photo before and after, with a slider between them |
+| Sharp screens | A photo with and without `dpr`, as large as on a phone |
 | Try yours | Kotsubu itself, running in the page |
 | Four numbers | Speed, memory, code and file size, as circles of these sizes |
 | The code | All that a Worker needs, as in the README |

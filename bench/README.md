@@ -284,7 +284,8 @@ node bench/quality.mjs    # results.json gets these numbers when versus-join.mjs
 the benchmark without logos and without faces that somebody could recognize: `node bench/wall.mjs`
 writes it with Kotsubu, and `results/wall.json` has their names. The tiles appear in real time, as many in a second as
 the usual time of each package allows. "Try yours" runs the published package from jsDelivr, in the version of the results.
-`flower.avif` is `flower.jpg` after `convert(input, { accept: "image/avif", cpuMs: Infinity })`.
+`flower.avif` is `flower.jpg` after `convert(input, { accept: "image/avif", cpuMs: Infinity })`. Both files of the
+pudding come from `web/045`: `pudding.avif` with `format: "avif"` and a width of 720, and `pudding-2x.avif` with 360 and `dpr: 2`.
 
 ## Update the published page
 
