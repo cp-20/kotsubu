@@ -16,7 +16,7 @@ fewer colors. Now the same is true for still WebP files with losses, with the sa
 
 - A file without losses only becomes a lossy one if that is clearly smaller, because it looks better.
 - None of these files gets larger, and none of these pictures falls below 71 points of SSIMULACRA2, in front of white or black. At Q80 and Q90, one of them gets up to
-  1.1 % larger.
+  1.1 % larger. Two lose more than 3 points: from 96.9 to 90.9, and from 89.9 to 84.0.
 - Pictures with half-transparent pixels take about 0.1 ms longer on average on an EPYC 9V74, and those that get smaller 0.2 to 0.5 ms. Opaque pictures take the same time,
   and stay the same, byte for byte.
 - **To keep the exact opacity, use `lossless: true`** or `quality: 100`. PNG files and animations keep it anyway. In still AVIF files with losses, it always could move
@@ -25,23 +25,37 @@ fewer colors. Now the same is true for still WebP files with losses, with the sa
 ### Smaller and better
 
 **JPEG files of screenshots and drawings get finer colors sooner, and are smaller then.** A JPEG file usually has one color for 2 × 2 pixels. If a picture needed more than
-quality 82 to look good with that, it got the color of each pixel instead. Now this starts at 77, because such files need less quality for the same look. Of 1,217 files
-from public screenshots and drawings, with up to 360 and 1000 pixels and without `quality`, 123 change:
+quality 82 to look good with that, it got the color of each pixel instead. Now this starts at 77, because such files need less quality for the same look. Of 1,524 files
+from public screenshots, drawings and icons, with up to 360 and 1000 pixels and without `quality`, 140 change:
 
 | | 0.14.0 | 0.15.0 |
 | --- | ---: | ---: |
-| Bytes of the 123 files | | -5.5 % |
-| Points (SSIMULACRA 2), on average | 77.6 | 77.1 |
-| Files with less than 71 points | 8 | 4 |
+| Bytes of the 140 files, on average | | -5.6 % |
+| Points (SSIMULACRA 2), on average | 77.4 | 76.9 |
+| Files with less than 71 points | 11 | 7 |
 
-- At the same points, 41 of them are over 5 % smaller and 19 over 5 % larger. Together, all drawings get 0.3 % smaller with up to 360 pixels and 0.6 % with up to 1000, and all
-  screenshots 0.3 %.
-- With `colors: "simple"` or `"fine"`, you decide it yourself, as before. Photos from JPEG files stay as they are, and so does the time.
+- They change by -21 to +13 %. For 1,217 of all files, we also compared the same points: 41 are over 5 % smaller then, and 19 over 5 % larger. Together, all drawings get 0.3 %
+  smaller with up to 360 pixels and 0.6 % with up to 1000, and all screenshots 0.3 %.
+- One screenshot gets worse, and larger by 3.4 %: from 73.2 to 70.7 points, with up to 1000 pixels. Of 500 photos, two change: their three files differ by -3 to +7 %.
+- With `colors: "simple"` or `"fine"`, you decide it yourself, as before. The time stays the same.
 
 **Animated WebP files with losses leave fewer lines behind on flat places.** The encoder keeps what is on the screen if the new picture hardly differs. Two rows that
 changed in opposite directions could stay, and looked like a thin line. Now there are also limits for each four pixels in a row and each two above each other. For 233
 public animations with up to 360 pixels, files at quality 80 get 0.1 % larger together, and the points (SSIMULACRA 2) 0.01 higher on average. On an EPYC 9V74, it takes
-0.4 % more time.
+0.4 % more time. With up to 1000 pixels, recordings of screens get 0.4 % larger together, and 8 of 89 grow by 1 to 2.6 %.
+
+**All still pictures together,** without `quality`, compared with 0.14.0. AVIF files stay as they are:
+
+| 1,282 public still pictures, 360 pixels | Bytes, all together | On average | Points, on average | Below 71 points |
+| --- | ---: | ---: | ---: | ---: |
+| WebP, the usual format | -0.6 % | -0.6 % | 81.9 → 81.9 | 40 → 40 |
+| `accept` with AVIF and WebP | -0.0 % | -0.1 % | 82.2 → 82.2 | 28 → 28 |
+| `format: "jpeg"` | -0.3 % | -0.4 % | 78.6 → 78.5 | 28 → 26 |
+| `format: "avif"` | 0.0 % | 0.0 % | 79.7 → 79.7 | 26 → 26 |
+
+With 1000 pixels, WebP files are 0.6 % smaller on average, files with `accept` 0.1 % and JPEG files 0.3 %, with the same points within 0.1.
+
+**Workers get about 2 KB larger** after gzip, because of the soft edges: with `kotsubu/webp`, 357 KB instead of 355.
 
 ## 0.14.0
 
