@@ -10,7 +10,7 @@
 // More packages are other builds of Kotsubu, for the times only: the folder has their worker.mjs. Then a table at the end compares them.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -128,7 +128,9 @@ function unfinished(builds) {
     const digest = data => createHash("sha256").update(data).digest("hex"), file = join(root, `${step}-${part}.unfinished.json`);
     const key = digest(JSON.stringify([smoke, every, parts, read("bench/versus.mjs"), Object.entries(builds).map(([id, { modules }]) => [id, modules.map(m => digest(readFileSync(m.path)))])]));
     const before = existsSync(file) ? JSON.parse(read(file)) : {}, rows = before.key === key ? before.rows : {};
-    return { rows, keep: () => writeFileSync(file, JSON.stringify({ key, rows })), done: () => rmSync(file, { force: true }) };
+    // First under another name: half a file would stop every later run
+    const keep = () => { writeFileSync(`${file}.new`, JSON.stringify({ key, rows })); renameSync(`${file}.new`, file); };
+    return { rows, keep, done: () => rmSync(file, { force: true }) };
 }
 
 async function times(list, tables) {
