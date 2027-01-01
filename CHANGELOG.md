@@ -17,7 +17,8 @@ picture keeps the same limits as before. Edges of icons, stickers and cut-out pi
 
 - None of these files gets larger, and none of these pictures falls below 71 points of SSIMULACRA2, in front of white or black.
 - These pictures take about 0.1 ms longer on average, and those that get smaller about 0.7 ms. Opaque pictures take the same time.
-- **To keep the exact opacity, use `lossless: true`** or `quality: 100`. Photos are then much larger. PNG, AVIF, animations and lossy WebP files keep it anyway.
+- **To keep the exact opacity, use `lossless: true`** or `quality: 100`. Photos are then much larger. PNG files, animations and lossy WebP files
+  keep it anyway. In still AVIF files with losses, it always could move a little, and that stays as it is.
 
 **Frames in which nothing changes don't take a frame of their own any more, in WebP, AVIF and PNG.** The frame before stays longer instead. **This changes a promise: a
 result can have fewer frames than its source.** At each moment, it shows the picture that the source has then, with the losses of its quality. Many recordings

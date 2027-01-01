@@ -135,8 +135,8 @@ rules](../native/proofs/Spec/Results.lean) count:
   off by much more, and thin colored stripes can become a single color.** The
   definition doesn't ask how a file was made. This is version 4, from January 2027. It is the first one that lets the
   opacity of a pixel move in a still WebP picture: by up to 8 of 255 levels, and never from or to fully opaque or fully
-  transparent. Then all limits have to hold for what you see in front of every color. PNG, AVIF and animations keep the
-  exact opacity.
+  transparent. Then all limits have to hold for what you see in front of every color. PNG files and animations keep the
+  exact opacity. In still AVIF files with losses, it can move a little, too, and this definition isn't about them.
   We test our files with it, and have no proof that all of them keep it. Before
   this release, we judged 5,328 random results. 26 were refused, nearly all of them lossy WebP
   files from photos of 1 to 60 pixels, most of them after memory had run out. Of 24,329 random
