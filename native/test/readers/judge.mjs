@@ -376,6 +376,8 @@ for (const quality of [90, 95]) for (const alpha of [8, 16, 32]) for (const [w, 
     for (const [name, color] of Object.entries(colors)) for (const [w, h] of sides) for (const [how, [quality, by, claim]] of Object.entries(ways)) for (const lossless of [true, false]) {
         const at = soft(w, h, color), job = await small(w, h, 1, at, quality), moved = (x, y) => { const c = at(x, y); return [...c.slice(0, 3), c[3] + by(x, y, c[3])]; };
         const { input } = await small(w, h, 1, moved, quality), data = await convert(input, { format: "webp", quality: lossless ? quality : 95, lossless, ...wanted });
+        // Kotsubu would move alpha once more.
+        if (!lossless) data.data = await sharp(input).webp({ quality: 95 }).toBuffer();
         checks.push({ name: write(job, data, await between(job, data)), text: `a ${name} shadow of ${w} × ${h} pixels, Q${quality}, ${lossless ? "without" : "with"} losses, ${how}`,
             ...claim === "either" ? { either: true } : claim && { mistake: `alpha: ${how}`, claim } });
     }

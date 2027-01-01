@@ -22,6 +22,7 @@ typedef struct {
 	int area;                    /* pixels */
 	int few;                     /* few colors: whole parts often repeat, which the guess doesn't see */
 	int simpler;                 /* The lossless file that there is has fewer colors already. */
+	uint32_t saved;              /* Bytes that moving alpha saved, about. The size of the lossy file for the rules has them, but it takes no time to write them. */
 } Guess;
 
 /* Guess the size of both files from some of the rows. `step` is that of Vp8Tuning. */
@@ -86,9 +87,11 @@ int fewer_colors_may_be_smaller(const Guess *g, size_t avif, size_t exact);
 /* Like fewer_colors_pay(), after an AVIF file of this size */
 int fewer_colors_beat_avif(const Guess *g, size_t avif, size_t exact);
 
-/* If there are both, the smaller one is chosen, and the lossless one if they are the same. */
+/* If there are both, the smaller one is chosen, and the lossless one if they are the same. If the lossy one is only smaller because the alpha of so
+ * many pixels has `moved`, it has to be so by a sixteenth: a lossless one looks much better. Each of them saves at least about a quarter of a byte. */
 static inline int
-lossless_wins(size_t lossless, size_t lossy)
+lossless_wins(size_t lossless, size_t lossy, uint32_t moved)
 {
-	return lossless <= lossy;
+	const size_t most = lossy / 16, saved = moved / 4;
+	return lossless <= lossy + (saved < most ? saved : most);
 }

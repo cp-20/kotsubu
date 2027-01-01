@@ -945,6 +945,9 @@ PROMISE(
 	free_frame(img);
 }
 
+/* If alpha moves, its part of the file gets up to a third smaller. */
+#define MOVED_SAVES 2
+
 /* If there are pixels, `guess` is about them, and `file` can be their lossless file already. If the guess says
  * that it may pay, this makes one. Planes only get one if there is hardly anything in the picture.
  * The result is the lossless file if that isn't larger than the lossy one.
@@ -977,6 +980,7 @@ PROMISE(
 	/* The pixels stay if a file with fewer colors may follow. */
 	const int only = img->planes || ((guess->huge || file->data || lossless_first(guess)) && !may_simplify(guess, time_so_far(img), guess->lossy, file->size) &&
 		(guess->simpler || !fewer_colors_pay(guess, guess->lossy, file->size)));
+	const uint32_t moved = alpha ? simplify_alpha(img, config, l.plane) : 0;
 	if (!status && img->planes)
 		try_blank(config, img, STILL_HEAD(0) + lossy_size(&l, 0), file);
 	else if (!status && only)
@@ -987,11 +991,15 @@ PROMISE(
 		/* With a profile, a lossless file gets the extended header, too. So it doesn't count for a comparison. */
 		const size_t both = alpha && img->profile.size ? STILL_HEAD(1) - STILL_HEAD(0) : 0;
 		size_t size = STILL_HEAD(alpha) + lossy_size(&l, 0) - both;
-		if (!only)
-			try_lossless(config, img, guess, size, file);
+		/* The rules for other files were found when alpha stayed as it is. */
+		if (!only) {
+			Guess now = *guess;
+			now.saved = moved ? alpha_size(&l, 0) / MOVED_SAVES : 0;
+			try_lossless(config, img, &now, size + now.saved, file);
+		}
 		if (alpha)
 			size = shorten_still(&l, w, h, size + both, file->size ? file->size + both : 0) - both;
-		status = file->size && lossless_wins(file->size, size) ? take_file(file, out) : write_still(&l, alpha, w, h, out);
+		status = file->size && lossless_wins(file->size, size, moved) ? take_file(file, out) : write_still(&l, alpha, w, h, out);
 	}
 	if (l.open)
 		lossy_close(&l);

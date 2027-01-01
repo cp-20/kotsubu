@@ -22,7 +22,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 890 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 893 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -81,6 +81,7 @@ animations, `choose_quality` in webp.c. For that, `movie_add`, `movie_add_planes
 In [webp-near.c](../native/webp-near.c), colors can move farther with `quality: "auto"`, and runs of a color take less time: `may_change`, `change_less`, `run_end`, `separate_shades` and `moving_pixels` are new, and `side_of`, `nearest`, `keep_shade`,
 `merge_shades`, `most_power`, `count_row`, `change_row`, `change_rows` and `simplify_colors` have changed, like `make_simpler`, `try_simpler`, `try_lossless`, `encode_lossy` and `encode_webp` in webp.c, which call it.
 Alpha can move at edges, too: `merge_colors`, `finds_alphas`, `alphas_match` and `alpha_of_cell` are new for that, and `make_fewer` in webp.c, and `count_color`, `sums_of`, `square_of`, `above` and `cell_of` have changed.
+For lossy files, `simplify_alpha` does that, with `count_alphas`, `is_sloping`, `merge_alphas`, `move_alphas` and `restore_alphas`, which are new, and `encode_lossy` in webp.c and `may_simplify` in webp-choice.c have changed for it.
 `settle_quality` and `simplifies_from` are new there. The [test](../native/test/webp-near.c) knows both ways.
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `drawing_must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
@@ -223,7 +224,7 @@ step](proofs.md#gif). For all other formats, it is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 519 of these 890
+and another order of steps than the specification. For 519 of these 893
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.

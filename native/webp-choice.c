@@ -174,7 +174,7 @@ may_simplify(const Guess *g, Took took, size_t lossy, size_t exact)
 		return 0;
 	const float all = exact ? (float) exact : g->lossless, best = exact && exact < lossy ? exact : lossy;
 	const int instead = !exact && lossless_pays(g, lossy), wins = exact && exact + exact / 50 <= lossy;
-	if (!colorful && (instead || all < SAVED * best) && has_time(g, took, lossy, exact, instead))
+	if (!colorful && (instead || all < SAVED * best) && has_time(g, took, lossy > g->saved ? lossy - g->saved : lossy, exact, instead))
 		return 1;
 	return !instead && !wins && fewer_colors_pay(g, lossy, exact);
 }

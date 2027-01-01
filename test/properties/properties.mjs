@@ -207,6 +207,14 @@ function fewerColors(found, pixels, w, quality = 90) {
     }
 }
 
+/** In a file with losses, alpha may move by 6 levels if the quality is known, and never from or to 0 and 255. */
+function nearAlpha(found, pixels, w) {
+    pixels.forEach((p, i) => {
+        const [before, now] = [p >>> 24, found ? found[i] : 255];
+        insist(before === now || before > 0 && before < 255 && now > 0 && now < 255 && Math.abs(before - now) <= 6, `alpha of the pixel (${i % w}, ${Math.floor(i / w)}) is ${now} instead of ${before}`);
+    });
+}
+
 export const properties = {
     ...relations,
     /** A picture without losses is exactly the same, from any file, and the file keeps all rules. With a lower quality, a file without losses can have fewer colors. */
@@ -224,8 +232,7 @@ export const properties = {
             else if (!picture.lossy) fewerColors(seen(picture.pixels), seen(pixels), w, options.quality);
             else {
                 insist(!isExact(options), "the best quality has no losses");
-                // Alpha never has losses.
-                same(picture.alpha ?? new Uint8Array(pixels.length).fill(255), Uint8Array.from(pixels, p => p >>> 24), w, "alpha");
+                nearAlpha(picture.alpha, pixels, w);
             }
         },
     },
@@ -239,7 +246,7 @@ export const properties = {
         holds(example, engine) {
             const { options } = example, file = fileOf(example, plain, engine), result = engine.convert(file, options), { width: w, height: h } = result, [picture] = readWebp(result.data).frames;
             const pixels = w === example.w && h === example.h ? example.frames[0].pixels : readPng(engine.convert(file, { ...options, format: "png" }).data).frames[0].pixels;
-            if (picture.lossy) return same(picture.alpha ?? new Uint8Array(pixels.length).fill(255), Uint8Array.from(pixels, p => p >>> 24), w, "alpha");
+            if (picture.lossy) return nearAlpha(picture.alpha, pixels, w);
             if (isExact(options)) return same(seen(picture.pixels), seen(pixels), w, "without losses");
             fewerColors(seen(picture.pixels), seen(pixels), w, options.quality);
             const bytesOf = list => new Uint8Array(Uint32Array.from(seen(list)).buffer), { need } = compare({ w, h, pixels: bytesOf(pixels) }, { kind: 0, w, h, pixels: bytesOf(picture.pixels) }, options.quality);
@@ -683,8 +690,8 @@ export const properties = {
             if (!jpeg && kind === "png" && !shown(result, { ...example, w, h }, options.format).frames[0].lossy) return fewerColors(seen(found), seen(pixels), w, options.quality);
             let off = 0, rough = 0, edge = 0;
             const over = (p, i) => { const a = p >>> 24; return jpeg ? ((p >>> 8 * i & 255) * a + 255 * (255 - a)) / 255 : p >>> 8 * i & 255; }, bright = p => 0.3 * over(p, 0) + 0.59 * over(p, 1) + 0.11 * over(p, 2);
+            if (!jpeg) nearAlpha(found.map(p => p >>> 24), pixels, w);
             pixels.forEach((p, i) => {
-                if (!jpeg) insist(p >>> 24 === found[i] >>> 24, `alpha of the pixel (${i % w}, ${Math.floor(i / w)}) is ${found[i] >>> 24} instead of ${p >>> 24}`);
                 if (!jpeg && p >>> 24 === 0) return;
                 off += Math.abs(bright(p) - bright(found[i] | 0xff000000));
                 // A block mixes colors that are next to each other.

@@ -22,3 +22,13 @@ PROMISE(
 	gives(config->quality >= 1 && config->quality <= 100)
 	gives(returned != ALPHA_MOVED || alpha)
 );
+
+/* For a frame with losses: give rare alphas at edges the nearest one that the picture has anyway, within the same limits. `plane` has the alpha
+ * of all pixels. Their colors stay, except for those of transparent pixels. Returns how many pixels have another
+ * alpha: none at quality 100, or if it would be few. */
+uint32_t simplify_alpha(Image *img, const Settings *config, uint8_t *plane)
+PROMISE(
+	needs(object(img, sizeof(Image)) && FRAME(img) && !img->whole_colors && img->planes == NULL && object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
+	needs(object(plane, RESULT_PIXELS(img)))
+	writes(whole(plane), whole(img->frame))
+);

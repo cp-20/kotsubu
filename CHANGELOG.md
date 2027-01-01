@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.15.0
+
+### Read this before you update
+
+**Soft edges in lossy WebP files can change a little, too.** Since version 0.14.0, the opacity of pixels at edges can move by up to 8 of 255 levels in files without losses but with
+fewer colors. Now the same is true for still WebP files with losses, with the same limits: fully opaque and fully transparent pixels stay as they are, and so do soft shadows.
+
+| Public still pictures with half-transparent pixels, without `quality` | Pictures | Files that get smaller | Those, on average | All, on average |
+| --- | ---: | ---: | ---: | ---: |
+| PNG and WebP, up to 360 pixels | 161 | 57 | -13 % | -4.4 % |
+| PNG and WebP, up to 1000 pixels | 161 | 54 | -13 % | -4.4 % |
+| SVG, up to 360 pixels | 206 | 6 | -4 % | -0.1 % |
+| SVG, up to 1000 pixels | 206 | 4 | -4 % | -0.1 % |
+
+- A file without losses only becomes a lossy one if that is clearly smaller, because it looks better.
+- None of these files gets larger, and none of these pictures falls below 71 points of SSIMULACRA2, in front of white or black. At Q80 and Q90, one of them gets up to 1.1 % larger.
+- Pictures with half-transparent pixels take about 0.1 ms longer on average on an EPYC 9V74, and those that get smaller 0.2 to 0.5 ms. Opaque pictures take the same time, and stay the same, byte for byte.
+- **To keep the exact opacity, use `lossless: true`** or `quality: 100`. PNG, AVIF and animations keep it anyway.
+
 ## 0.14.0
 
 ### Read this before you update

@@ -116,9 +116,9 @@ async function convertAll({ source, options, ...made }, engine) {
     const isExact = format === "png" || format === "webp" && (lossless === true || lossless === "auto" && quality === 100), form = isJpeg(format) ? formOf(data) : undefined;
     if (isExact) { if (lossy) throw new Error("a file without losses was asked for"); same(seen(found.pixels), seen(wanted.pixels), found.w, "without losses"); }
     if (format === "webp" && lossless === false && !lossy) throw new Error("a file with losses was asked for");
-    // With fewer colors, alpha can move a bit at edges, but never from or to 0 and 255.
+    // With losses or fewer colors, alpha can move a bit at edges, but never from or to 0 and 255.
     const fewer = format === "webp" && !isExact && !lossy, between = a => a > 0 && a < 255;
-    if (format === "webp" && !fewer) same(found.pixels.map(p => p >>> 24), wanted.pixels.map(p => p >>> 24), found.w, "alpha");
+    if (format === "webp" && lossy) same(found.pixels.map((p, i) => { const a = p >>> 24, b = wanted.pixels[i] >>> 24; return between(a) && between(b) && Math.abs(a - b) <= 8 ? b : a; }), wanted.pixels.map(p => p >>> 24), found.w, "alpha");
     if (form) {
         const fine = options.colors === "fine" || options.colors === "auto" && quality >= 90 && !keepsShared(source, options, made.w), all = found.w * found.h;
         if (form.parts === 3 && form.shared === fine) throw new Error(`${fine ? "each pixel" : "2 × 2 pixels"} should have a color`);

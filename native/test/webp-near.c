@@ -13,6 +13,7 @@ enum { STAYS = 256, ALPHA = 8, MOST_CHANGES = 500, WIDE_CHANGES = 3500, FARTHEST
 static long stopped;               /* pictures that would take too long */
 static long squares[3];            /* that stay as they are, because of their mean, only of their changes, or only as the picture ends there */
 static long alphas;                /* pixels that get another one */
+static long planes[3];             /* for files with losses: whose alpha moves, whose alpha doesn't although it could, and which of these are soft shadows */
 static long few_alphas;            /* pictures where these would be too few */
 static double most_looks;          /* at colors, for each pixel */
 static long rarely;                /* that would change, but not enough */
@@ -431,9 +432,102 @@ done:
 	free(colors);
 }
 
+/* Are most steps between alphas small? The steps are those from the left and from above, in groups of 16 pixels. */
+static int
+is_gentle(const uint8_t *plane, int w, int h)
+{
+	int gentle = 0, all = 0;
+	for (int y = 1; y < h; y++)
+		for (int x = 1; x < 1 + (w - 1) / 16 * 16; x++) {
+			const int a = plane[y * w + x], left = abs(a - plane[y * w + x - 1]), up = abs(a - plane[y * w + x - w]), step = left > up ? left : up;
+			if (!a || a == 255)
+				continue;
+			all += step > 0;
+			gentle += step > 0 && step <= ALPHA;
+		}
+	return 2 * gentle > all;
+}
+
+/* Only the alpha of a file with losses: it keeps the same limits, and moves only at edges, to one that the picture has. An alpha with more pixels than STAYS
+ * stays, and so does the last one of these near each other. Nothing moves in soft shadows. */
+static void
+check_alpha(int w, int h, int way, int quality, int wide)
+{
+	const int n = w * h, farthest = wide ? ALPHA : FARTHEST;
+	uint32_t *const old = malloc(4 * n), *const new = malloc(4 * n), counts[256] = { 0 };
+	uint8_t *const plane = malloc(n);
+	Pixel *const moves = malloc(n * sizeof(Pixel));
+	draw(old, w, h, way);
+	for (int i = 0; i < n; i++)
+		counts[plane[i] = old[i] >> 24]++;
+	const Settings config = { .quality = quality, .look = wide ? LOOK_DONE : 0 };
+	/* The same with other colors where nobody sees them */
+	uint8_t *const again = malloc(n);
+	for (int i = 0; i < n; i++) {
+		again[i] = plane[i];
+		new[i] = plane[i] ? old[i] : (uint32_t) some(1 << 24);
+	}
+	Image other = { .frame = (uint8_t *) new, .width = w, .height = h }, img = { .frame = (uint8_t *) old, .width = w, .height = h };
+	(void) simplify_alpha(&other, &config, again);
+	const int gentle = is_gentle(plane, w, h), changed = (int) simplify_alpha(&img, &config, plane);
+	if (memcmp(again, plane, n))
+		fail("%d x %d, way %d: colors that nobody sees change alpha", w, h, way);
+	free(again);
+	int moved = 0, could = 0;
+	for (int i = 0; i < n; i++) {
+		const int a = old[i] >> 24, b = plane[i];
+		new[i] = (old[i] & 0xffffff) | (uint32_t) b << 24;
+		moves[i] = (Pixel) { old[i], new[i], i };
+		moved += a != b;
+		if (a != b && (!a || !b || a == 255 || b == 255 || abs(a - b) > farthest || !counts[b] || counts[a] > STAYS || !at_edge(old, w, h, i)))
+			fail("%d x %d, way %d: alpha %d becomes %d", w, h, way, a, b);
+		for (int far = 1; a && a < 255 && counts[a] <= STAYS && far <= farthest; far++)
+			could += (a - far > 0 && counts[a - far] > counts[a]) || (a + far < 255 && counts[a + far] > counts[a]);
+	}
+	if (moved != changed || (moved && (quality == 100 || gentle)))
+		fail("%d x %d, way %d: %d pixels have another alpha, and not %d", w, h, way, moved, changed);
+	for (int ground = 0; ground < 8; ground++)
+		check_definition(old, new, w, h, quality, way, ground);
+	for (int y = 0; y < h; y += 8)
+		for (int x = 0; x < w; x += 8)
+			if (drift(moves, w, h, x, y) > (1 + wide) * 64 * 255 || changes(moves, w, h, x, y) > floor(255 * most_changes(smaller(w - x, 8) * smaller(h - y, 8), quality, wide)))
+				fail("%d x %d, way %d: too much changes in the square at %d, %d", w, h, way, x, y);
+	planes[0] += moved > 0;
+	planes[1] += could && !moved;
+	planes[2] += could && gentle;
+	free(old);
+	free(new);
+	free(plane);
+	free(moves);
+}
+
+/* Faint gray pixels alone between invisible ones, and steep steps next to them. Whether the invisible ones are gray, too, says nothing. */
+static void
+check_faint(void)
+{
+	enum { W = 32, H = 32 };
+	uint8_t planes[2][W * H];
+	for (int way = 0; way < 2; way++) {
+		uint32_t pixels[W * H];
+		for (int i = 0; i < W * H; i++) {
+			const int x = i % W, y = i / W, faint = x % 3 == 1 && y % 3 == 1;
+			const uint32_t alpha = x < W / 2 ? (x + y) % 2 ? 60 : 200 : !faint ? 0 : x == 22 ? 6 : 5;
+			planes[way][i] = alpha;
+			pixels[i] = (alpha || !way ? 0x808080 : 0xff00ff) | alpha << 24;
+		}
+		Image img = { .frame = (uint8_t *) pixels, .width = W, .height = H };
+		const Settings config = { .quality = 80 };
+		if (!simplify_alpha(&img, &config, planes[way]))
+			fail("Faint pixels keep their alpha if invisible ones are %s", way ? "pink" : "gray");
+	}
+	if (memcmp(planes[0], planes[1], W * H))
+		fail("The colors of invisible pixels change alpha");
+}
+
 int
 main(int argc, char **argv)
 {
+	check_faint();
 	for (int round = rounds(argc, argv, 3000); round > 0; round--)
 		check(1 + some(some(4) ? 24 : SIDE), 1 + some(some(4) ? 24 : SIDE), some(4) ? some(8) : 9, some(3) ? 80 + some(20) : some(100), 0);
 	for (int i = 0; i < 20; i++)
@@ -451,6 +545,8 @@ main(int argc, char **argv)
 	/* The qualities of "auto", also where the picture ends within a square */
 	for (int i = 0; i < 1500; i++)
 		check(1 + some(some(4) ? 40 : SIDE), 1 + some(some(4) ? 40 : SIDE), some(4) ? some(8) : some(3) ? 9 : 12 + some(5), 50 + some(39), 1);
+	for (int i = 0; i < 3000; i++)
+		check_alpha(1 + some(some(4) ? 40 : SIDE), 1 + some(some(4) ? 40 : SIDE), some(8) ? some(4) * 2 + 1 : 13 + 3 * some(2), some(20) ? 50 + some(50) : 100, some(2));
 	/* 288 may not change here, only 227: all pixels of the last column are 6 levels above the next color. */
 	uint32_t last[17 * 8];
 	for (int i = 0; i < 17 * 8; i++)
@@ -475,6 +571,8 @@ main(int argc, char **argv)
 		fail("%d faint pixels keep their colors", stay);
 	if (!alphas || !few_alphas)
 		fail("Alpha moves in %ld pixels, and too few would move in %ld pictures", alphas, few_alphas);
+	if (!planes[0] || !planes[1] || !planes[2])
+		fail("%ld planes of alpha change, %ld stay, and %ld are soft shadows", planes[0], planes[1], planes[2]);
 	if (!rarely)
 		fail("Each change is large enough");
 	if (!stopped)

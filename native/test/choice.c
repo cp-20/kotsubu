@@ -43,6 +43,14 @@ large_page(void)
 		fail("also a lossy file for a large page without a photo");
 }
 
+/* A lossy file whose alpha has moved has to be clearly smaller. */
+static void
+both_files(void)
+{
+	if (!lossless_wins(5000, 5000, 0) || lossless_wins(5001, 5000, 0) || !lossless_wins(5312, 5000, 9000) || lossless_wins(5313, 5000, 9000) || !lossless_wins(5010, 5000, 40) || lossless_wins(5011, 5000, 40))
+		fail("the wrong one of two files");
+}
+
 /* When a picture gets fewer colors: not if it is smooth, not twice, and not if that would end too late. */
 static void
 fewer_colors(void)
@@ -62,6 +70,16 @@ fewer_colors(void)
 	const Guess instead = { .lossless = 9500, .lossy = 9000, .area = 360 * 360 };
 	if (!may_simplify(&instead, soon, 9000, 0) || may_simplify(&instead, late, 9000, 0))
 		fail("fewer colors instead of an exact file, without time for them");
+	/* Late enough that 12,000 bytes more don't fit */
+	Took nearly = { .ms = 0.1f };
+	Guess moved = { .lossless = 6000, .lossy = 9000, .area = 300 * 300 };
+	while (nearly.ms < 9 && may_simplify(&moved, nearly, 9000, 5000))
+		nearly.ms += 0.01f;
+	nearly.ms -= 0.5f;
+	const int counted = may_simplify(&moved, nearly, 21000, 5000);
+	moved.saved = 12000;
+	if (nearly.ms < 0.1f || counted || !may_simplify(&moved, nearly, 21000, 5000))
+		fail("bytes of alpha that the file doesn't have any more take time");
 	g.simpler = 1;
 	if (may_simplify(&g, soon, 9000, 8000))
 		fail("fewer colors for the second time");
@@ -108,6 +126,7 @@ int
 main(void)
 {
 	large_page();
+	both_files();
 	fewer_colors();
 	next_to_avif();
 	static const int sizes[][2] = { { 500, 500 }, { 1000, 400 }, { 1000, 1000 } }, steps[] = { 4, 12 };

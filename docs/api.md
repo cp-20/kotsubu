@@ -472,7 +472,7 @@ write the pixels:
      colors are left: a lossy file with the same goal changes such edges far more. The stored color of a nearly
      transparent pixel can move further. At edges, the opacity of a half-transparent pixel can also move, by up to 8 of 255 levels, but
      not in soft shadows. Fully opaque and fully transparent pixels stay as they are. Edges are sharper than in a lossy file.
-  3. A lossy one, which is usual for photos.
+  3. A lossy one, which is usual for photos. The opacity of half-transparent pixels can move as in the second kind.
 
   Kotsubu often estimates the sizes instead of making all files. So another kind would
   sometimes be smaller. It also estimates the time: near the end of [what a conversion should take](#how-long-a-conversion-should-take),

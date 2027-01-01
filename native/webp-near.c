@@ -426,11 +426,18 @@ PROMISE(needs(n >= 0) writes())
 
 /* The same for the whole picture. By rule 3, this is the square of the allowance for each pixel, less for transparent ones. The
  * room for other errors is that the rule also allows what the rounding of JPEG files loses. */
+INLINE int64_t
+most_seen(double seen, int quality)
+{
+	const double each = free_allowance(quality) + 0.52;
+	return (int64_t) (each * each * seen / 255);
+}
+
+/* `seen` is the sum of the squares of all alphas. */
 static int64_t
 most_in_all(const Shades *s, int quality)
 PROMISE(needs(SHADES(s)) writes())
 {
-	const double each = free_allowance(quality) + 0.52;
 	double seen = 0;
 	for (int i = 1; i <= s->count; i++)
 	LOOP(writes(i, seen) keeps(i >= 1 && i <= s->count + 1) lessens(s->count + 1 - i))
@@ -438,7 +445,7 @@ PROMISE(needs(SHADES(s)) writes())
 		const double alpha = s->shades[i].color >> 24;
 		seen += s->shades[i].count * (alpha * alpha);
 	}
-	return (int64_t) (each * each * seen / 255);
+	return most_seen(seen, quality);
 }
 
 /* Does one of these changes, in 1/255 levels, go farther than this in front of some color? */
@@ -452,6 +459,7 @@ above(vec changes, int most)
 typedef struct {
 	vec drift;                   /* the sum of all changes */
 	uint32_t power;              /* and of square_of() */
+	uint32_t moved;              /* only for move_alphas(): how many pixels have another alpha */
 } Square;
 
 /* So many pixels have n squares. */
@@ -670,4 +678,225 @@ simplify_colors(const Image *img, Settings *config, int alpha, uint32_t least, u
 	const int moved = alpha && s->alpha ? ALPHA_MOVED : 1;
 	free(s);
 	return changed ? moved : 0;
+}
+
+/* ---- Only alpha, for a file with losses ---- */
+
+#define SLOPING 0.5
+
+/* How many pixels have each alpha */
+static void
+count_alphas(const uint8_t *plane, uint32_t size, uint32_t *counts)
+PROMISE(needs(size >= 1 && size <= 1 << 26 && object(plane, size) && object(counts, 256 * 4)) writes(bytes(counts, 256 * 4)))
+{
+	memset(counts, 0, 256 * 4);
+	for (uint32_t i = 0; i < size; i++)
+	LOOP(writes(i, bytes(counts, 256 * 4)) keeps(i <= size) lessens(size - i))
+	{
+		const uint32_t a = plane[i];
+		/* Most are opaque or invisible, like their neighbours. */
+		if (i + 16 <= size && (!a || a == 255) && wasm_i8x16_all_true(wasm_i8x16_eq(wasm_v128_load(plane + i), wasm_i8x16_splat(a)))) {
+			counts[a] += 16;
+			i += 15;
+			continue;
+		}
+		counts[a]++;
+	}
+}
+
+/* Is alpha mostly gentle slopes, as in soft shadows, and not edges? The writer describes slopes by their steps, and these are all alike. If some
+ * pixels moved, such a file would be larger. */
+static int
+is_sloping(const uint8_t *plane, int w, int h)
+PROMISE(needs(w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(plane, PRODUCT(h, w))) writes())
+{
+	uint32_t gentle = 0, steep = 0;
+	(void) product(h, w);
+	for (int y = 1; y < h; y++)
+	LOOP(writes(y, gentle, steep) keeps(y >= 1 && y <= h) lessens(h - y))
+	{
+		inside(y - 1, 1, h, w);
+		inside(y, 1, h, w);
+		const uint8_t *const row = plane + line_start(y, h, w), *const above = row - w;
+		for (int x = 1; x + 16 <= w; x += 16)
+		LOOP(writes(x, gentle, steep) keeps(x >= 1 && x <= w) lessens(w - x))
+		{
+			const vec a = wasm_v128_load(row + x), l = wasm_v128_load(row + x - 1), u = wasm_v128_load(above + x);
+			const vec ends = wasm_v128_or(wasm_i8x16_eq(a, wasm_i8x16_splat(0)), wasm_i8x16_eq(a, wasm_i8x16_splat(-1)));
+			if (wasm_i8x16_all_true(ends))
+				continue;
+			const vec step = wasm_u8x16_max(wasm_v128_or(wasm_u8x16_sub_sat(a, l), wasm_u8x16_sub_sat(l, a)), wasm_v128_or(wasm_u8x16_sub_sat(a, u), wasm_u8x16_sub_sat(u, a)));
+			const unsigned far = wasm_i8x16_bitmask(wasm_v128_andnot(wasm_u8x16_gt(step, wasm_i8x16_splat(ALPHA_FAR)), ends));
+			const unsigned any = wasm_i8x16_bitmask(wasm_v128_andnot(wasm_i8x16_ne(step, wasm_i8x16_splat(0)), ends));
+			steep += __builtin_popcount(far);
+			gentle += __builtin_popcount(any & ~far);
+		}
+	}
+	return gentle > SLOPING * (gentle + steep);
+}
+
+/* Give each rare alpha the nearest one that stays: the more pixels one has, the sooner it may. Returns how many pixels would change. */
+static uint32_t
+merge_alphas(const uint32_t *counts, int farthest, uint8_t *to)
+PROMISE(needs(object(counts, 256 * 4) && object(to, 256) && farthest >= 1 && farthest <= ALPHA_FAR) writes(bytes(to, 256)))
+{
+	enum { WAITS, STAYS, MOVES };
+	uint8_t state[256] = { 0 };
+	uint32_t pixels = 0;
+	for (int i = 0; i < 256; i++)
+	LOOP(writes(i, bytes(to, 256)) keeps(i >= 0 && i <= 256) lessens(256 - i))
+		to[i] = i;
+	for (int left = 254; left; left--)
+	LOOP(writes(left, pixels, whole(state), bytes(to, 256)) keeps(left >= 0 && left <= 254) lessens(left))
+	{
+		int a = 0;
+		uint32_t most = 0;
+		for (int i = 1; i < 255; i++)
+		LOOP(writes(i, a, most) keeps(i >= 1 && i <= 255 && a >= 0 && a < 255) lessens(255 - i))
+			if (counts[i] > most && state[i] == WAITS) {
+				most = counts[i];
+				a = i;
+			}
+		if (!a)
+			break;
+		state[a] = STAYS;
+		for (int far = 1; most <= COMMON && far <= farthest && state[a] == STAYS; far++)
+		LOOP(writes(far, whole(state), bytes(to, 256)) keeps(far >= 1 && far <= farthest + 1) lessens(farthest + 1 - far))
+		{
+			const int other = a > far && state[a - far] == STAYS ? a - far : a + far < 255 && state[a + far] == STAYS ? a + far : a;
+			if (other != a) {
+				state[a] = MOVES;
+				to[a] = other;
+			}
+		}
+		pixels += state[a] == MOVES ? most : 0;
+	}
+	return pixels;
+}
+
+/* Is any of up to 8 alphas neither 0 nor 255? All bits of these two are the same. */
+static int
+any_mixed(const uint8_t *alphas, int n)
+PROMISE(needs(n >= 1 && n <= 8 && object(alphas, n)) writes())
+{
+	uint64_t all = 0;
+	if (n == 8)
+		memcpy(&all, alphas, 8);
+	else
+		memcpy(&all, alphas, n);
+	return ((all ^ all >> 1) & 0x7f7f7f7f7f7f7f7f) != 0;
+}
+
+/* Move the alpha of a square by up to `far` levels where it is at an edge, and say what one sees of that. The square begins in column `left`,
+ * and its alpha is still the one of the pixels. */
+static Square
+move_alphas(const uint32_t *pixels, int w, int h, int top, int left, const uint8_t *to, int far, uint8_t *plane)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)) && object(plane, PRODUCT(h, w)))
+	needs(top >= 0 && top < h && left >= 0 && left < w && object(to, 256))
+	writes(whole(plane))
+)
+{
+	const uint32_t size = product(h, w);
+	Square square = { 0 };
+	for (int y = top; y < h && y < top + 8; y++)
+	LOOP(writes(y, square, whole(plane)) keeps(y >= top && y <= h && y <= top + 8) lessens(h - y))
+	{
+		if (y)
+			inside(y - 1, 1, h, w);
+		inside(y, 1, h, w);
+		const uint32_t at = line_start(y, h, w);
+		if (!any_mixed(plane + at + left, w - left < 8 ? w - left : 8))
+			continue;
+		for (int x = left, edges = 0; x < w && x < left + 8; x++)
+		LOOP(writes(x, edges, square, whole(plane)) keeps(x >= left && x <= w && x <= left + 8) lessens(w - x))
+		{
+			const uint32_t color = pixels[at + x], alpha = to[color >> 24];
+			const int by = (int) alpha - (int) (color >> 24);
+			if (!(x & 3))
+				edges = -1;
+			if (!by || by > far || -by > far)
+				continue;
+			if (edges < 0)
+				edges = edges_at(pixels, size, at, y ? w : 0, y + 1 < h ? w : 0, w, x & ~3);
+			if (!(edges >> (x & 3) & 1))
+				continue;
+			const vec change = wasm_i32x4_sub(sums_of((color & 0xffffff) | alpha << 24), sums_of(color));
+			square.drift = wasm_i32x4_add(square.drift, change);
+			square.power += square_of(change);
+			square.moved++;
+			plane[at + x] = alpha;
+		}
+	}
+	return square;
+}
+
+/* Give a square the alpha of its pixels again. */
+static void
+restore_alphas(const uint32_t *pixels, int w, int h, int top, int left, uint8_t *plane)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)) && object(plane, PRODUCT(h, w)))
+	needs(top >= 0 && top < h && left >= 0 && left < w)
+	writes(whole(plane))
+)
+{
+	(void) product(h, w);
+	for (int y = top; y < h && y < top + 8; y++)
+	LOOP(writes(y, whole(plane)) keeps(y >= top && y <= h && y <= top + 8) lessens(h - y))
+	{
+		inside(y, 1, h, w);
+		const uint32_t at = line_start(y, h, w);
+		for (int x = left; x < w && x < left + 8; x++)
+		LOOP(writes(x, whole(plane)) keeps(x >= left && x <= w && x <= left + 8) lessens(w - x))
+			plane[at + x] = pixels[at + x] >> 24;
+	}
+}
+
+/* Proof: z3 */
+uint32_t
+simplify_alpha(Image *img, const Settings *config, uint8_t *plane)
+{
+	const int w = img->width, h = img->height, wide = !!config->look, farthest = wide ? ALPHA_FAR : FAR;
+	uint32_t *const pixels = (uint32_t *) img->frame;
+	exchanged(w, h);
+	const uint32_t size = product(h, w);
+	uint32_t counts[256];
+	uint8_t to[256];
+	count_alphas(plane, size, counts);
+	if (config->quality == 100 || is_sloping(plane, w, h) || merge_alphas(counts, farthest, to) < size / FEW_ALPHAS + 1)
+		return 0;
+	/* Nobody sees the colors of transparent pixels, so they don't make an edge. Resizing removes them. */
+	if (!img->resized) {
+		WIDE_LOOP
+		for (uint32_t i = 0; i < size; i++)
+		COUNTS(i, size, whole(pixels))
+			pixels[i] = pixels[i] >> 24 ? pixels[i] : 0;
+	}
+	double seen = 0;
+	for (int i = 1; i < 256; i++)
+	LOOP(writes(i, seen) keeps(i >= 1 && i <= 256) lessens(256 - i))
+		seen += counts[i] * (double) (i * i);
+	int64_t left = most_seen(seen, config->quality);
+	uint32_t changed = 0;
+	for (int y = 0; y < h; y += 8)
+	LOOP(writes(y, changed, left, whole(plane)) keeps(y >= 0 && y <= h + 7) lessens(h + 7 - y))
+		for (int x = 0; x < w; x += 8)
+		LOOP(writes(x, changed, left, whole(plane)) keeps(x >= 0 && x <= w + 7) lessens(w + 7 - x))
+		{
+			const int across = w - x < 8 ? w - x : 8, rows = h - y < 8 ? h - y : 8;
+			const uint32_t most = most_power(config->quality, across * rows, wide);
+			for (int far = farthest; far >= FAR; far -= ALPHA_FAR - FAR)
+			LOOP(writes(far, changed, left, whole(plane)) keeps(far >= FAR - (ALPHA_FAR - FAR) && far <= ALPHA_FAR) lessens(far))
+			{
+				const Square square = move_alphas(pixels, w, h, y, x, to, far, plane);
+				if (!square.power)
+					break;
+				if (may_change(&square, most, wide, &left)) {
+					changed += square.moved;
+					break;
+				}
+				restore_alphas(pixels, w, h, y, x, plane);
+			}
+		}
+	return changed;
 }
