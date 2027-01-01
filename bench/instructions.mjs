@@ -38,6 +38,8 @@ const config :Workerd.Config = (
     services = [(name = "main", worker = (modules = [${modules}], compatibilityDate = "${compatibilityDate}"))],
     sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")]);`);
     const server = spawn(workerd, ["serve", "--control-fd=3", "config.capnp"], { cwd: root, stdio: ["ignore", "ignore", "inherit", "pipe"] });
+    // If counting fails: it has our output open, and whoever reads that would wait forever.
+    process.on("exit", () => server.kill("SIGKILL"));
     let said = "", port;
     while (!port) port = /"port":\s*(\d+)/.exec(said += (await once(server.stdio[3], "data"))[0])?.[1];
     return { server, port };
