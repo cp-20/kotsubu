@@ -6,5 +6,5 @@
     "customConditions": ["workerd"],
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["consumer.mts", "../../examples/worker/src/index.ts"]
+  "include": ["consumer.mts", "object.mts", "../../examples/worker/src/index.ts"]
 }

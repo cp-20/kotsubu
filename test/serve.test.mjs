@@ -1,0 +1,176 @@
+// The same server on every platform, and the same checks. Bun and Deno only if this computer has them: BUN=/path/to/bun for a version that isn't the usual one.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { convert, metadata } from "kotsubu";
+import sharp from "sharp";
+import { kept } from "../dist/engine/kept.mjs";
+import { light } from "../dist/engine/light.mjs";
+import { bundle, worker } from "../scripts/workerd.mjs";
+
+const here = name => fileURLToPath(new URL(name, import.meta.url)), folder = mkdtempSync(join(tmpdir(), "kotsubu-serve-"));
+cpSync(here("../dist"), join(folder, "dist"), { recursive: true });
+cpSync(here("serve"), folder, { recursive: true });
+
+const [W, H] = [1200, 900], noise = Buffer.alloc(3 * W * H, 0).map((_, i) => 128 + 100 * Math.sin(i / 997) + i * 7919 % 31);
+const photo = await sharp(noise, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 92 }).toBuffer(), small = await sharp(photo).resize(300).jpeg().toBuffer();
+const film = await sharp(Buffer.concat(Array.from({ length: 6 }, (_, n) => Buffer.alloc(3 * 200 * 150, 0).map((_, i) => (i + 9000 * n) % 251))), { raw: { width: 200, height: 900, channels: 3, pageHeight: 150 } }).gif({ delay: 100 }).toBuffer();
+const files = {
+    "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
+    "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
+    "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
+};
+const got = {}, origin = createServer((request, response) => {
+    const name = request.url.slice(1), [type, data, more] = files[name] ?? [];
+    got[name] = (got[name] ?? 0) + 1;
+    if (!data) return response.writeHead(404).end();
+    response.writeHead(200, { "Content-Type": type, ...request.url.includes("large") ? {} : { "Content-Length": data.length }, ...more }).end(data);
+});
+await new Promise(done => origin.listen(0, "127.0.0.1", done));
+const ORIGIN = `http://127.0.0.1:${origin.address().port}/`, ends = [() => origin.close(), () => rmSync(folder, { recursive: true, force: true })];
+after(async () => { for (const end of ends.reverse()) await end(); });
+
+/** Another program that says its port */
+async function program(command, ...args) {
+    const run = spawn(command, [...args, "node.mjs"], { cwd: folder, env: { ...process.env, ORIGIN }, stdio: ["ignore", "pipe", "inherit"] });
+    ends.push(() => run.kill());
+    let said = "";
+    const port = await new Promise((done, fail) => { run.on("error", fail).on("exit", code => fail(new Error(`${command} ended with ${code}`))); run.stdout.on("data", data => { const found = /port (\d+)/.exec(said += data); if (found) done(found[1]); }); });
+    return (path, more) => fetch(`http://127.0.0.1:${port}/${path}`, more);
+}
+// Wasm with relaxed SIMD needs these versions.
+const has = (command, needed) => { const [a, b] = (/\d+\.\d+/.exec(spawnSync(command, ["--version"], { encoding: "utf8" }).stdout ?? "")?.[0] ?? "0.0").split(".").map(Number), [c, d] = needed; return a > c || a === c && b >= d; };
+const bun = process.env.BUN ?? "bun", deno = process.env.DENO ?? "deno";
+const platforms = {
+    "Node.js": () => program(process.execPath),
+    Bun: has(bun, [1, 5]) && (() => program(bun)),
+    Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
+    workerd: () => {
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: [{ className: "Images", useSQLite: true }] });
+        ends.push(() => app.dispose());
+        return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
+    },
+};
+const all = "image/avif,image/webp,*/*", bytes = async response => Buffer.from(await response.arrayBuffer());
+
+for (const [name, start] of Object.entries(platforms)) test(`pictures from ${name}`, { skip: start ? false : "not on this computer" }, async t => {
+    const send = await start(), ask = (server, file, options = {}, headers = { Accept: all }, method = "GET") => send(`${server}/${file}?${new URLSearchParams({ n: name, options: JSON.stringify(options) })}`, { method, headers });
+    await t.test("each browser gets its format, with the bytes of convert()", async () => {
+        for (const [accept, type] of [[all, "avif"], ["image/webp,*/*", "webp"], ["*/*", "jpeg"]]) {
+            const right = await convert(photo, { width: 640, accept, cpuMs: Infinity }), answer = await ask("usual", "photo.jpg", { width: 640 }, { Accept: accept });
+            assert.equal(answer.status, 200);
+            assert.equal(answer.headers.get("Content-Type"), "image/" + type);
+            assert.match(answer.headers.get("Vary"), /\bAccept\b/);
+            assert.equal(answer.headers.get("X-Content-Type-Options"), "nosniff");
+            assert.deepEqual(await bytes(answer), Buffer.from(right.data));
+        }
+    });
+    await t.test("animations, and a source that is a function", async () => {
+        for (const own of [false, true]) {
+            const answer = await ask("usual", "film.gif", { width: 100, own }), { frames } = await metadata(await bytes(answer));
+            assert.deepEqual([answer.status, frames], [200, 6]);
+        }
+        assert.equal((await ask("usual", "none", { own: "none" })).status, 404);
+    });
+    await t.test("only light pictures stay here", async () => {
+        const before = await (await send("log")).json();
+        await ask("both", "small.jpg", { width: 64 });
+        await ask("both", "photo.jpg", { width: 800 });
+        const now = await (await send("log")).json();
+        assert.deepEqual([now.light - before.light, now.heavy - before.heavy], [1, 1]);
+    });
+    await t.test("sizes from the address and the screen", async () => {
+        const width = async (query, headers) => (await metadata(await bytes(await send(`here/photo.jpg?${query}&options=${encodeURIComponent(JSON.stringify({ widths: [100, 200, 400], dpr: "auto" }))}`, { headers })))).width;
+        for (const [query, hint, right] of [["w=90", 1, 100], ["w=101", 1, 200], ["w=5000", 1, 400], ["", 1, 400], ["w=-1", 1, 400], ["w=x", 1, 400], ["w=100", "1.5", 200], ["w=100&dpr=3", 1, 300]]) assert.equal(await width(query, { Accept: all, "Sec-CH-DPR": String(hint) }), right, query);
+        const answer = await ask("here", "photo.jpg", { width: 100, dpr: "auto" });
+        assert.deepEqual([answer.headers.get("Vary"), answer.headers.get("Accept-CH")].map(s => /Sec-CH-DPR/.test(s)), [true, true]);
+        await bytes(answer);
+    });
+    await t.test("a browser that has the file gets 304, and HEAD no file", async () => {
+        const first = await ask("usual", "small.jpg", { width: 50 }), tag = first.headers.get("ETag");
+        await bytes(first);
+        assert.match(tag, /^"\w+"$/);
+        for (const known of [tag, `W/${tag}, "other"`]) assert.equal((await ask("usual", "small.jpg", { width: 50 }, { Accept: all, "If-None-Match": known })).status, 304);
+        const other = await ask("usual", "small.jpg", { width: 50 }, { Accept: all, "If-None-Match": '"other"' });
+        assert.equal(other.status, 200);
+        await bytes(other);
+        const head = await ask("usual", "small.jpg", { width: 50 }, { Accept: all }, "HEAD");
+        assert.deepEqual([head.status, head.headers.get("ETag"), (await bytes(head)).length], [200, tag, 0]);
+        assert.equal((await ask("usual", "small.jpg", {}, {}, "POST")).status, 405);
+    });
+    await t.test("the cache answers the second time, unless the source is private", async () => {
+        for (const server of ["usual", "memory"]) for (const [file, more] of [["photo.jpg", 1], ["private.jpg", 2]]) {
+            const before = got[file] ?? 0, width = server === "usual" ? 333 : 334;
+            const [a, b] = [await bytes(await ask(server, file, { width })), (await new Promise(done => setTimeout(done, 100)), await bytes(await ask(server, file, { width })))];
+            assert.deepEqual(a, b);
+            assert.equal(got[file] - before, more, `${server} ${file}`);
+        }
+    });
+    await t.test("what can't be converted comes as it is, and harmless", async () => {
+        for (const [file, code] of [["broken.png", "DECODE_FAILED"], ["large.bmp", "LIMIT_EXCEEDED"], ["bad.svg", "DECODE_FAILED"]]) for (const again of [false, true]) {
+            const answer = await ask("usual", file, { width: 70 });
+            assert.deepEqual([answer.status, answer.headers.get("X-Kotsubu-Error"), answer.headers.get("Content-Type")], [200, code, files[file][0]], `${file} ${again}`);
+            assert.match(answer.headers.get("Content-Security-Policy"), /sandbox/);
+            assert.deepEqual(await bytes(answer), files[file][1]);
+            await new Promise(done => setTimeout(done, 50));
+        }
+        const broken = await ask("broken", "small.jpg");
+        assert.deepEqual([broken.headers.get("Cache-Control"), (await bytes(broken)).length], ["public, max-age=60", small.length]);
+        const flaky = await ask("flaky", "small.jpg", { width: 60 });
+        assert.deepEqual([flaky.headers.get("X-Kotsubu-Error"), (await metadata(await bytes(flaky))).width], [null, 60]);
+        for (const [file, status] of [["page.html", 415], ["nothing.jpg", 404]]) assert.equal((await ask("usual", file)).status, status);
+        assert.equal(await (await ask("usual", "small.jpg", { width: -3 })).text(), "INVALID_OPTIONS");
+    });
+    await t.test("many at once get the right ones", async () => {
+        const widths = Array.from({ length: 24 }, (_, i) => 41 + 10 * (i % 12)), answers = await Promise.all(widths.map(width => ask("usual", "photo.jpg", { width }).then(bytes)));
+        for (const [i, answer] of answers.entries()) assert.equal((await metadata(answer)).width, widths[i]);
+    });
+});
+
+test("nothing of one platform is in the common part", () => {
+    const seen = new Set, look = file => { if (seen.has(file)) return; seen.add(file); for (const [, name] of readFileSync(file, "utf8").matchAll(/(?:from|import)\s*\(?\s*"([^"]+)"/g)) { assert.match(name, /^\.\.?\//, `${file} imports ${name}`); look(join(dirname(file), name)); } };
+    look(here("../src/serve.mjs"));
+    const said = [...seen].map(file => readFileSync(file, "utf8").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "")).join("\n");
+    for (const word of [/cloudflare/i, /\bcaches\b/, /\benv\b/, /\bprocess\b/, /\bBuffer\b/, /waitUntil/, /\.cf\b/, /\bDeno\b/, /\bBun\b/, /\.wasm/]) assert.doesNotMatch(said, word);
+    assert(seen.size >= 4);
+});
+
+test("the prices of light pictures are those of the C code", () => {
+    const code = readFileSync(here("../native/format-choice.c"), "utf8"), [, table] = /prices\[\] = \{([^]+?)\n\};/.exec(code), own = readFileSync(here("../src/engine/light.mjs"), "utf8");
+    const numbers = text => [...text.matchAll(/[\d.]+(?=f?\b)/g)].map(Number), rows = [...table.matchAll(/\{ (?:0x\w+|'R'), \{ ([^}]+) \}, \{ ([^}]+) \} \}/g)].map(([, a, b]) => [a, b].map(part => part.split(", ").map(parseFloat)));
+    assert.equal(rows.length, 3);
+    assert.deepEqual([...own.matchAll(/webp: \[([^\]]+)\], avif: \[([^\]]+)\]/g)].map(([, a, b]) => [numbers(a), numbers(b)]), rows);
+});
+
+test("light pictures", async () => {
+    for (const [format, options] of [["jpeg", {}], ["png", {}], ["webp", {}], ["webp", { lossless: true }]]) {
+        const make = (w, h) => sharp({ create: { width: w, height: h, channels: 4, background: "#8040c080" } })[format](options).toBuffer(), file = await make(300, 200);
+        assert(light(file, { width: 100 }), format);
+        // Without numbers, the result is as large as the source. So this finds its size.
+        assert(!light(await make(1100, 1000), {}), format);
+        assert(!light(file, { width: 100, lossless: true }));
+        assert(!light(file.subarray(0, 12), { width: 100 }));
+    }
+    assert(!light(film, { width: 10 }));
+});
+
+test("the same work only once", async () => {
+    let count = 0, cancelled = 0;
+    const work = kept(async body => { count++; await null; if (body === "bad") throw new Error("bad"); return { data: new Uint8Array(body.size ?? 1) }; }, { files: 2, bytes: 100, ms: 50 }), body = { size: 9, cancel: async () => { cancelled++; } };
+    await Promise.all([work("a", body), work("a", body), work("a", body)]);
+    assert.deepEqual([count, cancelled], [1, 2]);
+    await new Promise(done => setTimeout(done, 70));
+    await work("a", body);
+    assert.equal(count, 2);
+    await assert.rejects(work("b", "bad"));
+    await assert.rejects(work("b", "bad"));
+    assert.equal(count, 4);
+    await work("c", { ...body, size: 101 });
+    await work("c", { ...body, size: 101 });
+    assert.equal(count, 6);
+});

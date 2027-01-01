@@ -1,0 +1,54 @@
+import type { Accept, AutoFormat, ConvertOptions, OutputFormat } from "./index.mjs";
+
+/** What a picture needs to become a new file somewhere else. All of it can be sent: to a thread, another Worker or another computer. */
+export interface Job {
+    /** The same for the same work, so that somebody else can recognize it. */
+    key: string;
+    /** The source, which nobody has read yet if it's a stream. */
+    body: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>;
+    /** For convert() */
+    options: ConvertOptions & { format?: OutputFormat; accept?: readonly AutoFormat[] };
+    /** What the visitor has sent, for example to choose a place nearby. */
+    request: Request;
+}
+export interface Made {
+    data: Uint8Array<ArrayBuffer>;
+    contentType: string;
+    /** For the header ETag. Without it, this is a hash of the data. */
+    tag?: string;
+}
+/** Where the results stay. A Cache of the standard API fits, and so does a small object of your own. */
+export interface Results {
+    match(key: string): Response | undefined | Promise<Response | undefined>;
+    /** The answer waits for this, and the header Cache-Control says how long the result may stay. */
+    put(key: string, response: Response): unknown;
+}
+export interface ServeOptions {
+    /** convert() of kotsubu or of any smaller entry. Without `heavy`, it makes all pictures. */
+    convert?(input: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>, options: any): Promise<Made>;
+    /** Makes the pictures that would take too long here, or all of them without `convert`. An error should have the `code` of a KotsubuError. */
+    heavy?(job: Job): Promise<Made>;
+    cache?: Results;
+    /** Why a visitor gets a picture as it was */
+    onError?(error: unknown, request: Request): void;
+}
+export interface PictureOptions extends Omit<ConvertOptions, "format"> {
+    /** An address, or a function that gives the file. It can run twice. Never take an address from a visitor without a check. */
+    source: string | URL | (() => Response | null | undefined | Promise<Response | null | undefined>);
+    /** What names the source for the cache. By default, this is its address, or that of the request if the source is a function. */
+    key?: string;
+    /** Without it, the formats of the header Accept count. */
+    format?: OutputFormat;
+    accept?: Accept;
+    /** The widths that visitors can choose with ?w=…: they get the next larger one. */
+    widths?: readonly number[];
+    /** Pixels of the screen for each one of the page: a number, or "auto" for ?dpr=… and the header Sec-CH-DPR, which become 1, 2 or 3. */
+    dpr?: number | "auto";
+    /** The header of the answer. By default, this is that of the source, or a day. */
+    cacheControl?: string;
+}
+
+/** A server for pictures that doesn't belong to one platform: it makes a Response from a Request. */
+export function serve(options: ServeOptions): (request: Request, options: PictureOptions) => Promise<Response>;
+/** The newest results, in the memory of this process. */
+export function memory(bytes?: number): Results;

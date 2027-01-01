@@ -1,0 +1,20 @@
+import { memory, serve } from "./dist/serve.mjs";
+
+const origin = ORIGIN => name => new URL(name, ORIGIN).href;
+export function app({ ORIGIN, convert, heavy, cache }) {
+    const at = origin(ORIGIN), count = { heavy: 0, light: 0 };
+    let tries = 0;
+    const counted = heavy && (job => (count.heavy++, heavy(job))), here = convert && ((...all) => (count.light++, convert(...all)));
+    const servers = {
+        usual: serve({ heavy: counted, cache }), both: serve({ convert: here, heavy: counted }), here: serve({ convert: here }), memory: serve({ convert: here, cache: memory() }),
+        broken: serve({ heavy: () => (count.heavy++, Promise.reject(new Error("no"))) }),
+        // Each first try fails, as it can if the other computer has just stopped.
+        flaky: serve({ heavy: job => tries++ % 2 ? convert(job.body, job.options) : Promise.reject(new Error("no")) }),
+    };
+    return async request => {
+        const url = new URL(request.url), [, server, name] = url.pathname.split("/");
+        if (server === "log") return Response.json(count);
+        const { own, ...options } = JSON.parse(url.searchParams.get("options") ?? "{}");
+        try { return await servers[server](request, { source: own ? () => own === "none" ? null : fetch(at(name)) : at(name), ...options }); } catch (error) { return new Response(error.code ?? String(error.stack), { status: 500 }); }
+    };
+}

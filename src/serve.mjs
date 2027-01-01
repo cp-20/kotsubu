@@ -1,0 +1,122 @@
+// A server for pictures, as a function from a Request to a Response. Nothing here belongs to one platform.
+import { accepted } from "./engine/accept.mjs";
+import { LIGHT_BYTES, light } from "./engine/light.mjs";
+import { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
+
+const invalid = message => { throw new KotsubuError("INVALID_OPTIONS", message); };
+// These will never work, so nobody has to try them again. Everything else may work a minute later.
+const lasting = new Set(["LIMIT_EXCEEDED", "DECODE_FAILED", "UNSUPPORTED_FORMAT", "UNSUPPORTED_CONVERSION", "INVALID_INPUT"]), failed = "X-Kotsubu-Error";
+// Somebody else made these files, and an SVG file can have scripts, which would run with the rights of this website.
+const harmless = { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" };
+const text = new TextEncoder();
+
+/** A short name for these bytes */
+export const digest = async data => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)).subarray(0, 12), n => n.toString(16).padStart(2, "0")).join("");
+
+/** The newest results, for one process. Any object with match() and put() can take its place, such as a Cache of the browser's API. */
+export function memory(most = 64 << 20) {
+    const all = new Map();
+    let used = 0;
+    const drop = key => { used -= all.get(key)?.data.length ?? 0; all.delete(key); };
+    return {
+        match(key) {
+            const found = all.get(key);
+            if (!found) return;
+            all.delete(key);
+            if (found.until < Date.now()) { used -= found.data.length; return; }
+            all.set(key, found);
+            return new Response(found.data, { headers: found.headers });
+        },
+        async put(key, response) {
+            const says = response.headers.get("Cache-Control") ?? "", seconds = Number(/(?:s-maxage|max-age)\s*=\s*(\d+)/.exec(says)?.[1] ?? 0);
+            const data = new Uint8Array(await response.arrayBuffer());
+            if (/no-store|no-cache|private/.test(says) || !seconds || data.length > most) return;
+            drop(key);
+            all.set(key, { data, headers: [...response.headers], until: Date.now() + 1000 * seconds });
+            used += data.length;
+            for (const old of all.keys()) { if (used <= most) break; drop(old); }
+        },
+    };
+}
+
+/** What somebody asks for, as the next one of these numbers, so that strangers can't ask for thousands of sizes */
+const next = (value, list) => { const all = [...list].sort((a, b) => a - b); return value > 0 ? all.find(n => n >= value) ?? all.at(-1) : undefined; };
+
+/**
+ * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results.
+ * `onError` gets what went wrong when a visitor gets the picture as it is.
+ */
+export function serve({ convert, heavy, cache, onError } = {}) {
+    if (!convert && !heavy) invalid("serve() needs convert, heavy, or both.");
+    if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
+
+    async function make(file, options, key, request) {
+        if (!heavy) return convert(file.body, options);
+        const big = { cpuMs: Infinity, ...options };
+        let body = file.body;
+        if (convert && file.size && file.size <= LIGHT_BYTES) {
+            body = new Uint8Array(await file.arrayBuffer());
+            if (light(body, options)) return convert(body, options);
+        }
+        return heavy({ key, body, options: big, request });
+    }
+
+    /** The answer for a picture. `source` is an address, or a function that gives a Response. All other options are those of convert(). */
+    return async function (request, { source, key, cacheControl, widths, width, height, dpr, ...options } = {}) {
+        if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+        const own = typeof source === "function";
+        if (!own && typeof source !== "string" && !(source instanceof URL)) invalid("The option source must be an address, or a function that gives a Response.");
+        const vary = [], asked = name => { vary.push(name); return request.headers.get(name); }, query = new URL(request.url).searchParams;
+        if (widths) width = next(Number(query.get("w")), widths) ?? width ?? Math.max(...widths);
+        if (dpr === "auto") dpr = next(Number(query.get("dpr") ?? asked("Sec-CH-DPR")), [1, 2, 3]) ?? 1;
+        const size = n => n && Math.min(8192, Math.round(n * (dpr ?? 1)));
+        const settings = { ...options, ...width && { width: size(width) }, ...height && { height: size(height) } };
+        if (!settings.format && settings.accept === undefined) {
+            // All browsers together only have three kinds of answers.
+            const shown = accepted(asked("Accept"));
+            settings.accept = ["avif", "webp", "jpeg", "png"].filter(format => shown.includes(format));
+        }
+        const name = await digest(text.encode(JSON.stringify([key ?? (own ? request.url : String(source)), settings, String(settings.cpuMs)])));
+        const place = new URL(`/.kotsubu/${name}`, request.url).href, head = request.method === "HEAD";
+
+        function answer(response) {
+            const tag = response.headers.get("ETag"), known = request.headers.get("If-None-Match");
+            if (tag && known?.split(",").some(one => one.trim().replace(/^W\//, "") === tag)) { response.body?.cancel(); return new Response(null, { status: 304, headers: response.headers }); }
+            return head ? new Response(null, response) : response;
+        }
+        const found = await cache?.match(place);
+        const before = found?.headers.get(failed);
+        if (found && !before) return answer(found);
+
+        // Errors of the network are no answers that somebody should keep.
+        const open = async () => { const file = await (own ? source() : fetch(source)); return file ?? new Response(null, { status: 404 }); };
+        const refuse = (status, file) => { file.body?.cancel().catch(() => {}); return new Response(null, { status, headers: { "Cache-Control": "no-store" } }); };
+        const file = await open(), length = Number(file.headers.get("Content-Length")) || 0;
+        if (!file.ok || !file.body) return refuse(file.ok ? 404 : file.status, file);
+        const headers = { "Cache-Control": cacheControl ?? file.headers.get("Cache-Control") ?? "public, max-age=86400", "X-Content-Type-Options": "nosniff", ...vary.length && { Vary: vary.join(", ") }, ...vary.includes("Sec-CH-DPR") && { "Accept-CH": "Sec-CH-DPR" } };
+        let made, problem = before ?? "LIMIT_EXCEEDED", original = file;
+        // Somewhere else, a call can fail for reasons that are gone right after that. So it gets a second chance.
+        for (let left = before || length > MAX_INPUT_BYTES ? 0 : heavy ? 2 : 1; left && !made && original.ok && original.body; left--) try {
+            const own = original;
+            made = await make({ body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() }, settings, name, request);
+        } catch (error) {
+            problem = error?.code ?? "CODEC_ERROR";
+            if (problem === "INVALID_OPTIONS") throw error;
+            if (lasting.has(problem)) left = 1;
+            if (left === 1) onError?.(error, request);
+            // Somebody has read the stream already.
+            original = await open();
+        }
+        if (made) {
+            const response = new Response(made.data, { headers: { ...headers, "Content-Type": made.contentType, ETag: `"${made.tag ?? await digest(made.data)}"` } });
+            if (cache) await cache.put(place, response.clone());
+            return answer(response);
+        }
+        // The picture as it is, which is better than none
+        const type = original.headers.get("Content-Type") ?? "";
+        if (!lasting.has(problem)) headers["Cache-Control"] = "public, max-age=60";
+        if (cache && !before) await cache.put(place, new Response(null, { headers: { "Cache-Control": headers["Cache-Control"], [failed]: problem } }));
+        if (!original.ok || !/^image\//.test(type)) return refuse(original.ok ? 415 : original.status, original);
+        return answer(new Response(original.body, { headers: { ...headers, ...harmless, "Content-Type": type, [failed]: problem } }));
+    };
+}

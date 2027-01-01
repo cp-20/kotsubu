@@ -79,6 +79,18 @@
       "node": "./dist/parts/node/write-*.mjs",
       "default": "./dist/parts/write-*.mjs"
     },
+    "./serve": {
+      "types": "./dist/serve.d.mts",
+      "default": "./dist/serve.mjs"
+    },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.mts",
+      "workerd": "./dist/cloudflare.mjs"
+    },
+    "./nodejs": {
+      "types": "./dist/nodejs.d.mts",
+      "node": "./dist/nodejs.mjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
