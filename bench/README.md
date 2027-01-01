@@ -64,7 +64,8 @@ node bench/bundle.mjs bench/results/bundle.json
 
 This makes a small Worker for some choices of formats, and one with the other
 package. Wrangler says how large they are, without uploading anything. The page
-and the READMEs show the sizes after gzip, because Cloudflare limits those.
+and the READMEs show the sizes after gzip. Cloudflare only limits the size
+before it, to 64 MiB, so all of them fit.
 
 ### On Cloudflare
 

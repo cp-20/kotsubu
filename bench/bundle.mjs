@@ -1,7 +1,7 @@
 // node bench/bundle.mjs [FILE.json]: how large a Worker is with Kotsubu and with the other package, as Wrangler uploads it
 //
-// Each Worker makes a picture smaller and sends it back. Cloudflare counts the size after gzip, and a Worker of the free plan can
-// have 3 MB. Kotsubu has a module for each format, so what a Worker imports decides. The other package has one for everything.
+// Each Worker makes a picture smaller and sends it back. Wrangler shows the size after gzip, too. Cloudflare only
+// limits the one before it, to 64 MiB. Kotsubu has a module for each format, so what a Worker imports decides. The other package has one for everything.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bundle } from "../scripts/workerd.mjs";

@@ -101,7 +101,7 @@ export function first(data, { style, script, second, bundle } = {}) {
     });
     const worker = bundle && bundles(bundle), upload = worker ? measure({
         id: "bundle", name: "Bundle size", claim: worker.claim, programs, show: size, all: [worker.usual.gzip, worker.other.gzip],
-        text: ["What Wrangler uploads, after gzip. The free plan allows 3 MB, for your own code, too.", `A Worker only contains the formats that it imports from Kotsubu. ${html(other)} has one module for all of them.`],
+        text: ["What Wrangler uploads, after gzip.", `A Worker only contains the formats that it imports from Kotsubu. ${html(other)} has one module for all of them.`],
         rows: worker.rows, foot: `Kotsubu ${html(bundle.version)} and ${html(other)} ${html(bundle.other.version)}. The large bars at the top are for the first row.`,
     }) : "";
     const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * f) <= LIMIT).length / all.length, within = who => share(all, who, LIMIT);
