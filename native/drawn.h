@@ -78,7 +78,7 @@ PROMISE(
 			faint |= other;
 		vec now[4], same[4];
 		for (int i = 0; i < 4; i++)
-		COUNTS(i, 4, now, same)
+		LOOP(writes(i, faint, now, same) keeps(i >= 0 && i <= 4 && (faint == 0 || faint == 1)) lessens(4 - i))
 		{
 			const vec old = wasm_v128_load(out + x + 4 * i);
 			if (other && blend) {
@@ -163,17 +163,26 @@ clear_pixels(Animation *a, int y, int x, int w)
 /* The same for a canvas on which red comes first. In the frame, that's blue. */
 static int
 draw_turned(uint32_t *out, const uint32_t *in, int w, int blend, uint16_t *marks, int column)
+PROMISE(
+	needs(w >= 0 && column >= 0 && w <= MOST_SAMPLES - column && object(out, 4 * w) && object(in, 4 * w) && MARKS_OF(marks, column + w))
+	writes(bytes(out, 4 * w), whole(marks))
+	gives(returned == 0 || returned == 1)
+)
 {
 	enum { PART = 256 };
 	uint32_t turned[PART];
 	int faint = 0;
 	for (int x = 0; x < w; x += PART)
-	LOOP(lessens(w - x))
+	LOOP(
+		writes(x, faint, turned, bytes(out, 4 * w), whole(marks))
+		keeps(x >= 0 && x % PART == 0 && (x <= w || x - w < PART) && (faint == 0 || faint == 1))
+		lessens(w - x + PART)
+	)
 	{
 		const int n = w - x < PART ? w - x : PART;
 		WIDE_LOOP
 		for (int i = 0; i < n; i++)
-		LOOP(lessens(n - i))
+		COUNTS(i, n, turned)
 			turned[i] = (in[x + i] & 0xff00ff00) | (in[x + i] >> 16 & 255) | (in[x + i] & 255) << 16;
 		faint |= draw_marked(out + x, turned, n, blend, marks, column + x);
 	}
