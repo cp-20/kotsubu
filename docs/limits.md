@@ -105,14 +105,31 @@ picture, and no Worker or object that we have a log of took too long. These are 
 | The slowest: a recording as GIF, 7.7 MB, 250 frames | 2.7 s | 4 ms |
 
 - **The Worker took 2 ms in the median, and 8 ms at most,** in the 71 logs that we have of Workers that sent a picture to an object. Some logs are missing.
+  The size of the source doesn't matter: with up to 150 KB, it was 2.1 ms on average, and above 5 MB 1.9 ms.
 - **Visitors waited for 0.33 s in the median,** and 9 of 10 for at most 1.1 s. These are 64 requests with 1,000 pixels, including the first
   ones, for which an object has to start. Once it runs, a photo often takes less than 0.1 s. With a cache, only the first visitor waits.
 - **Two of the 95 requests took 5.8 s and 11 s. We don't know why.** The object needed less than 1 s of CPU time in the longer one. Both
   pictures took at most 1.2 s in four more tries each.
 - **11 requests got the picture as it was.** All of them were within half a minute after the same upload of the Worker, when some of Cloudflare's servers didn't
-  know it yet. We have no message of these errors. Since then, each failed call gets a second try, and errors go to the
-  log. With local objects that end in the middle of a call, this helped in 20 of 20 cases. We can't tell whether it would have helped there.
+  know it yet. We have no message of these errors.
 - **The cache only works on a domain of your own.** On `workers.dev`, expect that each request makes its picture again.
+
+**The worst moment is the first one after an upload,** when nothing runs yet and many visitors come at once. So on 2027-01-02, we sent eight photos and screenshots at
+once to six new Workers. Three had the code of version 0.16.0, which runs once while the Worker starts, and three the code before that change:
+
+| Eight at once to a new Worker, 1,000 pixels | Before | Version 0.16.0 |
+| --- | ---: | ---: |
+| Pictures with a log of their Worker | 19 | 21 |
+| CPU time of the Worker, on average | 4.2 ms | 3.0 ms |
+| The median | 3 ms | 2 ms |
+| The most | 9 ms | 7 ms |
+
+- **None of these 40 took more than 10 ms, but 7 isn't far away.** One more has no log. The difference between both would be as large by chance in 3 of 100 such trials.
+- **Most visitors waited for 0.6 to 1.1 s,** because each object needs about half a second to start for the first time. In 4 of the 41 answers, it took Cloudflare 4 to 9 s to start the object. The
+  conversion itself was as fast as the others. Each data center has four objects, and each of them starts like this when the first picture for it comes.
+- **2 of the 41 answers had the picture as it was.** Cloudflare said "internal error" for both calls of each, and not why. This was
+  half a minute after the upload or sooner, like the 11 above. So the second try doesn't always help, and such an answer only stays for a minute. 7 more requests didn't even reach our Worker, and got
+  the status 404 from Cloudflare.
 
 [The free plan
 includes](https://developers.cloudflare.com/durable-objects/platform/pricing/)

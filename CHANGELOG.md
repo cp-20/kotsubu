@@ -12,8 +12,8 @@ so it runs in Cloudflare Workers, Node.js, Bun and Deno. [How to use it](docs/se
   and come back as they are.
 - **With `kotsubu/nodejs`, threads do it,** so that other requests go on.
 - **Or it's a function of your own,** for another Worker, a queue or another server.
-- We sent 95 requests to Cloudflare with a free account. The Worker needed 2 ms in the median, and 8 at most. [Two requests took 6 and 11 s, and 11 got the
-  picture as it was](docs/limits.md#any-size-on-the-free-plan).
+- We sent 95 requests to Cloudflare with a free account. The Worker needed 2 ms in the median, and 8 at most. Two requests took 6 and 11 s, and 11 got the
+  picture as it was. With eight at once to a new Worker, it needed 3 ms on average and 7 at most. [All numbers, and what went wrong](docs/limits.md#any-size-on-the-free-plan)
 
 ## 0.15.0
 

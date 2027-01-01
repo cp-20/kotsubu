@@ -86,8 +86,8 @@ The configuration only needs the name of the class, and no binding for it:
 - **Each data center has four objects,** and the same picture always goes to the same one. So it's only converted once if many
   visitors want it at the same time. `cloudflare({ each: 8 })` makes it eight. We haven't compared these numbers.
 - **The cache needs a domain of your own.** On `workers.dev`, expect that each request makes its picture again.
-- **The Worker stays small in time, not in bytes.** It started in 1 ms in our trial, because it compiles no codec before a picture needs it. Since then, it also
-  runs its own code once at the start, so that the first visitor doesn't pay for that. On our computer, the start takes 4 ms longer with it. It has all codecs, so it's about as
+- **The Worker stays small in time, not in bytes.** It starts in 2 to 3 ms, because it compiles no codec before a picture needs it. It only
+  runs its own code once, so that the first visitor doesn't pay for that. It has all codecs, so it's about as
   large as one with `kotsubu`.
 - **Light pictures can stay in the Worker** with `serve({ ...cloudflare(), convert })`. This saves the way to the object. But it needs
   `await warmUp()`, with which the start took about 100 ms, and only 12 % of our public pictures are light enough with 360 pixels and `accept`, and 8 % with 1000. This is an
