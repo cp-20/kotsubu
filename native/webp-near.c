@@ -666,8 +666,8 @@ simplify_colors(const Image *img, Settings *config, int alpha, uint32_t least, u
 		free(squares);
 		free(old);
 	}
-	if (changed && s->alpha)
-		changed = ALPHA_MOVED;
+	/* Who didn't ask for other alpha may have no copy of the pixels. So the promise needs `alpha` here, although s->alpha is 0 then, too. */
+	const int moved = alpha && s->alpha ? ALPHA_MOVED : 1;
 	free(s);
-	return changed;
+	return changed ? moved : 0;
 }

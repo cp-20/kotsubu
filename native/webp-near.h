@@ -20,4 +20,5 @@ PROMISE(
 	needs(missing(copy) || object(copy, 4 * RESULT_PIXELS(img)))
 	writes(config->quality, config->look, whole(img->frame), heap; copy != NULL: whole(copy))
 	gives(config->quality >= 1 && config->quality <= 100)
+	gives(returned != ALPHA_MOVED || alpha)
 );
