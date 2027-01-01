@@ -26,6 +26,27 @@ on the free plan, but [a Durable Object](docs/serve.md#cloudflare-workers) has t
 - Files that refer to other pictures, as in movies, still fail with `UNSUPPORTED_FORMAT`.
 - Where pixels share their colors, these now change smoothly from one to the next, as in AVIF files. Before, they changed in steps of two pixels. So edges between strong colors look different, mostly if a picture keeps its size.
 
+### Cut pictures to a shape
+
+**With the new option `fit: "cover"`, a picture fills `width` and `height`, and what is too much is cut off.** `position` says which part stays, as `object-position` does in CSS:
+`{ width: 1200, height: 400, fit: "cover", position: { y: 0.3 } }` makes a banner with a bit more of the upper part, where people's heads usually are.
+
+Most of what is cut off isn't read or made smaller first. So this also saves time and bytes, here for 24 public landscape photos and all files together, on an EPYC 9V74:
+
+| | All of the picture | With `fit: "cover"` | Time | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 1200 × 400 | 22.4 ms | 14.4 ms | -36 % | -47 % |
+| 640 × 360 | 11.9 ms | 10.5 ms | -11 % | -18 % |
+| 360 × 640 | 14.1 ms | 11.9 ms | -16 % | -57 % |
+| 320 × 320 | 7.8 ms | 7.4 ms | -5 % | -24 % |
+
+- HEIC photos of phones consist of cells, and nobody decodes those outside of the part. In the median of 27 public photos with 12 megapixels, 1200 × 400 takes about a third less time.
+- It works for all formats, animations, turned photos and SVG, with `dpr`, and in `optimize` and `metadata`. In `kotsubu/serve`, the height follows from `?w=`, so the shape stays. The Go package has `Fit` and
+  `Position`.
+- A small picture doesn't grow. It only gets the shape.
+- We don't look for the best part. For 112 public pictures, a fixed `y: 0.3` lost what matters less often than `attention` of sharp did. [The numbers, and when to use the middle](docs/api.md#cut-to-a-shape)
+- Without `fit`, all files stay the same, byte for byte, and take no longer.
+
 ## 0.16.0
 
 ### Large pictures on the free plan of Cloudflare

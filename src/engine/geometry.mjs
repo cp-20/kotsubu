@@ -15,6 +15,10 @@ export function fitHeight(w, h, x, y) {
     return x * h <= y * w ? Math.max(1, Math.floor(h * x / w)) : y;
 }
 
+export function partSide(w, h, x, y) {
+    return w * y <= h * x ? w : Math.max(1, Math.floor((2 * h * x + y) / (2 * y)));
+}
+
 export function replaces(current, offer) {
     return 1 <= offer && offer + 1 <= current;
 }

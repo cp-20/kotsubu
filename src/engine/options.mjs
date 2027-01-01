@@ -35,6 +35,10 @@ export function qualityOf({ quality, dense, width, height }, raw) {
     return quality + 128 * Math.round(100 * dense * share);
 }
 
+/** Both bounds for the C functions. `place` says where the part is that fills them, in 65536ths of what is left out: see native/options.h. `true` means that
+    the rest is gone already. */
+export const boundsOf = ({ width, height, place }) => place ? [width, height].map((side, i) => side + (place === true ? 65538 : place[i] + 1) * 16384) : [width, height];
+
 // One number for all of them, which the C functions take together with the format. It's 0 without any options.
 export function chosen(values) {
     let all = 0, shift = 4;

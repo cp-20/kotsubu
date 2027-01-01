@@ -300,7 +300,7 @@ test("calls in any order do no harm", async () => {
         return bytes.length;
     }
     for (let round = 0; round < 500; round++) {
-        const frames = 1 + some(4), sequence = v._sequence_new(w, h, frames, some(3), one(0, 20), 0, one(80, 100), some(2) | some(2) * some(64) << 4, 1 + some(8), some(2), at + size, colors());
+        const frames = 1 + some(4), sequence = v._sequence_new(w, h, frames, some(3), ...one([0, 0], [20, 0], [20 + 16384 * 32769, 9 + 16384]), one(80, 100), some(2) | some(2) * some(64) << 4, 1 + some(8), some(2), at + size, colors());
         for (let calls = some(9), complete = false; calls; calls--) {
             if (some(3)) v._sequence_push(sequence, at, some(5) ? size : some(size), some(5) ? 40 : odd());
             else {
@@ -317,7 +317,7 @@ test("calls in any order do no harm", async () => {
         const file = one(...files), block = v._malloc(48 + file.length), gif = file[0] === 0x47;
         const [open, next, close] = gif ? [v._gif_open, v._gif_next, v._gif_close] : [v._movie_open, v._movie_next, v._movie_close];
         v.HEAPU8.set(file, block + 48);
-        const movie = open(block + 48, file.length, one(0, 20), 0, block, one(80, 100));
+        const movie = open(block + 48, file.length, ...one([0, 0], [20, 0], [9 + 16384, 20 + 16384 * 30000]), block, one(80, 100));
         for (let calls = movie && some(9), i = 0; calls; calls--) i += !!next(movie, some(5) ? i : odd(), block + 16);
         if (movie) close(movie);
         v._free(block);
@@ -325,7 +325,8 @@ test("calls in any order do no harm", async () => {
     for (let round = 0; round < 3000; round++) {
         const file = one(...files), raw = some(2), length = raw ? some(8) ? size + colors() : 1 + some(size) : file.length, data = v._malloc(length);
         v.HEAPU8.set(raw ? v.HEAPU8.subarray(at, at + length) : file, data);
-        const usual = (...values) => some(12) ? one(...values) : odd(), sides = [usual(0, 20, 300), usual(0, 20, 300)], quality = usual(1, 80, 95, 100);
+        const usual = (...values) => some(12) ? one(...values) : odd(), part = () => 16384 * (1 + some(65537)),
+            sides = some(4) ? [usual(0, 20, 300), usual(0, 20, 300)] : [usual(20, 300) + part(), usual(7, 300) + part()], quality = usual(1, 80, 95, 100);
         // The options are in the same number, see src/engine/options.mjs.
         const format = () => usual(...[0, 1, 2, 3, 4].map(target => target | some(2) * some(64) << 4));
         look(some(8) ? v._proxy_convert(data, length, ...sides, quality, format(), raw ? usual(w) : 0, raw ? usual(h) : 0,

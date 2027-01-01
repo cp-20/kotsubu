@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include "../options.h"
 #include "scene.h"
 #define DRAWING_VARIABLES , CURVES
 #include "svg.h"
@@ -45,6 +46,23 @@ PROMISE(
 		return 1;
 	g->width = g->height = 0;
 	return 0;
+}
+
+/* The same if the picture has to fill a box of x × y: then it's only the part with that shape, see ../cut.h. Afterwards, *w and *h are the sides of that
+ * part, and *left and *top say where it begins. */
+static int
+fit_part(Drawing *g, double *w, double *h, double *left, double *top, int x, int y, int scalable)
+{
+	const double across = BOUND_IN(x), down = BOUND_IN(y), part_w = fmin(*w, *h * across / down), part_h = fmin(*h, *w * down / across);
+	*left = (*w - part_w) * (POINT_IN(x) - 1) / 65536;
+	*top = (*h - part_h) * (POINT_IN(y) - 1) / 65536;
+	*w = part_w;
+	*h = part_h;
+	const double scale = scalable ? across / part_w : fmin(1, across / part_w);
+	const int width = limited(part_w * scale + 0.5, MOST_SIDE), height = limited(part_h * scale + 0.5, MOST_SIDE);
+	g->width = width > 0 ? width : 1;
+	g->height = height > 0 ? height : 1;
+	return 1;
 }
 
 /* Draw everything, or measure it, if nothing went wrong before. */
@@ -164,10 +182,11 @@ PROMISE(
 		g->original_height = limited(h + 0.5, 1 << 30);
 		g->original_width += !g->original_width;
 		g->original_height += !g->original_height;
-		if (fit_size(g, w, h, x, y, scalable)) {
+		double left = 0, top = 0;
+		if (POINT_IN(x) ? fit_part(g, &w, &h, &left, &top, x, y, scalable) : fit_size(g, w, h, x, y, scalable)) {
 			g->status = 0;
 			if (needed & DRAW_PIXELS) {
-				const Transform scale = { g->width / w, 0, 0, g->height / h, 0, 0 };
+				const Transform scale = { g->width / w, 0, 0, g->height / h, -left * g->width / w, -top * g->height / h };
 				place.matrix = combine(&scale, &place.matrix);
 				paint_root(s, g, root, &place, &view, visible);
 				if (!g->pixels)

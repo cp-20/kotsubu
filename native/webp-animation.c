@@ -19,8 +19,8 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	WebpFile *const f = &a->webp.file;
 	if (webp_file(f, data, size) || !f->frames)
 		return 422;
-	a->w = f->w;
-	a->h = f->h;
+	a->w = a->file_w = f->w;
+	a->h = a->file_h = f->h;
 	a->frames = f->frames;
 	a->plays = f->plays;
 	if (!acceptable(a->w, a->h, MOST_CANVAS))
@@ -76,11 +76,16 @@ PROMISE(
 	writes(a->webp.again, heap, ANIMATION_DRAWN(a))
 )
 {
+	const Rect place = on_canvas(a, f->place);
+	if (rect_empty(place))
+		return 0;
+	/* The rows of the frame that are there */
+	const int first = place.y + a->top - f->place.y, below = first + place.h;
 	WebpReader r;
 	const int status = webp_start(&r, a->data, a->size, &f->picture, &a->webp.again);
 	if (status)
 		return status;
-	while (r.open && r.y < r.h)
+	while (r.open && r.y < below)
 	LOOP(
 		writes(whole(a->canvas), a->faint, WEBP_CHANGES(&r); IF_ANY(a->marks))
 		keeps(!r.open || WEBP_OPEN(&r))
@@ -90,8 +95,10 @@ PROMISE(
 		const int y = r.y;
 		int count;
 		const uint8_t *const rows = webp_rows(&r, &count);
-		if (rows)
-			draw_rows(a, f->place, blend, rows, r.step, y, count);
+		/* Those that are on the canvas, which can be only a part of the one in the file */
+		const int above = larger(0, place.y - f->place.y + a->top - y), end = y + count < below ? y + count : below;
+		if (rows && y + above < end)
+			draw_rows(a, place, blend, rows + (size_t) above * r.step + 4 * (place.x + a->left - f->place.x), r.step, y + above - first, end - y - above);
 	}
 	webp_finish(&r);
 	return r.open ? 0 : 422;
@@ -118,7 +125,7 @@ webp_next(Animation *a, int *duration)
 	if (a->index >= a->frames || webp_frame(&a->webp.file, a->data, &f))
 		return 422;
 	*duration = f.duration;
-	const Rect r = f.place, last = a->last;
+	const Rect r = on_canvas(a, f.place), last = a->last;
 	const int full = r.w == a->w && r.h == a->h;
 	if (a->marks)
 		clear_marks(a, a->gone ? rect_join(last, r) : r);
@@ -132,7 +139,7 @@ webp_next(Animation *a, int *duration)
 	a->last = r;
 	a->gone = f.gone;
 	a->webp.alone = alone;
-	a->webp.lossy = !f.picture.lossless;
+	a->webp.lossy = !f.picture.lossless && !(r.x + a->left - f.place.x & 3) && !(r.y + a->top - f.place.y & 3);
 	return status;
 }
 

@@ -46,11 +46,13 @@ PROMISE(
 	if (!FACTORS(r))
 		return 422;
 	const int unit = r->lossless ? 1 : 8;
-	r->out_w = r->w;
-	r->out_h = r->h;
+	r->out_w = r->cut_w = r->w;
+	r->out_h = r->cut_h = r->h;
 	r->across = divide_up(r->w, unit * r->most_h);
 	r->down = divide_up(r->h, unit * r->most_v);
 	r->lines = unit * r->most_v;
+	r->first_row_of = 0;
+	r->rows_of = r->down;
 	r->exact = 1;
 	/* The fast functions don't know pairs. */
 	r->deep |= r->components == 2;

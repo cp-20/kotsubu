@@ -379,6 +379,10 @@ first_blocks(JpegReader *r, const Image *img, Layer *layers, uint32_t most)
 	r->across = divide_up(r->w, 8 * r->most_h);
 	r->down = divide_up(r->h, 8 * r->most_v);
 	r->lines = 8 * r->most_v;
+	r->first_row_of = 0;
+	r->rows_of = r->down;
+	r->cut_w = r->w;
+	r->cut_h = r->h;
 	const Image any = { .width = 1, .height = 1 };
 	for (int i = 0; i < r->components; i++) {
 		Component *const c = &r->component[i];

@@ -38,6 +38,8 @@ type reference struct {
 		Lossless any
 		CPUMs    float64
 		DPR      float64
+		Fit      Fit
+		Position *struct{ X, Y *float64 }
 	}
 	// What the file is, by its first bytes
 	Kind   Format
@@ -64,7 +66,17 @@ type outcome struct {
 
 func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
 	o := Options{Width: r.Options.Width, Height: r.Options.Height, Format: r.Options.Format, Accept: r.Options.Accept,
-		Effort: r.Options.Effort, Colors: r.Options.Colors, DPR: r.Options.DPR}
+		Effort: r.Options.Effort, Colors: r.Options.Colors, DPR: r.Options.DPR, Fit: r.Options.Fit}
+	if p := r.Options.Position; p != nil {
+		// In JavaScript, a number that isn't there is the middle.
+		o.Position = &Position{0.5, 0.5}
+		if p.X != nil {
+			o.Position.X = *p.X
+		}
+		if p.Y != nil {
+			o.Position.Y = *p.Y
+		}
+	}
 	if o.CPUTime = time.Duration(math.Round(r.Options.CPUMs * float64(time.Millisecond))); r.Options.CPUMs == noTimeLimit {
 		o.CPUTime = Unlimited
 	}

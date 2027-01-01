@@ -4,7 +4,7 @@ import { readAvif, writeAvif } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { choices, optionIn, room } from "./options.mjs";
 import { qualityFor, staysWebp } from "./pick.mjs";
-import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
+import { bounded, fitHeight, fitWidth, partSide } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { measureMovie, nativeMovie } from "./sequence.mjs";
@@ -57,12 +57,13 @@ export function createOptimizer(m, writes) {
     // one only to check the file.
     async function measure(run, bytes, kind, p) {
         if (kind === "svg") return run(["core"], ({ core }) => convertSvg(core, bytes, p, 0));
-        const tiny = { ...p, format: quickest, quality: 1, width: 32, height: 32, measures: true };
+        const tiny = { ...p, format: quickest, quality: 1, width: 32, height: 32, place: undefined, measures: true };
         // To draw all frames of an animation could take seconds. The common module doesn't write AVIF files, so its status is 409 for them.
         let result = moves.has(kind) ? await run(["core"], ({ core }) => convert(core, bytes, kind, { ...tiny, format: "avif" })) : await candidate(run, bytes, kind, tiny);
         if (result.status === 409) result = await run(["core"], ({ core }) => measureMovie(core, bytes, kind, tiny));
         if (result.status) return result;
         const { originalWidth: w, originalHeight: h } = result;
+        if (p.place) return { ...result, width: bounded(partSide(w, h, p.width, p.height), p.width), height: bounded(partSide(h, w, p.height, p.width), p.height) };
         const x = bounded(w, p.width), y = bounded(h, p.height);
         return { ...result, width: fitWidth(w, h, x, y), height: fitHeight(w, h, x, y) };
     }
@@ -116,6 +117,9 @@ export function createOptimizer(m, writes) {
             if (instead && result.status === 413) result = await attempt(work, instead);
         }
         if (!minimize) return result;
+        // Another file of the source can't take the place of a part of it.
+        if (p.place && (result.status || partSide(result.originalWidth, result.originalHeight, p.width, p.height) !== result.originalWidth ||
+            partSide(result.originalHeight, result.originalWidth, p.height, p.width) !== result.originalHeight)) return result;
 
         if (kind !== "svg") {
             // Also keep a picture that is too large to convert.

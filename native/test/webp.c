@@ -317,7 +317,7 @@ check_planes(File f)
 	const int stride = vp8_stride(orientation >= 5 ? h : w), whole = use != FOR_WEBP, color_out = whole ? stride : stride / 2;
 	const size_t size = (size_t) stride * vp8_rows(orientation >= 5 ? w : h) / 2 * (whole ? 6 : 3);
 	uint8_t *const planes = malloc(size), *const expected = malloc(size);
-	const int status = webp_read_planes(f.data, p, w, h, orientation, use, lobes, planes);
+	const int status = webp_read_planes(f.data, p, &(Reduced) { { 0, 0, p->w, p->h }, w, h }, orientation, use, lobes, planes);
 	/* Both readers get just the VP8 chunk. The library may refuse the chunks before it. */
 	WebPDecoderConfig c;
 	if (!WebPInitDecoderConfig(&c))

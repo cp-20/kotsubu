@@ -1,5 +1,6 @@
 /* AVIF files for JavaScript, or HEIC files: readAvif() in render.mjs calls these in their order here. */
 #include "../avif-reader.h"
+#include "../cut.h"
 #include "../options.h"
 #include <emscripten/emscripten.h>
 #include <stdlib.h>
@@ -22,7 +23,7 @@ EMSCRIPTEN_KEEPALIVE
 const void *
 read_still(const uint8_t *data, uint32_t size, int bound_w, int bound_h, int ways)
 {
-	result.still = (AvifStill) { .bound_w = bound_w, .bound_h = bound_h, .kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS };
+	result.still = (AvifStill) { .bound_w = BOUND_IN(bound_w), .bound_h = BOUND_IN(bound_h), .place_x = POINT_IN(bound_w), .place_y = POINT_IN(bound_h), .kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS };
 	result.status = read_avif(&result.still, data, size);
 	return &result;
 }

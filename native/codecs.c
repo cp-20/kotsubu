@@ -193,6 +193,31 @@ PROMISE(
 #endif
 }
 
+/* The same as below if the result has the shape of its bounds */
+static __attribute__((noinline)) int
+part_dimensions(Image *img, int w, int h)
+PROMISE(
+	needs(object(img, sizeof(Image)) && w >= 1 && w <= 2 * MOST_SAMPLES && h >= 1 && h <= 2 * MOST_SAMPLES)
+	writes(FINDS_SIDES(img))
+	gives(returned == 0 || returned == 413)
+	gives(returned || SIDES(img))
+	gives(img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h))
+	gives(STAYS_IN(img, w, h) && img->width >= 1 && img->width <= img->part.w && img->height >= 1 && img->height <= img->part.h)
+	gives((img->resized != 0) == (img->part.w != img->width || img->part.h != img->height))
+	gives(returned != 413 || RESULT_TOO_LARGE(img))
+)
+{
+	const int across = between(1, img->transpose ? img->bound_h : img->bound_w, MOST_SAMPLES), down = between(1, img->transpose ? img->bound_w : img->bound_h, MOST_SAMPLES);
+	img->source_w = img->transpose ? h : w;
+	img->source_h = img->transpose ? w : h;
+	const Rect part = img->part = part_of_picture(w, h, across, down, img->place_x, img->place_y, img->orientation);
+	img->cut = part.w < w || part.h < h;
+	img->width = bounded(part.w, across);
+	img->height = bounded(part.h, down);
+	img->resized = part.w != img->width || part.h != img->height;
+	return acceptable(img->width, img->height, img->lossless ? MOST_LOSSLESS : MOST_RESULT) ? 0 : 413;
+}
+
 /* Proof: z3 */
 int
 dimensions_limit(Image *img, int w, int h, int pixels)
@@ -205,6 +230,10 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 	 * filtering, so the two bounds must be exchanged before filtering. */
 	const int x = bounded(w, img->transpose ? img->bound_h : img->bound_w);
 	const int y = bounded(h, img->transpose ? img->bound_w : img->bound_h);
+	img->part = (Rect) { 0, 0, w, h };
+	img->cut = 0;
+	if (img->place_x)
+		return part_dimensions(img, w, h);
 	not_longer(w, y, h);
 	not_longer(h, x, w);
 	img->source_w = img->transpose ? h : w;
@@ -260,9 +289,11 @@ int
 prepare(Image *img, int w, int h, int orientation, int alpha)
 {
 	if (w != img->width || h != img->height || orientation != 1 ||
-		img->pad_x || img->pad_y) {
-		img->filter = resize_new(w, h, img->width, img->height,
+		img->pad_x || img->pad_y || img->cut) {
+		img->filter = resize_new(img->cut ? img->part.w : w, img->cut ? img->part.h : h, img->width, img->height,
 			orientation, alpha, img->pad_x, img->pad_y, img->kernel);
+		if (img->filter && img->cut)
+			resize_part(img->filter, img->part.x, img->part.y);
 		/* The plan for animations has no memory for this either: `areas` in proofs/Rules.lean. */
 		if (!img->filter || (!img->animated && !resize_repeats(img->filter)))
 			return 413;
@@ -281,10 +312,41 @@ prepare_planes(Image *img, int orientation)
 	return img->planes ? 0 : 413;
 }
 
+void
+keep_part(uint32_t *pixels, int w, Rect part)
+{
+	for (int y = 0; y < part.h; y++)
+	COUNTS(y, part.h, whole(pixels))
+	{
+		grows(y, part.w, part.y + y, w);
+		const uint32_t to = product(y, part.w), from = line_start(part.y + y, part.y + part.h, w) + part.x;
+		memmove(pixels + to, pixels + from, 4 * part.w);
+	}
+}
+
 int
 from_pixels(Image *img, int w, int h, int orientation, int alpha)
 {
+	const int cut = img->cut;
+	if (cut) {
+		const Rect part = img->part;
+		exchanged(w, h);
+		inside(part.y, part.h, h, w);
+		inside(0, part.y + part.h, h, w);
+		keep_part((uint32_t *) img->scratch, w, part);
+		grows(part.w, part.h, w, h);
+		img->cut = 0;
+		w = part.w;
+		h = part.h;
+	}
 	if (w == img->width && h == img->height && orientation == 1) {
+		/* Whoever writes the file has no room for what was cut off. */
+		if (cut) {
+			const int status = new_frame(img);
+			if (!status)
+				memcpy(img->frame, img->scratch, picture_size(w, h));
+			return status;
+		}
 		img->frame = img->scratch;
 		img->scratch = NULL;
 		return 0;
@@ -310,6 +372,7 @@ typedef struct {
 	Rect part;                   /* where the picture is on the canvas */
 	uint32_t *row;               /* of the canvas, if that is larger, or NULL */
 	uint32_t again;              /* how many groups of codes may be read again */
+	int w, h;                    /* the sides of the canvas */
 } WebpRows;
 
 /* Proofs are for pictures that go through the resizer, and for the other ones, see "cases" in
@@ -320,11 +383,13 @@ typedef struct {
 #define HAS_FILTER(img) ((img)->filter != NULL)
 #endif
 /* In promises: the sides of the whole picture, and everything that its rows need */
-#define WHOLE_W(t) (HAS_FILTER((t)->img) ? (t)->img->filter->w : (t)->img->width)
-#define WHOLE_H(t) (HAS_FILTER((t)->img) ? (t)->img->filter->h : (t)->img->height)
+#define WHOLE_W(t) (t)->w
+#define WHOLE_H(t) (t)->h
 #define TAKES_ROWS(needs, t) \
 	needs(object(t, sizeof(WebpRows)) && object((t)->img, sizeof(Image)) && FRAME((t)->img)) \
-	needs(HAS_FILTER((t)->img) ? FILTER_OF((t)->img) : missing((t)->img->filter)) \
+	needs((t)->w >= 1 && (t)->w <= MOST_SAMPLES && (t)->h >= 1 && (t)->h <= MOST_SAMPLES) \
+	needs(HAS_FILTER((t)->img) ? FILTER_OF((t)->img) && FILTER_ACROSS((t)->img->filter) <= (t)->w : \
+		missing((t)->img->filter) && (t)->w == (t)->img->width && (t)->h == (t)->img->height) \
 	needs((t)->part.x >= 0 && (t)->part.w >= 1 && (t)->part.w <= WHOLE_W(t) && (t)->part.x <= WHOLE_W(t) - (t)->part.w) \
 	needs((t)->part.y >= 0 && (t)->part.h >= 1 && (t)->part.h <= WHOLE_H(t) && (t)->part.y <= WHOLE_H(t) - (t)->part.h) \
 	needs((t)->y >= 0 && (t)->y <= WHOLE_H(t))
@@ -447,7 +512,7 @@ PROMISE(
 	needs(t->img->len <= 1 << 28 && object(t->img->src, t->img->len) && object(p, sizeof(*p)) && PICTURE(*p, t->img->len))
 	needs(p->w == t->part.w && p->h == t->part.h && t->y == t->part.y)
 	writes(heap, TAKES_CHANGES(t); IF_ANY(t->row))
-	gives(returned || t->y == t->part.y + t->part.h)
+	gives(returned || (t->y >= t->part.y && t->y <= t->part.y + t->part.h && (t->img->cut || t->y == t->part.y + t->part.h)))
 	gives(TAKES_STATE(t))
 )
 {
@@ -455,7 +520,9 @@ PROMISE(
 	const int status = webp_start(&r, t->img->src, t->img->len, p, &t->again);
 	if (status)
 		return status;
-	while (r.open && r.y < r.h)
+	/* Nobody needs the rows below the part. */
+	const Filter *const only = t->img->cut ? t->img->filter : NULL;
+	while (r.open && r.y < r.h && !(only && only->fed == only->h))
 	LOOP(
 		writes(WEBP_CHANGES(&r), TAKES_CHANGES(t); IF_ANY(t->row))
 		keeps(TAKES_STATE(t) && (!r.open || (WEBP_OPEN(&r) && t->y == t->part.y + r.y)))
@@ -513,6 +580,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
 	needs(img->len <= 1 << 28 && object(img->src, img->len) && object(f, sizeof(*f)) && PICTURE(f->picture, img->len))
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && orientation >= 1 && orientation <= 8)
+	needs(!img->cut || STAYS_IN(img, w, h))
 	needs(f->place.x >= 0 && f->place.w >= 1 && f->place.w <= w && f->place.x <= w - f->place.w && f->picture.w == f->place.w)
 	needs(f->place.y >= 0 && f->place.h >= 1 && f->place.h <= h && f->place.y <= h - f->place.h && f->picture.h == f->place.h)
 	writes(img->width, img->height, img->again, pointer(img->frame), pointer(img->filter), heap)
@@ -523,7 +591,7 @@ PROMISE(
 	if (status)
 		return status;
 	const uint32_t most = most_again(product(h, w), 1);
-	WebpRows to = { .img = img, .again = most, .opaque = alpha ? 0 : 0xff000000, .look = f->picture.lossless && !alpha, .all = 0xff000000, .part = f->place };
+	WebpRows to = { .img = img, .again = most, .opaque = alpha ? 0 : 0xff000000, .look = f->picture.lossless && !alpha, .all = 0xff000000, .part = f->place, .w = w, .h = h };
 	const int whole = f->place.w == w && f->place.h == h, result = whole ? read_webp_rows(&to, &f->picture) : read_part(&to, &f->picture, w, h);
 	img->again += most - to.again;
 	return !result && to.look && to.all >> 24 != 255 ? NOT_OPAQUE : result;
@@ -560,7 +628,7 @@ read_webp_planes(Image *img, const WebpPicture *p, int w, int h, int orientation
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && w == img->width && h == img->height && img->planes == NULL && img->frame == NULL)
 	needs(img->len <= 1 << 28 && object(img->src, img->len) && object(p, sizeof(*p)) && PICTURE(*p, img->len) && orientation >= 1 && orientation <= 8)
-	needs(p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES)
+	needs(p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES && STAYS_IN(img, p->w, p->h))
 	writes(img->width, img->height, img->whole_colors, pointer(img->planes), pointer(img->frame), heap)
 	gives(img->whole_colors == before(img->whole_colors))
 	gives(returned ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
@@ -572,8 +640,9 @@ PROMISE(
 	img->whole_colors |= pixels;
 	int status = prepare_planes(img, orientation);
 	only_proof(planes_hold(img->height, img->width, (img->width + 15) & ~15);)
+	const Reduced to = { .part = img->part, .w = w, .h = h };
 	if (!status)
-		status = webp_read_planes(img->src, p, w, h, orientation, !jpeg ? FOR_WEBP : pixels ? FOR_PIXELS : FOR_JPEG, kernel_lobes(img->kernel), img->planes);
+		status = webp_read_planes(img->src, p, &to, orientation, !jpeg ? FOR_WEBP : pixels ? FOR_PIXELS : FOR_JPEG, kernel_lobes(img->kernel), img->planes);
 	if (pixels) {
 		if (!status && !(status = new_frame(img)))
 			vp8_colored_pixels(img->planes, planes_bytes(img) / 3, (img->width + 15) & ~15, img->width, img->height, img->frame);
@@ -591,7 +660,7 @@ PROMISE(
 	needs(img->target != WEBP_OUT || !img->whole_colors)
 	needs(img->len <= 1 << 28 && object(img->src, img->len))
 	needs(PROFILE(img->profile))
-	writes(img->source_w, img->source_h, img->resized, img->mixed, img->whole_colors, img->transpose, img->again, img->profile, img->width, img->height, heap)
+	writes(FINDS_SIDES(img), img->mixed, img->whole_colors, TURN_OF(img), img->again, img->profile, heap)
 	gives(img->whole_colors == before(img->whole_colors))
 	writes(pointer(img->frame), pointer(img->filter), pointer(img->planes))
 	STILL_READ(img)
@@ -612,6 +681,7 @@ PROMISE(
 	if (f.profile.at && (status = save_profile(img, img->src + f.profile.at, f.profile.size)))
 		return status;
 	img->transpose = orientation >= 5;
+	img->orientation = orientation;
 	if ((status = dimensions(img, f.w, f.h)))
 		return status;
 	const int w = img->width, h = img->height;

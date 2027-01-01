@@ -233,7 +233,7 @@ put_plane(Plane *p, const uint8_t *rows, int stride, int room, int first, int en
 PROMISE(
 	needs(PLANE(p) && PLANE_OUT(p) && first >= 0 && first <= p->window.start && first <= end && end <= p->y.from)
 	needs(room >= 1 && room <= 1 << 14 && end - first <= room && stride >= p->from + 15 && stride <= 1 << 15)
-	needs(PRODUCT(room, stride) <= 1 << 29 && object(rows, PRODUCT(room, stride) + stride))
+	needs(PRODUCT(room, stride) <= 1 << 29 && object(rows, PRODUCT(room, stride) + p->from + 15))
 	writes(p->done, p->window, whole(p->out); IF_ANY(p->sums); IF_ANY(p->lines))
 	gives(WAITS(p, end))
 )
@@ -243,6 +243,28 @@ PROMISE(
 	adds_up(end - first, 1, end - first + 1, stride);
 	(void) product(1, stride);
 	plane_rows(p, rows, stride, first, end);
+}
+
+/* In promises: how many rows of a plane are known if it begins in row `top` of the picture, and if there are all rows up to `end` */
+#define ROWS_KNOWN(p, end, top) ((end) <= (top) ? 0 : (end) - (top) < (p)->y.from ? (end) - (top) : (p)->y.from)
+
+/* The same if the plane is only a part of these rows. It begins in row `top` of the picture, and in column `left`. */
+static void
+put_cut(Plane *p, const uint8_t *rows, int stride, int room, int first, int end, int left, int top)
+PROMISE(
+	needs(PLANE(p) && PLANE_OUT(p) && first >= 0 && first <= end && end <= 1 << 14 && end - first <= room && room >= 1 && room <= 1 << 14)
+	needs(left >= 0 && left <= MOST_SAMPLES && top >= 0 && top <= MOST_SAMPLES && (p->done == p->h || first <= top || first - top <= p->window.start))
+	needs(stride >= left + p->from + 15 && stride <= 1 << 15 && PRODUCT(room, stride) <= 1 << 29 && object(rows, PRODUCT(room, stride) + stride))
+	writes(p->done, p->window, whole(p->out); IF_ANY(p->sums); IF_ANY(p->lines))
+	gives(WAITS(p, ROWS_KNOWN(p, end, top)))
+)
+{
+	const int above = first < top ? top - first : 0, to = (end < top + p->y.from ? end : top + p->y.from) - top;
+	if (to <= 0 || p->done == p->h)
+		return;
+	adds_up(above, room - above, room, stride);
+	(void) product(room - above, stride);
+	put_plane(p, rows + product(above, stride) + left, stride, room - above, first + above - top, to);
 }
 
 /* The rows that a new one can need at once */
@@ -263,26 +285,32 @@ PROMISE(
 #define CHANGED_PLANE(p) p->done, p->window, whole(p->out)
 #define IF_BUFFERS(p) IF_ANY(p->sums); IF_ANY(p->lines)
 
+/* Two columns and rows share a color, so a part begins with both. */
+#define PART_BEGINS(part) ((part).x >= 0 && (part).x <= MOST_SAMPLES && (part).x % 2 == 0 && (part).y >= 0 && (part).y <= MOST_SAMPLES && (part).y % 2 == 0)
+
 /* Reduce the next rows of a color. */
 static void
-put_color(const Vp8Rows *rows, uint32_t from, Plane *p)
+put_color(const Vp8Rows *rows, uint32_t from, Rect part, Plane *p)
 PROMISE(
 	needs(object(rows, sizeof(*rows)) && VP8_ROWS(rows) && (from == rows->u || from == rows->v))
-	needs(PLANE(p) && PLANE_OUT(p) && rows->first / 2 <= p->window.start && COLOR_ROWS(rows->end) <= p->y.from && rows->color_stride >= p->from + 15)
+	needs(PLANE(p) && PLANE_OUT(p) && PART_BEGINS(part) && rows->color_stride >= part.x / 2 + p->from + 15)
+	needs(p->done == p->h || rows->first <= part.y || (rows->first - part.y) / 2 <= p->window.start)
 	writes(CHANGED_PLANE(p); IF_BUFFERS(p))
-	gives(WAITS(p, COLOR_ROWS(rows->end)))
+	gives(WAITS(p, ROWS_KNOWN(p, COLOR_ROWS(rows->end), part.y / 2)))
 )
 {
 	half_planes(rows->room, rows->stride);
-	put_plane(p, rows->y + from, rows->color_stride, rows->room / 2, rows->first / 2, COLOR_ROWS(rows->end));
+	put_cut(p, rows->y + from, rows->color_stride, rows->room / 2, rows->first / 2, COLOR_ROWS(rows->end), part.x / 2, part.y / 2);
 }
 
-/* In promises: the planes of a picture, and what the next rows change */
+/* In promises: the planes of a part, and what the next rows change */
 #define THREE_PLANES(light, blue, red, w, h) (PLANE(light) && PLANE_OUT(light) && SIZE_OF(light, w, h) && \
 	PLANE(blue) && PLANE_OUT(blue) && SIZE_OF(blue, COLOR_ROWS(w), COLOR_ROWS(h)) && \
 	PLANE(red) && PLANE_OUT(red) && SIZE_OF(red, COLOR_ROWS(w), COLOR_ROWS(h)))
-#define THREE_WAIT(light, blue, red, rows) \
-	(WAITS(light, (rows)->end) && WAITS(blue, COLOR_ROWS((rows)->end)) && WAITS(red, COLOR_ROWS((rows)->end)))
+#define THREE_WAIT(light, blue, red, rows, top) (WAITS(light, ROWS_KNOWN(light, (rows)->end, top)) && \
+	WAITS(blue, ROWS_KNOWN(blue, COLOR_ROWS((rows)->end), (top) / 2)) && WAITS(red, ROWS_KNOWN(red, COLOR_ROWS((rows)->end), (top) / 2)))
+/* The part that the planes have of a picture with these sides */
+#define PLANES_PART(part, all_w, all_h) (PART_BEGINS(part) && IN_CANVAS(part, all_w, all_h) && (part).w >= 1 && (part).h >= 1)
 #define ALL_CHANGED(light, blue, red) CHANGED_PLANE(light), CHANGED_PLANE(blue), CHANGED_PLANE(red); \
 	IF_BUFFERS(light); IF_BUFFERS(blue); IF_BUFFERS(red)
 /* The decoder keeps the rows that they still need. */
@@ -292,22 +320,21 @@ PROMISE(
 
 /* Decode the next rows, and put them into the planes. The result is 0 or 422. */
 static int
-next_planes(Vp8Reader *d, int w, Plane *light, Plane *blue, Plane *red)
+next_planes(Vp8Reader *d, Rect part, Plane *light, Plane *blue, Plane *red)
 PROMISE(
-	needs(VP8_READER(d) && d->next < d->down && w >= 1 && w <= 1 << 14 && d->across == (w + 15) / 16)
-	needs(THREE_PLANES(light, blue, red, w, d->h) && THREE_WAIT(light, blue, red, &d->rows) && KEEPS_FOR(d, light, blue, red))
+	needs(VP8_READER(d) && d->next < d->down && PLANES_PART(part, 16 * d->across, d->h))
+	needs(THREE_PLANES(light, blue, red, part.w, part.h) && THREE_WAIT(light, blue, red, &d->rows, part.y) && KEEPS_FOR(d, light, blue, red))
 	writes(VP8_CHANGED_READER(d), ALL_CHANGED(light, blue, red))
 	gives(returned == 0 || returned == 422)
-	gives(returned || (VP8_READER_STATE(d) && VP8_HEADER_DONE(d) && d->next == before(d->next) + 1 && THREE_WAIT(light, blue, red, &d->rows)))
+	gives(returned || (VP8_READER_STATE(d) && VP8_HEADER_DONE(d) && d->next == before(d->next) + 1 && THREE_WAIT(light, blue, red, &d->rows, part.y)))
 )
 {
-	(void) w;
 	if (!vp8_more(d))
 		return 422;
 	const Vp8Rows *const rows = &d->rows;
-	put_plane(light, rows->y, rows->stride, rows->room, rows->first, rows->end);
-	put_color(rows, rows->u, blue);
-	put_color(rows, rows->v, red);
+	put_cut(light, rows->y, rows->stride, rows->room, rows->first, rows->end, part.x, part.y);
+	put_color(rows, rows->u, part, blue);
+	put_color(rows, rows->v, part, red);
 	return 0;
 }
 
@@ -324,10 +351,10 @@ is_much_smaller(int from, int to)
 
 /* Read a picture whose rows go to these planes. */
 static int
-read_planes(const uint8_t *file, const WebpPicture *p, int plain, Plane *light, Plane *blue, Plane *red)
+read_planes(const uint8_t *file, const WebpPicture *p, Rect part, int plain, Plane *light, Plane *blue, Plane *red)
 PROMISE(
 	needs(object(p, sizeof(*p)) && PICTURE(*p, 1 << 28) && object(file, p->data.at + p->data.size))
-	needs(THREE_PLANES(light, blue, red, p->w, p->h))
+	needs(p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES && PLANES_PART(part, p->w, p->h) && THREE_PLANES(light, blue, red, part.w, part.h))
 	writes(heap, ALL_CHANGED(light, blue, red))
 )
 {
@@ -337,31 +364,37 @@ PROMISE(
 		return status;
 	if (plain)
 		vp8_keep_edges(&d, SEEN_LEVEL);
-	while (!status && d.next < d.down)
+	/* Nobody needs the rows below the part. */
+	while (!status && d.next < d.down && (light->done < light->h || blue->done < blue->h || red->done < red->h))
 	LOOP(
 		writes(status, VP8_CHANGED_READER(&d), ALL_CHANGED(light, blue, red))
-		keeps(status || (VP8_READER_STATE(&d) && VP8_HEADER_DONE(&d) && THREE_WAIT(light, blue, red, &d.rows)))
+		keeps(status || (VP8_READER_STATE(&d) && VP8_HEADER_DONE(&d) && THREE_WAIT(light, blue, red, &d.rows, part.y)))
 		lessens(status ? 0 : d.down + 1 - d.next)
 	)
-		status = next_planes(&d, p->w, light, blue, red);
+		status = next_planes(&d, part, light, blue, red);
 	vp8_close(&d);
 	return status;
 }
 
 int
-webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, enum PlanesFor use, int lobes, uint8_t *out)
+webp_read_planes(const uint8_t *file, const WebpPicture *p, const Reduced *to, int orientation, enum PlanesFor use, int lobes, uint8_t *out)
 {
+	const int w = to->w, h = to->h;
+	Rect part = to->part;
+	/* Two columns and rows share a color. */
+	part.x &= ~1;
+	part.y &= ~1;
 	const int turned = orientation >= 5, stride = vp8_stride(turned ? h : w), rows = vp8_rows(turned ? w : h);
 	const int half = use == FOR_WEBP, color_stride = half ? stride / 2 : stride;
 	const uint32_t size = product(rows, stride), color_size = half ? size / 4 : size;
 	const enum Range range = use == FOR_JPEG ? FROM_COLORS : JPEG_RANGE;
 	half_planes(rows, stride);
-	const Side x = { p->w, w, 1, 1, p->w }, y = { p->h, h, 1, 1, p->h };
-	const Side color_x = { p->w, w, 1, 2, COLOR_ROWS(p->w) }, color_y = { p->h, h, 1, 2, COLOR_ROWS(p->h) };
+	const Side x = { part.w, w, 1, 1, part.w }, y = { part.h, h, 1, 1, part.h };
+	const Side color_x = { part.w, w, 1, 2, COLOR_ROWS(part.w) }, color_y = { part.h, h, 1, 2, COLOR_ROWS(part.h) };
 	Plane *const light = plane_new(x, y, orientation, 0, use == FOR_JPEG ? FROM_BRIGHTNESS : JPEG_RANGE, lobes, NULL, out, stride);
 	Plane *const blue = plane_new(color_x, color_y, orientation, half, range, lobes, NULL, out + size, color_stride);
 	Plane *const red = plane_new(color_x, color_y, orientation, half, range, lobes, blue, out + size + color_size, color_stride);
-	const int status = light && blue && red ? read_planes(file, p, is_much_smaller(p->w, w) && is_much_smaller(p->h, h), light, blue, red) : 413;
+	const int status = light && blue && red ? read_planes(file, p, part, is_much_smaller(part.w, w) && is_much_smaller(part.h, h), light, blue, red) : 413;
 	plane_free(light);
 	plane_free(blue);
 	plane_free(red);

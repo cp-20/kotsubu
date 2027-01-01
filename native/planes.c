@@ -43,13 +43,15 @@ STEP void
 sum_rows(const uint8_t *rows, size_t stride, const Two *weights, int pairs, int16_t *out, int n)
 PROMISE(
 	needs(n >= 1 && n <= MOST_SAMPLES && pairs >= 1 && pairs <= MOST_PAIRS && stride >= n + 15 && stride <= 1 << 16)
-	needs(PRODUCT(2 * pairs, stride) <= 1 << 30 && object(rows, PRODUCT(2 * pairs, stride)))
+	needs(PRODUCT(2 * pairs, stride) <= 1 << 30 && object(rows, PRODUCT(2 * pairs - 1, stride) + n + 15))
 	needs(object(weights, sizeof(Two) * pairs) && object(out, 8 * ROUND_UP(n, 16)))
 	writes(whole(out))
 )
 {
 	const vec half = SPLAT32(1 << 7);
 	(void) product(0, stride);
+	(void) product(1, stride);
+	adds_up(2 * pairs - 1, 1, 2 * pairs, stride);
 	(void) product(2 * pairs, stride);
 	WALKS(rows);
 	WALKS(out);
@@ -500,12 +502,12 @@ rows_below(const Plane *p)
 {
 	if (p->copy)
 		return (Window) { p->done, p->done + 1 };
-	const int from = p->y.from, first = p->window.start;
+	const int from = p->y.from;
 	if (p->done == p->h)
 		return (Window) { from, from + 1 };
 	/* All of these limits hold anyway. This is what makes sure of it. */
 	const Window w = p->down.windows[NEXT_ROW(p) / 2];
-	const int start = between(first, w.start, from), most = 2 * p->down.pairs;
+	const int first = p->window.start < from ? p->window.start : from - 1, start = between(first, w.start, from - 1), most = 2 * p->down.pairs;
 	return (Window) { start, between(start + 1, w.end < from ? w.end : from, start + most) };
 }
 
@@ -669,7 +671,7 @@ new_plane_rows(const Plane *p, const uint8_t *rows, size_t stride, int pairs)
 PROMISE(
 	needs(object(p, sizeof(Plane)) && PLANE_SIZES(p) && !p->copy && PLANE_BUFFERS(p) && PLANE_OUT(p) && p->done >= 0 && p->done < p->h)
 	needs(pairs >= 1 && pairs <= p->down.pairs && stride >= p->from + 15 && stride <= 1 << 16)
-	needs(PRODUCT(2 * pairs, stride) <= 1 << 30 && object(rows, PRODUCT(2 * pairs, stride)))
+	needs(PRODUCT(2 * pairs, stride) <= 1 << 30 && object(rows, PRODUCT(2 * pairs - 1, stride) + p->from + 15))
 	writes(whole(p->out), whole(p->sums))
 	gives(returned >= 1 && returned <= p->h - p->done)
 )
@@ -696,7 +698,18 @@ plane_rows(Plane *p, const uint8_t *rows, size_t stride, int first, int end)
 	)
 	{
 		const int pairs = (p->window.end - p->window.start + 1) / 2;
-		const uint8_t *const from = rows + lines_start(p->window.start - first, 2 * pairs, count, stride);
+		const int row = p->window.start - first;
+#ifdef CBMC
+		/* The last row doesn't end where the next one would begin. */
+		(void) product(1, stride);
+		(void) product(2 * pairs - 1, stride);
+		(void) product(count - 1, stride);
+		adds_up(2 * pairs - 1, 1, 2 * pairs, stride);
+		adds_up(count - 1, 1, count, stride);
+		if (2 * pairs <= count - row)
+			inside(row, 2 * pairs - 1, count - 1, stride);
+#endif
+		const uint8_t *const from = rows + lines_start(row, 2 * pairs, count, stride);
 		if (p->copy) {
 			(void) product(2, stride);
 			copy_row(p, from);

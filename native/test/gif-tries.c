@@ -51,7 +51,7 @@ const uint32_t *movie_screen(Movie *m, const Image *img) { (void) m, (void) img;
 int movie_finish(Movie *m, unsigned loops, Output *out) { (void) m, (void) loops, (void) out; return 0; }
 int movie_frames(const Movie *m) { (void) m; return 1; }
 int new_frame(Image *img) { img->frame = calloc((size_t) img->width * img->height, 4); return img->frame ? 0 : 413; }
-int dimensions(Image *img, int w, int h) { img->source_w = w, img->source_h = h, img->width = smaller(w, img->bound_w), img->height = smaller(h, img->bound_h); return 0; }
+int dimensions(Image *img, int w, int h) { img->source_w = w, img->source_h = h, img->part = (Rect) { 0, 0, w, h }, img->width = smaller(w, img->bound_w), img->height = smaller(h, img->bound_h); return 0; }
 int prepare(Image *img, int w, int h, int orientation, int alpha) { (void) img, (void) w, (void) h, (void) orientation, (void) alpha; return 413; }
 int has_runs(const uint8_t *pixels, size_t count, unsigned percent) { (void) pixels, (void) count; return percent > 100; }
 int vp8_step(int quality) { return quality < 90 ? 25 : 14; }

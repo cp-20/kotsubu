@@ -371,7 +371,7 @@ typedef struct {
 	say(!(d)->video || ((d)->shrink == NULL && !(d)->pixels)) \
 	say(!(d)->begun || (d)->video || (d)->shrink != NULL || SAME_SIZE(img) || (!(d)->pixels && (d)->gif->kind != GIF_COLORS))
 /* The last line has nothing for the other size only if change_to_planes() has failed. */
-#define SAME_SIZE(img) ((img)->width == (img)->source_w && (img)->height == (img)->source_h)
+#define SAME_SIZE(img) ((img)->width == (img)->part.w && (img)->height == (img)->part.h)
 
 /* A conversion has just one GifProgress. At the start and after each step, check_progress()
  * proves all of PROGRESS. A step gets those same conditions and has to prove them again,
@@ -443,6 +443,18 @@ PROMISE(
 	check_progress(img, d);
 }
 
+/* The reader of a file whose canvas has only the part that stays */
+static Gif *
+canvas_for(const Image *img, GifPixels pixels)
+{
+	Gif *const g = gif_new(img->src, img->len, img->part.w, img->part.h, pixels);
+	if (g && img->cut && !gif_part(g, img->source_w, img->source_h, img->part.x, img->part.y)) {
+		gif_free(g);
+		return NULL;
+	}
+	return g;
+}
+
 /* In promises: what a new frame changes */
 #define READS_FRAME(d) (d)->index, pointer((d)->gif), pointer((d)->shrink), pointer((d)->frame), pointer((d)->planes), pointer((d)->movie), heap SCAN_VARIABLES, progress_ready
 #define NEW_FRAME(img, d) (d)->pixels, (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
@@ -466,7 +478,7 @@ PROMISE(
 	gives(returned != 413 || heap_can_fail)
 )
 {
-	const int w = img->source_w, h = img->source_h;
+	const int w = img->part.w, h = img->part.h;
 	int status = 0;
 	open_progress(img, d);
 	if (!d->gif) {
@@ -474,7 +486,7 @@ PROMISE(
 		/* A reduction only looks up the colors that it needs. Without one, the canvas is the result. A careful attempt
 		 * has no memory for another canvas later. */
 		const int indices = !img->careful && (img->width != w || img->height != h);
-		d->gif = gif_new(img->src, img->len, w, h, !d->pixels ? GIF_VIDEO : indices ? GIF_SHARED : GIF_BGRA);
+		d->gif = canvas_for(img, !d->pixels ? GIF_VIDEO : indices ? GIF_SHARED : GIF_BGRA);
 		status = !d->gif ? 413 : img->careful ? gif_reserve(d->gif, d->scan.restores) : 0;
 	}
 	if (!status)
@@ -495,7 +507,7 @@ PROMISE(
 	gives(returned != 413 || heap_can_fail)
 )
 {
-	const int w = img->source_w, h = img->source_h;
+	const int w = img->part.w, h = img->part.h;
 	int status = 0;
 	open_progress(img, d);
 	const Gif *const g = d->gif;
@@ -600,11 +612,11 @@ PROMISE(
 )
 {
 	const unsigned duration = frame->delay * 10;
-	const int words = MARK_WORDS(img->source_w);
+	const int words = MARK_WORDS(img->part.w);
 	int status = 500;
 	open_progress(img, d);
 	const Gif *const g = d->gif;
-	exchanged(img->source_w, img->source_h);
+	exchanged(img->part.w, img->part.h);
 	if (d->shrink) {
 		const Rect changed = shrink_update(d->shrink, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame->changed, g->marks, d->frame);
 		img->frame = d->frame;
@@ -613,7 +625,7 @@ PROMISE(
 	}
 	/* Only a canvas for planes or a reduction can have another kind. */
 	else if (g->kind == GIF_COLORS) {
-		inside(0, frame->changed.y + frame->changed.h, img->source_h, words);
+		inside(0, frame->changed.y + frame->changed.h, img->part.h, words);
 		const Rect changed = marked_rect(g->marks, words, frame->changed);
 		/* Without a reduction, the result is the canvas itself. */
 		img->frame = g->canvas;
@@ -657,7 +669,7 @@ PROMISE(
 	gives(refusals == before(refusals) && (returned != 413 || heap_can_fail))
 )
 {
-	const int w = img->source_w, h = img->source_h;
+	const int w = img->part.w, h = img->part.h;
 	uint16_t *marks = NULL;
 	open_progress(img, d);
 	int status = gif_to_video(d->gif) ? 0 : 500;
@@ -794,7 +806,7 @@ choose_way(const Image *img, const Settings *config)
 		return AS_PIXELS;
 	if (config->exactness == LOSSLESS_NEVER)
 		return AS_PLANES;
-	const int resized = img->width != img->source_w || img->height != img->source_h, simple = resized && config->colors == COLORS_SIMPLE;
+	const int resized = img->width != img->part.w || img->height != img->part.h, simple = resized && config->colors == COLORS_SIMPLE;
 	/* 16 or 64 colors, one for transparent pixels, and one that fills the table up. With so few, frames without losses are often
 	 * much smaller, but a reduction mixes them. */
 	const int few = shared_colors(img) <= (resized ? 18 : 66);
@@ -835,7 +847,7 @@ static void
 filter_still(const Gif *g, Filter *f, uint8_t *rows, uint8_t *frame)
 PROMISE(
 	needs(GIF(g) && GIF_STATE(g) && object(rows, 4 * PRODUCT(ROWS, g->width)))
-	needs(FILTER(f) && f->w == g->width && FILTER_RESULT(f, frame))
+	needs(FILTER(f) && FILTER_ACROSS(f) <= g->width && FILTER_RESULT(f, frame))
 	writes(whole(rows), whole(frame), FILTER_CHANGES(f))
 )
 {
@@ -873,16 +885,19 @@ PROMISE(
 	gives(returned ? img->frame == NULL || object(img->frame, 1) : FRAME(img))
 )
 {
-	const int w = img->source_w, h = img->source_h;
+	const int w = img->part.w, h = img->part.h;
 	(void) product(h, w);
-	Gif *const g = gif_new(img->src, img->len, w, h, GIF_BGRA);
+	Gif *const g = canvas_for(img, GIF_BGRA);
 	if (!g)
 		return 413;
 	int status = gif_read_rows(g, img->src, img->len);
 	if (!status && gif_colors(g) <= 32)
 		img->kernel = KERNEL_AREA;
-	if (!status)
+	if (!status) {
+		/* The canvas is only that part already. */
+		img->cut = 0;
 		status = prepare(img, w, h, 1, 1);
+	}
 	if (!status && img->filter && !(img->scratch = malloc(planned(4 * product(ROWS, w), PLAN_GIF_ROWS(ROWS, w)))))
 		status = 413;
 	exchanged(w, h);
@@ -960,7 +975,7 @@ PROMISE(
 	gives(returned == NULL || (returned->shrink ? returned->gif->pixels == GIF_SHARED && returned->gif->rgba : GIF_ORDER(returned)))
 )
 {
-	Image img = { .src = src, .len = len, .bound_w = x, .bound_h = y };
+	Image img = { .src = src, .len = len, .bound_w = BOUND_IN(x), .bound_h = BOUND_IN(y), .place_x = POINT_IN(x), .place_y = POINT_IN(y) };
 	GifScan scan = { 0 };
 	if ((meta[0] = open_gif(&img, &scan)))
 		return NULL;
@@ -968,9 +983,9 @@ PROMISE(
 	GifSource *s = calloc(1, planned_constant(sizeof(*s), PLAN_SEQUENCE));
 	if (!s)
 		return NULL;
-	const int w = img.source_w, h = img.source_h, smaller = img.width != w || img.height != h;
+	const int w = img.part.w, h = img.part.h, smaller = img.width != w || img.height != h;
 	(void) product(h, w);
-	*s = (GifSource) { .src = src, .len = len, .gif = gif_new(src, len, w, h, smaller ? GIF_SHARED_RGBA : GIF_RGBA) };
+	*s = (GifSource) { .src = src, .len = len, .gif = canvas_for(&img, smaller ? GIF_SHARED_RGBA : GIF_RGBA) };
 	int fits = s->gif != NULL;
 	if (fits && smaller) {
 		img.animated = 1;

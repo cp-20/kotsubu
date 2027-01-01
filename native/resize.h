@@ -57,7 +57,10 @@ typedef struct Filter {
 	/* The columns that an update needs, in the source and in new rows. Otherwise, these are all.
 	 * They begin with whole groups of four pixels. WAY_LANCZOS always needs all. */
 	Window above, below;
+	/* If resize_rows() gets more than the source, see resize_part(): */
+	int skip;                  /* so many rows still come before the first one */
 	Rect changed;
+	int left;                  /* and so many pixels in each row */
 } Filter;
 
 /* What the proofs have to know about a filter. Its buffers belong to it, and
@@ -119,14 +122,16 @@ typedef struct Filter {
 	(f)->out_h >= 1 && (f)->out_h <= (f)->h && (f)->h <= MOST_SAMPLES && (f)->orientation >= 1 && (f)->orientation <= 8)
 #define COLUMN_GROUPS(columns, w) ((columns).start >= 0 && (columns).start < (columns).end && (columns).end <= (w) && \
 	(columns).start % 4 == 0 && ((columns).end % 4 == 0 || (columns).end == (w)))
-#define FILTER_SIZES(f) (FILTER_SIDES(f) && (f)->way >= WAY_COPY && (f)->way <= WAY_LANCZOS && \
+/* So many pixels are in the rows that come. */
+#define FILTER_ACROSS(f) ((f)->left + (f)->w)
+#define FILTER_SIZES(f) (FILTER_SIDES(f) && (f)->left >= 0 && (f)->left <= MOST_SAMPLES - (f)->w && (f)->way >= WAY_COPY && (f)->way <= WAY_LANCZOS && \
 	((f)->way != WAY_COPY || ((f)->w == (f)->out_w && (f)->h == (f)->out_h)) && \
 	((f)->way != WAY_HALF || ((f)->w == 2 * (f)->out_w && (f)->h == 2 * (f)->out_h)) && \
 	((f)->way != WAY_AREA || (AREAS((f)->x) && AREAS((f)->y) && (f)->y.src == (f)->h && (f)->y.dst == (f)->out_h)))
 
 /* The numbers change with each source row. Between two calls: */
 #define FILTER_CHOICE(f) (COLUMN_GROUPS((f)->above, (f)->w) && COLUMN_GROUPS((f)->below, (f)->out_w))
-#define FILTER_STATE(f) (FILTER_CHOICE(f) && (f)->fed >= 0 && (f)->fed <= (f)->h && (f)->done >= 0 && (f)->done <= (f)->out_h && \
+#define FILTER_STATE(f) (FILTER_CHOICE(f) && (f)->skip >= 0 && (f)->fed >= 0 && (f)->fed <= (f)->h && (f)->done >= 0 && (f)->done <= (f)->out_h && \
 	((f)->way != WAY_COPY || (f)->done == (f)->fed) && \
 	((f)->way != WAY_HALF || (f)->done == (f)->fed / 2) && \
 	((f)->way != WAY_AREA || (((f)->done == (f)->out_h || (f)->next == (f)->fed) && AREA_TOTAL(f) && WAITING(f))) && \
@@ -139,7 +144,7 @@ typedef struct Filter {
 #define RESULT_H(f) ((f)->orientation >= 5 ? (f)->out_w : (f)->out_h)
 #define IN_RESULT(f, r) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && \
 	(r).x <= RESULT_W(f) - (r).w && (r).y <= RESULT_H(f) - (r).h)
-#define FILTER_CHANGES(f) (f)->fed, (f)->done, (f)->next, (f)->total, (f)->clear, (f)->rounded, (f)->wait, (f)->longer, (f)->changed; \
+#define FILTER_CHANGES(f) (f)->fed, (f)->done, (f)->next, (f)->total, (f)->clear, (f)->rounded, (f)->wait, (f)->longer, (f)->skip, (f)->changed; \
 	IF_ANY((f)->line); IF_ANY((f)->held); IF_ANY((f)->sums); (f)->way == WAY_LANCZOS: STRIPS_CHANGES((f)->strips) FILTER_REPEATS_CHANGE(f)
 /* The same for functions that can have none. A loop accepts only one place behind each condition. */
 #define FILTER_PARTS(when, f) when && (f) != NULL: FIELDS(f, fed, changed); \
@@ -170,6 +175,7 @@ PROMISE(
 	writes(heap)
 	gives(returned == NULL || (FILTER(returned) && returned->w == w && returned->h == h &&
 		returned->out_w == out_w && returned->out_h == out_h && returned->orientation == orientation))
+	gives(returned == NULL || (returned->left == 0 && returned->skip == 0))
 	gives(returned == NULL || (returned->fed == 0 && !returned->update && missing(returned->repeats)))
 	gives(returned != NULL || heap_can_fail || !RESIZABLE(w, h, out_w, out_h, orientation, pad_x, pad_y))
 	gives(returned == NULL || (heap_grew(FILTER_BYTES(returned)) && heap_peak(FILTER_BYTES(returned))))
@@ -183,6 +189,14 @@ PROMISE(
 	gives(returned ? NEW_REPEATS(f) : missing(f->repeats))
 	gives(returned || heap_can_fail)
 );
+/* The source of this new filter is only a part of a larger picture: it begins behind `left` pixels of each row, and below `top` rows. From now on,
+ * resize_rows() gets all rows of that picture, and passes over everything outside of the part. */
+static inline void
+resize_part(Filter *f, int left, int top)
+{
+	f->left = left;
+	f->skip = top;
+}
 void resize_free(Filter *f)
 PROMISE(
 	needs(f == NULL || (object(f, sizeof(Filter)) && FILTER_OWNED(f)))
@@ -191,15 +205,14 @@ PROMISE(
 );
 
 /* Add the next rows, which are stride bytes apart. This finishes the rows of
- * out that depend on nothing below. */
+ * out that depend on nothing below. Rows behind the last one don't count. */
 void resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
 PROMISE(
-	needs(FILTER(f) && SOURCE_ROWS(rows, stride, count, f->w) && FILTER_RESULT(f, out))
+	needs(FILTER(f) && SOURCE_ROWS(rows, stride, count, FILTER_ACROSS(f)) && FILTER_RESULT(f, out))
 	writes(whole(out), FILTER_CHANGES(f))
 	gives(FILTER_STATE(f))
-	REPEATS_FED(f, rows, stride, count)
 );
-/* Reduce a whole picture. The filter can be used again. */
+/* Reduce a whole picture, which has nothing else. The filter can be used again. */
 void resize_frame(Filter *f, const uint8_t *pixels, uint8_t *out)
 PROMISE(
 	needs(FILTER(f) && PRODUCT(f->w, f->h) <= 1 << 26 && object(pixels, 4 * PRODUCT(f->w, f->h)) && FILTER_RESULT(f, out))

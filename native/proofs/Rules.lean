@@ -123,6 +123,13 @@ def bounded (side bound : α) : α := pick bound 0 side (pick side bound side bo
 def fitWidth (w h x y : α) : α := pick (x * h) (y * w) x (larger 1 (w * y / h))
 def fitHeight (w h x y : α) : α := pick (x * h) (y * w) (larger 1 (h * x / w)) y
 
+/- If the result has to fill a box of x × y, only a part of the picture stays: the largest one with this shape, whose sides are
+   rounded to the nearest pixel. This is its width. Its height is the same with all sides exchanged. -/
+def partSide (w h x y : α) : α := pick (w * y) (h * x) w (larger 1 ((2 * h * x + y) / (2 * y)))
+
+/-- And its first pixel. `place` is from 0 to 65536 and says how much of what is left out is in front of the part. -/
+def partBegins (side part place : α) : α := ((side - part) * place + 32768) / 65536
+
 /- The blocks of a JPEG file have eight samples in each direction, of which
    the decoder can compute fewer. With this many, each new pixel has at least one
    of its own. -/
@@ -167,7 +174,8 @@ def largestFrame (w h : α) : α := 4 * w * h + 128
 /- ---- Plans for the memory ---- -/
 
 /- A plan lists the blocks that the code requests, for a file of n bytes, a picture of
-   w × h pixels, and a result of outW × outH pixels, both before any rotation.
+   w × h pixels, of which cutW × cutH stay, and a result of outW × outH pixels, all before any
+   rotation.
    Claims.lean says what follows from it. The comments name the function that
    requests each block. native/test/memory.mjs compares the plans with the requests
    of real conversions.
@@ -332,23 +340,23 @@ def pngReader (w streams : α) : List (Blocks α) :=
    ⟨1, 4 * w + 16⟩,                                         -- zeros
    ⟨1, 2 * (8 * w + 17)⟩]                                   -- lines
 
-/-- png-reader.c. Small pictures stay as a whole for a while. Others go to the resizer in
-    groups of eight rows, which never need more than that. Without a resizer, the pixels
-    become the frame. -/
-def readPng (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w 2 ++           -- the file: convert() in core.mjs
-      [⟨1, 4 * (512 * 512) + 16⟩] ++                        -- pixels: start_rows()
-      resizer w h outW outH ++ [⟨1, named "FRAME" (frame outW outH + 16)⟩], []⟩]⟩ -- prepare()
-
-/-- The ring of an interlaced picture, whose rows go on to a canvas: start_rows() -/
+/-- The ring of a picture whose rows go on to a canvas: start_rows() -/
 def pngRing (w : α) : Blocks α := ⟨1, 8 * (4 * w + 16)⟩
+
+/-- png-reader.c. Small pictures stay as a whole for a while. Others go to the resizer in
+    groups of eight rows. Without a resizer, the pixels become the frame. A small part of any picture has a canvas
+    of its own, or is the frame: start_part() -/
+def readPng (n w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w 2 ++           -- the file: convert() in core.mjs
+      [pngRing w, ⟨1, 4 * (512 * 512) + 16⟩] ++             -- pixels: start_rows(), start_part()
+      resizer cutW cutH outW outH ++ [⟨1, named "FRAME" (frame outW outH + 16)⟩], []⟩]⟩ -- prepare()
 
 /-- An interlaced PNG file. If there is a resizer, only the even rows have to wait on the
     canvas. Small pictures and those without a resizer have all rows there. -/
-def readInterlacedPng (n w h outW outH : α) : Stage α :=
+def readInterlacedPng (n w h cutW cutH outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w 2 ++
       [pngRing w, ⟨1, larger (4 * w * ((h + 1) / 2)) (4 * (512 * 512)) + 16⟩] ++ -- canvas: start_rows()
-      resizer w h outW outH ++ [⟨1, named "FRAME" (frame outW outH + 16)⟩], []⟩]⟩ -- prepare()
+      resizer cutW cutH outW outH ++ [⟨1, named "FRAME" (frame outW outH + 16)⟩], []⟩]⟩ -- prepare()
 
 /-- Brightness and colors, in complete macroblocks: prepare_planes(). Colors have half the
     size, except for JPEG files of high quality. -/
@@ -381,13 +389,13 @@ def planeTables (w h outW outH : α) : List (Blocks α) :=
 /-- jpeg-reader.c, with so many bytes for coefficients, and memory for scans that it keeps. For
     a lossy WebP or JPEG file, the result is in planes. For a WebP file these can become a
     frame at the end. -/
-def readJpegWith (coefficients : α) (kept : List (Blocks α)) (n w h outW outH : α) : Stage α :=
+def readJpegWith (coefficients : α) (kept : List (Blocks α)) (n w h cutW cutH outW outH : α) : Stage α :=
   let s := larger w h
   ⟨[], [⟨[⟨1, n⟩, ⟨3, Plan.jpegReader⟩, ⟨1, Plan.jpegInput⟩] ++ profiles ++
       [⟨1, 6 * (w + 32)⟩, ⟨1, 4 * (w + 32)⟩] ++             -- wide and sums: start_pixels()
-      resizer w h outW outH ++                              -- prepare()
+      resizer cutW cutH outW outH ++                              -- prepare()
       [⟨1, named "FRAME PLANES" (larger (frame outW outH) (planes outW outH))⟩], -- prepare() or prepare_planes()
-    planeTables w h outW outH ++
+    planeTables cutW cutH outW outH ++
       [⟨1, 32 * w⟩,                                         -- pixels: start_pixels()
        ⟨1, coefficients⟩,                                   -- choose_band() and allocate_rows()
        ⟨1, 384 * (s + 96) + 8 * ((s / 8 + 35) * (s / 8 + 97))⟩] ++ -- samples of all components: allocate_rows()
@@ -396,12 +404,12 @@ def readJpegWith (coefficients : α) (kept : List (Blocks α)) (n w h outW outH 
 
 /-- Only large files with several scans have kept scans. Others can have up to 1256064 bytes
     in three blocks instead, see allocate_lanes(). -/
-def readJpeg (n w h outW outH : α) : Stage α :=
-  readJpegWith 4194304 [⟨1, 128 * 1800⟩, ⟨1, 128 * 3328⟩, ⟨1, 128 * 21504⟩] n w h outW outH -- start_kept()
+def readJpeg (n w h cutW cutH outW outH : α) : Stage α :=
+  readJpegWith 4194304 [⟨1, 128 * 1800⟩, ⟨1, 128 * 3328⟩, ⟨1, 128 * 21504⟩] n w h cutW cutH outW outH -- start_kept()
 
 /-- If there are more scans than it can keep, it keeps none, and all coefficients have to be
     there. These are those of the largest picture, for any sampling factors. -/
-def readRareJpeg (n w h outW outH : α) : Stage α := readJpegWith 22400000 [] n w h outW outH
+def readRareJpeg (n w h cutW cutH outW outH : α) : Stage α := readJpegWith 22400000 [] n w h cutW cutH outW outH
 
 namespace Plan
 @[plan_entries] def tiffJpeg : α := named "TIFF_JPEG" 4500
@@ -452,9 +460,9 @@ def lossy (w : α) : List (Blocks α) :=
    ⟨1, Plan.lossyChanges ((w + 15) / 16)⟩, ⟨1, Plan.lossyTables⟩, ⟨1, Plan.lossyPlanes 6 (w + 142)⟩]
 
 /-- read_webp(). This is also for an animated file with a single frame. -/
-def readWebp (n w h outW outH : α) : Stage α :=
+def readWebp (n w h cutW cutH outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ profiles ++
-      resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩], -- prepare()
+      resizer cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], -- prepare()
     [⟨1, Plan.row w⟩] ++ lossless w h ++ lossy w⟩]⟩         -- read_part()
 
 namespace Plan
@@ -473,21 +481,21 @@ end Plan
 def openGif (w h : α) : List (Blocks α) := [⟨1, Plan.gif⟩, ⟨1, Plan.gifIndices (w * h)⟩]
 
 /-- gif-reader.c. The pixels stay as they are in the file, with one byte for each. -/
-def readGif (n w h outW outH : α) : Stage α :=
+def readGif (n w h cutW cutH outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ openGif w h ++
-      resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩], -- prepare()
+      resizer cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], -- prepare()
     [⟨1, Plan.gifRows 16 w⟩]⟩]⟩
 
 /-- read_bmp() -/
-def readBmp (n w h outW outH : α) : Stage α :=
+def readBmp (n w h cutW cutH outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩, ⟨1, Plan.pixels w h⟩] ++
-    resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
+    resizer cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
 
 /-- Pictures from the modules for AVIF and HEIC, see read_pixels(). A color profile comes behind the pixels, and
     take_colors() copies it. -/
-def readPixels (w h outW outH : α) : Stage α :=
+def readPixels (w h cutW cutH outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, 4 * (w * h) + num mostProfile⟩, ⟨1, Plan.profile⟩] ++ -- convert() in core.mjs
-    resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
+    resizer cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
 
 /- There is no plan for SVG files. A file has up to 2 ^ 20 bytes, and 5 * 2 ^ 20 with the text
    of its entities (MOST_TEXT in native/svg/). A layer has up to 2 ^ 22 pixels with 4 bytes
@@ -560,22 +568,22 @@ def tiffPlanes (n w h depth : α) : List (Blocks α) :=
   tiffCopy n ++ [⟨5, Plan.lzw⟩, ⟨5, Plan.lzwStrings⟩] ++ several 4 "LZW_OUTPUT" (depth * (w * h) + 4000)
 
 /-- Strips whose rows go to the resizer, a few at a time -/
-def readTiffRows (n w h outW outH depth : α) (decoder : List (Blocks α)) : Stage α :=
+def readTiffRows (n w h cutW cutH outW outH depth : α) (decoder : List (Blocks α)) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨2, Plan.tiffReader⟩] ++
-      resizer w h outW outH ++ [⟨1, named "TIFF_PIXELS FRAME" (frame outW outH + 64)⟩, ⟨1, Plan.tiffPixels (8 * w)⟩], -- prepare()
+      resizer cutW cutH outW outH ++ [⟨1, named "TIFF_PIXELS FRAME" (frame outW outH + 64)⟩, ⟨1, Plan.tiffPixels (8 * w)⟩], -- prepare()
     tiffLines w depth ++ decoder⟩]⟩
 
 /-- For tiles and rare colors, all pixels decide how to resize them. Tiles can be wider
     than the picture. -/
-def readTiffWhole (n w h outW outH partW depth : α) (decoder : List (Blocks α)) : Stage α :=
+def readTiffWhole (n w h cutW cutH outW outH partW depth : α) (decoder : List (Blocks α)) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨2, Plan.tiffReader⟩, ⟨1, Plan.tiffPixels (w * h)⟩],
       tiffLines partW depth ++ decoder⟩,
-    ⟨resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
+    ⟨resizer cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
 
 /-- The strips of JPEG data are joined to a file for jpeg-reader.c. If they are of the old
     kind, their pieces come from anywhere: tiff_join_old_jpeg(). -/
-def readTiffJpeg (n w h outW outH : α) : Stage α :=
-  ⟨[], ⟨[⟨1, n⟩, ⟨1, Plan.tiffFile (num mostFile)⟩], [⟨1, Plan.tiffPieces⟩]⟩ :: (readJpeg 0 w h outW outH).parts⟩
+def readTiffJpeg (n w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], ⟨[⟨1, n⟩, ⟨1, Plan.tiffFile (num mostFile)⟩], [⟨1, Plan.tiffPieces⟩]⟩ :: (readJpeg 0 w h cutW cutH outW outH).parts⟩
 
 /-- apng_open(): the profile and its ZlibReader in png_read_profile(), the canvas,
     and what is below a frame that goes away -/
@@ -595,9 +603,9 @@ def pngFrame (n w h : α) : List (Blocks α) :=
   [pngRing w, ⟨1, 4 * (w * h) + 16⟩]
 
 /-- An animated PNG file with a single frame: first_frame() in complete/codec.c -/
-def readApng (n w h outW outH : α) : Stage α :=
+def readApng (n w h cutW cutH outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ apng w h, pngFrame n w h⟩,
-    ⟨resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩
+    ⟨resizer cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩
 
 /- ---- Writing ---- -/
 
@@ -694,8 +702,8 @@ def eachFrame (outW outH : α) : List (Blocks α) := [⟨1, frame outW outH⟩] 
 
 /-- convert_gif(). shrink_new() has marks for the new pixels. The last canvas stays for the
     lossless encoder. -/
-def gifMovie (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ gif w h ++ areas w h outW outH ++
+def gifMovie (n w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ gif w h ++ areas cutW cutH outW outH ++
     [⟨1, Plan.marks outW outH⟩] ++ movie outW outH ++ eachFrame outW outH, []⟩]⟩
 
 /-- webp_open(): the profile and the canvas -/
@@ -706,30 +714,30 @@ def webp (w h : α) : List (Blocks α) :=
 def changes (w h outW outH : α) : List (Blocks α) := [⟨1, Plan.gifMarks w h⟩, ⟨1, Plan.marks outW outH⟩]
 
 /-- all_frames() in complete/codec.c: a frame is read, and then it is written. -/
-def webpMovie (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ webp w h ++ changes w h outW outH ++ areas w h outW outH ++ movie outW outH, lossless w h ++ lossy w⟩,
+def webpMovie (n w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ webp w h ++ changes w h outW outH ++ areas cutW cutH outW outH ++ movie outW outH, lossless w h ++ lossy w⟩,
     ⟨[], eachFrame outW outH⟩]⟩
 
-def apngMovie (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ apng w h ++ changes w h outW outH ++ areas w h outW outH ++ movie outW outH, pngFrame n w h⟩,
+def apngMovie (n w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ apng w h ++ changes w h outW outH ++ areas cutW cutH outW outH ++ movie outW outH, pngFrame n w h⟩,
     ⟨[], eachFrame outW outH⟩]⟩
 
 /-- animation() in core.mjs, with frames from the module for AVIF. The block for them has the color profile first. -/
-def pixelMovie (w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, 100000⟩, ⟨1, Plan.sequence⟩, ⟨1, Plan.profile⟩] ++ areas w h outW outH ++ movie outW outH ++ [⟨1, 4 * (w * h) + num mostProfile⟩], []⟩,
+def pixelMovie (w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, 100000⟩, ⟨1, Plan.sequence⟩, ⟨1, Plan.profile⟩] ++ areas cutW cutH outW outH ++ movie outW outH ++ [⟨1, 4 * (w * h) + num mostProfile⟩], []⟩,
     ⟨[], eachFrame outW outH⟩]⟩
 
 /-- gif_open(), for the writer of AVIF files in another module. shrink_new() makes the frames of GIF files smaller where they are drawn. If the canvas and its copy go on with
     colors, use_words() needs both a second time. -/
-def gifPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ gif w h ++ [⟨2, Plan.gifCanvas (w * h)⟩] ++ areas w h outW outH ++ [⟨1, Plan.marks outW outH⟩, ⟨1, Plan.frame outW outH⟩], []⟩]⟩
+def gifPictures (n w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ gif w h ++ [⟨2, Plan.gifCanvas (w * h)⟩] ++ areas cutW cutH outW outH ++ [⟨1, Plan.marks outW outH⟩, ⟨1, Plan.frame outW outH⟩], []⟩]⟩
 
 /-- movie_open(): the same as for a movie that this module writes, but with a single frame of the result -/
-def webpPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ webp w h ++ changes w h outW outH ++ areas w h outW outH ++ [⟨1, Plan.frame outW outH⟩], lossless w h ++ lossy w⟩]⟩
+def webpPictures (n w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ webp w h ++ changes w h outW outH ++ areas cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], lossless w h ++ lossy w⟩]⟩
 
-def apngPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ apng w h ++ changes w h outW outH ++ areas w h outW outH ++ [⟨1, Plan.frame outW outH⟩], pngFrame n w h⟩]⟩
+def apngPictures (n w h cutW cutH outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n + 48⟩, ⟨1, Plan.sequence⟩] ++ apng w h ++ changes w h outW outH ++ areas cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], pngFrame n w h⟩]⟩
 
 end
 

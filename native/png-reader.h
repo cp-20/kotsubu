@@ -48,6 +48,8 @@ typedef struct PngReader {
 	vec order, opaque;             /* from samples to BGRA */
 	int ring;                      /* whether there is only room for some of them, */
 	int resizing;                  /* because the resizer takes them as they arrive */
+	int cut;                       /* only a part of the picture stays, */
+	int kept;                      /* and goes to a canvas of its own */
 
 	/* The decompressed bytes. Those before `row` are only history. */
 	const uint8_t *levels;         /* of all samples, for a gamma: see own_levels() */

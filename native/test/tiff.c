@@ -68,6 +68,7 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 	img->height = h;
 	/* A part of a JPEG picture has no limits for its size. */
 	img->resized = target && img->bound_w;
+	img->part = (Rect) { 0, 0, w, h };
 	return 0;
 }
 

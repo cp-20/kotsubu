@@ -390,6 +390,9 @@ take_picture(Image *img, const Image *from)
 	img->source_w = from->source_w;
 	img->source_h = from->source_h;
 	img->transpose = from->transpose;
+	img->orientation = from->orientation;
+	img->part = from->part;
+	img->cut = from->cut;
 	img->general = from->general;
 	img->again = from->again;
 	img->resized = from->resized;

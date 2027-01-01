@@ -48,7 +48,7 @@ if (process.argv.includes("--rules")) {
 }
 
 // The size of a result doesn't depend on the other options.
-const boundsOf = ({ width, height }) => ({ ...width && { width }, ...height && { height } });
+const boundsOf = ({ width, height, fit, position, dpr }) => ({ ...width && { width }, ...height && { height }, ...fit && { fit }, ...position && { position }, ...dpr && { dpr } });
 
 if (process.argv.includes("--pictures")) {
     const { present, scope } = await import("../../bench/pictures.mjs"), log = console.log;
@@ -89,6 +89,11 @@ if (count) {
         else if (often(10) && !("lossless" in options)) options.format = "avif";
         if (often(15)) options.quality = "auto";
         if (often(20)) options.dpr = one([1, 1.25, 1.5, 2, 2.625, 3, 4, 5]);
+        if (often(25)) {
+            options.fit = one(["cover", "cover", "cover", "inside", "fill"]);
+            if (often(90)) options.height = 1 + some(300), options.width ??= 1 + some(300);
+            if (often(60)) options.position = one([{ x: 0 }, { y: 1 }, { x: 0.25, y: 0.3 }, { x: some(1000) / 999, y: some(1000) / 999 }, { x: 1.1 }]);
+        }
         if (often(15)) options.cpuMs = one([0.1, 1, 5, 9.9, 10, 20, 50, 1000, Infinity]);
         if (often(3)) Object.assign(options, one(wrong));
         await add(`${source.kind} ${source.name}, number ${i} of seed ${seed}`, file, operation, operation === "metadata" ? often(98) ? boundsOf(options) : options : options);

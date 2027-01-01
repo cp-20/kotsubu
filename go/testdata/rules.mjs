@@ -95,6 +95,10 @@ export const rules = [
     // Planes with both kinds of colors, pixels, transparent ones, a color profile, and pictures for which WebP is shorter than AVIF
     ...stills.flatMap(([name, file]) => [{ format: "avif" }, { format: "avif", quality: 100 }, { format: "avif", quality: 30, colors: "fine", effort: "small" }, { format: "avif", quality: 95, colors: "simple", effort: "fast" }, { format: "avif", quality: "auto", width: 111 },
         ...[80, "auto"].flatMap(quality => [{}, { effort: "small" }, { height: 90 }].map(more => ({ format: "auto", accept: "image/avif,image/webp", quality, ...more })))].map(options => [name, file, "convert", options])),
+    // A part of each kind, one with the shape of the whole, and one where the screen counts as less dense
+    ...[...kinds, ...drawings.slice(0, 3), ...stills.slice(0, 3), ...moving.slice(0, 6)].flatMap(([name, file]) => [{ width: 30, height: 30 }, { width: 30, height: 20, position: { x: 0.2, y: 0.9 } }, { width: 8192, height: 16, dpr: 2 }, { width: 40, height: 30 }, { width: 7, height: 90, dpr: 1.5, position: { x: 1 } }].flatMap((options, i) =>
+        ["convert", "optimize", "metadata"].map(operation => [name + ", a part", file, operation, { ...options, fit: "cover", ...operation !== "metadata" && i % 2 && { accept: "image/avif,image/webp" } }]))),
+    [drawings[0][0] + ", a part", drawings[0][1], "optimize", { format: "svg", width: 9, height: 40, fit: "cover" }], [drawings[0][0], drawings[0][1], "convert", { width: 9, height: 40, position: { x: 0 } }],
     ...moving,
     // This only fits with ways that need less memory.
     ["an animation of the largest size", source("fullDeepMovie", 1448, 1448), "convert", { width: 1447, quality: 100 }],

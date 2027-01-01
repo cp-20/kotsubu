@@ -62,7 +62,9 @@ const err = new KotsubuError("LIMIT_EXCEEDED", "Too large");
 const code: ErrorCode = err.code;
 const limits: 33554432[] = [MAX_INPUT_BYTES, lite.MAX_INPUT_BYTES];
 const input: lite.ImageInput = new Blob([bytes]).stream();
-const info = await lite.metadata(input, { width: 10, height: 20, dpr: 1.5 });
+const info = await lite.metadata(input, { width: 10, height: 20, dpr: 1.5, fit: "cover", position: { y: 0.3 } });
+// @ts-expect-error There are no names for places.
+await convert(bytes, { width: 10, height: 20, fit: "cover", position: "center" });
 const original: [number, number, number] = [info.originalWidth, info.originalHeight, info.byteLength];
 const baseline: "image/jpeg" = (await convert(bytes, { format: "baseline-jpeg" })).contentType;
 const liteFormats: lite.ImageFormat[] = ["png", "bmp", "svg", "jpeg", "gif", "tiff", "webp"];

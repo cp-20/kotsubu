@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "contracts.h"
+#include "cut.h"
 #include "exif.h"
 #include "geometry.h"
 #include "options.h"
@@ -22,8 +23,15 @@ typedef struct {
 	int lossless;
 	int animated;
 	int bound_w, bound_h;
+	/* Where the part of the picture is that the result shows, see POINT_IN(), or 0 for all of it */
+	int place_x, place_y;
+	/* This part, before the picture is turned. `cut`: it isn't everything, and the rest is still there. */
+	Rect part;
+	int cut;
 	int source_w, source_h, frames;
-	int transpose, target, general;
+	int transpose;               /* The sides of the result get exchanged. */
+	int orientation;             /* like in EXIF data, or 0 if nobody looked for it */
+	int target, general;
 	uint32_t again;              /* how many groups of codes in a WebP file were read again */
 	/* After a lack of memory: use the ways for which Claims.lean promises
 	 * that there is enough. They are slower, or lead to larger files. */
@@ -138,30 +146,40 @@ PROMISE(needs(object(config, sizeof(Settings))) writes())
 /* A result is never larger than its source. So a source with fewer pixels than any limit never gets 413. */
 #define SOURCE_TOO_LARGE(w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
 	(uint32_t) (w) * (uint32_t) (h) > MOST_LOSSLESS)
+/* In promises: what dimensions_limit() finds out, and what it has to know before */
+#define FINDS_SIDES(img) (img)->source_w, (img)->source_h, (img)->width, (img)->height, (img)->resized, (img)->part, (img)->cut
+#define TURN_OF(img) (img)->transpose, (img)->orientation
+/* The part of a picture with w x h pixels that stays. The result never has more pixels in any direction. */
+#define STAYS_IN(img, w_, h_) ((img)->part.w >= 1 && (img)->part.h >= 1 && IN_CANVAS((img)->part, w_, h_) && (w_) <= 2 * MOST_SAMPLES && (h_) <= 2 * MOST_SAMPLES && \
+	((img)->cut || PART_WHOLE(img, w_, h_)))
+#define PART_WHOLE(img, w_, h_) ((img)->part.x == 0 && (img)->part.y == 0 && (img)->part.w == (w_) && (img)->part.h == (h_))
 /* Check the size of the source, and choose that of the result. Returns 0, 413 if one of them is too large, or 422 if a
  * side has no pixels. */
 int dimensions_limit(Image *img, int w, int h, int pixels)
 PROMISE(
 	needs(object(img, sizeof(Image)) && pixels >= 1)
-	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
+	writes(FINDS_SIDES(img))
 	gives(returned || (w >= 1 && w <= SOURCE_SIDE(pixels) && h >= 1 && h <= SOURCE_SIDE(pixels) && SIDES(img)))
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, pixels))
 	gives(returned != 413 || SOURCE_TOO_LARGE(w, h, pixels))
-	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
-	gives(returned || (img->width <= w && img->height <= h))
+	gives(returned || (STAYS_IN(img, w, h) && (!img->cut || img->place_x)))
+	gives(returned || (img->resized != 0) == (img->part.w != img->width || img->part.h != img->height))
+	gives(returned || (img->width <= img->part.w && img->height <= img->part.h))
 );
 int dimensions(Image *img, int w, int h)
 PROMISE(
 	needs(object(img, sizeof(Image)))
-	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
+	writes(FINDS_SIDES(img))
 	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, MOST_PIXELS))
 	gives(returned != 413 || SOURCE_TOO_LARGE(w, h, MOST_PIXELS))
-	gives(returned || (img->width <= w && img->height <= h))
+	gives(returned || (STAYS_IN(img, w, h) && (!img->cut || img->place_x)))
+	gives(returned || (img->resized != 0) == (img->part.w != img->width || img->part.h != img->height))
+	gives(returned || (img->width <= img->part.w && img->height <= img->part.h))
 );
 /* The pixels up to the last one of a picture whose rows are so many bytes apart */
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
@@ -185,21 +203,27 @@ int palette_art(const uint8_t *bgra, size_t pixels)
 PROMISE(needs(pixels <= 1 << 26 && object(bgra, 4 * pixels)) writes());
 int has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 PROMISE(needs(count <= 1 << 26 && object(pixels, 4 * count)) writes());
-/* Get the frame, and a filter if a picture with w x h pixels has to be reduced
- * or turned. Every reader has sizes that resizable() accepts, see Sizes in Claims.lean. Then only a lack of memory
+/* In promises: what is left of a picture with w x h pixels. Its filter gets everything, but passes over the rest. */
+#define CUT_W(img, w_) ((img)->cut ? (img)->part.w : (w_))
+#define CUT_H(img, h_) ((img)->cut ? (img)->part.h : (h_))
+#define FILTER_FOR(img, w_, h_) ((img)->filter->w == CUT_W(img, w_) && (img)->filter->h == CUT_H(img, h_) && \
+	(img)->filter->left == ((img)->cut ? (img)->part.x : 0) && (img)->filter->skip == ((img)->cut ? (img)->part.y : 0))
+/* Get the frame, and a filter if a picture with w x h pixels has to be reduced,
+ * cut or turned. Every reader has sizes that resizable() accepts, see Sizes in Claims.lean. Then only a lack of memory
  * leads to 413.
  * Proof: separate */
 int prepare(Image *img, int w, int h, int orientation, int alpha)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
+	needs(!img->cut || STAYS_IN(img, w, h))
 	writes(img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
 	gives(returned ? img->frame == NULL && ANY_FILTER(img->filter) :
-		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && img->filter->w == w && img->filter->h == h))
-	gives(returned || img->filter != NULL || (orientation == 1 && before(img->width) == w && before(img->height) == h))
+		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && FILTER_FOR(img, w, h)))
+	gives(returned || img->filter != NULL || (orientation == 1 && !img->cut && before(img->width) == w && before(img->height) == h))
 	gives(returned || img->filter == NULL || FILTER_SIDES_OF(img))
 	gives(returned || !img->animated || img->filter == NULL || missing(img->filter->repeats))
 	gives(returned == 0 || (returned == 413 && (heap_can_fail ||
-		!RESIZABLE(w, h, before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
+		!RESIZABLE(CUT_W(img, w), CUT_H(img, h), before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
 );
 /* Allocate the frame for the result. Its content is undefined for a still. */
 int new_frame(Image *img)
@@ -234,6 +258,14 @@ PROMISE(
 	gives(returned ? img->planes == NULL : PLANES(img))
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
 );
+/* Only this part of a picture with w columns stays, at the start of the same memory. */
+void keep_part(uint32_t *pixels, int w, Rect part)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && part.w >= 1 && part.w <= w && part.x >= 0 && part.x <= w - part.w)
+	needs(part.h >= 1 && part.h <= MOST_SAMPLES && part.y >= 0 && part.y <= MOST_SAMPLES - part.h)
+	needs(PRODUCT(part.y + part.h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(part.y + part.h, w)))
+	writes(whole(pixels))
+);
 /* Make the frame from the pixels in img->scratch. If nothing has to change,
  * they become the frame. */
 int from_pixels(Image *img, int w, int h, int orientation, int alpha)
@@ -241,12 +273,13 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
 	needs(PRODUCT(w, h) <= 1 << 26 && object(img->scratch, 4 * PRODUCT(w, h)))
-	writes(img->width, img->height, img->kernel, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
-	gives(orientation == 1 && w == before(img->width) && h == before(img->height) ?
+	needs(!img->cut || STAYS_IN(img, w, h))
+	writes(img->width, img->height, img->kernel, img->cut, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap; img->cut: whole(img->scratch))
+	gives(!before(img->cut) && orientation == 1 && w == before(img->width) && h == before(img->height) ?
 		!returned && points(img->frame, before(img->scratch)) && img->scratch == NULL && img->filter == NULL && img->width == w && img->height == h :
 		points(img->scratch, before(img->scratch)) && ANY_FILTER(img->filter) && (returned ? img->frame == NULL : FRAME(img)))
 	gives(returned == 0 || (returned == 413 && (heap_can_fail ||
-		!RESIZABLE(w, h, before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
+		!RESIZABLE(before(img->cut) ? img->part.w : w, before(img->cut) ? img->part.h : h, before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
 );
 /* The palette for the planes of a GIF file, for the proofs of gif.c */
 #ifndef PALETTE_VARIABLES
@@ -259,7 +292,7 @@ PROMISE(
 /* In promises: a file which nobody has read yet, and what reading it changes */
 #define NEW_FILE(img) needs(object(img, sizeof(Image)) && (img)->len <= 1 << 28 && object((img)->src, (img)->len)) \
 	needs((img)->frame == NULL && (img)->filter == NULL && (img)->scratch == NULL)
-#define READS_FILE(img) (img)->source_w, (img)->source_h, (img)->width, (img)->height, (img)->resized, (img)->kernel, \
+#define READS_FILE(img) FINDS_SIDES(img), (img)->kernel, \
 	pointer((img)->frame), pointer((img)->filter), pointer((img)->scratch)
 /* Write a WebP file. Unless there are planes, a lossy one can also become lossless, see webp-choice.h.
  * The frame or the planes are free then, unless it fails. */
@@ -332,7 +365,7 @@ enum Given { GIVES_HALVED = 2, GIVES_WHOLE = 4 };
  * planes instead of it. After a failure, there can be any part of them. For some readers, all
  * numbers about the size are one thing. */
 #define STILL_CHANGES(img) READS_FILE(img), FIELDS(img, width, pad_y), \
-	pointer((img)->planes), (img)->transpose, (img)->general, (img)->again, (img)->profile
+	pointer((img)->planes), TURN_OF(img), (img)->general, (img)->again, (img)->profile
 /* Only a reader with permission can change from one color per pixel to shared colors.
  * In that case it must tell the writer, even when it was called through the TIFF reader. */
 #define COLOR_GRID(img) ((img)->whole_colors == before((img)->whole_colors) ? (!(img)->shares || (img)->shares == before((img)->shares)) : \
@@ -383,7 +416,7 @@ int read_png(Image *img)
 PROMISE(
 	NEW_FILE(img)
 	needs(PROFILE(img->profile) && UNPADDED(img))
-	writes(READS_FILE(img), img->transpose, img->profile, heap PNG_WRITES)
+	writes(READS_FILE(img), TURN_OF(img), img->profile, heap PNG_WRITES)
 	gives(returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
 	PNG_ENDS_AS(gives, returned)
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))

@@ -136,7 +136,8 @@ function randomCases(rounds, seed) {
         const formats = movies.includes(kind) ? ["webp", "png", ...kind === "pixelMovie" ? [] : ["avif"]] : ["webp", "webp", "png", "jpeg", "baseline-jpeg", "rgba", "avif", "auto", "simple"];
         const format = formats[random(formats.length)];
         // One of the three efforts, and one of the three values for colors, see native/options.h
-        return [kind, w, h, { ways: random(3) << 4 | random(3) << 6, format, quality: [60, 90, 100][random(3)], width: random(3) && 1 + random(w), height: random(3) ? 0 : 1 + random(h) }];
+        return [kind, w, h, { ways: random(3) << 4 | random(3) << 6, format, quality: [60, 90, 100][random(3)], ...random(4) ? { width: random(3) && 1 + random(w), height: random(3) ? 0 : 1 + random(h) }
+            : { width: 1 + random(w + 9), height: 1 + random(h + 9), fit: "cover", position: { x: random(3) / 2, y: random(3) / 2 } } }];
     });
 }
 

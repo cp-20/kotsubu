@@ -31,7 +31,7 @@ export default [
     ["a PNG frame that brings back what was there stays", "apng.c", "read_frame", "	f->gone = p[24];", "	f->gone = p[24] & 1;", right],
     ["the first PNG frame is skipped if it is the still picture", "apng.c", "read_start", "a->png.at = control ? control : at;", "a->png.at = at;", value],
     ["a PNG file has one frame more", "apng.c", "read_control", "	a->frames = frames < 1 << 30 ? frames : 1 << 30;", "	a->frames = frames < 1 << 30 ? frames + 1 : 1 << 30;", "the file has so many frames"],
-    ["the canvas of a PNG file is one column wider", "apng.c", "apng_open", "	a->w = w;", "	a->w = w < 8192 && h < 200 ? w + 1 : w;", "the canvas has the right size"],
+    ["the canvas of a PNG file is one column wider", "apng.c", "apng_open", "	a->w = a->file_w = w;", "	a->w = a->file_w = w < 8192 && h < 200 ? w + 1 : w;", "the canvas has the right size"],
     ["PNG frames with 7 rows don't count", "apng.c", "apng_count", apng, "		if (f.rect.h != 7)\n	" + apng, loop],
     ["PNG frames with 7 rows count twice", "apng.c", "apng_count", apng, apng + "		if (f.rect.h == 7)\n	" + apng, once],
     ["the last PNG frame doesn't count", "apng.c", "apng_count", "i < a->frames && i < MOST_FRAMES", "i < a->frames - 1 && i < MOST_FRAMES", all],

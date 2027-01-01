@@ -2,7 +2,7 @@
 // go through another lossy codec.
 import { join } from "./core.mjs";
 import { mostFrameResults } from "./geometry.mjs";
-import { qualityOf } from "./options.mjs";
+import { boundsOf, qualityOf } from "./options.mjs";
 import { movieWays } from "./pick.mjs";
 
 // The number of the format for pixels, in core.mjs
@@ -89,7 +89,7 @@ export function resizeMovie(v, reader, p, av) {
         v.HEAPU8.set(colors, block + size);
         colors = [];
         // This frees the block, and returns a Result, see codec.c.
-        const i = v._proxy_convert(block, all, p.width, p.height, p.quality, rgba | p.ways, width, height, 1, frames > 1 ? 1 : 0, p.careful) >>> 2;
+        const i = v._proxy_convert(block, all, ...boundsOf(p), p.quality, rgba | p.ways, width, height, 1, frames > 1 ? 1 : 0, p.careful) >>> 2;
         const [status, ...sides] = v.HEAPU32.subarray(i, i + 5), [start, length] = v.HEAPU32.subarray(i + 13, i + 15);
         return status ? { status } : { ms: f.ms, sides, parts: pieces(v, i + 7), colors: v.HEAPU8.subarray(start, start + length) };
     }
@@ -113,7 +113,7 @@ function withMovie(v, bytes, kind, p, work) {
     let handle;
     try {
         v.HEAPU8.set(bytes, ptr + 48);
-        handle = open(ptr + 48, bytes.length, p.width, p.height, ptr, p.quality);
+        handle = open(ptr + 48, bytes.length, ...boundsOf(p), ptr, p.quality);
         const k = ptr >>> 2;
         return handle ? work(i => next(handle, i, ptr + 16), k + 4, v.HEAPU32.slice(k, k + 10)) : { status: v.HEAPU32[k] };
     } finally {

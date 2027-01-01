@@ -21,6 +21,14 @@ rect_contains(Rect a, Rect b)
 	return a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h;
 }
 
+/* What of it is inside of a picture with these sides */
+static inline Rect
+rect_inside(Rect a, int w, int h)
+{
+	const int x = a.x > 0 ? a.x : 0, y = a.y > 0 ? a.y : 0, right = a.x + a.w < w ? a.x + a.w : w, bottom = a.y + a.h < h ? a.y + a.h : h;
+	return right > x && bottom > y ? (Rect) { x, y, right - x, bottom - y } : (Rect) { 0 };
+}
+
 /* The smallest one which contains both. */
 static inline Rect
 rect_join(Rect a, Rect b)

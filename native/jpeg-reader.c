@@ -1893,11 +1893,12 @@ PROMISE(
 )
 {
 	const Component *const c = &r->component[i];
+	row += r->first_row_of;
 	const size_t above = r->buffered ? ((size_t) row - r->base) * c->v : r->lossless ? (row & 1) * c->v : 0;
 	for (int y = 0; y < c->v && row * c->v + y < c->down; y++)
 	COUNTS(y, c->v, whole(r->samples))
 	{
-		const uint8_t *const in = r->coefficients + row_at(r->room, c->begin, c->row_bytes, above + y);
+		const uint8_t *const in = r->coefficients + row_at(r->room, c->begin, c->row_bytes, above + y) + ((size_t) c->first << (2 * c->scale + 1));
 		uint8_t *const out = sample_rows(r, c, at + y * c->size, c->scale);
 		if (r->deep)
 			deep_row(c, r->lossless, largest_sample(r), in, out);
@@ -2089,9 +2090,9 @@ PROMISE(
 		finish_samples(r, i);
 	const int stop = (r->row + 1) * r->lines - !!r->behind;
 	if (img->filter)
-		rows_to_filter(r, img, r->row + 1 < r->down && stop < r->out_h ? stop : r->out_h);
+		rows_to_filter(r, img, r->row + 1 < r->rows_of && stop < r->out_h ? stop : r->out_h);
 	else
-		rows_to_frame(r, img, r->row + 1 < r->down && stop < r->out_h ? stop : r->out_h);
+		rows_to_frame(r, img, r->row + 1 < r->rows_of && stop < r->out_h ? stop : r->out_h);
 }
 
 /* All rows of MCUs up to `stop` */
@@ -2120,7 +2121,7 @@ PROMISE(
 	FOR_SIZES(r) \
 	needs(READER_ROWS(r)) \
 	needs((i) >= 0 && (i) < 3 && (i) < (r)->components) \
-	needs(PLANE(p) && PLANE_OUT(p) && (p)->from == (r)->component[i].width && (p)->y.from == (r)->component[i].height) \
+	needs(PLANE(p) && PLANE_OUT(p) && PLANE_BEHIND(r, i, p)) \
 	writes((r)->first_row[i], whole((r)->samples), whole((p)->out); PLANE_PARTS(1, p)) \
 	gives(PLANE_STATE(p))
 
@@ -2131,7 +2132,7 @@ PROMISE(FOR_PLANE(r, i, p) needs(row >= 0 && row < r->down))
 {
 	const Component *const c = &r->component[i];
 	const int lines = c->v * c->size, from = row * lines, to = from + lines < c->height ? from + lines : c->height;
-	const int next = plane_next(p), room = c->room;
+	const int next = plane_next(p) + c->top, room = c->room;
 	int top = r->first_row[i];
 	/* None of this ever happens. */
 	if (room < lines || room >= 1 << 15 || top < 0 || top > next || top > from || from > c->height || from - top > room ||
@@ -2149,7 +2150,10 @@ PROMISE(FOR_PLANE(r, i, p) needs(row >= 0 && row < r->down))
 	}
 	inverse_mcus(r, i, row, from - top);
 	(void) lines_start(0, to - top + 1, room + 1, c->sample_stride);
-	plane_rows(p, samples, c->sample_stride, top, to);
+	/* Those above the part that stays */
+	const int above = top < c->top ? c->top - top : 0;
+	if (to > c->top)
+		plane_rows(p, samples + above * c->sample_stride + c->left, c->sample_stride, top + above - c->top, to - c->top);
 }
 
 /* The next rows of MCUs up to `stop` */
@@ -2200,6 +2204,7 @@ PROMISE(
 	gives(RESULT_STATE(r, img))
 )
 {
+	stop = (stop < r->first_row_of + r->rows_of ? stop : r->first_row_of + r->rows_of) - r->first_row_of;
 	/* The sizes always fit. */
 	if (stop <= r->row || stop > r->down || r->components == 2 || !sizes_fit(r))
 		return;
@@ -2210,6 +2215,9 @@ PROMISE(
 }
 
 /* ---- Scans ---- */
+
+/* Instead of a status for errors: what comes next in the file */
+enum { PICTURE_ENDS = -1, SCAN_STARTS = -2, FILE_ENDS = -3 };
 
 /* What is always true about where a scan is. read_scan() looks at it once more
  * when it starts, together with SCAN_FITS and PART_FITS. */
@@ -2988,6 +2996,14 @@ PROMISE(
 	return 1;
 }
 
+/* Where the only scan of a file can end, because all that follows is below the part that stays */
+INLINE int
+last_row(const JpegReader *r, const Scan *s)
+{
+	const int last = r->first_row_of + r->rows_of;
+	return last < s->down ? last : s->down;
+}
+
 /* In promises: what is true while the lanes are used, and what changes */
 #define LANES_CHANGE(r, s, img, a) *(a), FIELDS(s, part, lane_loss), LANES_NEXT, whole((r)->coefficients), RESULT_CHANGES(r, img); \
 	lanes.values: whole(lane_slots)
@@ -3007,7 +3023,7 @@ PROMISE(
 	LANES_WITH(s, img, a, gives) gives(RESULT_STATE(r, img))
 )
 {
-	while (s->y < s->down && lane_row(r, s, img, a))
+	while (s->y < last_row(r, s) && lane_row(r, s, img, a))
 	LOOP(
 		writes(LANES_CHANGE(r, s, img, a))
 		LANES_WITH(s, img, a, keeps) keeps(RESULT_STATE(r, img))
@@ -3052,7 +3068,7 @@ PROMISE(
 	gives((returned == 422 || s->pos <= img->len) && RESULT_STATE(r, img))
 )
 {
-	while (s->y < s->down)
+	while (s->y < last_row(r, s))
 	LOOP(
 		writes(SCAN_CHANGES(s), whole(s->coefficients), RESULT_CHANGES(r, img))
 		SCAN_STATE(s, img, keeps) keeps(RESULT_STATE(r, img))
@@ -3064,7 +3080,7 @@ PROMISE(
 			return 422;
 		finish_until(r, img, s->y);
 	}
-	return scan_ends(s, img);
+	return s->y < s->down ? PICTURE_ENDS : scan_ends(s, img);
 }
 
 /* Read the only scan of a file.
@@ -3225,7 +3241,7 @@ PROMISE(
 	if (r->keeping > (r->kept ? r->most_kept : 0) || r->base < 0 || r->band < 1 || r->down > MOST_SAMPLES)
 		return 422;
 	int status = 0;
-	while (!status && r->base < r->down)
+	while (!status && r->base < r->first_row_of + r->rows_of)
 	LOOP(
 		writes(status, BAND_CHANGES(r, img))
 		keeps(r->base >= 0 && RESULT_STATE(r, img))
@@ -3602,9 +3618,6 @@ PROMISE(
 	}
 }
 
-/* Instead of a status: what comes next */
-enum { PICTURE_ENDS = -1, SCAN_STARTS = -2, FILE_ENDS = -3 };
-
 /* Read everything up to the next marker, or a whole segment, unless that is the
  * header of a scan. */
 static int
@@ -3834,7 +3847,7 @@ PROMISE(
 	s->averages = !s->coding && !r->progressive && !c->scale && !r->component[(r->components - 1) & 3].scale &&
 		count == r->components && (count == 1 || (s->parts >= 3 &&
 		s->part[s->parts - 3].component == s->part->component && s->part[s->parts - 2].slot == 1 && s->part[s->parts - 1].slot == 1));
-	s->across = count > 1 ? r->across : c->across;
+	s->across = count > 1 ? r->across : c->blocks;
 	s->down = count > 1 ? r->down : c->down;
 	s->lanes = s->lane_loss = 0;
 	s->x = s->y = 0;
@@ -4085,11 +4098,11 @@ PROMISE(
 )
 {
 	Component *const c = &r->component[i];
-	const int across = becomes_five(r->w, c->h, img->width, r->most_h, half), down = becomes_five(r->h, c->v, img->height, r->most_v, half);
+	const int across = becomes_five(r->cut_w, c->h, img->width, r->most_h, half), down = becomes_five(r->cut_h, c->v, img->height, r->most_v, half);
 	const int most = i ? 600 : 485;
 	c->folds = across * FOLD_ACROSS | down * FOLD_DOWN;
 	return !small_and_odd(r->w, r->h) && ((across && down) ||
-		(is_enough(r->w, c->h, most, img->width, r->most_h, half) && is_enough(r->h, c->v, most, img->height, r->most_v, half)));
+		(is_enough(r->cut_w, c->h, most, img->width, r->most_h, half) && is_enough(r->cut_h, c->v, most, img->height, r->most_v, half)));
 }
 
 /* Is this a page with text, or something like it? The steps of the lower frequencies are small, and still most
@@ -4158,6 +4171,7 @@ choose_size(JpegReader *r, int i, const Image *img, int size, int planes)
 PROMISE(
 	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && object(img, sizeof(*img)) && SIDES(img))
 	needs((size == 1 || size == 2 || size == 4 || size == 8) && r->across >= 0 && r->across <= 2 * MOST_SAMPLES)
+	needs(r->cut_w >= 1 && r->cut_w <= 2 * MOST_SAMPLES && r->cut_h >= 1 && r->cut_h <= 2 * MOST_SAMPLES)
 	writes(FIELDS(&r->component[i], size, row_bytes), r->behind)
 	gives(SQUARE_OF_ONE(r, i))
 )
@@ -4170,7 +4184,7 @@ PROMISE(
 		/* At least one sample for each color of the result. If the last one is
 		 * only a part of a sample, it doesn't count as a whole one. */
 		samples = 1;
-		while (samples < 8 && (r->w * h * samples << half < img->width * across || r->h * v * samples << half < img->height * down))
+		while (samples < 8 && (r->cut_w * h * samples << half < img->width * across || r->cut_h * v * samples << half < img->height * down))
 		LOOP(
 			writes(samples)
 			keeps(samples == 1 || samples == 2 || samples == 4 || samples == 8)
@@ -4190,7 +4204,8 @@ PROMISE(
 			samples *= 2;
 	c->scale = __builtin_ctz(samples);
 	c->size = planes && samples == 8 && img->kernel == KERNEL_SHORT && six_for(r, i, img, i && half) ? 6 : samples;
-	c->across = divide_up(r->w * h, across);
+	c->first = c->left = c->top = 0;
+	c->blocks = c->across = divide_up(r->w * h, across);
 	c->down = divide_up(r->h * v, down);
 	c->width = divide_up(r->w * h * c->size, across);
 	c->height = divide_up(r->h * v * c->size, down);
@@ -4247,13 +4262,15 @@ PROMISE(
 {
 	Component *const c = &r->component[i];
 	const int half = i > 0 && !img->whole_colors, lines = c->v * c->size;
-	const Side x = { r->w, w, c->h * c->size, 8 * r->most_h, c->width }, y = { r->h, h, lines, 8 * r->most_v, c->height };
+	r->plane[i] = NULL;
+	/* All of this is always true, and so is what follows. */
+	if (c->left < 0 || c->left > c->width || c->top < 0 || c->top > c->height)
+		return 422;
+	const Side x = { r->cut_w, w, c->h * c->size, 8 * r->most_h, c->width - c->left }, y = { r->cut_h, h, lines, 8 * r->most_v, c->height - c->top };
 	const int stride = vp8_stride(img->width) >> half, rows = vp8_rows(img->height) >> half;
 	const enum Range range = img->target != WEBP_OUT ? JPEG_RANGE : i ? WEBP_COLORS : WEBP_BRIGHTNESS;
-	r->plane[i] = NULL;
 	/* Six samples of brightness and the short filter would lose too much together. */
 	const int lobes = kernel_lobes(!i && c->size == 6 ? KERNEL_LANCZOS : img->kernel);
-	/* All of this is always true. */
 	if (!SIDE(x) || !SIDE(y) || product(rows, stride) > planes_bytes(img) - at)
 		return 422;
 	Plane *const p = r->plane[i] = plane_new(x, y, orientation, half, range, lobes, i == 2 ? r->plane[1] : NULL, img->planes + at, stride);
@@ -4310,6 +4327,9 @@ PROMISE(
 		if (!r->wide || !r->sums)
 			return 413;
 	}
+	/* The part as the resizer gets it: in samples, and in rows from the first one for the result on */
+	if (img->cut)
+		img->part = (Rect) { r->left, r->top, r->out_w - r->left, r->out_h - r->top };
 	const int status = prepare(img, r->out_w, r->out_h, orientation, 0);
 	if (status)
 		return status;
@@ -4353,6 +4373,52 @@ PROMISE(
 /* In promises: the result at any time, */
 #define RESULT_OWNED(img) (OWNED((img)->frame) && OWNED((img)->planes) && ANY_FILTER((img)->filter))
 
+/* How many pixels at a side of the picture have whole samples of everything, at least: a part can only begin behind so many of them. */
+static int
+least_step(const JpegReader *r, int size, int down)
+{
+	const int most = down ? r->most_v : r->most_h, unit = r->lossless ? 1 : 8;
+	int step = 1;
+	for (; step < unit * most; step++) LOOP() {
+		int fits = unit * most % step == 0 && step * size % unit == 0;
+		for (int i = 0; i < r->components; i++) LOOP()
+			fits &= step * (down ? r->component[i].v : r->component[i].h) * (r->lossless ? 1 : r->component[i].size) % (unit * most) == 0;
+		if (fits)
+			break;
+	}
+	return step;
+}
+
+/* Only this part of the picture stays. Everything that follows the coefficients begins with the first MCU that it needs, and ends with the last one. */
+static void
+choose_part(JpegReader *r, Image *img, int size)
+{
+	const int unit = r->lossless ? 1 : 8, across = unit * r->most_h, down = unit * r->most_v, step_x = least_step(r, size, 0), step_y = least_step(r, size, 1);
+	/* To the nearest place where samples begin */
+	int x = (img->part.x + step_x / 2) / step_x * step_x, y = (img->part.y + step_y / 2) / step_y * step_y;
+	x -= x + r->cut_w > r->w ? step_x : 0;
+	y -= y + r->cut_h > r->h ? step_y : 0;
+	/* Vectors want eight blocks. */
+	const int column = x / across & ~7, row = y / down, w = x - column * across + r->cut_w, h = y - row * down + r->cut_h;
+	r->first_row_of = row;
+	r->rows_of = divide_up(h, down);
+	for (int i = 0; i < r->components; i++) LOOP() {
+		Component *const c = &r->component[i];
+		const int samples = r->lossless ? 1 : c->size;
+		c->first = column * c->h;
+		c->across = divide_up(w * c->h, across);
+		c->width = divide_up(w * c->h * samples, across);
+		c->height = divide_up(h * c->v * samples, down);
+		c->left = (x - column * across) * c->h * samples / across;
+		c->top = (y - row * down) * c->v * samples / down;
+	}
+	const int all = r->lossless ? 8 : size;
+	r->left = (x - column * across) * all / 8;
+	r->top = (y - row * down) * all / 8;
+	r->out_w = reduced(w, all);
+	r->out_h = reduced(h, all);
+}
+
 /* Allocate what the first scan needs.
  * Proof: unwind start_picture.0:5 */
 static int
@@ -4374,16 +4440,19 @@ PROMISE(
 		return status;
 	const int orientation = r->data.orientation >= 1 && r->data.orientation <= 8 ? r->data.orientation : 1;
 	img->transpose = orientation >= 5;
+	img->orientation = orientation;
 	/* Of these, it computes at most half of the samples in each direction. */
 	const int large = !acceptable(r->w, r->h, MOST_JPEG_PIXELS);
 	if ((status = dimensions_limit(img, r->w, r->h, large ? MOST_LARGE_JPEG_PIXELS : MOST_JPEG_PIXELS)))
 		return status;
+	r->cut_w = img->part.w;
+	r->cut_h = img->part.h;
 	if (!FACTORS(r) || r->components == 2)
 		return 422;
-	const int usual = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
+	const int usual = r->lossless ? 1 : jpeg_scale(r->cut_w, r->cut_h, img->width, img->height);
 	if (large && (r->lossless || usual > 4))
 		return 413;
-	r->page = !r->lossless && !r->deep && !img->careful && more_may_help(r->w, r->h, usual, img->width, img->height) && is_page(r, img->len - r->pos);
+	r->page = !r->lossless && !r->deep && !img->careful && more_may_help(r->cut_w, r->cut_h, usual, img->width, img->height) && is_page(r, img->len - r->pos);
 	const int size = usual << r->page;
 	/* More colors than the file has would only take bytes. */
 	img->shares = img->may_share && img->whole_colors && !img->resized && shares_colors(r);
@@ -4399,14 +4468,18 @@ PROMISE(
 	const int all = r->lossless ? 8 : size, unit = r->lossless ? 1 : 8;
 	r->out_w = reduced(r->w, all);
 	r->out_h = reduced(r->h, all);
-	img->pad_x = padding(r->w, all);
-	img->pad_y = padding(r->h, all);
+	img->pad_x = padding(r->cut_w, all);
+	img->pad_y = padding(r->cut_h, all);
 	r->across = divide_up(r->w, unit * r->most_h);
 	r->down = divide_up(r->h, unit * r->most_v);
 	r->lines = r->most_v * size;
 	r->exact = img->target == WEBP_OUT ? img->lossless : !TAKES_PLANES(img->target);
 	for (int i = 0; i < r->components; i++)
 		choose_size(r, i, img, size, planes);
+	r->first_row_of = r->left = r->top = 0;
+	r->rows_of = r->down;
+	if (img->cut)
+		choose_part(r, img, size);
 	if ((status = choose_band(r)))
 		return status;
 	status = planes ? start_planes(r, img, orientation) : start_pixels(r, img, orientation);
@@ -4643,11 +4716,12 @@ PROMISE(
 		Scan *const s = r->scan;
 		s->codes = r->codes;
 		s->bits.bytes = r->input;
-		status = read_scan(r, s, img, s->down);
+		const int v = r->component[s->part->component & 3].v, last = (r->first_row_of + r->rows_of) * (s->parts > 1 || v < 1 || v > 4 ? 1 : v);
+		status = read_scan(r, s, img, last < s->down ? last : s->down);
 		/* The marker behind it is never in front of what was read before. */
 		if (s->pos > img->len || (!status && s->pos < r->pos))
 			return 422;
-		r->pos = s->pos;
+		r->pos = s->y < s->down ? skip_scan(img->src, r->pos, img->len) : s->pos;
 	}
 	if (!status)
 		r->behind_scan = 1;

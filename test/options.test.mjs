@@ -22,6 +22,10 @@ test("both entries validate options before taking a stream", async () => {
         }
         for (const call of [api.metadata, api.convert, api.optimize]) {
             for (const dpr of [0, 0.5, -1, 4.1, NaN, Infinity, "2", null, true, 2n, {}]) await assert.rejects(call(body, { dpr }), invalid);
+            for (const fit of ["fill", "", null, 1, true, ["cover"]]) await assert.rejects(call(body, { width: 9, height: 9, fit }), invalid);
+            for (const sides of [{}, { width: 9 }, { height: 9 }]) await assert.rejects(call(body, { ...sides, fit: "cover" }), invalid);
+            for (const position of ["center", null, [0, 0], { x: 1.1 }, { y: -0.1 }, { x: NaN }, { x: "0" }, { x: null }, { x: 0, z: 0 }]) await assert.rejects(call(body, { width: 9, height: 9, fit: "cover", position }), invalid);
+            await assert.rejects(call(body, { width: 9, height: 9, position: { x: 0 } }), invalid);
         }
         for (const key of ["effort", "colors", "lossless"])
             for (const value of ["", "Fast", "none", null, 0, 1, NaN, [], ["auto"], {}, Symbol("auto"), ...key === "lossless" ? ["true", "near"] : [true, false]])

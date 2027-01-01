@@ -24,7 +24,7 @@ You need `heavy`, `convert` or both. Two entries have the rest for a platform:
 | For a picture | What it is |
 | --- | --- |
 | `source` | An address, or a function that gives a `Response`, or `null` for 404. It can run again after an error |
-| `width`, `height` | As for [`convert`](api.md#options), and so are all other options, such as `quality` |
+| `width`, `height` | As for [`convert`](api.md#options), and so are all other options, such as `quality`, `fit` and `position` |
 | `widths` | The widths that visitors can choose with `?w=`. They get the next larger one, or else the largest |
 | `dpr` | How many pixels the screen has for each one of the page: a number, or `"auto"` |
 | `key` | The name of the source in the cache. Without it, that is its address, or the one of the request if `source` is a function |
@@ -35,8 +35,19 @@ You need `heavy`, `convert` or both. Two entries have the rest for a platform:
 - **`cpuMs` is `Infinity` for `heavy`,** because there is time for the smallest file. Set a number if you want it sooner.
 - **For sharp screens,** `dpr: "auto"` takes `?dpr=2`, or the header `Sec-CH-DPR` of browsers that send it, and makes it 1, 2 or 3. It
   is the [option of `convert`](api.md#dense-screens): the sides get so many times as long, and photos only about half the bytes of other files with so many pixels. Most pages don't need this: `<img srcset="…">` with `?w=` works in every browser.
+- **For banners and tiles,** `fit: "cover"` and `position` work [as in `convert`](api.md#cut-to-a-shape). With `widths`, the `height` belongs to `width`, or to the largest one of `widths`
+  if there is none. For a smaller `?w=`, it gets smaller, too, so that the shape stays.
 - **The answer has** `ETag`, `Vary`, `Cache-Control` and `X-Content-Type-Options`. A browser that has the file already gets
   the status 304.
+
+This banner is three times as wide as high for everybody, and has the pixels that the screen needs:
+
+```js
+const banner = { widths: [400, 800, 1200], height: 400, fit: "cover", position: { y: 0.3 }, dpr: "auto" };
+const response = await images(request, { source, ...banner });
+```
+
+`?w=800` gives up to 800 × 267 pixels, and `?w=800&dpr=2` up to 1600 × 534.
 
 ## When a picture can't be converted
 

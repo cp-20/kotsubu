@@ -19,19 +19,31 @@ export function options(input = {}, operation, usual) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
-        const size = key === "width" || key === "height" || key === "dpr", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || Object.hasOwn(choices, key);
+        const size = key === "width" || key === "height" || key === "dpr" || key === "fit" || key === "position", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || Object.hasOwn(choices, key);
         if (operation === "metadata" ? !size : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, dpr = 1, cpuMs, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
+    const { width, height, dpr = 1, fit = "inside", position, cpuMs, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
     }
     if (!(typeof dpr === "number" && dpr >= 1 && dpr <= 4))
         invalid("The option dpr must be a number from 1 to 4.");
+    if (fit !== "inside" && fit !== "cover")
+        invalid('The option fit must be "inside" or "cover".');
+    const covers = fit === "cover";
+    if (covers && !(width && height))
+        invalid('With fit: "cover", the picture needs a width and a height.');
+    if (covers && format === "svg")
+        invalid('A drawing stays whole, so fit: "cover" needs another format than "svg".');
+    const { x = 0.5, y = 0.5, ...others } = position ?? {};
+    if (position !== undefined && (!covers || !position || typeof position !== "object" || Object.keys(others).length || ![x, y].every(n => typeof n === "number" && n >= 0 && n <= 1)))
+        invalid('The option position is { x, y } with numbers from 0 to 1, and only for fit: "cover".');
     // No side is longer than this, so the screen counts as less dense then.
-    const [across, down] = [width, height].map(n => Math.min(8192, Math.round((n ?? 0) * dpr)));
+    // The shape for "cover" has to stay, so both sides get as many pixels then.
+    const most = covers ? Math.min(dpr, 8192 / width, 8192 / height) : dpr;
+    const [across, down] = [width, height].map(n => Math.min(8192, Math.round((n ?? 0) * most)));
     const dense = width || height ? Math.min(dpr, Math.max(width ? across / width : 0, height ? down / height : 0)) : dpr;
     const auto = quality === "auto";
     if (!auto && (!Number.isInteger(quality) || quality < 1 || quality > 100))
@@ -50,7 +62,7 @@ export function options(input = {}, operation, usual) {
         invalid(`The option lossless: ${lossless} makes no sense for ${format}.`);
     // With format "auto", the quality is about a WebP file, see pick.mjs.
     // Errors are harder to see on a dense screen, so a picture needs less quality there.
-    const all = { width: across, height: down, ...auto && dense > 1 && { dense }, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
+    const all = { width: across, height: down, ...covers && { place: [x, y].map(n => Math.round(65536 * n)) }, ...auto && dense > 1 && { dense }, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
     return automatic ? { ...all, lossless, formats: accepted(accept) } : all;
 }
 

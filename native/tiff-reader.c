@@ -70,7 +70,7 @@ typedef struct {
 #define with_filter(so, r, t) \
 	so((r)->whole ? (r)->filter == NULL && (r)->first == 0 : object((r)->filter, sizeof(Filter)) && FILTER_SIZES((r)->filter)) \
 	so((r)->whole || FILTER_BUFFERS((r)->filter)) \
-	so((r)->whole || (FILTER_STATE((r)->filter) && (r)->filter->w == (t)->w)) \
+	so((r)->whole || (FILTER_STATE((r)->filter) && FILTER_ACROSS((r)->filter) <= (t)->w)) \
 	so((r)->whole || FILTER_RESULT((r)->filter, (r)->frame))
 /* What changes with each row, and with rows for the resizer */
 #define READER_CHANGES(r) whole((r)->planes), whole((r)->out); IF_ANY((r)->joined); IF_ANY((r)->tile_row)
@@ -79,7 +79,7 @@ typedef struct {
 #define with_new_filter(so, r, t, none) \
 	so((none) || (object((r)->filter, sizeof(Filter)) && FILTER_SIZES((r)->filter))) \
 	so((none) || FILTER_BUFFERS((r)->filter)) \
-	so((none) || (FILTER_STATE((r)->filter) && (r)->filter->w == (t)->w)) \
+	so((none) || (FILTER_STATE((r)->filter) && FILTER_ACROSS((r)->filter) <= (t)->w)) \
 	so((none) || FILTER_RESULT((r)->filter, (r)->frame))
 #define RESULT_BARE(img) ((img)->frame == NULL && (img)->filter == NULL && (img)->planes == NULL)
 /* All of it */
@@ -656,6 +656,17 @@ PROMISE(
 	)
 	{
 		const int rows = t->h - y < t->part_h ? t->h - y : t->part_h;
+		if (img->cut && !r->whole) {
+			/* Strips and tiles above and below the part that stays */
+			if (y >= img->part.y + img->part.h)
+				break;
+			if (rows <= r->filter->skip) {
+				r->filter->skip -= rows;
+				r->first = y += rows;
+				part += t->columns;
+				continue;
+			}
+		}
 		const int status = read_and_resize(r, img, &part, rows, y);
 		if (status)
 			return status;
@@ -775,7 +786,7 @@ PROMISE(
 {
 	const Tiff *const t = r->t;
 	int rows = t->h;
-	r->whole = (!img->resized && t->orientation == 1) || (is_mixed(t) && t->w * t->h <= MOST_WHOLE_PIXELS);
+	r->whole = (!img->resized && !img->cut && t->orientation == 1) || (is_mixed(t) && t->w * t->h <= MOST_WHOLE_PIXELS);
 	if (!r->whole) {
 		if (is_drawn(t))
 			img->kernel = KERNEL_AREA;
@@ -957,6 +968,7 @@ decode_tiff(Image *img)
 		return status;
 	img->general = 1;
 	img->transpose = t.orientation >= 5;
+	img->orientation = t.orientation;
 	if (dimensions_limit(img, t.w, t.h, MOST_PNG_PIXELS))
 		return 413;
 	/* The largest ones are only for small results, like PNG files. */

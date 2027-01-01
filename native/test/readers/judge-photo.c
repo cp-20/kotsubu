@@ -81,7 +81,8 @@ save_profile(Image *img, const uint8_t *profile, size_t size)
 int
 dimensions_limit(Image *img, int w, int h, int pixels)
 {
-	(void) w, (void) h, (void) pixels;
+	(void) pixels;
+	img->part = (Rect) { 0, 0, w, h };
 	img->width = img->transpose ? img->bound_h : img->bound_w;
 	img->height = img->transpose ? img->bound_w : img->bound_h;
 	return 0;

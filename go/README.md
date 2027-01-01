@@ -21,8 +21,15 @@ if err != nil {
 // out.Data, out.ContentType, out.Width, out.Height, out.Frames
 ```
 
-The picture fits inside of 360 × 360 pixels, without cropping, and only SVG files grow. `nil` instead of the options
+The picture fits inside of 360 × 360 pixels, and only SVG files grow. `nil` instead of the options
 means WebP in the same size, with the quality that this picture needs to look good.
+
+For a banner, or for tiles of one shape, cut off what is too much. `Position` says which part stays. People's heads are rarely in the middle, so take a place a bit above
+it for them: [how to choose it](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#cut-to-a-shape).
+
+```go
+&kotsubu.Options{Width: 1200, Height: 400, Fit: kotsubu.Cover, Position: &kotsubu.Position{X: 0.5, Y: 0.3}}
+```
 
 | Function | Result |
 | --- | --- |

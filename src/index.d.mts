@@ -14,6 +14,16 @@ export interface ResizeOptions {
      * 720 pixels. With quality "auto", the picture only has to look good at the size in which it is shown, which takes far fewer bytes. Default 1.
      */
     dpr?: number;
+    /**
+     * "inside" is the default: all of the picture is there, and one side can be shorter than its bound. "cover" needs both bounds, and cuts off what is too much,
+     * so that the picture has their shape. It still never grows: a source with fewer pixels only gets the shape.
+     */
+    fit?: "inside" | "cover";
+    /**
+     * Which part stays with fit "cover": numbers from 0 to 1, as in object-position of CSS. { x: 0.3, y: 0.5 } puts the point at 30 % of the width of the picture at
+     * 30 % of the width of the result, so this point is always in it. { x: 0, y: 0 } is the corner at the top left. Default: 0.5 for both, the middle.
+     */
+    position?: { x?: number; y?: number };
 }
 
 /** What the format of a result can be with "auto": lossy or exact files in WebP and AVIF, or in JPEG and PNG for all others */
@@ -138,6 +148,7 @@ export function convert(input: ImageInput, options?: ConvertOptions): Promise<En
 /**
  * Pick the smallest acceptable representation. An eligible original wins ties
  * and can exceed the bounds. It also comes back if it is too large to convert.
+ * With fit "cover", it only comes back if it has the right shape already.
  * An SVG that needs cleaning can grow.
  */
 export function optimize(input: ImageInput, options?: OptimizeOptions | AutoOptions): Promise<OptimizedImage>;

@@ -429,6 +429,7 @@ PROMISE(
 	if (kernel != KERNEL_LANCZOS)
 		img->kernel = kernel;
 	img->transpose = orientation >= 5;
+	img->orientation = orientation;
 	int status = dimensions(img, w, h);
 	if (status)
 		return status;
@@ -453,7 +454,8 @@ typedef struct {
 	Image img;
 	Movie *movie;
 	Shrink *shrink;              /* reduces canvases with marks, or NULL */
-	int w, h;                    /* of each canvas */
+	int w, h;                    /* of each canvas, without what is cut off */
+	int file_w, file_h;          /* with that, for sequence_push() */
 	int index;                   /* of the next one */
 	unsigned loops;
 	int pixels, results;         /* what the frames of an animation count together, see frame-sum.h */
@@ -509,17 +511,28 @@ PROMISE(
 
 /* Everything but the movie. The frames are those of an animation, or whole pictures that sequence_add() gets. */
 static int
-sequence_prepare(Sequence *s, const Animation *from, int w, int h, int frames, unsigned loops, int orientation)
+sequence_prepare(Sequence *s, Animation *from, int w, int h, int frames, unsigned loops, int orientation)
 {
 	Image *img = &s->img;
 	if (orientation < 1 || orientation > 8)
 		return 400;
 	img->transpose = orientation >= 5;
+	img->orientation = orientation;
 	int status = dimensions(img, w, h);
 	if (status)
 		return status;
 	if (!few_frames(from, w, h, frames, img, &s->pixels, &s->results))
 		return 413;
+	s->file_w = w;
+	s->file_h = h;
+	/* Frames of a file are only drawn in the part that stays. Others come with everything, see sequence_push(). */
+	if (img->cut) {
+		if (from)
+			animation_part(from, img->part);
+		w = img->part.w;
+		h = img->part.h;
+		img->cut = 0;
+	}
 	img->general = img->animated = 1;
 	img->frames = frames;
 	/* The plan for animations has no memory for a Lanczos filter. */
@@ -534,12 +547,12 @@ sequence_prepare(Sequence *s, const Animation *from, int w, int h, int frames, u
 }
 
 static int
-sequence_open(Sequence *s, const Settings *config, const Animation *from, int w, int h, int frames, unsigned loops, int orientation)
+sequence_open(Sequence *s, const Settings *config, Animation *from, int w, int h, int frames, unsigned loops, int orientation)
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
 	needs(from == NULL || (ANIMATION(from) && ANIMATION_NEW(from) && from->w == w && from->h == h))
 	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->shrink == NULL && s->index == 0)
-	writes(s->w, s->h, s->loops, s->pixels, s->results, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
+	writes(s->w, s->h, s->file_w, s->file_h, s->img.part, s->img.cut, s->loops, s->pixels, s->results, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
 	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
 	gives(!returned || ANY_FILTER(s->img.filter))
 	gives(!returned || ANY_BLOCK(s->img.frame))
@@ -693,6 +706,7 @@ static int
 first_frame(Animation *a, Image *img)
 {
 	img->transpose = a->orientation >= 5;
+	img->orientation = a->orientation;
 	img->general = 1;
 	const uint32_t most = a->webp.again;
 	int duration, status = dimensions(img, a->w, a->h);
@@ -981,6 +995,13 @@ prefers_webp(const uint8_t *file, size_t len, int x, int y, int ways)
 	const Sides s = first_look(file, len);
 	if (!s.w)
 		return 0;
+	if (POINT_IN(x)) {
+		/* The result has as many pixels as if the source had only the part that stays. */
+		const Sides part = { part_side(s.w, s.h, BOUND_IN(x), BOUND_IN(y)), part_side(s.h, s.w, BOUND_IN(y), BOUND_IN(x)) };
+		const int w = bounded(part.w, BOUND_IN(x)), h = bounded(part.h, BOUND_IN(y));
+		/* So wide would a picture with as many pixels be that shows everything. */
+		return is_tiny(file[0], w, h) || must_hurry(file[0], len, s, larger(1, (int) sqrtf((float) w * h * s.w / s.h)), 0, more_time(ways));
+	}
 	const int w = bounded(s.w, x), h = bounded(s.h, y);
 	return is_tiny(file[0], fit_width(s.w, s.h, w, h), fit_height(s.w, s.h, w, h)) || must_hurry(file[0], len, s, x, y, more_time(ways));
 }
@@ -1020,13 +1041,13 @@ PROMISE(
 	const int hurries = FORMAT_IN(ways) == AUTO_OUT && prefers_webp(data, rw ? 0 : len, x, y, ways);
 	const int chooses = FORMAT_IN(ways) >= AUTO_OUT && !hurries, target = hurries ? WEBP_OUT : FORMAT_IN(ways) == AUTO_OUT ? AVIF_OUT : FORMAT_IN(ways) == SIMPLE_OUT ? JPEG_OUT : FORMAT_IN(ways);
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
-		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .careful = careful, .chooses = chooses, .general = !!rw,
+		.bound_w = BOUND_IN(x), .bound_h = BOUND_IN(y), .place_x = POINT_IN(x), .place_y = POINT_IN(y), .frames = 1, .target = target, .careful = careful, .chooses = chooses, .general = !!rw,
 		.kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS,
 		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target == AVIF_OUT ? WANTS_FINE_AVIF(chooses ? quality - LIKE_AVIF : quality, COLORS_IN(ways)) : target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
 	int status = configuration(&config, both, ways, img.lossless);
-	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target > AVIF_OUT)
+	if (!BOUNDS_KNOWN(x, y) || target > AVIF_OUT)
 		status = 400;
 	if (!status && !rw && len > MOST_INPUT)
 		status = 413;
@@ -1126,13 +1147,13 @@ Sequence *
 sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int ways, int orientation, int careful, const uint8_t *colors, size_t size)
 PROMISE(needs(object(colors, size)) writes(heap))
 {
-	if (x < 0 || y < 0 || x > 8192 || y > 8192)
+	if (!BOUNDS_KNOWN(x, y))
 		return NULL;
 	Sequence *s = calloc(1, planned_constant(sizeof(*s), PLAN_SEQUENCE));
 	if (!s)
 		return NULL;
 	const int target = FORMAT_IN(ways);
-	s->img = (Image) { .bound_w = x, .bound_h = y, .target = target, .careful = careful, .lossless = target == WEBP_OUT && wants_lossless(q, LOSSLESS_IN(ways)) };
+	s->img = (Image) { .bound_w = BOUND_IN(x), .bound_h = BOUND_IN(y), .place_x = POINT_IN(x), .place_y = POINT_IN(y), .target = target, .careful = careful, .lossless = target == WEBP_OUT && wants_lossless(q, LOSSLESS_IN(ways)) };
 	Settings config;
 	if (configuration(&config, q, ways, s->img.lossless) || take_colors(&s->img, colors, size) ||
 		sequence_open(s, &config, NULL, w, h, n, loops, orientation)) {
@@ -1152,9 +1173,11 @@ PROMISE(
 	writes(whole(data), SEQUENCE_CHANGES(s))
 )
 {
-	if (size != picture_size(s->w, s->h))
+	if (size != picture_size(s->file_w, s->file_h))
 		return 422;
-	swap_rb(data, size);
+	if (s->w != s->file_w || s->h != s->file_h)
+		keep_part((uint32_t *) data, s->file_w, s->img.part);
+	swap_rb(data, picture_size(s->w, s->h));
 	const int status = sequence_add(s, data, duration, (Rect) { 0, 0, s->w, s->h }, NULL, (Rect) { 0 });
 	check_sequence(s);
 	return status;
@@ -1201,8 +1224,12 @@ PROMISE(
 	Image img = { .type = '<', .exact = 1, .bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = 1, .chooses = chooses, .lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
-	Drawing g;
-	int status = open_drawing(&g, (char *) data, len, x, y, needed);
+	Drawing g = { 0 };
+	int status = 400;
+	if (BOUNDS_KNOWN(x, y))
+		status = open_drawing(&g, (char *) data, len, x, y, needed);
+	else
+		free(data);
 	if (!status && needed != DRAW_VECTOR)
 		status = g.status;
 	img.width = g.width;
@@ -1322,8 +1349,10 @@ movie_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta, int quality)
 	}
 	Animation *const a = &m->from;
 	Image *const img = &m->to.img;
-	img->bound_w = x;
-	img->bound_h = y;
+	img->bound_w = BOUND_IN(x);
+	img->bound_h = BOUND_IN(y);
+	img->place_x = POINT_IN(x);
+	img->place_y = POINT_IN(y);
 	int status = animation_open(a, src, len, 1);
 	if (!status)
 		status = sequence_prepare(&m->to, a, a->w, a->h, a->frames, a->plays, a->orientation);

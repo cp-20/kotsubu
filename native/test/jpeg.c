@@ -92,6 +92,7 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 		return 413;
 	img->width = smaller(img->bound_w, w);
 	img->height = smaller(img->bound_h, h);
+	img->part = (Rect) { 0, 0, w, h };
 	return 0;
 }
 

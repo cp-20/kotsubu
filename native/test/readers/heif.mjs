@@ -3,6 +3,7 @@
 // writers/heif.mjs puts them into files. Our own AVIF files have to look right in other programs, too.
 import sharp from "sharp";
 import { convert, metadata } from "../../../dist/node.mjs";
+import { cut, partOf } from "../../../test/part.mjs";
 import { all as profiles, profileWith } from "../../../test/properties/profiles.mjs";
 import { alike, bySharp, check, compare, distances, each, encoded, ffmpegMovies, ffmpegPlanes, finish, fromPlanes, levels, lights, oursMoving, turned } from "./programs.mjs";
 import { chance, forEachFrame, many, movie, ownChance, parts, pixels, pngFile } from "./sources.mjs";
@@ -167,6 +168,55 @@ async function file(random, codec) {
         kind: `${format}: ${JSON.stringify(info)}${tiled ? ", tiles" : ""}${clear ? ", alpha" : ""}${crop ? `, crop ${[x, y, width, height]}` : ""}, orientation ${orientation}`, without: ["libheif"] };
 }
 
+/* ---- Parts of pictures ---- */
+
+const shown = async (file, options) => sharp((await convert(file, { format: "png", ...options })).data).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+const places = ({ one, some }) => [0, 1].map(() => one([0, 1, 0.5, some(1001) / 1000]));
+const partAt = (w, h, x, y, [px, py], orientation) => partOf(w, h, x, y, Math.round(65536 * px) / 65536, Math.round(65536 * py) / 65536, orientation);
+
+// A part without a reduction has the same pixels as the whole picture. Nobody decodes cells outside of it.
+async function partsOf(files) {
+    await each(files.map((about, i) => [about, i]), async ([{ file, w, h, orientation = 1, kind }, i]) => {
+        const random = ownChance(seed, `part ${i}`), { data: whole, info: { width, height } } = await shown(file);
+        for (let n = 0; n < 3; n++) {
+            const [x, y] = [1 + random.some(width), 1 + random.some(height)], at = places(random);
+            // Only the shape changes if the box is at least as large as the part.
+            const [a, b] = [Math.ceil(8192 * Math.min(1, x / y)), Math.ceil(8192 * Math.min(1, y / x))], exact = partAt(width, height, a, b, at, 1);
+            const { data, info } = await shown(file, { width: a, height: b, fit: "cover", position: { x: at[0], y: at[1] } });
+            check(info.width === exact.w && info.height === exact.h && data.equals(cut(whole, width, exact)), `a part is different: ${kind}, ${w} × ${h} turned by ${orientation}, ${JSON.stringify([a, b, at, exact])}`, file);
+        }
+    });
+    console.log(`parts of ${files.length} files`);
+}
+
+// Pictures of many cells, as phones make them, that get smaller. A part of one looks like the same part as a file with a clean aperture says it. Large reductions begin with the average
+// of 2 × 2 or 4 × 4 pixels, and a part has to begin at one of these then, which is up to half a pixel of the result away.
+async function partsOfGrids(codec, count) {
+    const far = [];
+    await each(many(count, i => i), async i => {
+        const random = ownChance(seed, `grid ${codec} ${i}`), { between, one, often } = random, { format } = codecs[codec], layout = one(["yuv420p", "yuv420p", "yuv444p", "yuv420p10le"]), [across, , bits] = layouts[layout];
+        const [rows, columns] = [between(9, 24), between(9, 24)], [w, h] = [64 * columns - 2 * random.some(16), 64 * rows - 2 * random.some(16)], orientation = between(1, 8);
+        // Slopes that go on from one cell to the next, so that half a pixel doesn't matter much. With losses, because cells that share their data count as often as they are used.
+        const wave = (at, n, period) => 128 + 100 * Math.sin(2 * Math.PI * at / n * period), kinds = 4, info = { layout, wide: true, matrix: 1, quality: 15 };
+        const tiles = await Promise.all(many(kinds, k => item(random, codec, 64, 64, info, Buffer.from(many(64 * 64, p => [wave(p % 64, 64, 1), wave(Math.floor(p / 64), 64, 1), 60 * k + 30]).flat()))));
+        const shared = [depth(across ? 3 : 1, bits), colors(1, 13, 1, true)], which = many(rows * columns, () => random.some(kinds));
+        const all = (transforms, hidden) => ({ type: "grid", data: grid(rows, columns, w, h), properties: [size(w, h), ...shared, ...transforms], uses: { dimg: which.map(k => k + 2) }, hidden });
+        // The last one is there for AVIF 2.2.3, as above.
+        const build = transforms => heif([all(transforms), ...tiles.map(({ data, decoder }) => ({ type: codec, data, properties: [size(64, 64), ...shared, decoder], hidden: true })), all([])], format);
+        const at = places(random), by = one([1, 1.5, 2, 3, 4, 7, 8, 9, 16]), [W, H] = orientation > 4 ? [h, w] : [w, h], x = Math.max(1, Math.floor(W * (often(50) ? 1 : 0.3 + random.some(70) / 100) / by)), y = Math.max(1, Math.floor(H * (often(50) ? 1 : 0.3 + random.some(70) / 100) / by));
+        const part = partAt(w, h, x, y, at, orientation), about = `${format} with ${columns} × ${rows} cells, ${layout}, ${w} × ${h} turned by ${orientation} to ${x} × ${y} at ${at}, ${JSON.stringify(part)}`;
+        const got = await shown(build(turns[orientation]), { width: x, height: y, fit: "cover", position: { x: at[0], y: at[1] } });
+        const right = await shown(build([cropped(w, h, part.x, part.y, part.w, part.h), ...turns[orientation]]), { width: x, height: y, fit: "cover" });
+        let sum = 0;
+        for (let j = 0; j < got.data.length; j++) sum += Math.abs(got.data[j] - right.data[j]);
+        const mean = sum / got.data.length;
+        far.push(mean);
+        check(got.info.width === Math.min(x, part.a) && got.info.height === Math.min(y, part.b) && got.data.length === right.data.length && mean < 5, `a part of a grid is different by ${mean}: ${about}`);
+    });
+    far.sort((a, b) => a - b);
+    console.log(`parts of ${count} grids with ${codec}: ${far.filter(x => !x).length} are the same, and the others differ by ${far.at(-1).toFixed(2)} at most`);
+}
+
 /* ---- AVIF files from libvips ---- */
 
 async function byVips() {
@@ -300,6 +350,8 @@ for (const [codec, count] of [["av01", 120], ["hvc1", 120]]) {
     const files = (await each(many(count, i => i), i => file(ownChance(seed, i), codec))).filter(Boolean);
     check(files.length > 0.8 * count, `ffmpeg reads only ${files.length} of ${count} files with ${codec}`);
     await compare(`files with ${codec}`, files, { libheif });
+    await partsOf(files);
+    await partsOfGrids(codec, 60);
 }
 await compare("AVIF files from libvips", await each(many(100, () => 0), byVips), { libheif });
 await sequences(40);

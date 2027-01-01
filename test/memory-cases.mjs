@@ -5,6 +5,7 @@ import { deflateSync } from "node:zlib";
 import { animation, convert } from "../src/engine/core.mjs";
 import { nativeMovie } from "../src/engine/sequence.mjs";
 import { animated, apngOf, chunk, flat, flatJpeg, fullApng, growing, noise, png, tiff } from "./inputs.mjs";
+import { partSide } from "../src/engine/geometry.mjs";
 import * as plans from "./memory-plans.mjs";
 
 const { ceil, floor, max, min } = Math;
@@ -347,9 +348,9 @@ const nowhere = {
     _moving_free() {},
 };
 
-// Convert a file with an instance of the common module.
-export function run(v, kind, file, w, h, options) {
-    const p = { width: 0, height: 0, format: "webp", quality: 90, ...options };
+// Convert a file with an instance of the common module. Like for convert(), `position` is the middle if it's missing.
+export function run(v, kind, file, w, h, { fit, position: { x = 0.5, y = 0.5 } = {}, ...options }) {
+    const p = { width: 0, height: 0, format: "webp", quality: 90, ...fit && { place: [x, y].map(n => Math.round(65536 * n)) }, ...options };
     if (kind === "pixels") return convert(v, file, "rgba", p, { width: w, height: h });
     if (kind === "pixelMovie")
         return animation(v, { width: w, height: h, frames: 3, loops: 0, next: () => ({ data: file.map(x => x += 9), ms: 50 }) }, p);
@@ -362,9 +363,10 @@ export function plansFor(kind, n, w, h, options, { width, height, data, kind: fo
     // Only the result says which format "auto" and "simple" have taken.
     const { quality = 90 } = options, format = ["auto", "simple"].includes(options.format) ? found : options.format ?? "webp";
     // They are about the picture before it is turned.
-    const [outW, outH] = kind === "turnedJpeg" ? [height, width] : [width, height];
-    if (movies[kind]) return [movies[kind][1][format](n, w, h, outW, outH)];
-    return [stills[kind][1](n, w, h, outW, outH), format === "webp" ? plans.writeWebp(width, height, data.length)
+    const upright = (a, b) => kind === "turnedJpeg" ? [b, a] : [a, b], result = upright(width, height), [x, y] = upright(options.width, options.height);
+    const sizes = [w, h, ...options.fit ? [partSide(w, h, x, y), partSide(h, w, y, x)] : [w, h], ...result];
+    if (movies[kind]) return [movies[kind][1][format](n, ...sizes)];
+    return [stills[kind][1](n, ...sizes), format === "webp" ? plans.writeWebp(width, height, data.length)
         : format === "png" ? plans.writePng(width, height, data.length)
         : format === "rgba" || format === "avif" ? plans.writePixels(width, height)
         : plans.writeJpeg(width, height, data.length)];
@@ -374,41 +376,42 @@ export function plansFor(kind, n, w, h, options, { width, height, data, kind: fo
 
 // These are close to the limits, or have extreme proportions.
 export const large = [
-    ["png", 8192, 1464, { width: 5700 }, { width: 5700, format: "auto" }, { width: 5700, format: "simple" }, { width: 5700, format: "png" }, { width: 5000, format: "jpeg", quality: 80 }, { width: 1, height: 1 }],
-    ["png", 4096, 4096, { width: 1024 }],
+    ["png", 8192, 1464, { width: 5700 }, { width: 5700, format: "auto" }, { width: 5700, format: "simple" }, { width: 5700, format: "png" }, { width: 5000, format: "jpeg", quality: 80 }, { width: 1, height: 1 },
+        { width: 8191, height: 700, fit: "cover" }, { width: 2, height: 1463, fit: "cover" }, { width: 512, height: 512, fit: "cover", format: "png" }],
+    ["png", 4096, 4096, { width: 1024 }, { width: 1024, height: 600, fit: "cover", position: { y: 1 } }],
     ["noise", 1440, 1440, { format: "auto" }, { format: "simple" }, { quality: 100 }, { format: "png" }, { format: "jpeg", quality: 100 }, { format: "jpeg", quality: 60 }, {}],
     ["noise", 8192, 200, { width: 8191 }, { height: 1 }],
     ["noise", 200, 8192, { height: 8191, format: "png" }, { width: 1, quality: 100 }],
     ["profilePng", 1300, 1300, { width: 1299, format: "png" }],
-    ["interlaced", 3464, 3464, { width: 2400 }, { width: 1540, format: "auto" }, { width: 2400, format: "auto" }, { width: 100, quality: 100 }],
+    ["interlaced", 3464, 3464, { width: 2400 }, { width: 1540, format: "auto" }, { width: 2400, format: "auto" }, { width: 100, quality: 100 }, { width: 3463, height: 1700, fit: "cover" }, { width: 400, height: 300, fit: "cover" }],
     ["profileInterlaced", 3464, 3464, { width: 2400 }, { width: 2400, format: "simple" }],
     ["hugeInterlaced", 3464, 3464, { width: 2400 }],
     ["deep", 3464, 3464, { width: 2400 }],
     ["deepInterlaced", 8192, 1464, { width: 5700, format: "png" }, { height: 1 }],
-    ["jpeg", 8192, 6400, { width: 2700 }, { width: 2700, format: "auto" }, { width: 2700, format: "simple" }, { width: 2700, format: "jpeg" }, { width: 360, height: 480 }],
+    ["jpeg", 8192, 6400, { width: 2700 }, { width: 2700, format: "auto" }, { width: 2700, format: "simple" }, { width: 2700, format: "jpeg" }, { width: 360, height: 480 }, { width: 8191, height: 730, fit: "cover" }, { width: 900, height: 6399, fit: "cover", format: "jpeg" }, { width: 1, height: 6400, fit: "cover" }],
     ["progressive", 6400, 8192, { width: 2100 }, { width: 2100, format: "png" }, { width: 1300, quality: 100 }],
-    ["turnedJpeg", 8192, 1464, { width: 1000 }],
+    ["turnedJpeg", 8192, 1464, { width: 1000 }, { width: 700, height: 8191, fit: "cover", position: { x: 0 } }],
     ["grain", 1000, 1000, {}, { quality: 100 }, { format: "png" }],
     ["deepRows", 8192, 6400, { width: 2700 }],
     ["deepRows", 8192, 732, { width: 8191 }],
-    ["losslessJpeg", 8192, 6400, { width: 2700 }],
+    ["losslessJpeg", 8192, 6400, { width: 2700 }, { width: 8191, height: 730, fit: "cover" }],
     ["losslessScans", 4096, 4000, { width: 2400 }],
     ["losslessScans", 8192, 256, { width: 8191 }],
     ["deepJpeg", 8192, 6400, { width: 2700 }],
-    ["rare", 1448, 1448, { width: 1440 }, { format: "jpeg" }, { width: 1448 }],
+    ["rare", 1448, 1448, { width: 1440 }, { width: 1447, height: 9, fit: "cover" }, { format: "jpeg" }, { width: 1448 }],
     ["scans", 8192, 256, { width: 8191 }, { format: "jpeg" }],
     ["manyScans", 1448, 1448, { width: 1447 }],
     ["profileRare", 1448, 1448, { width: 1440 }],
-    ["webp", 3464, 3464, { width: 2400 }, { width: 2400, format: "auto" }, { width: 2400, format: "jpeg" }],
+    ["webp", 3464, 3464, { width: 2400 }, { width: 2400, format: "auto" }, { width: 2400, format: "jpeg" }, { width: 3463, height: 1700, fit: "cover" }],
     ["manyGroups", 2000, 2000, { width: 1999 }],
-    ["lossy", 1300, 1300, { width: 1299 }],
+    ["lossy", 1300, 1300, { width: 1299 }, { width: 1299, height: 77, fit: "cover" }],
     ["single", 3000, 2000, { width: 2999, format: "png" }],
-    ["gif", 8192, 1464, { width: 5700 }],
+    ["gif", 8192, 1464, { width: 5700 }, { width: 8191, height: 700, fit: "cover" }],
     ["gif", 1024, 1024, { width: 1023, format: "png" }],
-    ["bmp", 2048, 2048, { width: 2047 }, { format: "jpeg" }],
+    ["bmp", 2048, 2048, { width: 2047 }, { width: 2047, height: 2046, fit: "cover" }, { format: "jpeg" }],
     ["onePng", 3464, 3464, { width: 2400 }],
-    ["posterPng", 1448, 1448, { width: 1447 }],
-    ["tiff", 1448, 1448, { width: 1447 }],
+    ["posterPng", 1448, 1448, { width: 1447 }, { width: 1447, height: 1446, fit: "cover" }],
+    ["tiff", 1448, 1448, { width: 1447 }, { width: 1447, height: 1446, fit: "cover" }],
     ["tiffPixar", 1448, 1448, { width: 1447 }],
     ["tiffFax", 1448, 1448, { width: 1447 }],
     ["tiffLzw", 1448, 1448, { width: 1447 }],
@@ -416,11 +419,11 @@ export const large = [
     ["tiffBaseline", 1448, 1448, { width: 1447 }, { width: 1447, format: "png" }],
     ["tiffPart", 1448, 1448, { width: 1447 }],
     ["tiffWebp", 8192, 256, { width: 8191 }, { width: 128, format: "png" }],
-    ["tiffTile", 1440, 1440, { width: 1439 }],
+    ["tiffTile", 1440, 1440, { width: 1439 }, { width: 1439, height: 1438, fit: "cover" }],
     ["tiffTags", 1440, 1440, { width: 1439 }],
     ["tiffProfile", 1448, 1448, { width: 1447 }],
     ["tiffProfileTile", 1440, 1440, { width: 1439 }],
-    ["tiffJpeg", 1448, 1448, { width: 1447 }, { width: 1447, format: "jpeg" }],
+    ["tiffJpeg", 1448, 1448, { width: 1447 }, { width: 1447, height: 1446, fit: "cover" }, { width: 1447, format: "jpeg" }],
     ["tiffRgb", 1448, 1448, { width: 1447 }],
     ["tiffOld", 1448, 1448, { width: 1447 }],
     ["tiffOldTile", 1447, 1447, { width: 1446 }],
@@ -431,15 +434,15 @@ export const large = [
     ["fullPixar", 1440, 1440, { width: 1439 }],
     ["fullWebp", 1440, 1440, { width: 1439 }],
     ["fullWebpTile", 1440, 1440, { width: 1439 }],
-    ["pixels", 2048, 2048, { width: 2047 }, { width: 1500, format: "auto" }, { width: 2047, format: "simple" }, { format: "rgba" }],
-    ["slides", 1448, 1448, {}, { width: 1447, quality: 100 }, { width: 700, format: "png" }, { width: 700, format: "avif" }],
+    ["pixels", 2048, 2048, { width: 2047 }, { width: 2047, height: 2046, fit: "cover" }, { width: 1500, format: "auto" }, { width: 2047, format: "simple" }, { format: "rgba" }],
+    ["slides", 1448, 1448, {}, { width: 1447, height: 1446, fit: "cover" }, { width: 1448, height: 1440, fit: "cover", format: "avif" }, { width: 1447, quality: 100 }, { width: 700, format: "png" }, { width: 700, format: "avif" }],
     ["restored", 1448, 1448, { quality: 100 }, { width: 1447, format: "png" }, { width: 1447, format: "avif" }],
     ["growing", 1448, 1448, {}, { width: 1447, quality: 100 }],
-    ["frames", 1448, 1448, {}, { width: 1447 }, { width: 700, format: "png" }, { width: 1447, format: "png" }, { width: 1447, format: "avif" }],
+    ["frames", 1448, 1448, {}, { width: 1447, height: 1446, fit: "cover" }, { width: 1448, height: 1440, fit: "cover", format: "avif" }, { width: 1447 }, { width: 700, format: "png" }, { width: 1447, format: "png" }, { width: 1447, format: "avif" }],
     ["chunks", 1448, 1448, { width: 1447, quality: 100 }],
     ["profileFrames", 1448, 1448, { width: 1447, quality: 100 }, { width: 1447, format: "png" }],
     ["storm", 800, 800, {}, { width: 799 }, { quality: 100 }],
-    ["pngMovie", 1448, 1448, { width: 1447 }, { quality: 100 }, { width: 1447, format: "png" }, { width: 1447, format: "avif" }],
+    ["pngMovie", 1448, 1448, { width: 1447 }, { width: 1447, height: 1446, fit: "cover" }, { width: 1448, height: 1440, fit: "cover", format: "avif" }, { quality: 100 }, { width: 1447, format: "png" }, { width: 1447, format: "avif" }],
     ["deepMovie", 1448, 1448, { width: 1447, quality: 100 }, { width: 1447, format: "avif" }],
     ["hugeMovie", 1448, 1448, { width: 1447, quality: 100 }],
     ["profileMovie", 1448, 1448, { width: 1447, quality: 100 }, { width: 1447, format: "png" }],

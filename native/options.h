@@ -23,3 +23,10 @@ enum { NO_LIMIT = (1 << 20) - 1 };
 #define QUALITY_IN(both) ((both) & 127)
 #define DENSE_IN(both) (((both) >> 7) / 100.f)
 #define WAYS_KNOWN(ways) ((ways) >= 0 && EFFORT_IN(ways) <= EFFORT_SMALL && COLORS_IN(ways) <= COLORS_FINE && LOSSLESS_IN(ways) <= LOSSLESS_NEVER)
+/* A bound for a side can come together with where the part is, in 65536ths of what is left out on both sides, and 1: then the result has the
+ * shape of both bounds. ../src/engine/options.mjs writes this. 0 leaves out nothing. */
+#define BOUND_IN(both) ((both) & 16383)
+#define POINT_IN(both) ((both) >> 14)
+#define PART_IS_ALL 65538   /* The rest is gone already, and this picture only has to get its size. */
+#define BOUND_KNOWN(both) ((both) >= 0 && BOUND_IN(both) <= 8192 && POINT_IN(both) <= PART_IS_ALL)
+#define BOUNDS_KNOWN(x, y) (BOUND_KNOWN(x) && BOUND_KNOWN(y) && (POINT_IN(x) || POINT_IN(y) ? POINT_IN(x) && POINT_IN(y) && BOUND_IN(x) && BOUND_IN(y) : 1))

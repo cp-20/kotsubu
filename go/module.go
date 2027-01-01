@@ -156,8 +156,9 @@ func (m *instance) run(ctx context.Context, file []byte, kind Format, s settings
 		return result{status: statusLimit}, nil
 	}
 	target := uint64(s.target() | s.ways)
+	width, height := s.bounds()
 	if kind == SVG {
-		at, err = call(ctx, m.convertSVG, uint64(at), uint64(len(file)), uint64(s.width), uint64(s.height),
+		at, err = call(ctx, m.convertSVG, uint64(at), uint64(len(file)), width, height,
 			s.with(s.quality, 0, 0), target, uint64(needed))
 	} else {
 		careful := uint64(0)
@@ -165,7 +166,7 @@ func (m *instance) run(ctx context.Context, file []byte, kind Format, s settings
 			careful = 1
 		}
 		// The four numbers in front of the last one are only for pixels without a file.
-		at, err = call(ctx, m.convert, uint64(at), uint64(len(file)), uint64(s.width), uint64(s.height),
+		at, err = call(ctx, m.convert, uint64(at), uint64(len(file)), width, height,
 			s.with(s.quality, 0, 0), target, 0, 0, 1, 0, careful)
 	}
 	if err != nil {

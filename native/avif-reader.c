@@ -6,6 +6,7 @@
 #include "avif-cell.h"
 #include "avif-colors.h"
 #include "avif-file.h"
+#include "cut.h"
 #include "avif-fit.h"
 #include "geometry.h"
 
@@ -49,6 +50,8 @@ typedef struct {
 	int row;
 	/* How many rows of pixels are ready */
 	int ready;
+	/* The cells of a row that somebody sees, and the first row with such cells */
+	int from, to, first_row;
 	/* What all cells have in common */
 	Shown about;
 	int planes, bytes;
@@ -77,6 +80,8 @@ typedef struct Reader {
 	int translucent, multiplied;
 	/* The size of the result before it is turned */
 	int out_w, out_h;
+	/* If the result only has a part of the picture, AvifFile says where that is, and this is all that the file shows. Otherwise, it's empty. */
+	Rect whole;
 	Colors meaning, alpha_meaning;
 	/* A row of samples with 14 bits, and of alpha */
 	int16_t *samples[3];
@@ -110,6 +115,27 @@ columns(const AvifPicture *p)
 {
 	const int needed = (p->w + p->cell_w - 1) / p->cell_w;
 	return needed < p->across ? needed : p->across;
+}
+
+/* The cells that the part of the picture needs, if it's only a part. Colors are mixed with those of the next row and column, and
+ * choose_less() can move the part by less than four pixels. */
+static void
+choose_cells(const Reader *r, Layer *l)
+{
+	enum { AROUND = 4 };
+	const AvifFile *const f = &r->file;
+	const AvifPicture *const p = &l->picture;
+	l->from = l->first_row = 0;
+	l->to = columns(p);
+	if (rect_empty(r->whole) || p->w != r->colors.picture.w || p->h != r->colors.picture.h)
+		return;
+	const int left = f->x - AROUND, right = f->x + f->w + AROUND, top = f->y - AROUND;
+	while (l->to > 1 && (l->to - 1) * p->cell_w >= right)
+		l->to--;
+	while (l->from < l->to - 1 && (l->from + 1) * p->cell_w <= left)
+		l->from++;
+	while ((l->first_row + 1) * p->cell_h <= top)
+		l->first_row++;
 }
 
 static void
@@ -188,7 +214,7 @@ open_cell(Layer *l, const AvifFile *f, int i)
 	l->taken += size;
 	if (l->taken > (1 << 20) + 4 * (uint64_t) f->size)
 		return 413;
-	const Choice choice = { item->config.data + item->config.at, item->config.end - item->config.at, i ? l->cells : NULL };
+	const Choice choice = { item->config.data + item->config.at, item->config.end - item->config.at, i > l->from ? l->cells + l->from : NULL };
 #else
 	const Choice choice = { item->point, item->layer };
 #endif
@@ -198,11 +224,11 @@ open_cell(Layer *l, const AvifFile *f, int i)
 static int
 open_cells(Layer *l, const AvifFile *f)
 {
-	for (int i = 0; i < columns(&l->picture); i++) {
+	for (int i = l->from; i < l->to; i++) {
 		const int status = open_cell(l, f, i);
 		if (status)
 			return status;
-		if (!l->row && !i)
+		if (l->row == l->first_row && i == l->from)
 			l->about = *l->cells[i].shown;
 		else if (!same_kind(&l->about, l->cells[i].shown))
 			return 422;
@@ -224,6 +250,7 @@ make_windows(Layer *l, int planes)
 	l->bytes = s->bits > 8 ? 2 : 1;
 	for (int plane = 0; plane < l->planes; plane++) {
 		PlaneRows *const w = l->windows + plane;
+		w->first = l->ready >> (LESS(l) ? LESS(l) : plane ? s->half_h : 0);
 		if (LESS(l)) {
 			/* None of them has to stay until the next ones come. */
 			w->stride = 2 * SLACK + 2 * (p->w >> LESS(l));
@@ -244,14 +271,17 @@ make_windows(Layer *l, int planes)
 }
 
 static int
-open_layer(Layer *l, const AvifFile *f)
+open_layer(const Reader *r, Layer *l)
 {
 	const AvifPicture *const p = &l->picture;
+	choose_cells(r, l);
+	l->row = l->first_row;
+	l->ready = l->row * p->cell_h;
 	l->cells = calloc(p->across, sizeof(*l->cells));
 	l->copies = calloc(p->across, sizeof(*l->copies));
 	if (!l->cells || !l->copies)
 		return 413;
-	return open_cells(l, f);
+	return open_cells(l, &r->file);
 }
 
 /* ---- Rows of samples ---- */
@@ -333,7 +363,7 @@ next_rows(Layer *l, const AvifFile *f, int first)
 	make_room(l, first);
 	const int top = l->row * p->cell_h;
 	int ready = p->h;
-	for (int i = 0; i < columns(p); i++) {
+	for (int i = l->from; i < l->to; i++) {
 		const Shown *const s = l->cells[i].shown;
 		if (top + s->end == l->ready) {
 			const int status = cell_next(l->cells + i);
@@ -482,32 +512,65 @@ make_rows(Reader *r, uint8_t *pixels, int end)
 
 /* Smaller sizes are chosen here for large pictures. */
 static void
-choose_size(Reader *r, const AvifStill *still)
+choose_size(Reader *r, AvifStill *still)
 {
-	const AvifFile *const f = &r->file;
+	AvifFile *const f = &r->file;
+	const int turned = f->orientation >= 5;
+	still->source_w = turned ? f->h : f->w;
+	still->source_h = turned ? f->w : f->h;
+	/* The file can have a part, too. From here on, there is only the smaller one. */
+	if (still->place_x) {
+		const Rect all = { f->x, f->y, f->w, f->h };
+		const Rect part = part_of_picture(f->w, f->h, turned ? still->bound_h : still->bound_w, turned ? still->bound_w : still->bound_h, still->place_x, still->place_y, f->orientation);
+		f->x += part.x;
+		f->y += part.y;
+		f->w = part.w;
+		f->h = part.h;
+		if (part.w < all.w || part.h < all.h)
+			r->whole = all;
+	}
 	r->out_w = f->w;
 	r->out_h = f->h;
 	if (f->w > CANVAS || f->h > CANVAS) {
 		/* The picture is turned after it became smaller. */
-		const int turned = f->orientation >= 5;
 		const int x = bounded(f->w, turned ? still->bound_h : still->bound_w), y = bounded(f->h, turned ? still->bound_w : still->bound_h);
-		r->out_w = fit_width(f->w, f->h, x, y);
-		r->out_h = fit_height(f->w, f->h, x, y);
+		r->out_w = still->place_x ? x : fit_width(f->w, f->h, x, y);
+		r->out_h = still->place_x ? y : fit_height(f->w, f->h, x, y);
 	}
 	/* In half of the size, nobody sees what the filters of the decoder do. */
 	r->colors.rough = r->alpha.rough = 2 * r->out_w <= f->w && 2 * r->out_h <= f->h;
 }
 
 #ifdef HEIC
+/* Parts begin and end at a multiple of `step` then, which is at most half a pixel of the result away. Returns 0 if that isn't possible. */
+static int
+move_part(int *at, int *size, int step, int from, int to)
+{
+	const int near = (*at + step / 2) & -step;
+	/* The nearest length, or else the next shorter one */
+	for (int n = (*size + step / 2) & -step; n > 0 && n > *size - step; n -= step) {
+		const int start = near + n > to ? near - step : near;
+		if (start < from)
+			continue;
+		*at = start;
+		*size = n;
+		return 1;
+	}
+	return 0;
+}
+
 /* The average of a few pixels is enough for what becomes much smaller than that, and the rest of the work then only needs
  * these. Alpha would have to decide how much each pixel counts. */
 static void
 choose_less(Reader *r)
 {
-	const AvifFile *const f = &r->file;
+	AvifFile *const f = &r->file;
+	const Rect all = r->whole;
+	/* A side from which something is cut off can move. */
+	const int cut_x = f->w < all.w, cut_y = f->h < all.h;
 	const AvifPicture *const p = &r->colors.picture;
 	/* A row of averages is made for 8 of them at a time. */
-	const int sides = f->x | f->y | f->w | f->h | (p->across > 1 ? p->cell_w >> 3 | (p->cell_w & 7) : 0) | (p->cell_h < p->h ? p->cell_h : 0);
+	const int sides = (cut_x ? 0 : f->x | f->w) | (cut_y ? 0 : f->y | f->h) | (p->across > 1 ? p->cell_w >> 3 | (p->cell_w & 7) : 0) | (p->cell_h < p->h ? p->cell_h : 0);
 	int less = 0;
 	while (!r->translucent && !r->pile && less < 2 && !(sides & ((2 << less) - 1))) {
 		/* The resizer can't take longer rows. */
@@ -516,6 +579,13 @@ choose_less(Reader *r)
 			break;
 		less++;
 	}
+	Rect part = { f->x, f->y, f->w, f->h };
+	if ((cut_x && !move_part(&part.x, &part.w, 1 << less, all.x, all.x + all.w)) || (cut_y && !move_part(&part.y, &part.h, 1 << less, all.y, all.y + all.h)))
+		return;
+	f->x = part.x;
+	f->y = part.y;
+	f->w = part.w;
+	f->h = part.h;
 	r->colors.less = less;
 }
 #endif
@@ -529,7 +599,7 @@ open_layers(Reader *r)
 		r->colors.track = &f->track;
 		r->alpha.track = &f->alpha_track;
 	}
-	int status = open_layer(&r->colors, f);
+	int status = open_layer(r, &r->colors);
 	if (status)
 		return status;
 	status = avif_alpha(f, p, &r->alpha.picture);
@@ -537,7 +607,7 @@ open_layers(Reader *r)
 		r->translucent = 1;
 		r->multiplied = f->frames ? f->track.multiplied_by == f->alpha_track.id :
 			p->item->alpha && p->item->multiplied_by == f->items[p->item->alpha - 1].id;
-		status = open_layer(&r->alpha, f);
+		status = open_layer(r, &r->alpha);
 		if (!status)
 			status = make_windows(&r->alpha, 1);
 		if (!status && (r->alpha.picture.w != p->w || r->alpha.picture.h != p->h))
@@ -550,6 +620,11 @@ open_layers(Reader *r)
 #ifdef HEIC
 	choose_less(r);
 #endif
+	/* Nobody needs the rows above these. */
+	r->done = r->colors.ready;
+	if (r->translucent && r->alpha.ready < r->done)
+		r->done = r->alpha.ready;
+	r->done >>= LESS(&r->colors);
 	return make_windows(&r->colors, 3);
 }
 
@@ -616,8 +691,6 @@ start_still(Reader *r, AvifStill *still)
 	const int turned = f->orientation >= 5, out_w = r->out_w, out_h = r->out_h;
 	if (out_w * out_h > MOST_RESULT || !make_filter(r, r->colors.about.drawing ? KERNEL_AREA : still->kernel))
 		return 413;
-	still->source_w = turned ? f->h : f->w;
-	still->source_h = turned ? f->w : f->h;
 	still->width = turned ? out_h : out_w;
 	still->height = turned ? out_w : out_h;
 	still->pixels = malloc((size_t) 4 * out_w * out_h);
@@ -628,8 +701,8 @@ static int
 read_rows(Reader *r, uint8_t *pixels)
 {
 	const Layer *const l = &r->colors;
-	const int h = l->picture.h, less = LESS(&r->colors);
-	while (less && r->done < h >> less) {
+	const int h = l->picture.h, less = LESS(&r->colors), last = rect_empty(r->whole) ? h : r->file.y + r->file.h;
+	while (less && r->done < last >> less) {
 		if (l->ready < (r->done + 1) << less) {
 			const int status = next_rows(&r->colors, &r->file, r->done << less);
 			if (status)
@@ -637,7 +710,7 @@ read_rows(Reader *r, uint8_t *pixels)
 		}
 		make_rows(r, pixels, l->ready >> less);
 	}
-	while (!less && r->done < h) {
+	while (!less && r->done < last) {
 		/* Colors of an odd row are between two samples. */
 		const int first = r->done > 2 ? (r->done - 2) & -2 : 0;
 		int status = 0;
@@ -650,7 +723,7 @@ read_rows(Reader *r, uint8_t *pixels)
 		int end = l->ready < h ? l->ready - 1 : h;
 		if (r->translucent && r->alpha.ready < end)
 			end = r->alpha.ready;
-		make_rows(r, pixels, end);
+		make_rows(r, pixels, end < last ? end : last);
 	}
 	return 0;
 }

@@ -33,17 +33,25 @@ instance : Number Nat where
 
 /-- A file with a picture of w × h pixels, and the box for the result, whose
     sides are 0 if there is no bound. All of them are in the orientation of the
-    file: if the picture will be turned to its side, the box is turned here. -/
+    file: if the picture will be turned to its side, the box is turned here.
+    With `cover`, the result has to fill the box, and only a part of the picture stays. -/
 structure Request where
   bytes : Nat
   w : Nat
   h : Nat
   x : Nat
   y : Nat
+  cover : Bool := false
+
+/- The part of the picture that stays, as part_of_picture() in cut.h calculates it -/
+def Request.cutW (r : Request) : Nat := if r.cover then partSide r.w r.h r.x r.y else r.w
+def Request.cutH (r : Request) : Nat := if r.cover then partSide r.h r.w r.y r.x else r.h
 
 /- The size of the result, as dimensions_limit() in codecs.c calculates it -/
-def Request.outW (r : Request) : Nat := fitWidth r.w r.h (bounded r.w r.x) (bounded r.h r.y)
-def Request.outH (r : Request) : Nat := fitHeight r.w r.h (bounded r.w r.x) (bounded r.h r.y)
+def Request.outW (r : Request) : Nat :=
+  if r.cover then bounded r.cutW r.x else fitWidth r.w r.h (bounded r.w r.x) (bounded r.h r.y)
+def Request.outH (r : Request) : Nat :=
+  if r.cover then bounded r.cutH r.y else fitHeight r.w r.h (bounded r.w r.x) (bounded r.h r.y)
 
 /-- What passes all checks: files of up to 8 MiB with pictures of up to `pixels`
     pixels, whose result has up to 6 million. dimensions_limit() checks the
@@ -52,6 +60,8 @@ structure Request.Accepted (r : Request) (pixels : Nat) : Prop where
   file : r.bytes ≤ mostFile
   picture : acceptable r.w r.h pixels = 1
   result : r.outW * r.outH ≤ mostResult
+  /-- Only a box with both sides can be filled. BOUNDS_KNOWN() checks it. -/
+  box : r.cover → 1 ≤ r.x ∧ 1 ≤ r.y
 
 /- ---- Sizes ---- -/
 
@@ -77,39 +87,49 @@ structure Sizes : Prop where
   avif : ∀ frames w h outW outH : Nat, 1 ≤ w → 1 ≤ h → 1 ≤ outW → 1 ≤ outH →
     (acceptablePictures frames w h outW outH = 1 ↔
       1 ≤ frames ∧ frames ≤ 2000 ∧ frames * (w * h) ≤ mostPicturePixels ∧ frames * (outW * outH) ≤ mostFrameResults)
-  /-- A result has at least one pixel, is never larger than the picture, and fits
-      into the box. -/
+  /-- A result has at least one pixel, is never larger than the part of the picture that stays, and fits
+      into the box. This part isn't larger than the picture. -/
   fits : ∀ r : Request, 1 ≤ r.w → 1 ≤ r.h →
-    1 ≤ r.outW ∧ r.outW ≤ r.w ∧ (1 ≤ r.x → r.outW ≤ r.x) ∧
-    1 ≤ r.outH ∧ r.outH ≤ r.h ∧ (1 ≤ r.y → r.outH ≤ r.y)
-  /-- One of its sides is as long as the picture and the box allow. The other one
+    1 ≤ r.outW ∧ r.outW ≤ r.cutW ∧ r.cutW ≤ r.w ∧ (1 ≤ r.x → r.outW ≤ r.x) ∧
+    1 ≤ r.outH ∧ r.outH ≤ r.cutH ∧ r.cutH ≤ r.h ∧ (1 ≤ r.y → r.outH ≤ r.y)
+  /-- If the result has to fill the box, it does, unless the picture is too small for that. -/
+  fills : ∀ r : Request, r.cover → 1 ≤ r.x → 1 ≤ r.y → r.x ≤ r.w → r.y ≤ r.h → r.outW = r.x ∧ r.outH = r.y
+  /-- Its part of the picture has all columns or all rows. The other side has the length that gives it the shape of the box,
+      rounded to the nearest pixel, but is at least one pixel. -/
+  part : ∀ r : Request, r.cover → 1 ≤ r.x → 1 ≤ r.y →
+    (r.cutH = r.h ∧ (r.cutW = r.w ∨ r.cutW = max 1 ((2 * (r.h * r.x) + r.y) / (2 * r.y)))) ∨
+    (r.cutW = r.w ∧ r.cutH = max 1 ((2 * (r.w * r.y) + r.x) / (2 * r.x)))
+  /-- The part is inside of the picture, at its start for 0 and at its end for 65536. -/
+  begins : ∀ side part place : Nat, part ≤ side → place ≤ 65536 →
+    partBegins side part place + part ≤ side ∧ partBegins side part 0 = 0 ∧ partBegins side part 65536 = side - part
+  /-- Otherwise, one of its sides is as long as the picture and the box allow. The other one
       follows from the proportions, rounded down, but is at least one pixel. -/
-  proportions : ∀ r : Request, 1 ≤ r.w → 1 ≤ r.h →
+  proportions : ∀ r : Request, r.cover = false → 1 ≤ r.w → 1 ≤ r.h →
     (r.outW = bounded r.w r.x ∧ r.outH = max 1 (r.h * r.outW / r.w)) ∨
     (r.outH = bounded r.h r.y ∧ r.outW = max 1 (r.w * r.outH / r.h))
   /-- The same picture on its side, for the box on its side, has the same result.
       So the orientation of a photo can be applied before or after resizing. -/
   turned : ∀ r : Request, 1 ≤ r.w → 1 ≤ r.h →
-    let side : Request := ⟨r.bytes, r.h, r.w, r.y, r.x⟩
-    side.outW = r.outH ∧ side.outH = r.outW
+    let side : Request := ⟨r.bytes, r.h, r.w, r.y, r.x, r.cover⟩
+    side.cutW = r.cutH ∧ side.cutH = r.cutW ∧ side.outW = r.outH ∧ side.outH = r.outW
   /-- The resizer accepts every picture that the readers accept, for each box and
       orientation. resize_new() fails if it doesn't, or if there is no memory. -/
   resizes : ∀ (r : Request) (pixels orientation : Nat), acceptable r.w r.h pixels = 1 →
-    1 ≤ orientation → orientation ≤ 8 → resizable r.w r.h r.outW r.outH orientation 0 0 = 1
+    1 ≤ orientation → orientation ≤ 8 → resizable r.cutW r.cutH r.outW r.outH orientation 0 0 = 1
   /-- The same is true for a JPEG picture that was reduced while decoding, with any
       number of samples from the least one to 8: jpeg_scale() takes the next one
       that the reader has a transform for, or 8. -/
   resizesReduced : ∀ (r : Request) (pixels orientation samples : Nat), acceptable r.w r.h pixels = 1 →
-    1 ≤ orientation → orientation ≤ 8 → leastSamples r.w r.h r.outW r.outH ≤ samples → samples ≤ 8 →
-    resizable (reduced r.w samples) (reduced r.h samples) r.outW r.outH orientation
-      (padding r.w samples) (padding r.h samples) = 1
+    1 ≤ orientation → orientation ≤ 8 → leastSamples r.cutW r.cutH r.outW r.outH ≤ samples → samples ≤ 8 →
+    resizable (reduced r.cutW samples) (reduced r.cutH samples) r.outW r.outH orientation
+      (padding r.cutW samples) (padding r.cutH samples) = 1
   /-- That one is in the same range, and the reader has a transform for it. -/
   transform : ∀ (r : Request) (pixels : Nat), acceptable r.w r.h pixels = 1 →
-    let least := leastSamples r.w r.h r.outW r.outH
+    let least := leastSamples r.cutW r.cutH r.outW r.outH
     least ≤ nextSamples least ∧ nextSamples least ∈ [1, 2, 4, 8]
   /-- With the least number, or more, no new pixel is smaller than a sample. -/
   samples : ∀ (r : Request) (pixels samples : Nat), acceptable r.w r.h pixels = 1 →
-    leastSamples r.w r.h r.outW r.outH ≤ samples → 8 * r.outW ≤ r.w * samples ∧ 8 * r.outH ≤ r.h * samples
+    leastSamples r.cutW r.cutH r.outW r.outH ≤ samples → 8 * r.outW ≤ r.cutW * samples ∧ 8 * r.outH ≤ r.cutH * samples
 
 /- ---- Numbers in C ---- -/
 
@@ -144,6 +164,8 @@ def int (n : Nat) : Checked := ⟨n, n < 2 ^ 31⟩
 
 def anyInt (n : Nat) : Prop := n < 2 ^ 31
 def aSide (n : Nat) : Prop := 1 ≤ n ∧ n ≤ 8192
+/-- One of a source, which can be longer if it's a large JPEG file -/
+def aSourceSide (n : Nat) : Prop := 1 ≤ n ∧ n ≤ 16384
 
 /-- C calculates what the claims are about: the values are the same as for natural
     numbers, and no step overflows. Files can claim to have a picture of any size.
@@ -170,6 +192,12 @@ structure Exact : Prop where
   fitHeight : ∀ w h x y, aSide w → aSide h → aSide x → aSide y →
     (Rules.fitHeight (int w) (int h) (int x) (int y)).ok ∧
     (Rules.fitHeight (int w) (int h) (int x) (int y)).value = Rules.fitHeight w h x y
+  partSide : ∀ w h x y, aSourceSide w → aSourceSide h → aSide x → aSide y →
+    (Rules.partSide (int w) (int h) (int x) (int y)).ok ∧
+    (Rules.partSide (int w) (int h) (int x) (int y)).value = Rules.partSide w h x y
+  partBegins : ∀ side part place, aSourceSide side → part ≤ side → place ≤ 65536 →
+    (Rules.partBegins (int side) (int part) (int place)).ok ∧
+    (Rules.partBegins (int side) (int part) (int place)).value = Rules.partBegins side part place
   leastSamples : ∀ w h outW outH, aSide w → aSide h → aSide outW → aSide outH →
     (Rules.leastSamples (int w) (int h) (int outW) (int outH)).ok ∧
     (Rules.leastSamples (int w) (int h) (int outW) (int outH)).value = Rules.leastSamples w h outW outH
@@ -342,45 +370,45 @@ structure Writes (outW outH bytes : Nat) (stage : Stage Nat) : Prop where
     AVIF and HEIC files need themselves. -/
 structure Memories : Prop where
   /- Still pictures. The result has any size that fits into a box, see `Request`. -/
-  png : ∀ r : Request, r.Accepted Limit.png.accepted → Reads r.bytes r (readPng r.bytes r.w r.h r.outW r.outH)
+  png : ∀ r : Request, r.Accepted Limit.png.accepted → Reads r.bytes r (readPng r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   interlacedPng : ∀ r : Request, r.Accepted Limit.png.always →
-    Reads r.bytes r (readInterlacedPng r.bytes r.w r.h r.outW r.outH)
+    Reads r.bytes r (readInterlacedPng r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   /-- By jpeg-reader.c -/
-  jpeg : ∀ r : Request, r.Accepted Limit.jpeg.always → Reads r.bytes r (readJpeg r.bytes r.w r.h r.outW r.outH)
+  jpeg : ∀ r : Request, r.Accepted Limit.jpeg.always → Reads r.bytes r (readJpeg r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   /-- With more than 128 scans -/
   rareJpeg : ∀ r : Request, r.Accepted Limit.rareJpeg.always →
-    Reads r.bytes r (readRareJpeg r.bytes r.w r.h r.outW r.outH)
-  webp : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readWebp r.bytes r.w r.h r.outW r.outH)
-  gif : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readGif r.bytes r.w r.h r.outW r.outH)
-  bmp : ∀ r : Request, r.Accepted Limit.bmp.always → Reads r.bytes r (readBmp r.bytes r.w r.h r.outW r.outH)
+    Reads r.bytes r (readRareJpeg r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
+  webp : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readWebp r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
+  gif : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readGif r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
+  bmp : ∀ r : Request, r.Accepted Limit.bmp.always → Reads r.bytes r (readBmp r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   /-- With one frame -/
-  apng : ∀ r : Request, r.Accepted Limit.apng.always → Reads r.bytes r (readApng r.bytes r.w r.h r.outW r.outH)
+  apng : ∀ r : Request, r.Accepted Limit.apng.always → Reads r.bytes r (readApng r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   /-- The strips or tiles of a TIFF file can be as large as its picture. The file needs one
       of the decoders. Its pixels have up to 16 bytes, like four samples with floating
       point. Nothing is claimed for JPEG data with a part for each sample. -/
   tiffRows : ∀ (r : Request) (partH depth : Nat), r.Accepted Limit.tiff.always →
     acceptable r.w partH Limit.tiff.always = 1 → depth ≤ 16 → ∀ decoder ∈ tiffDecoders r.bytes r.w partH depth,
-    Reads r.bytes r (readTiffRows r.bytes r.w r.h r.outW r.outH depth decoder)
+    Reads r.bytes r (readTiffRows r.bytes r.w r.h r.cutW r.cutH r.outW r.outH depth decoder)
   tiffWhole : ∀ (r : Request) (partW partH depth : Nat), r.Accepted Limit.tiff.always →
     acceptable partW partH Limit.tiff.always = 1 → depth ≤ 16 →
     ∀ decoder ∈ tiffPlanes r.bytes partW partH depth :: tiffDecoders r.bytes partW partH depth,
-    Reads r.bytes r (readTiffWhole r.bytes r.w r.h r.outW r.outH partW depth decoder)
+    Reads r.bytes r (readTiffWhole r.bytes r.w r.h r.cutW r.cutH r.outW r.outH partW depth decoder)
   /-- Strips of JPEG data that become a file -/
-  tiffJpeg : ∀ r : Request, r.Accepted Limit.tiff.always → Reads r.bytes r (readTiffJpeg r.bytes r.w r.h r.outW r.outH)
+  tiffJpeg : ∀ r : Request, r.Accepted Limit.tiff.always → Reads r.bytes r (readTiffJpeg r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   /-- Pixels from the modules for AVIF and HEIC files -/
-  pixels : ∀ r : Request, r.Accepted mostWholePixels → Reads (4 * (r.w * r.h)) r (readPixels r.w r.h r.outW r.outH)
+  pixels : ∀ r : Request, r.Accepted mostWholePixels → Reads (4 * (r.w * r.h)) r (readPixels r.w r.h r.cutW r.cutH r.outW r.outH)
   /- Animations, which are written while they are read -/
-  gifMovie : ∀ r : Request, r.Accepted Limit.gif.always → Reads r.bytes r (gifMovie r.bytes r.w r.h r.outW r.outH)
-  webpMovie : ∀ r : Request, r.Accepted Limit.webp.always → Reads r.bytes r (webpMovie r.bytes r.w r.h r.outW r.outH)
-  apngMovie : ∀ r : Request, r.Accepted Limit.apng.always → Reads r.bytes r (apngMovie r.bytes r.w r.h r.outW r.outH)
-  pixelMovie : ∀ r : Request, r.Accepted mostRarePixels → Reads (4 * (r.w * r.h)) r (pixelMovie r.w r.h r.outW r.outH)
+  gifMovie : ∀ r : Request, r.Accepted Limit.gif.always → Reads r.bytes r (gifMovie r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
+  webpMovie : ∀ r : Request, r.Accepted Limit.webp.always → Reads r.bytes r (webpMovie r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
+  apngMovie : ∀ r : Request, r.Accepted Limit.apng.always → Reads r.bytes r (apngMovie r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
+  pixelMovie : ∀ r : Request, r.Accepted mostRarePixels → Reads (4 * (r.w * r.h)) r (pixelMovie r.w r.h r.cutW r.cutH r.outW r.outH)
   /- Animations whose frames go to another module -/
   gifPictures : ∀ r : Request, r.Accepted Limit.gif.always →
-    Reads r.bytes r (gifPictures r.bytes r.w r.h r.outW r.outH)
+    Reads r.bytes r (gifPictures r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   webpPictures : ∀ r : Request, r.Accepted Limit.webp.always →
-    Reads r.bytes r (webpPictures r.bytes r.w r.h r.outW r.outH)
+    Reads r.bytes r (webpPictures r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   apngPictures : ∀ r : Request, r.Accepted Limit.apng.always →
-    Reads r.bytes r (apngPictures r.bytes r.w r.h r.outW r.outH)
+    Reads r.bytes r (apngPictures r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
   /- Files of any accepted size. No file from the simple writers for WebP and PNG is larger
      than `rawFile`. -/
   writeWebp : ∀ outW outH bytes : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →

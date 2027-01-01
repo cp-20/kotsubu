@@ -892,6 +892,8 @@ gif_picture(const uint8_t *indices, uint8_t *row, int width, int x, int w, int w
 	take_palette(colors);
 	Gif g = { .width = width, .indices = (uint8_t *) indices - GIF_FRONT, .written = written };
 	g.header.rect = (Rect) { x, top, w, h };
+	g.header.file_w = w;
+	g.header.file_h = h;
 	g.header.interlace = interlace;
 	gif_row(&g, y, row);
 }

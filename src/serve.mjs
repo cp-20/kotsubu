@@ -69,7 +69,12 @@ export function serve({ convert, heavy, cache, onError = (error, request) => con
         const own = typeof source === "function";
         if (!own && typeof source !== "string" && !(source instanceof URL)) invalid("The option source must be an address, or a function that gives a Response.");
         const vary = [], asked = name => { vary.push(name); return request.headers.get(name); }, query = new URL(request.url).searchParams;
-        if (widths) width = next(Number(query.get("w")), widths) ?? width ?? Math.max(...widths);
+        if (widths) {
+            const usual = width ?? Math.max(...widths);
+            width = next(Number(query.get("w")), widths) ?? usual;
+            // The shape stays the same for each width.
+            if (options.fit === "cover" && height) height = Math.max(1, Math.round(height * width / usual));
+        }
         if (dpr === "auto") dpr = next(Number(query.get("dpr") ?? asked("Sec-CH-DPR")), [1, 2, 3]) ?? 1;
         const settings = { ...options, ...width !== undefined && { width }, ...height !== undefined && { height }, ...dpr !== undefined && dpr !== 1 && { dpr } };
         if (!settings.format && settings.accept === undefined) {

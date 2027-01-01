@@ -261,7 +261,7 @@ for await (const { name, from, to, options, make, sizes: [small, large, most] } 
     const two = [];
     let known = from;
     for (const size of [small, large]) {
-        const { data, raw, parts, kind, w, h, width = 0 } = await make(size), values = { width, height: 0, format: to, ...options };
+        const { data, raw, parts, kind, w, h, width = 0, height = 0 } = await make(size), values = { width, height, ...height && { place: [32768, 32768] }, format: to, ...options };
         known ??= formatOf(data);
         count(`stretched: ${name}, ${size}`, known, to, raw ? 0 : data.length, to === "repacked" ? undefined : false,
             () => to === "repacked" ? repack(v, data, chosen({ effort: "small" })) : kind ? run(v, kind, data, w, h, values) : convert(v, data, known, values, raw), parts);
@@ -293,6 +293,9 @@ await addNoise(() => v, cases);
 for (const [kind, w, h, options] of cases) {
     const data = source(kind, w, h);
     count(`${kind}, ${w} × ${h}, ${JSON.stringify(options)}`, formatOf(data), options.format, data.length, false, () => run(v, kind, data, w, h, options));
+    // A part of it
+    const part = { ...options, width: 1 + own.some(w), height: 1 + own.some(h), place: [own.some(65537), own.some(65537)] };
+    count(`${kind}, ${w} × ${h}, ${JSON.stringify(part)}`, formatOf(data), options.format, data.length, false, () => run(v, kind, data, w, h, part));
 }
 
 // Requests with "auto", as the API hands them on

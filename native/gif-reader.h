@@ -77,6 +77,8 @@ typedef struct {
 	Control control;
 	Rect rect;                 /* all zero if the frame has no pixels */
 	uint32_t pixels;           /* of the rectangle */
+	/* In the file, the rectangle can be larger than the part of it on the canvas: its sides there, and where the part begins in it */
+	int file_w, file_h, left, top;
 	int interlace;
 	unsigned colors, bits;
 	uint32_t hidden;           /* the entry of the palette for the transparent color */
@@ -86,6 +88,8 @@ typedef struct {
 typedef struct {
 	int width, height;
 	uint32_t count;            /* of all pixels */
+	/* The canvas can be only a part of the one in the file: the sides of that, and where the part begins */
+	int file_w, file_h, left, top;
 	unsigned colors;           /* of the global palette */
 	uint32_t global[GIF_PALETTE];
 	uint8_t *indices;          /* the pixels of a frame as they are in the file, behind GIF_FRONT bytes */
@@ -235,6 +239,8 @@ typedef struct {
 	Rect changed;
 } GifFrame;
 
+/* The canvas of this new reader is only a part of the one in the file, and begins there at this place. Returns 0 if memory runs out. */
+int gif_part(Gif *g, int file_w, int file_h, int left, int top);
 /* Draw the next frame to g->canvas. It must be complete. Returns an HTTP
  * status, or 0. It is 413 only if memory runs out, and GIF_OTHER if a pixel
  * of a canvas for video becomes transparent. Then the file has to be read

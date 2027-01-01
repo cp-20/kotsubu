@@ -98,7 +98,8 @@ func (f *source) open(ctx context.Context, file []byte, kind Format, s settings)
 	if f.block, err = f.copyIn(ctx, make([]byte, wordBytes), file); err != nil || f.block == 0 {
 		return statusLimit, err
 	}
-	f.handle, err = call(ctx, f.readers[0], uint64(f.block+wordBytes), uint64(len(file)), uint64(s.width), uint64(s.height), uint64(f.block), uint64(s.quality))
+	width, height := s.bounds()
+	f.handle, err = call(ctx, f.readers[0], uint64(f.block+wordBytes), uint64(len(file)), width, height, uint64(f.block), uint64(s.quality))
 	if f.handle == 0 && err == nil {
 		status, err = f.word(0), f.view.err
 	}

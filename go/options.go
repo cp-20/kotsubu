@@ -74,11 +74,31 @@ const (
 	Lossy Lossless = "false"
 )
 
+// Fit tells what Width and Height mean.
+type Fit string
+
+const (
+	// Inside is the default: all of the picture is there, and one side can be shorter than its bound.
+	Inside Fit = "inside"
+	// Cover cuts off what is too much. A picture with fewer pixels doesn't grow, but still gets this shape.
+	Cover Fit = "cover"
+)
+
+// Position is a point of a picture, from 0 to 1 for each direction. {0, 0} is the corner at the top left.
+type Position struct {
+	X, Y float64
+}
+
 // Options tell how to convert a picture. The zero value of every field means its default, so nil and &Options{} are the same.
 type Options struct {
 	// The picture fits inside of Width and Height, from 1 to 8192, and keeps its proportions. 0 means no bound.
 	// Only SVG files grow.
 	Width, Height int
+	// With Cover, the picture fills Width and Height, and what is too much at two sides is cut off. It needs both of them. The default is Inside.
+	Fit Fit
+	// Position is for Cover, and tells which part stays: as in object-position of CSS, {0.3, 0.5} puts the point at 30 % of the width of the picture at 30 % of the
+	// width of the result. So that point is always in it. The default is the middle.
+	Position *Position
 	// DPR is how many pixels of the screen are in the width of one CSS pixel, from 1 to 4. Width and Height are CSS pixels then, so 360 and a DPR of 2 give
 	// up to 720 pixels. With AutoQuality, the picture only has to look good at the size in which it is shown, which takes far fewer bytes. 0 means 1.
 	DPR float64
@@ -111,6 +131,8 @@ const maxSide = 8192
 type settings struct {
 	width, height, quality int
 	format                 Format
+	// Only with Cover: where the part of the picture is, see bounds
+	place *[2]int
 	// DPR if the quality follows from it, and otherwise 0
 	dense float64
 	// The values of Effort, Colors, Lossless and CPUTime in one number
@@ -122,6 +144,14 @@ type settings struct {
 	moving *settings
 	// Only for an AVIF file of an animation: what it gets if that isn't the better choice
 	instead *settings
+}
+
+// bounds puts the place of the part that stays into the numbers for both sides: see native/options.h.
+func (s *settings) bounds() (uint64, uint64) {
+	if s.place == nil {
+		return uint64(s.width), uint64(s.height)
+	}
+	return uint64(s.width + (s.place[0]+1)<<14), uint64(s.height + (s.place[1]+1)<<14)
 }
 
 // look is the bit in ways for a quality that follows from the picture.
@@ -203,11 +233,34 @@ func (o *Options) settings(op operation) (settings, error) {
 		o = &Options{}
 	}
 	s := settings{width: o.Width, height: o.Height, quality: o.Quality, format: o.Format}
-	if op == metadata && *o != (Options{Width: o.Width, Height: o.Height, DPR: o.DPR}) {
-		return s, invalid("Metadata only knows the options Width, Height and DPR.")
+	if op == metadata && *o != (Options{Width: o.Width, Height: o.Height, Fit: o.Fit, Position: o.Position, DPR: o.DPR}) {
+		return s, invalid("Metadata only knows the options Width, Height, Fit, Position and DPR.")
 	}
 	if s.width < 0 || s.width > maxSide || s.height < 0 || s.height > maxSide {
 		return s, invalid("Width and Height must be from 1 to %d, or 0 for no bound.", maxSide)
+	}
+	switch o.Fit {
+	case "", Inside:
+		if o.Position != nil {
+			return s, invalid("Position is only for the fit Cover.")
+		}
+	case Cover:
+		if s.width == 0 || s.height == 0 {
+			return s, invalid("With the fit Cover, the picture needs a Width and a Height.")
+		}
+		if s.format == SVG {
+			return s, invalid("A drawing stays whole, so the fit Cover needs another format than SVG.")
+		}
+		p := Position{0.5, 0.5}
+		if o.Position != nil {
+			p = *o.Position
+		}
+		if !(p.X >= 0 && p.X <= 1 && p.Y >= 0 && p.Y <= 1) {
+			return s, invalid("The numbers of Position must be from 0 to 1.")
+		}
+		s.place = &[2]int{int(math.Floor(65536*p.X + 0.5)), int(math.Floor(65536*p.Y + 0.5))}
+	default:
+		return s, invalid("Unknown value for Fit: %q. Expected one of %q.", o.Fit, []Fit{Inside, Cover})
 	}
 	auto := s.quality == 0 || s.quality == AutoQuality
 	if o.DPR != 0 {
@@ -215,10 +268,14 @@ func (o *Options) settings(op operation) (settings, error) {
 			return s, invalid("DPR must be from 1 to 4, or 0 for 1.")
 		}
 		// No side is longer than maxSide, so the screen counts as less dense then.
-		dense := 0.0
+		dense, most := 0.0, o.DPR
+		// The shape for Cover has to stay, so both sides get as many pixels then.
+		if s.place != nil {
+			most = min(most, maxSide/float64(s.width), maxSide/float64(s.height))
+		}
 		for _, side := range []*int{&s.width, &s.height} {
 			if *side > 0 {
-				all := min(maxSide, int(math.Floor(float64(*side)*o.DPR+0.5)))
+				all := min(maxSide, int(math.Floor(float64(*side)*most+0.5)))
 				dense = max(dense, float64(all)/float64(*side))
 				*side = all
 			}

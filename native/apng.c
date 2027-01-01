@@ -376,8 +376,8 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 		return 422;
 	if (w > 8192 || h > 8192 || !acceptable(w, h, MOST_RARE_PIXELS))
 		return 413;
-	a->w = w;
-	a->h = h;
+	a->w = a->file_w = w;
+	a->h = a->file_h = h;
 	only_proof(__CPROVER_assert((uint32_t) a->w == w && (uint32_t) a->h == h, "the canvas has the right size");)
 	const int orientation = png_orientation(data, size), status = read_profile(a);
 	a->orientation = orientation ? orientation : 1;
@@ -536,7 +536,7 @@ PROMISE(
 	if (c.n != 26)
 		return 0;
 	const uint8_t *const p = a->data + c.at;
-	const uint32_t w = big32(p + 4), h = big32(p + 8), x = big32(p + 12), y = big32(p + 16), across = a->w, down = a->h;
+	const uint32_t w = big32(p + 4), h = big32(p + 8), x = big32(p + 12), y = big32(p + 16), across = a->file_w, down = a->file_h;
 	const unsigned time = big16(p + 20), unit = big16(p + 22);
 	only_proof(__CPROVER_assert(a->png.walk.ended || (a->png.walk.frame == c.at - 8 && apng_says_counts(p - 8, x, y, w, h, p[24])), "this is what the file says about the frame");)
 	if (!w || w > across || x > across - w || !h || h > down || y > down - h)
@@ -568,6 +568,10 @@ apng_next(Animation *a, int *duration)
 	profile_free(&still.profile);
 	if (!status && (still.width != f.rect.w || still.height != f.rect.h))
 		status = 422;
+	const Rect place = f.rect;
+	f.rect = on_canvas(a, place);
+	if (!status && (f.rect.w != place.w || f.rect.h != place.h))
+		keep_part((uint32_t *) still.frame, place.w, (Rect) { f.rect.x + a->left - place.x, f.rect.y + a->top - place.y, f.rect.w, f.rect.h });
 	if (a->marks)
 		clear_marks(a, a->gone ? rect_join(a->last, f.rect) : f.rect);
 	remove_last(a);

@@ -1439,8 +1439,15 @@ PROMISE(
 	}
 }
 
-void
-resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
+/* Add rows that have nothing but the source. */
+static void
+add_source(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
+PROMISE(
+	needs(FILTER(f) && SOURCE_ROWS(rows, stride, count, f->w) && FILTER_RESULT(f, out))
+	writes(whole(out), FILTER_CHANGES(f))
+	gives(FILTER_STATE(f))
+	REPEATS_FED(f, rows, stride, count)
+)
 {
 	const int left = f->h - f->fed, n = count < left ? count : left;
 	if (n <= 0)
@@ -1457,11 +1464,25 @@ resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *o
 		copy_rows(f, rows, stride, n, out);
 }
 
+void
+resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
+{
+	if (f->left | f->skip) {
+		const int above = count < f->skip ? count : f->skip;
+		f->skip -= above;
+		if (above == count)
+			return;
+		rows += rows_offset(above, count - above, count, stride) + 4 * f->left;
+		count -= above;
+	}
+	add_source(f, rows, stride, count, out);
+}
+
 /* Go back to the first row. */
 static void
 restart(Filter *f)
 PROMISE(
-	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && (f->way != WAY_LANCZOS || FILTER_STRIPS(f)) && FILTER_REPEATS(f) && FILTER_KEPT(f))
+	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && f->skip >= 0 && FILTER_CHOICE(f) && (f->way != WAY_LANCZOS || FILTER_STRIPS(f)) && FILTER_REPEATS(f) && FILTER_KEPT(f))
 	writes(f->fed, f->next, f->done, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed; f->way == WAY_LANCZOS: STRIPS_CHANGES(f->strips); REPEATS_CHANGE(f))
 	gives(FILTER_STATE(f) && f->fed == 0)
 )
@@ -1479,7 +1500,7 @@ resize_frame(Filter *f, const uint8_t *pixels, uint8_t *out)
 {
 	restart(f);
 	(void) picture_size(f->w, f->h);
-	resize_rows(f, pixels, 4 * f->w, f->h, out);
+	add_source(f, pixels, 4 * f->w, f->h, out);
 }
 
 /* ---- Updates ---- */
@@ -1514,7 +1535,7 @@ resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 		/* The last row ends before the picture does. */
 		(void) picture_size(f->w, f->h);
 		inside(from.start, n - 1, f->h - 1, stride);
-		resize_rows(f, pixels + product(from.start, stride), stride, n, picture);
+		add_source(f, pixels + product(from.start, stride), stride, n, picture);
 	}
 	f->update = 0;
 	all_columns(f);
@@ -1524,7 +1545,7 @@ resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 /* ---- Memory ---- */
 
 /* What the proofs have to know about a filter without buffers */
-#define NEW_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIDES(f) && (f)->columns == NULL && (f)->held == NULL && \
+#define NEW_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIDES(f) && (f)->left == 0 && (f)->skip == 0 && (f)->columns == NULL && (f)->held == NULL && \
 	(f)->sums == NULL && (f)->repeats == NULL)
 
 static int

@@ -81,6 +81,18 @@ fit_height(int w, int h, int x, int y)
 }
 
 static inline int
+part_side(int w, int h, int x, int y)
+{
+	return w * y <= h * x ? w : larger(1, (2 * h * x + y) / (2 * y));
+}
+
+static inline int
+part_begins(int side, int part, int place)
+{
+	return ((side - part) * place + 32768) / 65536;
+}
+
+static inline int
 least_samples(int w, int h, int out_w, int out_h)
 {
 	return larger((8 * out_w - 1) / w + 1, (8 * out_h - 1) / h + 1);

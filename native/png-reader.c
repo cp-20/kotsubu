@@ -3020,6 +3020,7 @@ PROMISE(
 	r->orientation = png_orientation(img->src, img->len);
 	const int orientation = r->orientation ? r->orientation : 1;
 	img->transpose = orientation >= 5;
+	img->orientation = orientation;
 	if (dimensions_limit(img, r->w, r->h, MOST_PNG_PIXELS))
 		return 413;
 	/* The largest ones are only for small results. */
@@ -3027,6 +3028,8 @@ PROMISE(
 		return 413;
 	describe_rows(r);
 	r->resizing = (r->w > CANVAS || r->h > CANVAS) && (img->resized || orientation != 1);
+	r->cut = img->cut;
+	r->resizing |= r->cut;
 	r->ring = r->resizing || r->interlaced;
 	return 0;
 }
@@ -3036,22 +3039,53 @@ PROMISE(
 #define prepare(...) PNG_HANDOFF(prepare, r->alpha, __VA_ARGS__)
 #endif
 
+/* Get a canvas for the part of the picture that stays, and something that fills it. Proof: separate */
+static int
+start_part(const PngReader *r, Image *img)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && IMAGE_EMPTY(img) && STAYS_IN(img, r->full_w, r->full_h))
+	needs(r->full_w <= MOST_SAMPLES && r->full_h <= MOST_SAMPLES)
+	writes(pointer(img->frame), pointer(img->filter), heap)
+	gives(returned ? missing(img->frame) && missing(img->filter) : FILTER(img->filter) && PRODUCT(img->part.w, img->part.h) <= 1 << 26 && object(img->frame, 4 * PRODUCT(img->part.w, img->part.h)) &&
+		img->filter->out_w == img->part.w && img->filter->out_h == img->part.h && FILTER_ACROSS(img->filter) <= r->full_w)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
+)
+{
+	const Rect part = img->part;
+	img->filter = resize_new(part.w, part.h, part.w, part.h, 1, r->alpha, 0, 0, KERNEL_AREA);
+	img->frame = malloc(picture_size(part.w, part.h));
+	if (!img->filter || !img->frame) {
+		resize_free(img->filter);
+		free(img->frame);
+		img->filter = NULL;
+		img->frame = NULL;
+		return 413;
+	}
+	resize_part(img->filter, part.x, part.y);
+	return 0;
+}
+
 /* Get the frame, and the resizer which fills it. */
 static int
-start_filter(const PngReader *r, Image *img)
+start_filter(PngReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->full_h >= 1 && r->full_h <= 8192)
 	needs(object(img, sizeof(Image)) && IMAGE_EMPTY(img) && SIDES(img))
-	needs(img->width != r->full_w || img->height != r->full_h || r->orientation > 1)
-	needs(PNG_SIZES(r, img))
-	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
-	gives(returned ? points(img->frame, NULL) : FRAME(img))
+	needs(img->cut || img->width != r->full_w || img->height != r->full_h || r->orientation > 1)
+	needs(PNG_SIZES(r, img) && STAYS_IN(img, r->full_w, r->full_h))
+	writes(r->kept, img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
+	/* A part that is kept isn't the result yet, see finish_part(). */
+	gives(returned ? points(img->frame, NULL) : r->kept ? img->cut && object(img->frame, 4 * PRODUCT(img->part.w, img->part.h)) : FRAME(img))
 	gives(!returned || points(img->filter, NULL))
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	PNG_FILTER(gives, img->filter, !returned)
-	gives(returned || (img->filter->w == r->full_w && PRODUCT(img->filter->out_w, img->filter->out_h) == RESULT_PIXELS(img)))
+	gives(returned || (FILTER_ACROSS(img->filter) <= r->full_w && PRODUCT(img->filter->out_w, img->filter->out_h) == (r->kept ? PRODUCT(img->part.w, img->part.h) : RESULT_PIXELS(img))))
 )
 {
+	/* A small part goes to a canvas of its own, as a file with nothing else would do. */
+	r->kept = img->cut && ((!img->resized && r->orientation <= 1) || (img->part.w <= CANVAS && img->part.h <= CANVAS));
+	if (r->kept)
+		return start_part(r, img);
 	img->kernel = KERNEL_AREA;
 	const int status = prepare(img, r->full_w, r->full_h, r->orientation ? r->orientation : 1, r->alpha);
 	if (status) {
@@ -3298,7 +3332,7 @@ resize_last_pass(const PngReader *r, Filter *f, uint8_t *frame, int place, unsig
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_RING(r) && place >= 0 && count >= 0 && count <= PNG_ROWS && place <= PNG_ROWS - count)
 	needs(PNG_PIXELS(r) && PNG_ON_CANVAS(r))
-	needs(FILTER(f) && f->w == r->full_w && FILTER_RESULT(f, frame))
+	needs(FILTER(f) && FILTER_ACROSS(f) <= r->full_w && FILTER_RESULT(f, frame))
 	writes(whole(frame), FILTER_CHANGES(f))
 	gives(FILTER_STATE(f))
 )
@@ -3350,7 +3384,7 @@ PROMISE(
 	needs(r->direct ? r->lines == NULL : object(r->lines, 2 * (r->full_stride + SLACK)))
 	needs(r->resizing || (r->interlaced && f == NULL && frame == NULL))
 	PNG_FILTER(needs, f, r->resizing)
-	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
+	needs(!r->resizing || (FILTER_ACROSS(f) <= r->full_w && FILTER_RESULT(f, frame)))
 	needs(!r->interlaced || (PNG_LARGE(r) && PNG_ON_CANVAS(r)))
 	writes(PNG_PASS_CHANGES(r), drawn, r->left, r->y, r->waiting, r->again; IF_ANY(r->lines); r->interlaced: whole(r->canvas); IF_ANY(frame); FILTER_PARTS(1, f))
 	gives(PNG_FILLED(r) && PNG_STAYS(r, before))
@@ -3419,7 +3453,7 @@ PROMISE(
 	needs(PNG_WITHIN(r, src, len) && (r->left < r->stride || PNG_OFFERED(r, src, len))) \
 	needs(r->resizing || (f == NULL && frame == NULL)) \
 	PNG_FILTER(needs, f, r->resizing) \
-	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
+	needs(!r->resizing || (FILTER_ACROSS(f) <= r->full_w && FILTER_RESULT(f, frame)))
 #define PNG_FED(r) r->pos, r->fed, r->broken, r->z->follows, PNG_CHANGES(r), PNG_PASS_CHANGES(r), drawn; IF_ANY(r->lines); IF_ANY(r->canvas)
 
 #ifdef CBMC
@@ -3498,7 +3532,12 @@ PROMISE(
 		keeps(!r->resizing || FILTER_STATE(f))
 		lessens(status == RING_FULL, LAST_PASS - r->pass, r->left, r->waiting || r->again)
 	)
+	{
 		status = feed_ring(r, f, frame, src, len);
+		/* Nobody needs the rows below the part. */
+		if (r->cut && f->fed == f->h)
+			return 0;
+	}
 	return status;
 }
 #ifdef CBMC
@@ -3509,11 +3548,11 @@ PROMISE(
 
 /* Are all pixels of the canvas opaque? */
 static int
-canvas_opaque(const PngReader *r, size_t size)
+canvas_opaque(const uint8_t *pixels, size_t size)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && size % 4 == 0 && size <= 1 << 28 && object(r->pixels, size))
+	needs(size % 4 == 0 && size <= 1 << 28 && object(pixels, size))
 	writes()
-	gives(!returned || whichever(any_canvas_byte, (int) size, any_canvas_byte % 4 != 3 || r->pixels[any_canvas_byte] == 255))
+	gives(!returned || whichever(any_canvas_byte, (int) size, any_canvas_byte % 4 != 3 || pixels[any_canvas_byte] == 255))
 )
 {
 	vec all = wasm_i32x4_splat(-1);
@@ -3522,10 +3561,10 @@ PROMISE(
 	LOOP(
 		writes(i, all)
 		keeps(i <= size && i % 16 == 0)
-		keeps(whichever(any_canvas_byte, (int) i, PNG_ONLY_BITS_OF(((const uint8_t *) &all)[any_canvas_byte % 16], r->pixels[any_canvas_byte])))
+		keeps(whichever(any_canvas_byte, (int) i, PNG_ONLY_BITS_OF(((const uint8_t *) &all)[any_canvas_byte % 16], pixels[any_canvas_byte])))
 		lessens(size - i)
 	)
-		all = wasm_v128_and(all, wasm_v128_load(r->pixels + i));
+		all = wasm_v128_and(all, wasm_v128_load(pixels + i));
 	int alpha = 255;
 	only_proof(const int from = (int) i;)
 	WIDE_LOOP
@@ -3533,11 +3572,31 @@ PROMISE(
 	LOOP(
 		writes(i, alpha)
 		keeps(i <= size && i % 4 == 0 && i >= (size_t) from && alpha >= 0 && alpha <= 255)
-		keeps(whichever(any_canvas_byte, (int) i, any_canvas_byte < from || any_canvas_byte % 4 != 3 || PNG_ONLY_BITS_OF(alpha, r->pixels[any_canvas_byte])))
+		keeps(whichever(any_canvas_byte, (int) i, any_canvas_byte < from || any_canvas_byte % 4 != 3 || PNG_ONLY_BITS_OF(alpha, pixels[any_canvas_byte])))
 		lessens(size - i)
 	)
-		alpha &= r->pixels[i + 3];
+		alpha &= pixels[i + 3];
 	return alpha == 255 && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_or(all, wasm_i32x4_splat(0xffffff)), wasm_i32x4_splat(-1)));
+}
+
+/* Make the frame from a canvas that has only the part that stays. */
+static int
+finish_part(const PngReader *r, Image *img)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && SIDES(img) && missing(img->scratch) && ANY_FILTER(img->filter) && STAYS_IN(img, r->full_w, r->full_h))
+	needs(r->full_w <= MOST_SAMPLES && r->full_h <= MOST_SAMPLES && PRODUCT(img->part.w, img->part.h) >= 1 && PRODUCT(img->part.w, img->part.h) <= 1 << 26 && object(img->frame, 4 * PRODUCT(img->part.w, img->part.h)))
+	writes(img->width, img->height, img->kernel, img->cut, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
+	frees(FILTER_MEMORY(img->filter))
+	gives(ANY_FILTER(img->filter) && ANY_BLOCK(img->scratch) && (returned ? img->frame == NULL : FRAME(img)))
+)
+{
+	const Rect part = img->part;
+	resize_free(img->filter);
+	img->filter = NULL;
+	img->scratch = img->frame;
+	img->frame = NULL;
+	img->cut = 0;
+	return from_pixels(img, part.w, part.h, r->orientation ? r->orientation : 1, r->alpha && !canvas_opaque(img->scratch, picture_size(part.w, part.h)));
 }
 
 #ifdef CBMC
@@ -3560,7 +3619,7 @@ PROMISE(
 {
 	const size_t size = picture_size(r->full_w, r->full_h);
 	/* Opaque pictures often have an alpha channel. */
-	const int alpha = r->alpha && !canvas_opaque(r, size);
+	const int alpha = r->alpha && !canvas_opaque(r->pixels, size);
 #ifdef CBMC
 	__CPROVER_assert(alpha || !r->alpha || whichever(any_canvas_byte, (int) size, any_canvas_byte % 4 != 3 || r->pixels[any_canvas_byte] == 255),
 		"only pictures without a transparent pixel are opaque");
@@ -3603,6 +3662,8 @@ PROMISE(
 		"the answer at the last chunk");
 	__CPROVER_assert(status || png_says_done(r->said, r->ring, r->interlaced), "all rows are where they belong");
 #endif
+	if (!status && r->kept)
+		return finish_part(r, img);
 	if (status || r->resizing)
 		return status;
 	if (r->interlaced) {

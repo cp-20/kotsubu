@@ -96,7 +96,7 @@ typedef struct {
  * the last one, this is a row that never arrives. */
 #define PLANE_STATE(p) ((p)->done >= 0 && (p)->done <= (p)->h && (p)->window.start >= 0 && \
 	(p)->window.start < (p)->window.end && (p)->window.end - (p)->window.start <= PLANE_WINDOW(p) && \
-	(p)->window.end <= (p)->y.from + 1 && ((p)->done < (p)->h || (p)->window.start == (p)->y.from) && \
+	(p)->window.end <= (p)->y.from + 1 && ((p)->done < (p)->h ? (p)->window.end <= (p)->y.from : (p)->window.start == (p)->y.from) && \
 	(!(p)->copy || (p)->window.start == (p)->done))
 #define PLANE_WINDOW(p) ((p)->copy ? 1 : 2 * (p)->down.pairs)
 
@@ -147,13 +147,13 @@ PROMISE(
 	gives(returned == p->window.start)
 );
 /* Finish what depends on rows before `end` only. rows starts with row
- * `first`. Up to 15 bytes behind each row are read, and one more row. After
+ * `first`. Up to 15 bytes behind each row are read, and one more row, whose bytes don't count. After
  * this, less rows are necessary than plane_window() says. */
 void plane_rows(Plane *p, const uint8_t *rows, size_t stride, int first, int end)
 PROMISE(
 	needs(PLANE(p) && PLANE_OUT(p) && first >= 0 && first <= p->window.start && first <= end && end <= p->y.from)
 	needs(stride >= p->from + 15 && stride <= 1 << 16 && PRODUCT(end - first + 1, stride) <= 1 << 30)
-	needs(object(rows, PRODUCT(end - first + 1, stride)))
+	needs(object(rows, PRODUCT(end - first, stride) + p->from + 15))
 	writes(p->done, p->window, whole(p->out); IF_ANY(p->sums); IF_ANY(p->lines))
 	gives(PLANE_STATE(p) && end < p->window.end)
 );

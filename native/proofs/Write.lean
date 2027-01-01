@@ -69,6 +69,8 @@ def header : String :=
   function "bounded" ["side", "bound"] (bounded side (name "bound")) ++
   function "fit_width" ["w", "h", "x", "y"] (fitWidth w h x y) ++
   function "fit_height" ["w", "h", "x", "y"] (fitHeight w h x y) ++
+  function "part_side" ["w", "h", "x", "y"] (partSide w h x y) ++
+  function "part_begins" ["side", "part", "place"] (partBegins side (name "part") (name "place")) ++
   function "least_samples" ["w", "h", "out_w", "out_h"] (leastSamples w h outW outH) ++
   function "next_samples" ["least"] (nextSamples (name "least")) ++
   function "reduced" ["side", "samples"] (reduced side samples) ++
@@ -268,6 +270,7 @@ def script : String :=
   exported "bounded" ["side", "bound"] (bounded (given "side") (given "bound")) ++
   exported "fitWidth" ["w", "h", "x", "y"] (fitWidth w h x y) ++
   exported "fitHeight" ["w", "h", "x", "y"] (fitHeight w h x y) ++
+  exported "partSide" ["w", "h", "x", "y"] (partSide w h x y) ++
   exported "replaces" ["current", "offer"] (replaces (given "current") (given "offer"))
 
 /-- What a test has to know about a plan, and its entries with a name: how many blocks, and how large they are -/
@@ -287,9 +290,10 @@ def choices (name : String) (parameters : List String) (all : List (Stage (Entry
 def plans : String :=
   let given (n : String) : Entry Script := { value := given n }
   let n := given "n"; let w := given "w"; let h := given "h"; let x := given "outW"; let y := given "outH"
+  let cutW := given "cutW"; let cutH := given "cutH"
   let bytes := given "bytes"; let partW := given "partW"; let partH := given "partH"; let depth := given "depth"
   let left := given "leftNumber"; let room := given "leftBytes"
-  let sides := ["w", "h", "outW", "outH"]
+  let sides := ["w", "h", "cutW", "cutH", "outW", "outH"]
   let file (f : String) := plan f ("n" :: sides)
   let writer (f : String) := plan f ["outW", "outH", "bytes"]
   let row (l : Limit) := s!"\n    \"{l.kind}\": \{ always: {l.always}, accepted: {l.accepted} },"
@@ -301,27 +305,27 @@ def plans : String :=
   "\nfunction stage(leftNumber, leftBytes, largest, most, ...entries) {\n    const needs = " ++
   (enough left room (given "largest") (given "most")).value.code.text ++
   ";\n    return { leftNumber, leftBytes, largest, most, needs, entries };\n}\n" ++
-  file "readPng" (readPng n w h x y) ++
-  file "readInterlacedPng" (readInterlacedPng n w h x y) ++
-  file "readJpeg" (readJpeg n w h x y) ++
-  file "readRareJpeg" (readRareJpeg n w h x y) ++
-  file "readWebp" (readWebp n w h x y) ++
-  file "readGif" (readGif n w h x y) ++
-  file "readBmp" (readBmp n w h x y) ++
-  file "readApng" (readApng n w h x y) ++
+  file "readPng" (readPng n w h cutW cutH x y) ++
+  file "readInterlacedPng" (readInterlacedPng n w h cutW cutH x y) ++
+  file "readJpeg" (readJpeg n w h cutW cutH x y) ++
+  file "readRareJpeg" (readRareJpeg n w h cutW cutH x y) ++
+  file "readWebp" (readWebp n w h cutW cutH x y) ++
+  file "readGif" (readGif n w h cutW cutH x y) ++
+  file "readBmp" (readBmp n w h cutW cutH x y) ++
+  file "readApng" (readApng n w h cutW cutH x y) ++
   choices "readTiffRows" ("n" :: sides ++ ["partW", "partH", "depth"])
-    ((tiffDecoders n partW partH depth).map (readTiffRows n w h x y depth)) ++
+    ((tiffDecoders n partW partH depth).map (readTiffRows n w h cutW cutH x y depth)) ++
   choices "readTiffWhole" ("n" :: sides ++ ["partW", "partH", "depth"])
-    ((tiffPlanes n partW partH depth :: tiffDecoders n partW partH depth).map (readTiffWhole n w h x y partW depth)) ++
-  file "readTiffJpeg" (readTiffJpeg n w h x y) ++
-  plan "readPixels" sides (readPixels w h x y) ++
-  file "gifMovie" (gifMovie n w h x y) ++
-  file "webpMovie" (webpMovie n w h x y) ++
-  file "apngMovie" (apngMovie n w h x y) ++
-  plan "pixelMovie" sides (pixelMovie w h x y) ++
-  file "gifPictures" (gifPictures n w h x y) ++
-  file "webpPictures" (webpPictures n w h x y) ++
-  file "apngPictures" (apngPictures n w h x y) ++
+    ((tiffPlanes n partW partH depth :: tiffDecoders n partW partH depth).map (readTiffWhole n w h cutW cutH x y partW depth)) ++
+  file "readTiffJpeg" (readTiffJpeg n w h cutW cutH x y) ++
+  plan "readPixels" sides (readPixels w h cutW cutH x y) ++
+  file "gifMovie" (gifMovie n w h cutW cutH x y) ++
+  file "webpMovie" (webpMovie n w h cutW cutH x y) ++
+  file "apngMovie" (apngMovie n w h cutW cutH x y) ++
+  plan "pixelMovie" sides (pixelMovie w h cutW cutH x y) ++
+  file "gifPictures" (gifPictures n w h cutW cutH x y) ++
+  file "webpPictures" (webpPictures n w h cutW cutH x y) ++
+  file "apngPictures" (apngPictures n w h cutW cutH x y) ++
   exported "rawFile" ["outW", "outH"] (rawFile x y).value ++
   writer "writeWebp" (writeWebp x y bytes) ++
   writer "writePng" (writePng x y bytes) ++

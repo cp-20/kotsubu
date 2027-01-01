@@ -41,3 +41,21 @@ test("every width of a panorama", async () => {
         }
     }
 });
+
+test("a part of a panorama, also behind its first 8192 pixels", async () => {
+    const w = 9000, h = 120, pixels = Buffer.alloc(3 * w * h).map((_, i) => { const x = Math.floor(i / 3) % w; return [x / 36, 255 - x / 36, 128][i % 3]; });
+    for (const [chromaSubsampling, progressive] of [["4:2:0", false], ["4:4:4", false], ["4:2:0", true]]) {
+        const file = await sharp(pixels, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 95, chromaSubsampling, progressive }).toBuffer();
+        for (const at of [0, 0.3, 0.97, 1]) for (const [width, height] of [[240, 60], [200, 40], [60, 60], [1000, 30], [13, 15]]) {
+            const { data, ...sides } = await convert(file, { width, height, fit: "cover", position: { x: at }, format: "png" }), part = Math.min(w, h * width / height), left = (w - part) * at;
+            assert.deepEqual([sides.width, sides.height], [width, height]);
+            const { data: p } = await sharp(data).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+            for (let x = 0; x < width; x++) {
+                const i = 3 * ((height >> 1) * width + x), color = (left + (x + .5) / width * part) / 36;
+                assert(Math.abs(p[i] - color) < 5 && Math.abs(p[i + 1] - 255 + color) < 5, `${chromaSubsampling} to ${width} × ${height} at ${at}, column ${x}: ${p[i]}, not ${color}`);
+            }
+        }
+    }
+    // The limit is about the part that stays.
+    await assert.rejects(convert(flatJpeg(10000, 400, {}), { width: 300, height: 300, fit: "cover" }), half);
+});

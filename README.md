@@ -73,7 +73,7 @@ await writeFile("thumbnail.webp", image.data);
 console.log(image.width, image.height, image.frames);
 ```
 
-This fits the image inside 128 × 128 without cropping or enlarging the
+This fits the image inside 128 × 128 without cutting anything off or enlarging the
 raster. An animated GIF stays animated. The default is WebP with the quality that this picture needs to
 look good, and no more bytes than that takes. To keep small details, too, set `quality: 90`: then a WebP file is about 1.7 times as large.
 Below 100, a WebP file can lose some of them, and an animation can leave out small
@@ -86,6 +86,9 @@ For the web, let Kotsubu pick the smallest format that the browser shows, such a
 
 Phones and most laptops have two or three pixels for each CSS pixel. For them, add `dpr`: `{ width: 400, dpr: 2 }` gives up to 800 pixels, and only what one sees at a
 width of 400. Photos then take about half the bytes. [When to use it](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#dense-screens)
+
+For a banner, or for tiles of one shape, cut off what is too much: `{ width: 1200, height: 400, fit: "cover", position: { y: 0.3 } }`. People's heads are rarely in the
+middle, so `y: 0.3` keeps a bit more of the upper part. [How to choose the place](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#cut-to-a-shape)
 
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,

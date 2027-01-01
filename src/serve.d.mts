@@ -42,7 +42,7 @@ export interface PictureOptions extends Omit<ConvertOptions, "format" | "dpr"> {
     /** Without it, the formats of the header Accept count. */
     format?: OutputFormat;
     accept?: Accept;
-    /** The widths that visitors can choose with ?w=…: they get the next larger one. */
+    /** The widths that visitors can choose with ?w=…: they get the next larger one. With fit "cover", the height follows, so the shape stays. */
     widths?: readonly number[];
     /** Pixels of the screen for each one of the page: a number, or "auto" for ?dpr=… and the header Sec-CH-DPR, which become 1, 2 or 3. */
     dpr?: number | "auto";

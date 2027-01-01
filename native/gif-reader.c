@@ -97,7 +97,7 @@ gif_new(const uint8_t *data, size_t size, int w, int h, GifPixels pixels)
 	Gif *const g = calloc(1, planned_constant(sizeof(*g), PLAN_GIF));
 	if (!g)
 		return NULL;
-	*g = (Gif) { .width = w, .height = h, .count = count, .colors = 2, .pixels = pixels == GIF_SHARED_RGBA ? GIF_SHARED : pixels, .rgba = rgba, .empty = 1, .position = 13 };
+	*g = (Gif) { .width = w, .height = h, .file_w = w, .file_h = h, .count = count, .colors = 2, .pixels = pixels == GIF_SHARED_RGBA ? GIF_SHARED : pixels, .rgba = rgba, .empty = 1, .position = 13 };
 	walk_begin(data, size);
 	const unsigned colors = size >= 13 && data[10] & 128 ? 2 << (data[10] & 7) : 0;
 	if (colors && size >= 13 + 3 * colors) {
@@ -116,6 +116,20 @@ gif_new(const uint8_t *data, size_t size, int w, int h, GifPixels pixels)
 	}
 	gif_says_place(g);
 	return g;
+}
+
+int
+gif_part(Gif *g, int file_w, int file_h, int left, int top)
+{
+	/* A frame can have as many pixels as the canvas in the file. */
+	const uint32_t count = product(file_h, file_w);
+	free(g->indices);
+	g->indices = malloc(planned(GIF_FRONT + count + GIF_MORE, PLAN_GIF_INDICES(count)));
+	g->file_w = file_w;
+	g->file_h = file_h;
+	g->left = left;
+	g->top = top;
+	return g->indices != NULL;
 }
 
 void
@@ -241,7 +255,8 @@ PROMISE(
 	const Rect r = g->header.rect;
 	if (y < r.y || y >= r.y + r.h)
 		return (Span) { 0 };
-	const uint32_t at = line_start(data_row(y - r.y, r.h, g->header.interlace), r.h, r.w);
+	const Header *const h = &g->header;
+	const uint32_t at = line_start(data_row(y - r.y + h->top, h->file_h, h->interlace), h->file_h, h->file_w) + h->left;
 	if (at >= g->written)
 		return (Span) { 0 };
 	const uint32_t left = g->written - at;
@@ -959,7 +974,7 @@ PROMISE(
 	walk_block(data, size);
 	const uint8_t *const p = data + at;
 	const Rect r = { little(p + 1), little(p + 3), little(p + 5), little(p + 7) };
-	if (r.x + r.w > g->width || r.y + r.h > g->height)
+	if (r.x + r.w > g->file_w || r.y + r.h > g->file_h)
 		return 422;
 	h->interlace = p[9] & 64;
 	h->colors = g->colors;
@@ -979,7 +994,8 @@ PROMISE(
 	}
 	h->bits = data[at];
 	h->data = at + 1;
-	if (rect_empty(r)) {
+	const Rect part = rect_inside((Rect) { r.x - g->left, r.y - g->top, r.w, r.h }, g->width, g->height);
+	if (rect_empty(r) || rect_empty(part)) {
 		/* Such an image only takes its time. */
 		h->control.disposal = KEEP;
 		return 0;
@@ -987,12 +1003,17 @@ PROMISE(
 	if (h->bits < 1 || h->bits > LZW_INDEX)
 		return 422;
 	/* No more than the canvas has */
-	inside(r.y, r.h, g->height, g->width);
-	exchanged(r.h, g->width);
-	inside(r.x, r.w, g->width, r.h);
+	inside(r.y, r.h, g->file_h, g->file_w);
+	exchanged(r.h, g->file_w);
+	inside(r.x, r.w, g->file_w, r.h);
 	exchanged(r.w, r.h);
-	h->rect = r;
-	h->pixels = product(r.h, r.w);
+	h->rect = part;
+	h->file_w = r.w;
+	h->file_h = r.h;
+	h->left = part.x + g->left - r.x;
+	h->top = part.y + g->top - r.y;
+	/* Nobody needs the rows below the part. */
+	h->pixels = product(h->interlace ? r.h : h->top + part.h, r.w);
 	return 0;
 }
 
@@ -1927,6 +1948,15 @@ gif_colors(const Gif *g)
 	for (uint32_t i = 0; i < g->written; i++)
 	COUNTS(i, g->written, whole(used))
 		used[g->indices[GIF_FRONT + i]] = 1;
+	if (g->file_w != g->width || g->file_h != g->height) {
+		/* Only the part that stays counts. */
+		memset(used, 0, sizeof(used));
+		for (int y = 0; y < g->height; y++) LOOP() {
+			const Span row = row_indices(g, y);
+			for (int i = row.start; i < row.end; i++) LOOP()
+				used[g->indices[i]] = 1;
+		}
+	}
 	for (int i = 0; i < COLORS; i++)
 	COUNTS(i, COLORS, n)
 	{

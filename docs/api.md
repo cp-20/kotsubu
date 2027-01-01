@@ -52,7 +52,7 @@ longer.
 
 ### Options
 
-All options are optional. The first five are usually enough. An unknown key or value causes
+All options are optional. Most pages only need `width`, `height`, `accept` and sometimes `fit`. An unknown key or value causes
 `INVALID_OPTIONS`.
 
 | Field | Accepted values | Default |
@@ -60,6 +60,8 @@ All options are optional. The first five are usually enough. An unknown key or v
 | `width` | Integer from 1 to 8192. Maximum display width in pixels. | Unbounded within codec limits |
 | `height` | Integer from 1 to 8192. Maximum display height in pixels. | Unbounded within codec limits |
 | `dpr` | Number from 1 to 4. How many pixels of the screen are in the width of one CSS pixel. `width` and `height` [are CSS pixels then](#dense-screens). | 1 |
+| `fit` | `"inside"` keeps all of the picture. `"cover"` [cuts off what is too much](#cut-to-a-shape), so that it has the shape of `width` and `height`, which both have to be there. | `"inside"` |
+| `position` | `{ x, y }` with numbers from 0 to 1, for `fit: "cover"`: [which part stays](#cut-to-a-shape) | `{ x: 0.5, y: 0.5 }`, the middle |
 | `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"`, or `"auto"` for [the smallest one](#the-smallest-format) | `"webp"`, or `"auto"` with `accept` |
 | `accept` | For the format `"auto"`: the `Accept` header of a request, or a list of formats. | WebP, JPEG and PNG |
 | `quality` | Integer from 1 to 100, or `"auto"` for [what each picture needs](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `"auto"` |
@@ -68,11 +70,11 @@ All options are optional. The first five are usually enough. An unknown key or v
 | `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
 | `lossless` | `"auto"`, `true`, `false`. Whether a WebP file keeps the exact pixels. PNG only takes `"auto"` and `true`, all others only `"auto"`. | `"auto"` |
 
-The result fits inside the box and keeps the aspect ratio. If a raster image gets
+Without `fit`, the result fits inside the box and keeps the aspect ratio. If a raster image gets
 smaller, one side fills its bound, and the other one is rounded down to a whole
 pixel, with a minimum of one pixel. Either bound can be omitted. Raster images never
 grow. An SVG with only a `viewBox` and no explicit size can render above its
-intrinsic size. There is no crop option. The bounds don't apply if `optimize`
+intrinsic size. The bounds don't apply if `optimize`
 returns the original, a repacked JPEG file or a vector.
 
 ### Which option to change
@@ -80,6 +82,7 @@ returns the original, a repacked JPEG file or a vector.
 | You want | Set | What you give up |
 | --- | --- | --- |
 | Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about 1.7 times as large as WebP, 1.5 times with `accept`, and twice as JPEG or AVIF |
+| A banner, or tiles of the same size | [`fit: "cover"`](#cut-to-a-shape) with `width` and `height` | What is outside of this shape |
 | A smaller file | A low `quality`, such as 50 | The look |
 | A smaller file for phones and other dense screens | [`dpr: 2`](#dense-screens) and half the `width` | Details that only show if somebody enlarges the picture |
 | A smaller file with the same look | `effort: "small"` saves 1 to 4 % for WebP, 4 to 7 % for still AVIF files, 3 to 5 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 10 % for small WebP pictures, 20 % for large ones and 30 % for large photos, 70 % for drawings as PNG and 100 to 230 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
@@ -98,7 +101,7 @@ keeps more of the picture. The worst of our random pictures, a smooth one, got 7
 [Formats](#formats) says what each option does in detail. All formats accept `effort` and
 `colors`, also where they change nothing.
 
-- `metadata` accepts only `width`, `height` and `dpr`.
+- `metadata` accepts only `width`, `height`, `dpr`, `fit` and `position`.
 - `accept` makes `"auto"` the usual format. With any other format, it's an error.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
   to vector representations.
@@ -601,6 +604,40 @@ worse than the guess says. For these, use `lossless: true` or AVIF.
 
 Looking at a picture takes about 0.1 ms, and Kotsubu looks at most 12 times at an animation.
 
+### Cut to a shape
+
+A banner, or a list of tiles, needs pictures of one shape. With `fit: "cover"`, the picture fills `width` and `height`, and what is too much at two of its sides is cut off:
+
+```js
+await convert(input, { width: 1200, height: 400, fit: "cover", position: { y: 0.3 } });
+```
+
+**`position` says which part stays.** It means the same as `object-position` in CSS: 0 keeps the left or upper end, 1 the other one, and 0.5 the middle. `{ x: 0.3, y: 0.5 }` puts the point at 30 %
+of the width of the picture at 30 % of the width of the result. So if you know where the face is, take that place, and it's always in the result.
+
+**If you don't know it, use `position: { y: 0.3 }` for photos of people, and for photos that can show anything.** Heads are rarely in the middle of a picture. Keep the middle for photos of
+products. We marked by eye what matters in 112 public pictures, and then counted how often it was lost where something is cut off at the top and bottom: the eyes of people, or more than 30 % of anything else.
+
+| Shape | What is there | Pictures | The middle | `y: 0.3` | `attention` of sharp |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 16:9 | People | 41 | 14 | 1 | 16 |
+| 16:9 | Things and landscapes | 53 | 0 | 3 | 5 |
+| 16:9 | Screenshots | 10 | 1 | 0 | 1 |
+| 3:1 | People | 42 | 29 | 3 | 29 |
+| 3:1 | Things and landscapes | 55 | 3 | 7 | 13 |
+| 3:1 | Screenshots | 14 | 2 | 0 | 1 |
+
+`attention` looks for the most interesting part by itself. It did worse than one fixed place, so Kotsubu doesn't look at the picture. Most of these people are in portraits. For squares and for 3:4, the place hardly matters.
+
+- **It's faster, and files are smaller.** Most of what is cut off isn't read or made smaller first. For 24 public landscape photos with a width of 1200 pixels, 1200 × 400 takes 36 % less time than the whole
+  picture, and all files together have 47 % fewer bytes.
+- **Nothing grows here, either.** A picture with fewer pixels than `width` × `height` only gets their shape. An SVG file with only a `viewBox` can, as without `fit`.
+- The cut is at a whole pixel of the source, so the shape can differ by less than one of them.
+- It works for animations, for turned photos, where `x` and `y` are those of the picture as one sees it, and with `dpr`, which then makes both sides as many times longer. If one of them would
+  get more than 8192 pixels, both grow less.
+- `optimize` only returns the original or a repacked JPEG file if nothing has to be cut off. It can't cut a vector, so `format: "svg"` is an `INVALID_OPTIONS` error with `fit: "cover"`.
+- Damage in a part that is cut off may stay unnoticed.
+
 ### Dense screens
 
 Phones and most laptops have two or three pixels in the width of one CSS pixel. So a picture with a width of 360 CSS pixels needs 720 or 1080 pixels to look sharp there, but
@@ -754,7 +791,7 @@ file with a single frame counts as a PNG file, unless it has another picture for
 programs that don't know APNG.
 
 - A JPEG file with more than 52,428,800 pixels, or a JPEG or HEIC file with a side above 8192, needs a result with
-  at most half of its width and height. Lossless JPEG files can't have so many.
+  at most half of its width and height, or of those of the part that stays with `fit: "cover"`. Lossless JPEG files can't have so many.
 - PNG and TIFF files with more than 12,000,000 pixels need sides up to 4096 and a
   result with sides up to 1024. Their orientation has to be the normal one, without a
   rotation or reflection, and PNG files cannot be interlaced.

@@ -20,6 +20,8 @@ typedef struct {
 	uint8_t *pixels;
 	/* This stays as long as the file and this structure. */
 	AvifMeaning colors;
+	/* What the caller wants, too: where the part is that the result shows, see cut.h. JavaScript doesn't read these words. */
+	int place_x, place_y;
 } AvifStill;
 
 /* Returns 0, 409 for an animation, 413, 415 for other files, or 422 for damaged ones. The caller has to free the pixels. */

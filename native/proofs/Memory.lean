@@ -32,16 +32,28 @@ theorem fit_proportions (w h x y : Nat) (hw : 1 ≤ w) (hh : 1 ≤ h) (hx : 1 �
   rw [Nat.mul_comm h x, Nat.mul_comm w y]
   split <;> omega
 
+/-- The same for a picture of which only a part stays, which can be all of it. What resizes it only sees the part. -/
+structure Cut (n w h cutW cutH outW outH pixels most : Nat) : Prop where
+  file : n ≤ mostFile
+  width : 1 ≤ w ∧ w ≤ 8192
+  height : 1 ≤ h ∧ h ≤ 8192
+  area : w * h ≤ pixels
+  smaller : cutW * cutH ≤ w * h
+  part : Accepted n cutW cutH outW outH pixels most
+
 /-- This is all that is needed of what the checks let through. -/
 theorem accepted {r : Request} (ok : r.Accepted pixels) :
-    Accepted r.bytes r.w r.h r.outW r.outH pixels mostResult := by
+    Cut r.bytes r.w r.h r.cutW r.cutH r.outW r.outH pixels mostResult := by
   have sides := (acceptable_iff _ _ _).mp ok.picture
-  have a := bounded_le r.w r.x sides.1
-  have b := bounded_le r.h r.y sides.2.2.1
   have fit := fits r sides.1 sides.2.2.1
-  have same := fit_proportions r.w r.h _ _ sides.1 sides.2.2.1 a.1 b.1
-  exact ⟨ok.file, ⟨sides.1, sides.2.1⟩, ⟨sides.2.2.1, sides.2.2.2.1⟩, sides.2.2.2.2, by omega, by omega, ok.result,
-    same.1, same.2⟩
+  have smaller : r.cutW * r.cutH ≤ r.w * r.h := Nat.mul_le_mul (by omega) (by omega)
+  have same : r.outW * r.cutH < r.outH * r.cutW + max r.cutW r.cutH ∧ r.outH * r.cutW < r.outW * r.cutH + max r.cutW r.cutH := by
+    simp only [Request.outW, Request.outH, Request.cutW, Request.cutH]
+    split <;> rename_i cover
+    · exact part_proportions r.w r.h r.x r.y sides.1 sides.2.2.1 (ok.box cover).1 (ok.box cover).2
+    · exact fit_proportions r.w r.h _ _ sides.1 sides.2.2.1 (bounded_le r.w r.x sides.1).1 (bounded_le r.h r.y sides.2.2.1).1
+  exact ⟨ok.file, ⟨sides.1, sides.2.1⟩, ⟨sides.2.2.1, sides.2.2.2.1⟩, sides.2.2.2.2, smaller,
+    ⟨ok.file, by omega, by omega, Nat.le_trans smaller sides.2.2.2.2, by omega, by omega, ok.result, same.1, same.2⟩⟩
 
 /-- The result has no more pixels than the source. -/
 theorem Accepted.smaller (a : Accepted n w h outW outH pixels most) :
@@ -59,9 +71,7 @@ theorem Accepted.turned (a : Accepted n w h outW outH pixels most) : Accepted n 
   across := Nat.max_comm w h ▸ a.down
   down := Nat.max_comm w h ▸ a.across
 
-/- The numbers in the rules are natural numbers. The parentheses keep simp from
-   leaving these steps to the kernel, which would count up to large numbers. -/
-theorem literal (n : Nat) : (@OfNat.ofNat Nat n ⟨num n⟩) = @OfNat.ofNat Nat n (instOfNatNat n) := (rfl)
+/- The numbers in the rules are natural numbers, see `literal`. -/
 theorem number (n : Nat) : (num n : Nat) = n := (rfl)
 theorem maximum (a b : Nat) : larger a b = max a b := (rfl)
 @[plan_entries] theorem same (name : String) (x : Nat) : named name x = x := (rfl)
@@ -247,6 +257,9 @@ structure Sides (w h pixels : Nat) : Prop where
 theorem Accepted.sides (a : Accepted n w h outW outH pixels most) : Sides w h pixels :=
   ⟨a.width.2, a.height.2, a.area⟩
 
+theorem Cut.sides (c : Cut n w h cutW cutH outW outH pixels most) : Sides w h pixels :=
+  ⟨c.width.2, c.height.2, c.area⟩
+
 theorem sides_most (s : Sides w h pixels) (k : Nat) : (w + k) * (h + k) ≤ pixels + 16384 * k + k * k := by
   have ⟨_, _, area⟩ := s
   have := Nat.mul_le_mul_right k (show w + h ≤ 16384 by omega)
@@ -346,12 +359,13 @@ macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRin
   rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum, plan_entries] at *)
 
 section
-variable {n w h outW outH pixels : Nat}
+variable {n w h cutW cutH outW outH pixels : Nat}
 
-theorem png_good (a : Accepted n w h outW outH pixels mostResult) :
-    Good n outW outH (readPng n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
-  have file := a.file
+theorem png_good (c : Cut n w h cutW cutH outW outH pixels mostResult) :
+    Good n outW outH (readPng n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
+  have file := c.file
   have := resizer_most a
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
@@ -360,12 +374,13 @@ theorem even_rows : 4 * w * ((h + 1) / 2) ≤ 2 * (w * h) + 2 * w := by
   have := Nat.mul_le_mul_left (2 * w) (show 2 * ((h + 1) / 2) ≤ h + 1 by omega)
   rwa [← Nat.mul_assoc, Nat.mul_right_comm 2 w 2, Nat.mul_add, Nat.mul_one, Nat.mul_assoc 2 w h] at this
 
-theorem interlaced_png_good (a : Accepted n w h outW outH mostPixels mostResult) :
-    Good n outW outH (readInterlacedPng n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
-  have area := a.area
+theorem interlaced_png_good (c : Cut n w h cutW cutH outW outH mostPixels mostResult) :
+    Good n outW outH (readInterlacedPng n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
+  have area := c.area
   have := even_rows (w := w) (h := h)
-  have file := a.file
+  have file := c.file
   have := resizer_most a
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
@@ -449,11 +464,12 @@ theorem small_jpeg_sizes (a : Accepted n w h outW outH mostRarePixels mostResult
     simp only [frame, literal] at *
     omega
 
-theorem jpeg_good (a : Accepted n w h outW outH pixels mostResult) :
-    Good n outW outH (readJpeg n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
-  have ⟨_, _⟩ := a.height
-  have file := a.file
+theorem jpeg_good (c : Cut n w h cutW cutH outW outH pixels mostResult) :
+    Good n outW outH (readJpeg n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
+  have ⟨_, _⟩ := c.height
+  have file := c.file
   have := jpeg_sizes a
   have rows := Nat.mul_le_mul (show max w h / 8 + 35 ≤ 1059 by omega) (show max w h / 8 + 97 ≤ 1121 by omega)
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
@@ -526,65 +542,72 @@ theorem rare_sizes (a : Accepted n w h outW outH mostRarePixels mostResult) :
     have := most 8 (by decide) high
     omega
 
-theorem rare_jpeg_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (readRareJpeg n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
-  have ⟨_, _⟩ := a.height
-  have file := a.file
+theorem rare_jpeg_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (readRareJpeg n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
+  have ⟨_, _⟩ := c.height
+  have file := c.file
   have := rare_sizes a
   have := (jpeg_sizes a).2
   have rows := Nat.mul_le_mul (show max w h / 8 + 35 ≤ 1059 by omega) (show max w h / 8 + 97 ≤ 1121 by omega)
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem webp_good (a : Accepted n w h outW outH mostPixels mostResult) :
-    Good n outW outH (readWebp n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
-  have file := a.file
+theorem webp_good (c : Cut n w h cutW cutH outW outH mostPixels mostResult) :
+    Good n outW outH (readWebp n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
+  have file := c.file
   have := resizer_most a
-  have := lossless_most a.sides
-  have := lossy_most a.width.2
+  have := lossless_most c.sides
+  have := lossy_most c.width.2
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem gif_good (a : Accepted n w h outW outH mostPixels mostResult) :
-    Good n outW outH (readGif n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
-  have file := a.file
-  have area := a.area
+theorem gif_good (c : Cut n w h cutW cutH outW outH mostPixels mostResult) :
+    Good n outW outH (readGif n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
+  have file := c.file
+  have area := c.area
   have := resizer_most a
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem bmp_good (a : Accepted n w h outW outH mostWholePixels mostResult) :
-    Good n outW outH (readBmp n w h outW outH) := by
-  have file := a.file
-  have area := a.area
+theorem bmp_good (c : Cut n w h cutW cutH outW outH mostWholePixels mostResult) :
+    Good n outW outH (readBmp n w h cutW cutH outW outH) := by
+  have a := c.part
+  have file := c.file
+  have area := c.area
   have := resizer_most a.smaller
   simp only [show mostWholePixels = 4194304 from rfl] at *
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem pixels_good (a : Accepted n w h outW outH mostWholePixels mostResult) :
-    Good (4 * (w * h)) outW outH (readPixels w h outW outH) := by
-  have area := a.area
+theorem pixels_good (c : Cut n w h cutW cutH outW outH mostWholePixels mostResult) :
+    Good (4 * (w * h)) outW outH (readPixels w h cutW cutH outW outH) := by
+  have a := c.part
+  have area := c.area
   have := resizer_most a.smaller
   simp only [show mostWholePixels = 4194304 from rfl] at *
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem tiff_rows_good (a : Accepted n w h outW outH mostRarePixels mostResult) (s : Sides w partH mostRarePixels)
+theorem tiff_rows_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) (s : Sides w partH mostRarePixels)
     (deep : depth ≤ 16) :
-    ∀ decoder ∈ tiffDecoders n w partH depth, Good n outW outH (readTiffRows n w h outW outH depth decoder) := by
+    ∀ decoder ∈ tiffDecoders n w partH depth, Good n outW outH (readTiffRows n w h cutW cutH outW outH depth decoder) := by
   intro decoder is
-  have ⟨_, _⟩ := a.width
-  have file := a.file
+  have a := c.part
+  have ⟨_, _⟩ := c.width
+  have file := c.file
   have ⟨_, most, _⟩ := tiff_decoder file s deep
   have := most decoder is
   have := resizer_most a.smaller
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem tiff_whole_good (a : Accepted n w h outW outH mostRarePixels mostResult) (s : Sides partW partH mostRarePixels)
+theorem tiff_whole_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) (s : Sides partW partH mostRarePixels)
     (deep : depth ≤ 16) :
-    ∀ decoder ∈ tiffPlanes n partW partH depth :: tiffDecoders n partW partH depth, Good n outW outH (readTiffWhole n w h outW outH partW depth decoder) := by
+    ∀ decoder ∈ tiffPlanes n partW partH depth :: tiffDecoders n partW partH depth, Good n outW outH (readTiffWhole n w h cutW cutH outW outH partW depth decoder) := by
   intro decoder is
-  have file := a.file
-  have area := a.area
+  have a := c.part
+  have file := c.file
+  have area := c.area
   have ⟨_, most, planes⟩ := tiff_decoder file s deep
   have : cost decoder ≤ 42150000 := by
     rcases List.mem_cons.mp is with rfl | other
@@ -593,21 +616,23 @@ theorem tiff_whole_good (a : Accepted n w h outW outH mostRarePixels mostResult)
   have := resizer_most a.smaller
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem tiff_jpeg_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (readTiffJpeg n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
-  have ⟨_, _⟩ := a.height
-  have file := a.file
+theorem tiff_jpeg_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (readTiffJpeg n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
+  have ⟨_, _⟩ := c.height
+  have file := c.file
   have := small_jpeg_sizes a
   have := rare_sizes a
   have rows := Nat.mul_le_mul (show max w h / 8 + 35 ≤ 1059 by omega) (show max w h / 8 + 97 ≤ 1121 by omega)
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem apng_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (readApng n w h outW outH) := by
-  have file := a.file
-  have area := a.area
-  have := reader_most a.width.2
+theorem apng_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (readApng n w h cutW cutH outW outH) := by
+  have a := c.part
+  have file := c.file
+  have area := c.area
+  have := reader_most c.width.2
   have := resizer_most a.smaller
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
@@ -618,99 +643,106 @@ theorem marks_most (w h : Nat) : 16 * ((w + 15) / 16 * h) ≤ w * h + 15 * h := 
   rw [← Nat.mul_assoc, ← Nat.add_mul]
   exact Nat.mul_le_mul_right h (by omega)
 
-theorem gif_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (gifMovie n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
+theorem gif_movie_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (gifMovie n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
   have := marks_most w h
-  have ⟨_, _⟩ := a.height
-  have ⟨_, _⟩ := a.outHeight
+  have ⟨_, _⟩ := c.height
+  have : outH ≤ 8192 := Nat.le_trans a.outHeight.2 a.height.2
   have := marks_most outW outH
-  have file := a.file
-  have area := a.area
+  have file := c.file
+  have area := c.area
   have := areas_most a
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
     (repeat' split) <;> omega
 
-theorem webp_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (webpMovie n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
+theorem webp_movie_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (webpMovie n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
   have := marks_most w h
-  have ⟨_, _⟩ := a.height
-  have ⟨_, _⟩ := a.outHeight
+  have ⟨_, _⟩ := c.height
+  have : outH ≤ 8192 := Nat.le_trans a.outHeight.2 a.height.2
   have := marks_most outW outH
-  have file := a.file
-  have area := a.area
+  have file := c.file
+  have area := c.area
   have := areas_most a
-  have := lossless_most a.sides
-  have := lossy_most a.width.2
+  have := lossless_most c.sides
+  have := lossy_most c.width.2
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
     (repeat' split) <;> omega
 
-theorem apng_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (apngMovie n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
+theorem apng_movie_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (apngMovie n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
   have := marks_most w h
-  have ⟨_, _⟩ := a.height
-  have ⟨_, _⟩ := a.outHeight
+  have ⟨_, _⟩ := c.height
+  have : outH ≤ 8192 := Nat.le_trans a.outHeight.2 a.height.2
   have := marks_most outW outH
-  have file := a.file
-  have area := a.area
+  have file := c.file
+  have area := c.area
   have := areas_most a
-  have := areas_or_half a
-  have := reader_most a.width.2
+  have := (areas_or_half a).imp_right (Nat.le_trans · c.smaller)
+  have := reader_most c.width.2
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
     (repeat' split) <;> omega
 
-theorem pixel_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good (4 * (w * h)) outW outH (pixelMovie w h outW outH) := by
-  have area := a.area
+theorem pixel_movie_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good (4 * (w * h)) outW outH (pixelMovie w h cutW cutH outW outH) := by
+  have a := c.part
+  have area := c.area
   have := areas_most a
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
     (repeat' split) <;> omega
 
-theorem gif_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (gifPictures n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
+theorem gif_pictures_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (gifPictures n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
   have := marks_most w h
-  have ⟨_, _⟩ := a.height
-  have ⟨_, _⟩ := a.outHeight
+  have ⟨_, _⟩ := c.height
+  have : outH ≤ 8192 := Nat.le_trans a.outHeight.2 a.height.2
   have := marks_most outW outH
-  have file := a.file
-  have area := a.area
+  have file := c.file
+  have area := c.area
   have := areas_most a
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
 
-theorem webp_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (webpPictures n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
+theorem webp_pictures_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (webpPictures n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
   have := marks_most w h
-  have ⟨_, _⟩ := a.height
-  have ⟨_, _⟩ := a.outHeight
+  have ⟨_, _⟩ := c.height
+  have : outH ≤ 8192 := Nat.le_trans a.outHeight.2 a.height.2
   have := marks_most outW outH
-  have file := a.file
-  have area := a.area
+  have file := c.file
+  have area := c.area
   have := areas_most a
-  have := lossless_most a.sides
-  have := lossy_most a.width.2
+  have := lossless_most c.sides
+  have := lossy_most c.width.2
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
 
-theorem apng_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    Good n outW outH (apngPictures n w h outW outH) := by
-  have ⟨_, _⟩ := a.width
+theorem apng_pictures_good (c : Cut n w h cutW cutH outW outH mostRarePixels mostResult) :
+    Good n outW outH (apngPictures n w h cutW cutH outW outH) := by
+  have a := c.part
+  have ⟨_, _⟩ := c.width
   have := marks_most w h
-  have ⟨_, _⟩ := a.height
-  have ⟨_, _⟩ := a.outHeight
+  have ⟨_, _⟩ := c.height
+  have : outH ≤ 8192 := Nat.le_trans a.outHeight.2 a.height.2
   have := marks_most outW outH
-  have file := a.file
-  have area := a.area
+  have file := c.file
+  have area := c.area
   have := areas_most a
-  have := reader_most a.width.2
+  have := reader_most c.width.2
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
 

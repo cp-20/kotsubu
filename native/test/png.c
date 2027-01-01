@@ -38,6 +38,7 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 		return 413;
 	img->source_w = w;
 	img->source_h = h;
+	img->part = (Rect) { 0, 0, w, h };
 	return 0;
 }
 
@@ -53,6 +54,14 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 	img->filter = malloc(sizeof(Filter));
 	*img->filter = (Filter) { .w = w };
 	return 0;
+}
+
+/* Only for a part of a picture, and nobody asks for one here. */
+Filter *
+resize_new(int w, int h, int out_w, int out_h, int orientation, int alpha, int pad_x, int pad_y, enum Kernel kernel)
+{
+	(void) w, (void) h, (void) out_w, (void) out_h, (void) orientation, (void) alpha, (void) pad_x, (void) pad_y, (void) kernel;
+	return NULL;
 }
 
 void

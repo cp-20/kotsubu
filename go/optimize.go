@@ -72,9 +72,9 @@ func (e *Engine) measure(ctx context.Context, file []byte, kind Format, s settin
 	if kind == SVG {
 		return e.attempt(ctx, file, kind, s, 0)
 	}
-	width, height := s.width, s.height
+	width, height, covers := s.width, s.height, s.place != nil
 	// A JPEG file can't hold an animation, so the module returns before it reads any frame.
-	s.format, s.quality, s.width, s.height = JPEG, 1, 32, 32
+	s.format, s.quality, s.width, s.height, s.place = JPEG, 1, 32, 32, nil
 	out, err := e.attempt(ctx, file, kind, s, draw)
 	if err == nil && out.status == statusConversion {
 		var refused bool
@@ -83,8 +83,35 @@ func (e *Engine) measure(ctx context.Context, file []byte, kind Format, s settin
 			out.status = statusLimit
 		}
 	}
-	out.width, out.height = fit(out.originalWidth, out.originalHeight, width, height)
+	if w, h := out.originalWidth, out.originalHeight; covers && w > 0 && h > 0 {
+		out.width, out.height = min(width, part(w, h, width, height)), min(height, part(h, w, height, width))
+	} else {
+		out.width, out.height = fit(w, h, width, height)
+	}
 	return out, err
+}
+
+// part returns the width of the largest part of a picture with this shape, or its height if the sides of both are exchanged. native/proofs/Rules.lean has the same.
+func part(width, height, shapeWidth, shapeHeight int) int {
+	w, h, x, y := int64(width), int64(height), int64(shapeWidth), int64(shapeHeight)
+	if w*y <= h*x {
+		return width
+	}
+	return max(1, int((2*h*x+y)/(2*y)))
+}
+
+// cuts tells whether a result leaves out a part of its source. Then no other file of the source can take its place.
+func (s *settings) cuts(r result) bool {
+	w, h := r.originalWidth, r.originalHeight
+	return s.place != nil && (r.status != statusSuccess || part(w, h, s.width, s.height) != w || part(h, w, s.height, s.width) != h)
+}
+
+// cut returns such a result, or its error.
+func cut(r result, err error) (*Image, error) {
+	if r.status != statusSuccess {
+		return nil, statusError(r.status, errors.Unwrap(err))
+	}
+	return encoded(r).finish()
 }
 
 // fit returns the largest size with the same proportions that is within the bounds. A bound of 0 doesn't count.
@@ -166,6 +193,9 @@ func (e *Engine) smallest(ctx context.Context, file []byte, kind Format, s setti
 	if err != nil && !errors.Is(err, ErrCodec) {
 		return nil, err
 	}
+	if s.cuts(out) {
+		return cut(out, err)
+	}
 	// Also keep a picture that is too large to convert.
 	failed := out.status == statusConversion || out.status == statusLimit
 	if out.status != statusSuccess && (!failed || !s.shows(kind)) {
@@ -194,6 +224,9 @@ func (e *Engine) smallestDrawing(ctx context.Context, file []byte, s settings) (
 	}
 	if err != nil && !errors.Is(err, ErrCodec) {
 		return nil, err
+	}
+	if s.cuts(out) {
+		return cut(out, err)
 	}
 	var files []*Image
 	// The source may hold scripts or links to other files.

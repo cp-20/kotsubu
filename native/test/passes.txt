@@ -98,7 +98,10 @@ checksums.c
 codecs.c
     common_bits: 4 pixels + 65536
     copy_webp_row: 8 pixels + 65536
+    from_pixels copy: 0.5 result + 65536
     has_runs: 65536
+    keep_part copy: 1 pixels + 65536
+    keep_part: 1 pixels + 65536
     move_colors 1: 65536 ?
     move_colors 2: 65536 ?
     move_colors copy 1: 65536 ?
@@ -359,8 +362,10 @@ gif-reader.c
     draw_pixels: 4 pixels + 65536
     draw_single_indices: 4 pixels + 65536
     gif_colors 1: 4 pixels + 65536
-    gif_colors 2: 65536
-    gif_colors 3: 64 bytes + 65536
+    gif_colors 2: 1 pixels + 65536
+    gif_colors 3: 4 pixels + 65536
+    gif_colors 4: 65536
+    gif_colors 5: 64 bytes + 65536
     gif_new copy: 65536
     gif_row 1: 0.25 pixels + 65536
     gif_row 2: 2 pixels + 65536
@@ -517,7 +522,7 @@ jpeg-pixels.h
     inverse_2: 0.03125 pixels + 65536
     inverse_4: 0.125 pixels + 65536
     inverse_6 1: 65536 ?
-    inverse_6 2: 65536 ?
+    inverse_6 2: 0.5 pixels + 65536
     inverse_6 3: 65536 ?
     inverse_8 1: 8 pixels + 262144
     inverse_8 2: 1 pixels + 65536
@@ -566,6 +571,7 @@ jpeg-reader.c
     average_row 2: 0.0625 pixels + 65536
     build_tables: 65536
     choose_band: 65536
+    choose_part: 65536
     choose_size 1: 65536
     choose_size 2: 65536
     clear_last 1: 65536
@@ -606,6 +612,8 @@ jpeg-reader.c
     large_blocks 2: 65536
     largest_scale: 65536
     last_bits_matter: 65536
+    least_step 1: 65536
+    least_step 2: 65536
     list_zeros: 32 bytes + 65536
     look_ahead 1: 0.0625 bytes + 65536
     look_ahead 2: 65536
@@ -1712,7 +1720,7 @@ vp8l-any.c
     join_groups 2: 65536
     join_groups 3: 65536
     join_groups 4: 65536
-    join_groups 5: 4 result + 65536
+    join_groups 5: 8 result + 65536
     join_groups 6: 65536
     join_groups 7: 0.015625 result + 65536
     join_index_groups 1: 65536

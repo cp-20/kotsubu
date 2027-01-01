@@ -83,6 +83,27 @@ theorem fit_ok (w h x y : Nat) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h
   · steps fitHeight
     omega
 
+theorem part_ok (w h x y : Nat) (hw : 1 ≤ w ∧ w ≤ 16384) (hh : 1 ≤ h ∧ h ≤ 16384) (hx : 1 ≤ x ∧ x ≤ 8192) (hy : 1 ≤ y ∧ y ≤ 8192) :
+    (partSide (int w) (int h) (int x) (int y)).ok := by
+  have a : w * y ≤ 16384 * 8192 := Nat.mul_le_mul hw.2 hy.2
+  have b : h * x ≤ 16384 * 8192 := Nat.mul_le_mul hh.2 hx.2
+  have c : 2 * h * x ≤ 2 * 16384 * 8192 := Nat.mul_le_mul (by omega) hx.2
+  steps partSide
+  omega
+
+theorem begins_ok (side part place : Nat) (hs : 1 ≤ side ∧ side ≤ 16384) (hp : part ≤ side) (most : place ≤ 65536) :
+    (partBegins (int side) (int part) (int place)).ok := by
+  have a : (side - part) * place ≤ 16384 * 65536 := Nat.mul_le_mul (by omega) most
+  steps partBegins
+  omega
+
+/-- The kernel would count up to 32768 for `rfl` alone. -/
+theorem begins_same (side part place : Nat) :
+    (partBegins (int side) (int part) (int place)).value = partBegins side part place := by
+  rw [begins_is]
+  show ((side - part) * place + (num 32768 : Checked).value) / (num 65536 : Checked).value = _
+  simp only [num]
+
 theorem samples_ok (w h outW outH : Nat) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h ≤ 8192)
     (across : 1 ≤ outW ∧ outW ≤ 8192) (down : 1 ≤ outH ∧ outH ≤ 8192) :
     (leastSamples (int w) (int h) (int outW) (int outH)).ok := by
@@ -125,6 +146,8 @@ theorem exact : Exact where
   bounded side bound hs hb := ⟨bounded_ok side bound hs hb, rfl⟩
   fitWidth w h x y hw hh hx hy := ⟨(fit_ok w h x y hw hh hx.2 hy.2).1, rfl⟩
   fitHeight w h x y hw hh hx hy := ⟨(fit_ok w h x y hw hh hx.2 hy.2).2, rfl⟩
+  partSide w h x y hw hh hx hy := ⟨part_ok w h x y hw hh hx hy, rfl⟩
+  partBegins side part place hs hp most := ⟨begins_ok side part place hs hp most, begins_same side part place⟩
   leastSamples w h x y hw hh hx hy := ⟨samples_ok w h x y hw hh hx hy, rfl⟩
   nextSamples least h := ⟨next_ok least h, rfl⟩
   reduced side samples hs small := ⟨(reduced_ok side samples hs.2 small).1, rfl⟩

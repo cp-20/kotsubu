@@ -60,7 +60,7 @@ const fillers = {
 const reductions = [["", () => 0], [", half", w => Math.ceil(w / 2)], [", reduced", w => Math.ceil(w * 0.3)]];
 
 /** All of them: { name, from, to, options, sizes: [small, large, most], make }. `make` gets a size and returns { data, raw, parts, width }, or for the
- *  tests of memory.mjs { data, kind, w, h, width }. It needs the module that writes the files with noise. */
+ *  tests of memory.mjs { data, kind, w, h, width }. With a `height`, the result has to be cut.  It needs the module that writes the files with noise. */
 export async function* stretches(v) {
     for (const [field, at] of Object.entries(fields)) for (const [quantity, sides, sizes] of shapes) {
         const about = `the ${quantity} with ${field}`;
@@ -140,13 +140,18 @@ export async function* stretches(v) {
     for (const [quantity, sides, sizes] of shapes) for (const from of ["png", "jpeg"]) for (const [to, quality, lossless] of [["webp", 80, false], ["jpeg", 75, "auto"]]) for (const [dense, field] of [[0, "a slope with noise"], [2, "a slope with noise"], [2, "letters"]]) yield {
         name: `the ${quantity} of a picture whose quality is found, ${from} to ${to}${dense ? `, for a dense screen, ${field}` : ""}`, from, to, options: { quality, dense, ways: look | chosen({ lossless }) }, sizes, make: n => save(from, ...sides(n), paint(...sides(n), fields[field])),
     };
-    // Files of all kinds
+    // Files of all kinds, and parts of them, as they are and smaller
+    const parts = { ", cut": (w, h) => [w, Math.ceil(h / 2)], ", cut and reduced": (w, h) => [Math.ceil(w / 3), Math.ceil(h / 6)] };
     const [stills, movies] = await addNoise(() => v, []);
     for (const kind of [...stills, ...movies]) for (const [quantity, sides, sizes] of movieShapes) {
         await addNoise(() => v, sizes.slice(0, 2).map(n => [kind, ...sides(n)]));
         for (const [to, quality] of movies.includes(kind) ? movieWriters : [["rgba", 90], ["webp", 80]]) for (const [size, reduce] of reductions) yield { name: `the ${quantity} of ${kind}${size}`, to, options: { quality }, sizes, make: n => {
             const [w, h] = sides(n);
             return { data: source(kind, w, h), kind, w, h, width: reduce(w) };
+        } };
+        for (const [size, cut] of Object.entries(parts)) yield { name: `the ${quantity} of ${kind}${size}`, to: "webp", options: { quality: 80 }, sizes, make: n => {
+            const [w, h] = sides(n), [width, height] = cut(w, h);
+            return { data: source(kind, w, h), kind, w, h, width, height };
         } };
     }
 }

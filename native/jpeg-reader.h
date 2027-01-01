@@ -43,8 +43,11 @@ typedef struct {
 	int size;                      /* of a block in samples: 1, 2, 4, 6 or 8 */
 	int scale;                     /* 1 << scale coefficients across and down are read for that */
 	int folds;                     /* see inverse_6() */
-	int across, down;              /* blocks with a part of the picture */
-	int width, height;             /* samples with a part of the picture */
+	int blocks;                    /* in a row of the file */
+	int first;                     /* the first one of them for the result */
+	int across, down;              /* blocks from there on with a part of the picture, and rows of them from the top of the file */
+	int width, height;             /* samples with a part of the picture, from the first block for the result on */
+	int left, top;                 /* and so many of them are in front of the part that stays, and above it */
 	int stride;                    /* blocks from a row to the next */
 	int horizontal, vertical;      /* samples in SAMPLE_SPAN pixels, across and down */
 	int room;                      /* for planes: rows of samples in memory */
@@ -135,6 +138,10 @@ typedef struct JpegReader {
 	int band;                      /* rows of MCUs in memory */
 	int across, down;              /* MCUs of the picture */
 	int lines;                     /* rows of pixels in one of them */
+	/* The result can be only a part of the picture, see cut.h. It begins in this row of MCUs, where reading `row` and `rows` begins, and ends with so many. */
+	int first_row_of, rows_of;
+	int cut_w, cut_h;              /* the pixels of the part */
+	int left, top;                 /* of the samples for pixels: see Component */
 	int out_w, out_h;
 	int page;                      /* a page with text that gets more samples, see is_page() */
 	int behind;                    /* a row needs samples from the next MCU */
@@ -223,8 +230,11 @@ typedef struct JpegReader {
 	(img)->planes == NULL && FRAME(img) && READER_COLORS(r) && NO_PLANES(r) && READER_PIXELS(r, img))
 #define READER_PLANES(r, img) (READER_PLANE(r, img, 0) && ((r)->components == 1 ? (r)->plane[1] == NULL && (r)->plane[2] == NULL : \
 	READER_PLANE(r, img, 1) && READER_PLANE(r, img, 2)))
-#define READER_PLANE(r, img, i) (PLANE((r)->plane[i]) && (r)->plane[i]->from == (r)->component[i].width && \
-	(r)->plane[i]->y.from == (r)->component[i].height && PLANE_ROOM((r)->plane[i]) <= 1 << 27 && \
+/* It gets what is right of `left` and below `top`. */
+#define PLANE_BEHIND(r, i, p) ((r)->component[i].left >= 0 && (r)->component[i].left <= (r)->component[i].width && (r)->component[i].top >= 0 && (r)->component[i].top <= (r)->component[i].height && \
+	(p)->from == (r)->component[i].width - (r)->component[i].left && (p)->y.from == (r)->component[i].height - (r)->component[i].top)
+#define READER_PLANE(r, img, i) (PLANE((r)->plane[i]) && PLANE_BEHIND(r, i, (r)->plane[i]) && \
+	PLANE_ROOM((r)->plane[i]) <= 1 << 27 && \
 	PLANE_ROOM((r)->plane[i]) <= PLANES_BYTES(img) && within((img)->planes, (r)->plane[i]->out, (img)->planes + (PLANES_BYTES(img) - PLANE_ROOM((r)->plane[i]))))
 #define PLANE_ROOM(p) PRODUCT(ROUND_UP(PLANE_H(p), PLANE_BLOCK(p)), (p)->stride)
 #define READER_COLORS(r) ((r)->components == 1 ? (r)->wide == NULL && (r)->sums == NULL : \
