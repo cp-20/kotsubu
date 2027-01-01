@@ -17,6 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpat
 import { availableParallelism } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { checkBorrowed } from "./borrowed.mjs";
 
 const here = import.meta.dirname, build = process.env.BUILD_DIR ?? join(here, "build"), out = process.env.OUT_DIR ?? join(here, "dist"), work = join(build, "parts");
 
@@ -29,13 +30,12 @@ const parts = {
     "read-jpeg": "jpeg-data jpeg-reader jpeg-wide",
     "read-png": "apng png-chunks png-reader zlib-reader",
     "read-gif": "gif gif-planes gif-reader",
-    "read-webp": "alpha-reader vp8/decoder vp8/pixels vp8l-colors vp8l-picture vp8l-predict vp8l-reader webp-animation webp-file webp-reader",
+    "read-webp": "alpha-reader vp8/decoder vp8/pixels vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-reader vp8l-symbols webp-animation webp-file webp-reader",
     // JPEG and WebP data in a TIFF file need the readers for them, too.
     "read-tiff": "tiff-fax tiff-jpeg tiff-log tiff-lzw tiff-pixels tiff-reader tiff-rows tiff-samples tiff-tags webp-file zlib-reader",
     "read-svg": `png-chunks svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values`,
-    "write-webp": `look vp8/encoder vp8l vp8l-any vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols vp8l-writer webp webp-choice webp-file
-        webp-near`,
+    "write-webp": "look vp8/encoder vp8l vp8l-any vp8l-writer webp webp-choice webp-file webp-near",
     // Who only reads JPEG files never writes them again with fewer bytes.
     "write-jpeg": "jpeg-look jpeg-repack jpeg-writer look",
     // An animated PNG file also needs the writer for WebP, which finds out what changes between the frames.
@@ -210,5 +210,7 @@ for (const [name, module] of Object.entries(modules)) for (const e of WebAssembl
 }
 for (const [name, module] of Object.entries(modules)) for (const { name: wanted, kind } of WebAssembly.Module.imports(module))
     assert(offers.get(wanted)?.kind === kind && offers.get(wanted).from !== name, `nobody has ${wanted} for ${name}`);
+// And no part needs another one that an app may not have.
+checkBorrowed(modules);
 for (const name of names) console.log(name.padEnd(12), String(readFileSync(join(out, name + ".wasm")).length).padStart(8), "bytes");
 console.log(`The data of the parts takes ${end - start} bytes.`);

@@ -9,6 +9,7 @@ import { gzipSync } from "node:zlib";
 import sharp from "sharp";
 import * as full from "kotsubu";
 import { createKotsubu, KotsubuError } from "kotsubu/custom";
+import { checkBorrowed } from "../native/borrowed.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
 import { names, read as readModule } from "./engine.mjs";
 import { heic, movie, png, svg } from "./inputs.mjs";
@@ -48,6 +49,60 @@ for (const reader of readers) for (const writer of writers) test(`only ${reader}
     if (reader === "gif" && (writer === "png" || writer === "jpeg")) return assert.equal(found, writer === "png" ? "UNSUPPORTED_FORMAT" : "UNSUPPORTED_CONVERSION");
     assert.equal(found[0], reader === "gif" ? 3 : 1);
     assert.deepEqual(found, await run(full));
+});
+
+test("no part needs another one, except for the documented ones", () => {
+    checkBorrowed(Object.fromEntries(readdirSync(join(dist, "wasm")).filter(file => file.endsWith(".wasm")).map(file => [file.slice(0, -5), new WebAssembly.Module(readFileSync(join(dist, "wasm", file)))])));
+});
+
+// Files of other encoders have other parts of the formats than ours. Until 0.13.0, kotsubu/avif refused all lossless WebP files and those with alpha, and nobody saw it
+// with files of our own.
+const wide = sharp(image).resize(120, 90, { kernel: "cubic" }), plain = () => wide.clone().flatten({ background: "#cab" }), moving = () => sharp(files.gif, { animated: true });
+const others = {
+    webp: {
+        "lossy": plain().webp({ quality: 80 }), "lossless": plain().webp({ lossless: true }), "fewer colors": wide.clone().webp({ nearLossless: true, quality: 40 }), "lossy with alpha": wide.clone().webp({ quality: 80 }),
+        "lossy with rough alpha": wide.clone().webp({ quality: 80, alphaQuality: 30 }), "lossless with alpha": wide.clone().webp({ lossless: true }), "lossy animation": moving().webp({ quality: 70 }), "lossless animation": moving().webp({ lossless: true }),
+    },
+    png: {
+        "8 bits": wide.clone().png(), "16 bits": wide.clone().toColourspace("rgb16").png(), "interlaced": wide.clone().png({ progressive: true }), "interlaced with 16 bits": wide.clone().toColourspace("rgb16").png({ progressive: true }),
+        "palette": wide.clone().png({ palette: true, colours: 60 }), "gray": plain().toColourspace("b-w").png(), "no filters": wide.clone().png({ adaptiveFiltering: false, compressionLevel: 0 }),
+        "animation, from ours": Buffer.from((await full.convert(files.gif, { format: "png" })).data),
+    },
+    jpeg: {
+        "baseline": plain().jpeg({ quality: 80 }), "progressive": plain().jpeg({ quality: 80, progressive: true }), "a color for each pixel": plain().jpeg({ quality: 95, chromaSubsampling: "4:4:4" }),
+        "other tables": plain().jpeg({ quality: 70, mozjpeg: true }), "gray": plain().toColourspace("b-w").jpeg(), "CMYK": plain().toColourspace("cmyk").jpeg(),
+    },
+    gif: { "still": plain().gif(), "still with holes": wide.clone().gif(), "animation": moving().gif({ colours: 16 }) },
+    tiff: {
+        ...Object.fromEntries(["none", "lzw", "deflate", "packbits"].map(compression => [compression, plain().tiff({ compression })])), "alpha": wide.clone().tiff({ compression: "lzw" }), "tiles": plain().tiff({ compression: "deflate", tile: true, tileWidth: 64, tileHeight: 64 }),
+        "differences": plain().tiff({ compression: "lzw", predictor: "horizontal" }), "16 bits": plain().toColourspace("rgb16").tiff({ compression: "lzw" }), "fax": plain().toColourspace("b-w").threshold(120).tiff({ compression: "ccittfax4", bitdepth: 1 }),
+        "jpeg": plain().tiff({ compression: "jpeg" }), "webp": plain().tiff({ compression: "webp" }), "webp without losses": plain().tiff({ compression: "webp", lossless: true }),
+    },
+    svg: { "ours": Buffer.from(svg) },
+    avif: { "lossy": plain().avif({ effort: 2 }), "lossless": plain().avif({ lossless: true, effort: 2 }), "alpha": wide.clone().avif({ effort: 2 }), "a color for each pixel": plain().avif({ chromaSubsampling: "4:4:4", effort: 2 }) },
+    // sharp has no encoder for HEIC.
+    heic: { "ours": heic },
+};
+assert.deepEqual(Object.keys(others).sort(), readers.toSorted());
+for (const [reader, kinds] of Object.entries(others)) for (const writer of writers) test(`${reader} files of other encoders become ${writer} with only these two parts`, async () => {
+    for (const [kind, source] of Object.entries(kinds)) {
+        const file = Buffer.isBuffer(source) ? source : await source.clone().toBuffer(), options = { width: 70, format: writer }, moves = kind.includes("animation");
+        const run = (...parts) => createKotsubu([read[reader], write[writer], ...parts]).convert(file, options).then(result => result, error => error.code), whole = await full.convert(file, options).then(result => result, error => error.code);
+        // Data of another format inside needs its reader, and an animated PNG file the writer for WebP.
+        const also = reader === "tiff" && kind.startsWith("jpeg") ? read.jpeg : reader === "tiff" && kind.startsWith("webp") ? read.webp : moves && writer === "png" ? write.webp : undefined;
+        if (moves && writer === "jpeg") assert.equal(whole, "UNSUPPORTED_CONVERSION", kind);
+        else assert.equal(whole.format, writer, kind);
+        if (also) assert.equal(await run(), "UNSUPPORTED_FORMAT", kind);
+        assert.deepEqual(await run(...also ? [also] : []), whole, kind);
+    }
+});
+
+test("kotsubu/avif reads the files of other encoders", async () => {
+    const { convert } = await import("kotsubu/avif");
+    for (const reader of ["jpeg", "png", "webp"]) for (const [kind, source] of Object.entries(others[reader])) {
+        const file = Buffer.isBuffer(source) ? source : await source.clone().toBuffer();
+        assert.deepEqual(await convert(file, { width: 70 }), await full.convert(file, { width: 70, format: "avif" }), `${reader}, ${kind}`);
+    }
 });
 
 for (const [name, reads] of Object.entries({ webp: ["jpeg", "png", "gif", "webp"], avif: ["jpeg", "png", "webp"] })) test(`kotsubu/${name} makes ${name} files of the common formats`, async () => {

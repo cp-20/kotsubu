@@ -58,7 +58,8 @@ wait for a while, and get much smaller. For 251 public GIF, PNG and WebP animati
 symbols at once. On an EPYC 9V74, photos went from 10.1 to 9.4 ms with 360 pixels and from 55.0 to 51.2 ms with 1000, screenshots from 9.9 to 9.5 and from 30.8 to 29.7 ms,
 and drawings from 6.0 to 5.9 and from 19.0 to 18.5 ms.
 
-**The module that writes WebP files is 14 KB smaller**, or 4 KB with gzip: 343,057 bytes instead of 356,938, and 346,086 in 0.12.0. It takes about 0.01 ms longer for that. The one for JPEG files is 1 KB smaller.
+**The module that writes WebP files is 14 KB smaller**, or 4 KB with gzip. It takes about 0.01 ms longer for that. Another 26 KB, or 7 KB with gzip, moved to the one that reads them, so
+it has 317,001 bytes now instead of 356,938. The one for JPEG files is 1 KB smaller.
 A Worker with `kotsubu/webp` has 356 KB after gzip instead of 359, with `kotsubu/avif` 320 instead of 319, and with everything 1,147 instead of 1,149.
 
 **Small lossy WebP files look a bit better for their bytes.** Up to about 450 × 450 pixels, the encoder chooses by their bits how to predict the squares that look like letters or lines, and no
@@ -84,6 +85,14 @@ All still pictures together, without `quality` and compared with 0.13.0. Still A
 
 With 1000 pixels, WebP files are 0.7 % smaller on average and files with `accept` 0.3 %, with the same points. Public recordings of screens, where both changes for animations
 add up, are 3.3 % smaller as WebP, 4.1 % with `accept` and 4.2 % as AVIF with 360 pixels, and 1.2 %, 2.2 % and 4.6 % with 1000. Their points stay the same, too.
+
+### Fixed
+
+**`kotsubu/avif`, and `kotsubu/custom` without `write/webp`, now read all WebP files.** Since these entries began with 0.6.0, they refused lossless WebP files and lossy
+ones with transparency, with the error `UNSUPPORTED_FORMAT`. Only opaque lossy ones worked. From 0.11.0 on, they also refused to make an AVIF file from any animated WebP or PNG file. The code for
+both was only in the part that writes WebP files. `kotsubu`, `kotsubu/lite` and `kotsubu/webp` always have that part, so they weren't affected. With gzip, `read/webp` is now 7 KB larger and
+`write/webp` 7 KB smaller, so an app with both doesn't grow. Our tests only used WebP files of our own encoder, and didn't see it. Now they convert files of other encoders
+with each pair of a reader and a writer, and the build stops if a part needs another one.
 
 ## 0.13.0
 

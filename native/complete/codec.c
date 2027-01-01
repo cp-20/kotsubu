@@ -645,7 +645,9 @@ PROMISE(
 	resize_free(s->img.filter);
 	s->img.filter = NULL;
 	free_frame(&s->img);
-	movie_free(s->movie);
+	/* An app without the writer for WebP files doesn't have this function. */
+	if (s->movie)
+		movie_free(s->movie);
 	s->movie = NULL;
 }
 
