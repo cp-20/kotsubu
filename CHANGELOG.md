@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.16.0
+
+### Pictures of any size on the free plan of Cloudflare
+
+**`kotsubu/serve` answers requests for pictures.** It gets the source, converts it for this browser, and keeps the result in a cache. It only uses web standards,
+so it runs in Cloudflare Workers, Node.js, Bun and Deno. [How to use it](docs/serve.md)
+
+- **With `kotsubu/cloudflare`, a Durable Object does the work.** It has 30 s of CPU time for each picture, also on the free plan, where a Worker has 10 ms. So
+  a picture doesn't have to fit into these any more: by our estimate, 67 % of our 1,649 public pictures did with 360 pixels. All of them get an answer now. 10 can't be converted with 360 or 1000 pixels,
+  and come back as they are.
+- **With `kotsubu/nodejs`, threads do it,** so that other requests go on.
+- **Or it's a function of your own,** for another Worker, a queue or another server.
+- We sent 95 requests to Cloudflare with a free account. The Worker needed 2 ms in the median, and 8 at most. [Two requests took 6 and 11 s, and 11 got the
+  picture as it was](docs/limits.md#any-size-on-the-free-plan).
+
 ## 0.15.0
 
 ### Read this before you update

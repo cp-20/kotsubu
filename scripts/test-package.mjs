@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { convert, MAX_INPUT_BYTES, metadata } from "kotsubu";
@@ -116,23 +117,48 @@ try {
     assert.equal(await refuse(convert, metadata, movie()), undefined);
     assert.equal((await refuse(convert, metadata, Buffer.concat([movie(), Buffer.alloc(200_000)]))).status, 413);
 
-    // The Durable Object, with its configuration
-    const block = language => example("More time in a Durable Object", language);
-    const { durable_objects: { bindings: [binding] }, migrations: [{ new_sqlite_classes: classes }] } = JSON.parse(block("json"));
-    assert.deepEqual(classes, [binding.class_name]);
-    writeFileSync(join(cwd, "object.mjs"), block("js"));
-    const objects = worker(bundle(cwd, "object.mjs"), { durableObjects: { [binding.name]: { className: binding.class_name, useSQLite: true } } });
-    try {
-        const photo = png(900, 600), avif = await convert(photo, { format: "avif", width: 600 });
-        for (const body of [photo, movie(), avif.data]) {
-            const response = await objects.dispatchFetch("http://localhost/", { method: "POST", body });
-            const out = Buffer.from(await response.arrayBuffer());
+    // The servers of the READMEs and of docs/serve.md, as they are there, only with another address of the source
+    const photo = png(900, 600), origin = createServer((request, response) => response.writeHead(200, { "Content-Type": "image/png", "Content-Length": photo.length }).end(photo));
+    await new Promise(done => origin.listen(0, "127.0.0.1", done));
+    const from = `http://127.0.0.1:${origin.address().port}`, block = (file, heading, language) => {
+        const code = readFileSync(file, "utf8").split(`\n${heading}\n`)[1]?.split(/\n##+ /)[0].split("```" + language + "\n")[1]?.split("```")[0];
+        assert(code, `${file} has no example in ${language} below "${heading}"`);
+        return code.replaceAll("https://example.com", from);
+    };
+    const check = async ask => {
+        for (const [query, width] of [["?w=400", 400], ["?w=401", 800], ["", 900]]) {
+            const response = await ask("/photo.png" + query, { headers: { Accept: "image/avif,image/webp,*/*" } }), out = Buffer.from(await response.arrayBuffer());
             assert.equal(response.status, 200, out.toString("utf8", 0, 200));
-            assert.equal(response.headers.get("content-type"), "image/webp");
-            assert.deepEqual(out, Buffer.from((await convert(body, { format: "webp", width: 360 })).data));
+            assert.deepEqual(out, Buffer.from((await convert(photo, { accept: ["avif", "webp", "jpeg", "png"], width: width === 900 ? 1600 : width, cpuMs: Infinity })).data));
+            assert.equal((await metadata(out)).width, width);
+        }
+    };
+    try {
+        for (const [file, heading] of [["README.md", "### In a Cloudflare Worker"], ["README.ja.md", "### Cloudflare Workersで"], ["docs/serve.md", "## Cloudflare Workers"]]) {
+            const { main, migrations: [{ new_sqlite_classes: classes }] } = JSON.parse(block(file, heading, "json"));
+            writeFileSync(join(cwd, main), block(file, heading, "js"));
+            const app = worker(bundle(cwd, main), { additionalUnboundDurableObjects: classes.map(className => ({ className, useSQLite: true })), r2Buckets: ["BUCKET"] });
+            try {
+                await (await app.getR2Bucket("BUCKET")).put("photo.png", photo, { httpMetadata: { contentType: "image/png" } });
+                await check((path, more) => app.dispatchFetch("http://localhost" + path, more));
+            } finally {
+                await app.dispose();
+            }
+        }
+        for (const [file, heading] of [["README.md", "### In Node.js"], ["README.ja.md", "### Node.jsで"], ["docs/serve.md", "## Node.js, Bun and Deno"]]) {
+            const code = block(file, heading, "js").replace("width: 800", "widths: [400, 800, 1600]"), own = code.replace("listen(3000)", 'listen(0, "127.0.0.1", function () { console.log(this.address().port); })');
+            assert.notEqual(own, code);
+            writeFileSync(join(cwd, "server.mjs"), own);
+            const server = spawn(process.execPath, ["server.mjs"], { cwd, stdio: ["ignore", "pipe", "inherit"] });
+            try {
+                const port = await new Promise((done, fail) => { server.stdout.once("data", data => done(Number(data))); server.once("exit", code => fail(new Error(`${file}: the server ended with ${code}`))); });
+                await check((path, more) => fetch(`http://127.0.0.1:${port}${path}`, more));
+            } finally {
+                server.kill();
+            }
         }
     } finally {
-        await objects.dispose();
+        origin.close();
     }
 
     const { default: node } = await import("../test/entries.mjs");

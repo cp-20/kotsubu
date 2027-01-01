@@ -2,21 +2,63 @@
 
 [日本語](https://github.com/cp-20/kotsubu/blob/main/README.ja.md) · [API](https://github.com/cp-20/kotsubu/blob/main/docs/api.md) · [Benchmarks](https://cp-20.github.io/kotsubu/) · [Build from source](https://github.com/cp-20/kotsubu/blob/main/CONTRIBUTING.md)
 
-Make thumbnails and convert images to WebP in Cloudflare Workers
-and Node.js. Animated GIFs stay animated. Kotsubu runs the codecs locally
-in WebAssembly. The npm package
-includes the compiled modules and has no runtime npm dependencies.
+**Serve pictures of any size, also on the free plan of Cloudflare.** Each browser gets the smallest file that it can show, such as
+AVIF for photos, and animated GIFs stay animated. Kotsubu runs its codecs in WebAssembly, in Cloudflare Workers, Node.js, Bun and
+Deno. It needs no image service, and has no other npm packages.
 
 ```sh
 npm install kotsubu
 ```
 
-To install it without a network later, download the compiled `.tgz` from
-[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)
-and pass the local file to `npm install`.
+### In a Cloudflare Worker
 
-For Go, there is [a package that makes the same files](https://github.com/cp-20/kotsubu/blob/main/go/README.md),
-without cgo: `go get github.com/cp-20/kotsubu/go`.
+```js
+import { cloudflare, Images } from "kotsubu/cloudflare";
+import { serve } from "kotsubu/serve";
+
+export { Images };
+const images = serve(cloudflare());
+
+export default {
+  fetch(request) {
+    const { pathname } = new URL(request.url);
+    return images(request, { source: "https://example.com" + pathname, widths: [400, 800, 1600] });
+  },
+};
+```
+
+Name the class in `wrangler.json`:
+
+```json
+{
+  "name": "images",
+  "main": "index.js",
+  "compatibility_date": "2026-09-01",
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Images"] }]
+}
+```
+
+Then `/photo.jpg?w=800` is `https://example.com/photo.jpg` with a width of 800 pixels. A Worker on the free plan only has 10 ms of CPU time for
+a request, which is too little for many pictures. So Kotsubu converts them in a Durable Object, which has 30 s. With a domain of your own, the
+result stays in Cloudflare's cache. A file above 8 MiB, or one that can't be converted, comes back as it is.
+[All options, and files of R2](https://github.com/cp-20/kotsubu/blob/main/docs/serve.md) ·
+[What we measured on the free plan](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md#any-size-on-the-free-plan)
+
+### In Node.js
+
+```js
+import { createServer } from "node:http";
+import { listener, threads } from "kotsubu/nodejs";
+import { memory, serve } from "kotsubu/serve";
+
+const images = serve({ heavy: threads(), cache: memory() });
+const site = request => images(request, { source: "https://example.com" + new URL(request.url).pathname, widths: [400, 800, 1600] });
+createServer(listener(site)).listen(3000);
+```
+
+Threads do the work, so other requests go on. `Bun.serve({ fetch: site })` and `Deno.serve(site)` work, too.
+
+### Convert one file
 
 ```js
 import { readFile, writeFile } from "node:fs/promises";
@@ -45,6 +87,13 @@ For the web, let Kotsubu pick the smallest format that the browser shows, such a
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer` or a readable stream of byte chunks, up to **8 MiB**, or 1 MiB
 for SVG files.
+
+To install Kotsubu without a network later, download the compiled `.tgz` from
+[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)
+and pass the local file to `npm install`.
+
+For Go, there is [a package that makes the same files](https://github.com/cp-20/kotsubu/blob/main/go/README.md),
+without cgo: `go get github.com/cp-20/kotsubu/go`.
 
 ## Choose the result you need
 
@@ -85,11 +134,10 @@ and use `result.contentType` when serving bytes. For untrusted uploads, prefer
 
 [What each option does, and what it costs](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#which-option-to-change)
 
-## Cloudflare Workers
+## Call `convert` in a Worker
 
-With Wrangler, import the same package in a module Worker. The `workerd`
-export imports precompiled Wasm directly. No Node.js compatibility flag,
-network fetch for codecs or external image service is required.
+For files that somebody sends, or if you want to do everything yourself, import the same package in a module Worker. The `workerd`
+export imports precompiled Wasm directly, and needs no Node.js compatibility flag.
 
 ```ts
 import { convert, warmUp } from "kotsubu/lite";
@@ -115,9 +163,9 @@ then, and the first AVIF file is ready sooner.
 The [complete Worker example](https://github.com/cp-20/kotsubu/tree/main/examples/worker)
 also maps decoder errors to HTTP responses. You can pass `request.body` as it is, so
 there is no need for `arrayBuffer()`. The conversion starts when the whole file is
-there, and runs on the request thread. Large images and long animations can exceed a
-[10 ms CPU budget](https://developers.cloudflare.com/workers/platform/limits/#cpu-time).
-Measure your traffic before relying on a per-request limit.
+there, and runs on the request thread. Large images and long animations can exceed the
+[10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) of the free plan. For those, use
+[`kotsubu/serve`](#in-a-cloudflare-worker).
 
 ## Choose an entry point
 
@@ -148,7 +196,7 @@ const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 
 [All parts and their sizes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#choose-the-formats)
 are in the API reference. Check your app with `wrangler deploy --dry-run` and compare
-[Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size): 3 MB after gzip on the free plan.
+[Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size): 64 MiB before gzip, on all plans.
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.
 See the [API reference](https://github.com/cp-20/kotsubu/blob/main/docs/api.md)
@@ -194,9 +242,8 @@ estimate, 67% of the pictures take less than the 10 ms of CPU time that Workers 
 request, and 7% with wasm-image-optimization. With `accept`, which also gives AVIF files, 55% do.
 A still picture then usually takes 26% fewer bytes than a WebP file of wasm-image-optimization
 that looks as good. An AVIF file of that one takes 394 ms.
-[Read what fits, and how the rest can run in a Durable
-Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md), which has more time on
-the free plan, too.
+[Read what fits](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md). With [`kotsubu/serve`](#in-a-cloudflare-worker), none of them has to: it
+converts them in a Durable Object, which has more time on the free plan, too.
 
 [On a server, 5.5 times as fast as sharp and FFmpeg](https://cp-20.github.io/kotsubu/compare.html).
 This page also has other runtimes, and says where the others are better.

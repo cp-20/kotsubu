@@ -1,7 +1,26 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { convert } from "./dist/worker.mjs";
-import { cloudflare } from "./dist/cloudflare.mjs";
+import { cloudflare, Images } from "./dist/cloudflare.mjs";
+import { serve } from "./dist/serve.mjs";
 import { app } from "./app.mjs";
 
-export { Images } from "./dist/cloudflare.mjs";
-export default { fetch: app({ ORIGIN: env.ORIGIN, convert, ...cloudflare() }) };
+export { Images };
+// An object that ends in the middle of the first call for each picture, like one without memory, and one that never answers anything else
+const seen = new Set;
+export class Dying extends Images {
+    convert(key, ...all) {
+        if (!seen.has(key)) { seen.add(key); this.ctx.abort("no memory left"); }
+        return super.convert(key, ...all);
+    }
+}
+export class Dead extends Images { convert() { this.ctx.abort("no memory left"); } }
+
+const usual = app({ ORIGIN: env.ORIGIN, convert, ...cloudflare() }), said = [], onError = error => said.push(String(error));
+const ending = name => serve({ ...cloudflare({ objects: exports[name] }), onError });
+export default {
+    fetch(request) {
+        const [, name, file] = new URL(request.url).pathname.split("/"), width = Number(new URL(request.url).searchParams.get("w"));
+        if (name === "said") return Response.json(said.splice(0));
+        return name === "Dying" || name === "Dead" ? ending(name)(request, { source: env.ORIGIN + file, width }) : usual(request);
+    },
+};

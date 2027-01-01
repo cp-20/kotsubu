@@ -3,7 +3,8 @@
 Send the original bytes in a POST body. This Worker returns a WebP that
 fits inside 128 × 128. Small images keep their dimensions.
 Animated GIFs stay animated. Multipart forms and URL fetching are outside
-this example.
+this example. To serve pictures that are somewhere already, use
+[`kotsubu/serve`](../../docs/serve.md).
 
 ## Try it locally
 

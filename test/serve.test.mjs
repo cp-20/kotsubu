@@ -11,6 +11,7 @@ import { convert, metadata } from "kotsubu";
 import sharp from "sharp";
 import { kept } from "../dist/engine/kept.mjs";
 import { light } from "../dist/engine/light.mjs";
+import { serve } from "../dist/serve.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
 
 const here = name => fileURLToPath(new URL(name, import.meta.url)), folder = mkdtempSync(join(tmpdir(), "kotsubu-serve-"));
@@ -23,7 +24,7 @@ const film = await sharp(Buffer.concat(Array.from({ length: 6 }, (_, n) => Buffe
 const files = {
     "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
-    "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
+    "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
 };
 const got = {}, origin = createServer((request, response) => {
     const name = request.url.slice(1), [type, data, more] = files[name] ?? [];
@@ -51,7 +52,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: () => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: [{ className: "Images", useSQLite: true }] });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead"].map(className => ({ className, useSQLite: true })) });
         ends.push(() => app.dispose());
         return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
     },
@@ -126,6 +127,19 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         for (const [file, status] of [["page.html", 415], ["nothing.jpg", 404]]) assert.equal((await ask("usual", file)).status, status);
         assert.equal(await (await ask("usual", "small.jpg", { width: -3 })).text(), "INVALID_OPTIONS");
     });
+    if (name === "workerd") await t.test("an object that ends in the middle gets a second chance", async () => {
+        // Each width is another picture, and so the first call of another one
+        const widths = Array.from({ length: 20 }, (_, i) => 40 + i), kinds = { converted: 0, original: 0 };
+        for (const width of widths) {
+            const answer = await send(`Dying/photo.jpg?w=${width}`, { headers: { Accept: all } }), data = await bytes(answer);
+            assert.equal(answer.status, 200);
+            if (answer.headers.get("X-Kotsubu-Error")) kinds.original++; else { kinds.converted++; assert.equal((await metadata(data)).width, width); }
+        }
+        assert.deepEqual([kinds, await (await send("said")).json()], [{ converted: 20, original: 0 }, []]);
+        const dead = await send("Dead/photo.jpg?w=500", { headers: { Accept: all } });
+        assert.deepEqual([dead.status, dead.headers.get("X-Kotsubu-Error"), dead.headers.get("Cache-Control"), (await bytes(dead)).length], [200, "CODEC_ERROR", "public, max-age=60", photo.length]);
+        assert.match((await (await send("said")).json()).join(), /^[^,]*no memory left[^,]*$/);
+    });
     await t.test("many at once get the right ones", async () => {
         const widths = Array.from({ length: 24 }, (_, i) => 41 + 10 * (i % 12)), answers = await Promise.all(widths.map(width => ask("usual", "photo.jpg", { width }).then(bytes)));
         for (const [i, answer] of answers.entries()) assert.equal((await metadata(answer)).width, widths[i]);
@@ -157,6 +171,19 @@ test("light pictures", async () => {
         assert(!light(file.subarray(0, 12), { width: 100 }));
     }
     assert(!light(film, { width: 10 }));
+});
+
+test("somebody hears about a picture that stays as it is", async t => {
+    const error = t.mock.method(console, "error", () => {}), ask = (server, file) => server(new Request("https://example.com/" + file), { source: ORIGIN + file });
+    const image = await ask(serve({ convert }), "broken.png");
+    assert.deepEqual([image.status, error.mock.callCount()], [200, 1]);
+    assert.match(String(error.mock.calls[0].arguments[0]), /example\.com\/broken\.png/);
+    assert.equal(error.mock.calls[0].arguments[1].code, "DECODE_FAILED");
+    const own = [];
+    await ask(serve({ convert, onError: (problem, request) => own.push([problem.code, request.url]) }), "huge.bmp");
+    assert.deepEqual([own, error.mock.callCount()], [[["LIMIT_EXCEEDED", "https://example.com/huge.bmp"]], 1]);
+    assert.throws(() => serve(), { code: "INVALID_OPTIONS" });
+    await assert.rejects(serve({ convert })(new Request("https://example.com"), { source: 5 }), { code: "INVALID_OPTIONS" });
 });
 
 test("the same work only once", async () => {

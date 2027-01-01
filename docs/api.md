@@ -8,6 +8,9 @@ So do `kotsubu/webp` and `kotsubu/avif`, which have fewer formats, and `kotsubu/
 these functions for [the formats that you choose](#choose-the-formats).
 Each entry manages its own instances, so import just one in a Worker.
 
+**To answer requests for pictures, use [`kotsubu/serve`](serve.md).** It calls `convert` for you, and adds the cache, the headers and more time
+on the free plan of Cloudflare.
+
 ## Choose a function
 
 Use `convert` for a thumbnail whose media type and pixel bounds are part
@@ -144,7 +147,7 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
   SVG unless it refuses them, and for WebP, AVIF, HEIC and TIFF if it names them. An original that isn't accepted and is too
   large to convert is the error `LIMIT_EXCEEDED`.
 
-**Caches need to know** that the answer depends on the header. For browsers and other caches, send `Vary: Accept`. But there are many
+**Caches need to know** that the answer depends on the header. [`kotsubu/serve`](serve.md) does all of this for you. For browsers and other caches, send `Vary: Accept`. But there are many
 different headers, and a cache may keep a copy for each one. So use what `accepted()` makes of them as a part of your own key.
 It always returns the formats in the same order, and `convert` takes its result, too:
 

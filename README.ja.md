@@ -2,15 +2,57 @@
 
 [English](README.md) · [APIリファレンス](docs/api.md) · [ベンチマーク](https://cp-20.github.io/kotsubu/) · [ビルド手順](CONTRIBUTING.md)
 
-Kotsubuは、Cloudflare WorkersとNode.jsで画像を縮小・変換するライブラリです。アニメーションGIFを、動きを保ったままWebPに変換できます。コーデックは同梱のWebAssemblyで動きます。外部の画像変換サービスや、実行時に必要なnpm依存パッケージはありません。
+**どんな大きさの画像でも、Cloudflareの無料プランで配信できます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Denoで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
 
 ```sh
 npm install kotsubu
 ```
 
-オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
+### Cloudflare Workersで
 
-Goから使う場合は、[Go版のREADME](go/README.md)をご覧ください（`go get github.com/cp-20/kotsubu/go`、cgo不要）。
+```js
+import { cloudflare, Images } from "kotsubu/cloudflare";
+import { serve } from "kotsubu/serve";
+
+export { Images };
+const images = serve(cloudflare());
+
+export default {
+  fetch(request) {
+    const { pathname } = new URL(request.url);
+    return images(request, { source: "https://example.com" + pathname, widths: [400, 800, 1600] });
+  },
+};
+```
+
+`wrangler.json` にクラスの名前を書きます。
+
+```json
+{
+  "name": "images",
+  "main": "index.js",
+  "compatibility_date": "2026-09-01",
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Images"] }]
+}
+```
+
+これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにしたものになります。無料プランのWorkerが1リクエストに使えるCPU時間は10msで、足りない画像が多くあります。そこでKotsubuは、30秒使えるDurable Objectの中で変換します。独自ドメインなら、結果はCloudflareのキャッシュに残ります。8MiBを超えるファイルと、変換できないファイルは、元のまま返します。[すべてのオプションと、R2のファイルの使い方](docs/serve.md) (英語) · [無料プランで測った結果](docs/limits.md#any-size-on-the-free-plan) (英語)
+
+### Node.jsで
+
+```js
+import { createServer } from "node:http";
+import { listener, threads } from "kotsubu/nodejs";
+import { memory, serve } from "kotsubu/serve";
+
+const images = serve({ heavy: threads(), cache: memory() });
+const site = request => images(request, { source: "https://example.com" + new URL(request.url).pathname, widths: [400, 800, 1600] });
+createServer(listener(site)).listen(3000);
+```
+
+変換は別のスレッドで行うので、ほかのリクエストは止まりません。`Bun.serve({ fetch: site })` と `Deno.serve(site)` でも動きます。
+
+### ファイルを1つ変換する
 
 ```js
 import { readFile, writeFile } from "node:fs/promises";
@@ -29,6 +71,10 @@ console.log(image.width, image.height, image.frames);
 Webでは、ブラウザが表示できる中で一番小さい形式をKotsubuに選ばせることもできます。写真ならAVIFなどです: `convert(input, { width: 800, accept: request.headers.get("Accept") })`。[何が選ばれるか、キャッシュに何が必要か](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#the-smallest-format)
 
 `kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
+
+オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
+
+Goから使う場合は、[Go版のREADME](go/README.md)をご覧ください（`go get github.com/cp-20/kotsubu/go`、cgo不要）。
 
 ## 目的に合う関数を選ぶ
 
@@ -64,9 +110,9 @@ console.log(result.action, result.contentType, result.data.byteLength);
 
 それぞれの働きと代償は、[APIの説明](docs/api.md#which-option-to-change) (英語) にあります。
 
-## Cloudflare Workersで使う
+## Workerの中で `convert` を呼ぶ
 
-Wranglerは `workerd` 向けのエントリーポイントを選び、コンパイル済みのWasmを読み込みます。Node.js互換フラグを有効にする必要はありません。
+送られてきたファイルを変換するときや、自分で全部を組み立てたいときの使い方です。Wranglerは `workerd` 向けのエントリーポイントを選び、コンパイル済みのWasmを読み込みます。Node.js互換フラグを有効にする必要はありません。
 
 ```ts
 import { convert, warmUp } from "kotsubu/lite";
@@ -88,7 +134,7 @@ export default {
 
 `format: "auto"` か `"avif"` を使うなら、AVIFを書き出せるエントリーポイントで `warmUp({ format: "auto" })` と呼んでください。起動の時間が約6ms延びる代わりに、最初のAVIFが早くできます。
 
-[Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` はそのまま渡せます。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。本番で扱う画像でも測定してください。
+[Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` はそのまま渡せます。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、無料プランの[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。そのときは[`kotsubu/serve`](#cloudflare-workersで)を使ってください。
 
 ## 読み込む機能を選ぶ
 
@@ -115,7 +161,7 @@ import webp from "kotsubu/write/webp";
 const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 ```
 
-選べる形式とその大きさは、[APIリファレンス](docs/api.md#choose-the-formats)にあります。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size) (無料プランはgzip後で3 MB) と比較してください。
+選べる形式とその大きさは、[APIリファレンス](docs/api.md#choose-the-formats)にあります。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size) (どのプランでも、gzip前で64 MiB) と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 
@@ -140,7 +186,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 Kotsubu 0.15.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で7.0ms (wasm-image-optimizationは72ms)、1000×1000ピクセル以内で12ms (同315ms) です。
 
-AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで67%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと55%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう26%小さくなります。wasm-image-optimizationでAVIFを作ると394msかかります。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで67%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと55%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう26%小さくなります。wasm-image-optimizationでAVIFを作ると394msかかります。どんな画像が収まるかは、[こちら](docs/limits.md) (英語) にまとめています。[`kotsubu/serve`](#cloudflare-workersで)なら、無料枠でも時間に余裕のあるDurable Objectで変換するので、収まる必要はありません。
 
 [サーバーでは、sharpやFFmpegの5.5倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 

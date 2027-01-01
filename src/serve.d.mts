@@ -29,7 +29,7 @@ export interface ServeOptions {
     /** Makes the pictures that would take too long here, or all of them without `convert`. An error should have the `code` of a KotsubuError. */
     heavy?(job: Job): Promise<Made>;
     cache?: Results;
-    /** Why a visitor gets a picture as it was */
+    /** Why a visitor gets a picture as it was. By default, this goes to console.error(). */
     onError?(error: unknown, request: Request): void;
 }
 export interface PictureOptions extends Omit<ConvertOptions, "format"> {

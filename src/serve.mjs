@@ -42,11 +42,17 @@ export function memory(most = 64 << 20) {
 /** What somebody asks for, as the next one of these numbers, so that strangers can't ask for thousands of sizes */
 const next = (value, list) => { const all = [...list].sort((a, b) => a - b); return value > 0 ? all.find(n => n >= value) ?? all.at(-1) : undefined; };
 
+/** The size of the file, in pixels of the screen. Nothing else knows what `dpr` means. */
+function inPixels({ width, height, dpr = 1 }) {
+    const size = n => Math.min(8192, Math.round(n * dpr));
+    return { ...width !== undefined && { width: size(width) }, ...height !== undefined && { height: size(height) } };
+}
+
 /**
  * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results.
- * `onError` gets what went wrong when a visitor gets the picture as it is.
+ * `onError` gets what went wrong when a visitor gets the picture as it is, which nobody would notice otherwise.
  */
-export function serve({ convert, heavy, cache, onError } = {}) {
+export function serve({ convert, heavy, cache, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
     if (!convert && !heavy) invalid("serve() needs convert, heavy, or both.");
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
@@ -69,8 +75,7 @@ export function serve({ convert, heavy, cache, onError } = {}) {
         const vary = [], asked = name => { vary.push(name); return request.headers.get(name); }, query = new URL(request.url).searchParams;
         if (widths) width = next(Number(query.get("w")), widths) ?? width ?? Math.max(...widths);
         if (dpr === "auto") dpr = next(Number(query.get("dpr") ?? asked("Sec-CH-DPR")), [1, 2, 3]) ?? 1;
-        const size = n => n && Math.min(8192, Math.round(n * (dpr ?? 1)));
-        const settings = { ...options, ...width && { width: size(width) }, ...height && { height: size(height) } };
+        const settings = { ...options, ...inPixels({ width, height, dpr }) };
         if (!settings.format && settings.accept === undefined) {
             // All browsers together only have three kinds of answers.
             const shown = accepted(asked("Accept"));
@@ -95,6 +100,7 @@ export function serve({ convert, heavy, cache, onError } = {}) {
         if (!file.ok || !file.body) return refuse(file.ok ? 404 : file.status, file);
         const headers = { "Cache-Control": cacheControl ?? file.headers.get("Cache-Control") ?? "public, max-age=86400", "X-Content-Type-Options": "nosniff", ...vary.length && { Vary: vary.join(", ") }, ...vary.includes("Sec-CH-DPR") && { "Accept-CH": "Sec-CH-DPR" } };
         let made, problem = before ?? "LIMIT_EXCEEDED", original = file;
+        if (!before && length > MAX_INPUT_BYTES) onError(new KotsubuError(problem, "The source has more than 8 MiB."), request);
         // Somewhere else, a call can fail for reasons that are gone right after that. So it gets a second chance.
         for (let left = before || length > MAX_INPUT_BYTES ? 0 : heavy ? 2 : 1; left && !made && original.ok && original.body; left--) try {
             const own = original;
@@ -103,7 +109,7 @@ export function serve({ convert, heavy, cache, onError } = {}) {
             problem = error?.code ?? "CODEC_ERROR";
             if (problem === "INVALID_OPTIONS") throw error;
             if (lasting.has(problem)) left = 1;
-            if (left === 1) onError?.(error, request);
+            if (left === 1) onError(error, request);
             // Somebody has read the stream already.
             original = await open();
         }
