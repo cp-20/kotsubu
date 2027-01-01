@@ -13,7 +13,7 @@ import { placeIn, picture, seen, sizeFor, turned } from "./pictures.mjs";
 import { exifOf, pngFile, readPng, screensOf } from "./png.mjs";
 import { apartBy, drawing, drawnByOthers, othersDiffer, svgOf } from "./svgs.mjs";
 import { clearsToColor, dressed, filmed, filmerFor, keepsAll, lightWrong, looks, recorded, shot, sidesFor, writerFor, writtenBy } from "./shots.mjs";
-import { softPicture } from "./soft.mjs";
+import { shadowPicture, softPicture } from "./soft.mjs";
 import { tiffKinds, tiffOf } from "./tiffs.mjs";
 import { canvas, grounds, scenes } from "./turns.mjs";
 import { padded } from "../screens.mjs";
@@ -251,6 +251,30 @@ export const properties = {
             fewerColors(seen(picture.pixels), seen(pixels), w, options.quality);
             const bytesOf = list => new Uint8Array(Uint32Array.from(seen(list)).buffer), { need } = compare({ w, h, pixels: bytesOf(pixels) }, { kind: 0, w, h, pixels: bytesOf(picture.pixels) }, options.quality);
             insist(need <= 1, `the errors need ${need.toFixed(3)} of what is allowed`);
+        },
+    },
+    /** In soft shadows, the opacity stays as it is (docs/api.md): where it changes by a few levels from each pixel to the next ones, in a picture where that is so for most
+     *  half-transparent pixels. */
+    shadow: {
+        weight: 2,
+        make(random) {
+            const { one, between } = random;
+            return { ...still(random, shadowPicture(random, between(24, 90), between(24, 90))), source: plain, options: { ...one([{}, {}, { quality: one([95, 90, 80, 60, 30]) }]), ...one([{}, {}, { lossless: false }]) } };
+        },
+        holds(example, engine) {
+            const { w, h, frames: [{ pixels }] } = example, near = (a, b) => Math.abs((a >>> 24) - (b >>> 24)) <= 8 && (b < 0x1000000 || [0, 8, 16].every(k => Math.abs((a >>> k & 255) - (b >>> k & 255)) <= 8));
+            let half = 0; const calm = [];
+            pixels.forEach((p, i) => {
+                const a = p >>> 24, x = i % w;
+                if (!a || a === 255) return;
+                half++;
+                if ([x ? i - 1 : i, x + 1 < w ? i + 1 : i, i - w, i + w].every(k => k < 0 || k >= w * h || near(p, pixels[k]))) calm.push(i);
+            });
+            if (calm.length < 0.8 * half) return;
+            const [picture] = readWebp(engine.convert(fileOf(example, plain, engine), example.options).data).frames, after = i => picture.lossy ? picture.alpha ? picture.alpha[i] : 255 : picture.pixels[i] >>> 24;
+            // Next to invisible pixels, a file without losses can still move it: their colors make an edge there.
+            const rim = i => [i % w ? i - 1 : i, (i + 1) % w ? i + 1 : i, i - w, i + w].some(k => k >= 0 && k < w * h && pixels[k] < 0x1000000);
+            for (const i of calm) insist((!picture.lossy && rim(i)) || after(i) === pixels[i] >>> 24, `in a soft shadow, the alpha of the pixel (${i % w}, ${Math.floor(i / w)}) is ${after(i)} instead of ${pixels[i] >>> 24}`);
         },
     },
     /** The same for an animation: each screen is the same, with the same times. */

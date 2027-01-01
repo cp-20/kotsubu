@@ -20,3 +20,17 @@ export function softPicture({ some, one, often, between }, w, h) {
     }
     return { w, h, pixels };
 }
+
+/** A soft shadow: a shape of one color that fades away over many pixels, maybe with a card on it. Its opacity changes by a few levels from pixel to pixel. */
+export function shadowPicture({ some, one, often, between }, w, h) {
+    const most = between(30, 220), fade = most * 1.5 / between(2, 7), color = one([[0, 0, 0], [20, 30, 60], [some(256), some(256), some(256)], [some(256), some(256), some(256)]]), round = between(0, 20);
+    const wide = Math.max(0, w / 2 - fade * 0.6), high = Math.max(0, h / 2 - fade * 0.6), card = often(50) && { x: w / 2 - wide * 0.6 + some(3), y: h / 2 - high * 0.6 - some(3), w: wide * 1.2, h: high * 1.2, color: [some(256), some(256), some(256)], sharp: often(50) };
+    const pixels = new Uint32Array(w * h), part = (from, size, at) => Math.max(0, Math.min(1, at + 1 - from)) * Math.max(0, Math.min(1, from + size - at));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const dx = Math.max(0, Math.abs(x + 0.5 - w / 2) - wide + round), dy = Math.max(0, Math.abs(y + 0.5 - h / 2) - high + round), t = Math.max(0, Math.min(1, 0.5 - (Math.hypot(dx, dy) - round) / fade)), a = most / 255 * t * t * (3 - 2 * t);
+        const over = card ? part(card.x, card.w, x) * part(card.y, card.h, y) : 0, cover = card?.sharp ? Math.round(over) : over, seen = a * (1 - cover) + cover, alpha = clamp(255 * seen);
+        const [r, g, b] = alpha ? color.map((v, k) => clamp((v * a * (1 - cover) + (card ? card.color[k] : 0) * cover) / seen)) : [0, 0, 0];
+        pixels[y * w + x] = (r | g << 8 | b << 16 | alpha << 24) >>> 0;
+    }
+    return { w, h, pixels };
+}
