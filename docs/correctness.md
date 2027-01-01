@@ -145,7 +145,7 @@ rules](../native/proofs/Spec/Results.lean) count:
   refused, because it was too long: one block of it loses 7 % more. Six files of three more such
   recordings aren't judged, because the copies that our tool compares them with are too large for it.
   Four pictures don't count, because their addresses give other files now: `phone/004`,
-  `phone/016`, `scans/008` and `scans/010`. 944 of the 6,544 files come from SVG files. We compared
+  `phone/016`, `scans/008` and `scans/010`. More than 900 of these files come from SVG files. We compared
   them with our own drawing, so for them, this only checks what the compression loses.
 - **If the source is a JPEG or lossy WebP file,** it stores brightness and colors in planes,
   and not pixels. An opaque still picture may follow [these
