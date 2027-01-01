@@ -74,3 +74,10 @@ ${body.filter(Boolean).join("\n")}
 ${script}</body>
 </html>
 `;
+
+/** What the refused pictures are, counted: until 0.12.0, most were long animations, and the pages still said so after that had changed. */
+export function kindsOf(pictures) {
+    const films = pictures.filter(p => p.frames > 1).length, drawings = pictures.filter(p => p.kind === "drawings" && !(p.frames > 1)).length, rest = pictures.length - films - drawings;
+    const list = [[drawings, "SVG drawing"], [films, "animation"], [rest, films + drawings ? "other" : "picture"]].filter(([n]) => n).sort((a, b) => (a[1] === "other") - (b[1] === "other") || b[0] - a[0]).map(([n, name]) => `${n} ${name}${n > 1 ? "s" : ""}`);
+    return and(list);
+}

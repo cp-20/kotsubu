@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { compare } from "./compare.mjs";
+import { kindsOf } from "./parts.mjs";
 import { others } from "./report.mjs";
 
 /** Made-up results: Kotsubu is fast with a photo and slow with an AVIF file, and it refuses an animation. */
@@ -46,7 +47,7 @@ test("speed, memory, quality and file size: everything first, and then each form
 test("the end says who is better at what, whoever that is", () => {
     const page = text(compare(made(), null)), weak = weakest(page), other = made();
     assert.match(weak, /AVIF files are still slow Better: FFmpeg or sharp 25 ms with FFmpeg and 50 ms with sharp, instead of 120 ms/);
-    assert.match(weak, /Long animations may be refused Better: sharp or FFmpeg Kotsubu refuses 1 of the pictures/);
+    assert.match(weak, /Some files are refused Better: sharp or FFmpeg Kotsubu refuses 1 of the pictures: 1 [a-zA-Z ]+/);
     assert.match(weak, /Lossless WebP files are 4% larger .* But one takes 3\.0 ms, and libwebp needs 90 ms or more/);
     assert.match(weak, /One process for each picture Better: FFmpeg 35 ms with the start of FFmpeg, instead of 60 ms for Node\.js with Kotsubu/);
     assert.doesNotMatch(weak, /JPEG files|Details of|small text/i);
@@ -108,4 +109,11 @@ test("other runtimes are multiples of the first one", () => {
     // A runtime with other bytes takes the promise away.
     list[1].other = [0];
     assert.doesNotMatch(text(compare(made(), { runtimes: list, left })), /same bytes/);
+});
+
+test("refused pictures are counted by what they are", () => {
+    const some = (kind, count, frames) => Array.from({ length: count }, () => ({ kind, frames }));
+    assert.equal(kindsOf([...some("screens", 1), ...some("drawings", 5, 1), ...some("recordings", 1, 6437), ...some("scans", 1)]), "5 SVG drawings, 1 animation and 2 others");
+    assert.equal(kindsOf([...some("drawings", 1), ...some("moving", 20, 30)]), "20 animations and 1 SVG drawing");
+    assert.equal(kindsOf(some("photos", 1)), "1 picture");
 });

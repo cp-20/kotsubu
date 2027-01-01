@@ -1,6 +1,6 @@
 // The first page: Kotsubu in a Worker, next to one other package. Everything is calculated here, when the page is made.
 // app.mjs lets the grains fall, and has the list of all pictures.
-import { and, change, cons, factor, hero, html, measure, more, named, next, page, part, points, race, section, table, typical, whole } from "./parts.mjs";
+import { and, change, cons, factor, hero, html, measure, more, named, next, page, part, points, race, section, table, typical, whole, kindsOf } from "./parts.mjs";
 import { facts, formats, line, median, ms, percent, rows, share, size, timed, times } from "./stats.mjs";
 
 const LIMIT = 10, WORKER = 128e6, both = list => list.filter(p => p.ours && p.theirs);
@@ -108,11 +108,11 @@ export function first(data, { style, script, second, bundle } = {}) {
     const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * f) <= LIMIT).length / all.length, within = who => share(all, who, LIMIT);
     const free = section(`${percent(within("k"))} of the pictures fit into the free plan`, [`Cloudflare’s free plan has 10 ms of CPU time for a request. With ${html(other)}, ${percent(within("o"))} fit. A paid plan has more, and so does a Durable Object.`, quick > within("k") + .02 ? `With <code>effort: "fast"</code>, ${percent(quick)} fit. Their files are larger.` : "", auto ? `With <code>accept</code>, which also gives AVIF files, ${percent(auto.within[0])} fit.` : ""], curve(all, other), more("How many fit, by format and megapixels", sizes(all)));
     // What isn't good yet, from the numbers
-    const camera = all.filter(p => rows.find(r => r.id === "camera").kinds.includes(p.kind)), refused = mine("ours"), animated = all.filter(p => !p.ours && p.frames > 1).length;
+    const camera = all.filter(p => rows.find(r => r.id === "camera").kinds.includes(p.kind)), refused = mine("ours");
     const weak = [
         ...own.map(x => ({ ...x, slow: typical(x.list, p => p.o / p.k) < 1.25, none: !x.all.some(p => p.k <= LIMIT) })).filter(x => x.slow || x.none).map(x => [`${x.name} files ${x.slow ? "are still slow" : "need more than the free 10 ms"}`, `The usual one takes ${ms(typical(x.list, p => p.k))}, and ${ms(typical(x.list, p => p.o))} with ${other}. ${x.none ? "None" : "Few"} of them fit into 10 ms.`]),
         ...camera.length && share(camera, "k", LIMIT) < .5 ? [["Large photos need more than the free 10 ms", `From 8 megapixels, a JPEG photo usually takes ${ms(typical(camera, p => p.k))}, and ${percent(share(camera, "k", LIMIT))} of them fit.`]] : [],
-        ...refused ? [["Long animations may be refused", `Kotsubu refuses ${whole(refused)} of the pictures, ${animated > refused / 2 ? "mostly animations with too many pixels" : "because they are too large"}. ${other} refuses ${whole(mine("theirs"))}.`]] : [],
+        ...refused ? [["Some files are refused", `Kotsubu refuses ${whole(refused)} of the pictures: ${kindsOf(all.filter(p => !p.ours))}. ${other} refuses ${whole(mine("theirs"))}.`]] : [],
         ...start && start.k > start.o ? [["The Worker takes longer to start", `${ms(start.k * f)} instead of ${ms(start.o * f)}, before its first request. Cloudflare doesn’t count this time as part of the 10 ms.`]] : [],
         ["No crops or filters", "Kotsubu only makes pictures smaller, turns them upright and converts them."],
     ];

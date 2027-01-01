@@ -1,6 +1,6 @@
 // The second page: Kotsubu on a server, next to sharp and FFmpeg. Then other runtimes, the options, and the version before.
 // Everything is calculated here, when the page is made. The only script lets the grains fall, and all numbers are there without it.
-import { and, change, cons, factor, hero, html, known, measure, more, named, next, page, part, points, section, table, typical, whole } from "./parts.mjs";
+import { and, change, cons, factor, hero, html, known, measure, more, named, next, page, part, points, section, table, typical, whole, kindsOf } from "./parts.mjs";
 import { formats, median, ms, percent, quantile, rows, size, times } from "./stats.mjs";
 
 const programs = ["Kotsubu", "sharp", "FFmpeg"], who = ["k", "s", "f"], MB = 2 ** 20;
@@ -39,8 +39,8 @@ function weak(d, own) {
         // A median hides a part of a kind that is much worse than with both others.
         else { const all = together(l.list, 360).filter(r => who.every(w => Number.isFinite(r[w][4]))), far = all.filter(r => ["s", "f"].every(w => [3, 4].every(i => r[w][i] - r.k[i] >= 10))).length; if (far >= all.length / 10 && far) list.push([`Small text in ${named(l.name)} gets blurry`, `Clearly worse than with both others in ${whole(far)} of ${whole(all.length)}`, "sharp or FFmpeg"]); }
     }
-    const refused = d.whole.filter(p => !p.s360.k && (p.s360.s || p.s360.f)).length;
-    if (refused) list.push(["Long animations may be refused", `Kotsubu refuses ${whole(refused)} of the pictures, mostly animations with too many pixels`, "sharp or FFmpeg"]);
+    const refused = d.whole.filter(p => !p.s360.k && (p.s360.s || p.s360.f));
+    if (refused.length) list.push(["Some files are refused", `Kotsubu refuses ${whole(refused.length)} of the pictures: ${kindsOf(refused.map(p => ({ kind: p.kind, frames: p.source?.[0] })))}`, "sharp or FFmpeg"]);
     for (const [format, name] of [["webp", "WebP"], ["jpeg", "JPEG"], ["lossless", "Lossless WebP"]]) {
         const v = bytes(e, format), same = d.options.filter(p => p.same), exact = id => typical(same, p => p.same[id][0]);
         if (v.some(x => x >= .005)) list.push([`${name} files are ${range(v)}`, format === "lossless" && same.length ? `But one takes ${ms(exact("k-lossless"))}, and libwebp needs ${ms(exact("s-lossless"))} or more` : "At the same quality", "sharp or FFmpeg"]);
