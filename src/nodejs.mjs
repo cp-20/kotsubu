@@ -10,6 +10,8 @@ import { KotsubuError } from "./errors.mjs";
 
 /** How many bytes of sources may wait for their second conversion */
 const MOST_LATER = 64 << 20;
+/** How many bytes of sources may be in memory for each thread. That is enough for the next ones to be there when it's free. */
+const MOST_READ = 16 << 20;
 
 /**
  * `heavy` for serve(): each thread works on one picture at a time. They start when somebody needs them, and don't keep the process alive. What nobody waits
@@ -45,7 +47,7 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
         next();
     }
     const work = list => (body, options) => new Promise((resolve, reject) => { list.push({ body, options, resolve, reject }); next(); });
-    const { make, find, improve: better } = later({ first: work(waiting), second: work(rest), most: MOST_LATER }), once = kept(inLine(make));
+    const { make, find, improve: better } = later({ first: work(waiting), second: work(rest), most: MOST_LATER }), once = kept(inLine(make, count * MOST_READ));
     return async ({ key, body, size, options, improve }) => {
         active++;
         try {

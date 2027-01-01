@@ -118,6 +118,8 @@ cache only keeps it if it's smaller. [How it works](docs/serve.md#smaller-files-
 - **In Node.js, Bun and Deno, `threads()` does the same.** Before, all files there had the usual effort. Now WebP, JPEG and PNG files are small at once, too: that takes about 2 ms more at most on average.
 - **If you set `effort`, you get exactly that one,** and nothing comes later.
 - A browser with the first file gets the second one when it asks again: each has its own `ETag`.
+- **Many large sources at once need less memory,** because an object reads at most 16 MiB of them at a time. For a page with 30 photos of phones, 3.9 MB each, `workerd` takes about 130 MiB more than before it, and not 255. That page takes
+  up to 6 % longer, and one with usual pictures the same time. With `threads(3)` in Node.js and 120 such photos at once, the process has 680 MiB at most instead of 1,140.
 - **A cache or a `heavy` of your own goes on working.** But a cache can get a second file for the same key now. `serve()` has a new option `after`: if you take only `heavy` and `cache` of `cloudflare()`, take it, too.
 
 ### White stays white at the edge of AVIF files

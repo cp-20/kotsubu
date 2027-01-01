@@ -128,7 +128,9 @@ The configuration only needs the name of the class, and no binding for it:
 - **With more time, some pictures become another kind of file.** Within 10 ms, 63 of these pictures with 360 pixels, and 202 with 1000, become WebP files, and most of them keep all or nearly all
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
 - **Files above 8 MiB have an object for themselves, which makes one after another.** Such a photo can need most of the 128 MB that Cloudflare gives. The
-  others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB.
+  others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB, and if it has more than it says, after that.
+- **An object reads at most 16 MiB of other sources at once,** because they all stay in memory until their picture is ready. The next ones wait, one after another, and nobody reads them before. A source
+  without a `Content-Length` counts as 8 MiB. So send this header, above all for a page with many pictures. If nothing moves for 10 s, for example because a connection hangs, the next one comes anyway.
 - **The cache needs a domain of your own.** On `workers.dev`, expect that each request makes its picture again.
 - **The Worker stays small in time, not in bytes.** It starts in 2 to 3 ms, because it compiles no codec before a picture needs it. It only
   runs its own code once, so that the first visitor doesn't pay for that. It has all codecs, so it's about as
@@ -153,7 +155,7 @@ createServer(listener(site)).listen(3000);
 ```
 
 Bun and Deno take the function itself: `Bun.serve({ fetch: site })` and `Deno.serve(site)`. `threads(4)` starts up to four threads. By default, it's one
-less than the computer has CPUs. Files above 8 MiB wait for each other here, too. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
+less than the computer has CPUs. Files above 8 MiB wait for each other here, too, and the others if they have more than 16 MiB for each thread together. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
 relaxed SIMD. 1.5.0 can.
 
 ## Somewhere else

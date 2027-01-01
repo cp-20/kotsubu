@@ -401,7 +401,7 @@ test("files above 8 MiB wait for each other, and nobody reads them before", asyn
     const make = inLine((bytes, name) => { log.push(`makes ${name} with ${bytes.length / MiB}`); return new Promise((done, fail) => { ends[name] = { done, fail }; }); });
     const all = [["a", 9, 9], ["b", 9, 9], ["small", 2, 2], ["unknown", 10, 0], ["wrong", 9, 1], ["c", 9, 20]].map(([name, size, says]) => make(body(name, size * MiB), name, says * MiB).catch(error => error));
     await pause();
-    // Those who haven't said that they are large only stop after 8 MiB.
+    // Those who haven't said that they are large only stop after 8 MiB, or after what they have said.
     assert.deepEqual(log.splice(0).sort(), ["makes a with 9", "makes small with 2", "reads a", "reads small", "reads unknown", "reads wrong"]);
     ends.small.done("small");
     await pause();
@@ -410,12 +410,12 @@ test("files above 8 MiB wait for each other, and nobody reads them before", asyn
     ends.a.fail(broken);
     await pause();
     assert.deepEqual(log.splice(0), ["reads b", "makes b with 9"]);
-    for (const [name, next, size] of [["b", "c", 9], ["c", "unknown", 10], ["unknown", "wrong", 9]]) {
+    for (const [name, next, size] of [["b", "c", 9], ["c", "wrong", 9], ["wrong", "unknown", 10]]) {
         ends[name].done(name);
         await pause();
         assert.deepEqual(log.splice(0).filter(line => line.startsWith("makes")), [`makes ${next} with ${size}`]);
     }
-    ends.wrong.done("wrong");
+    ends.unknown.done("unknown");
     assert.deepEqual(await Promise.all(all), [broken, "b", "small", "unknown", "wrong", "c"]);
     // The line is free again after a file that is too large, and after one that breaks off.
     await assert.rejects(make(body("huge", 33 * MiB), "huge", 33 * MiB), { code: "LIMIT_EXCEEDED" });
@@ -424,4 +424,89 @@ test("files above 8 MiB wait for each other, and nobody reads them before", asyn
     await pause();
     ends.last.done("last");
     assert.equal(await last, "last");
+});
+
+/** Bodies that know how many bytes of them are in memory: from when somebody reads them until their work has ended */
+function reservoir() {
+    const now = { all: 0, most: 0, read: [], done: [] }, held = new Map, set = (name, n) => { now.all += n - (held.get(name) ?? 0); held.set(name, n); now.most = Math.max(now.most, now.all); };
+    const body = (name, size, { breaks = Infinity, part = 1 << 18, pause = 0 } = {}) => {
+        let at = 0;
+        return new ReadableStream({ async pull(c) {
+            if (!at) now.read.push(name);
+            if (pause) await new Promise(done => setTimeout(done, pause));
+            if (at >= breaks) { set(name, 0); throw new Error("cut"); }
+            if (at >= size) return c.close();
+            const n = Math.min(part, size - at);
+            at += n;
+            set(name, at);
+            c.enqueue(new Uint8Array(n));
+        } }, { highWaterMark: 0 });
+    };
+    return { now, body, end: name => { now.done.push(name); set(name, 0); } };
+}
+const MiB = 1 << 20, wait = ms => new Promise(done => setTimeout(done, ms));
+
+test("sources that are read at once have at most 16 MiB, and everybody gets in, one after another", async () => {
+    let seed = 7;
+    const random = n => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) / 2 ** 32 * n | 0, { now, body, end } = reservoir();
+    const make = inLine(async (bytes, name) => { await wait(random(8)); end(name); if (name % 5 === 2) throw new Error("no memory left"); return bytes.length; });
+    const sizes = Array.from({ length: 60 }, () => (1 + random(8 * 64)) * (MiB >> 6)), results = await Promise.allSettled(sizes.map((size, i) => make(body(i, size, i % 7 === 3 ? { breaks: size >> 1 } : {}), i, i % 4 === 1 ? 0 : size)));
+    // Work that fails and connections that break off give their room back, or the last ones would never come.
+    for (const [i, { status, value, reason }] of results.entries()) if (i % 7 === 3) assert.match(String(reason), /cut/); else if (i % 5 === 2) assert.match(String(reason), /memory/); else assert.deepEqual([status, value], ["fulfilled", sizes[i]]);
+    assert.deepEqual(now.read, sizes.map((_, i) => i), "nobody overtakes");
+    assert(now.most <= 16 * MiB, `${now.most / MiB} MiB at once`);
+    assert(now.most > 8 * MiB, `only ${now.most / MiB} MiB at once`);
+    assert.equal(now.all, 0);
+    // All of the room is there again.
+    const again = reservoir();
+    await Promise.all([0, 1].map(i => make(again.body(i, 8 * MiB), i, 8 * MiB).catch(() => {})));
+    assert.equal(again.now.most, 16 * MiB);
+});
+
+test("a source without a size counts as 8 MiB, and only one at a time may be larger than it says", async () => {
+    const open = new Map, { now, body, end } = reservoir(), make = inLine((bytes, name) => new Promise(done => open.set(name, () => { end(name); done(bytes.length); })));
+    const unknown = ["a", "b", "c"].map(name => make(body(name, MiB), name, 0));
+    await wait(30);
+    assert.deepEqual(now.read, ["a", "b"]);
+    open.get("a")();
+    await wait(30);
+    assert.deepEqual(now.read, ["a", "b", "c"]);
+    open.get("b")(); open.get("c")();
+    assert.deepEqual(await Promise.all(unknown), [MiB, MiB, MiB]);
+    // These all say 1 MiB, and have 6. Twelve fit in by what they say, and eleven of them stop there.
+    now.most = 0;
+    const wrong = Array.from({ length: 12 }, (_, i) => make(body(i, 6 * MiB), i, MiB));
+    await wait(60);
+    assert.equal(now.read.length, 15);
+    for (let i = 0; i < 12; i++) { assert(open.has(i) && !open.has(i + 1), `only ${i}`); open.get(i)(); await wait(30); }
+    assert.deepEqual(await Promise.all(wrong), Array(12).fill(6 * MiB));
+    assert(now.most < 24 * MiB, `${now.most / MiB} MiB at once`);
+    // Less than they say, and nothing at all
+    const short = make(body("short", 5), "short", 8 * MiB);
+    await wait(20);
+    open.get("short")();
+    assert.equal(await short, 5);
+    await assert.rejects(make(body("empty", 0), "empty", 3 * MiB), { code: "INVALID_INPUT" });
+});
+
+test("the bytes of a stream are gone when the work has ended, and those of somebody else stay", async () => {
+    const seen = [], { body, end } = reservoir(), make = inLine(async (bytes, name) => { seen.push(bytes); end(name); if (name === "bad") throw new Error("bad"); }), own = new Uint8Array(3);
+    await make(body("a", MiB), "a", MiB);
+    await assert.rejects(make(body("bad", MiB), "bad", MiB), /bad/);
+    await make(own, "own", 3);
+    assert.deepEqual([...seen.map(bytes => bytes.length), own.length], [0, 0, 3, 3]);
+});
+
+test("a connection that hangs doesn't stop the others", async t => {
+    const { now, body, end } = reservoir(), make = inLine(async (bytes, name) => { end(name); return bytes.length; }), hangs = () => new ReadableStream({ pull: () => new Promise(() => {}) });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const turns = async () => { for (let i = 0; i < 200; i++) await new Promise(done => setImmediate(done)); };
+    make(hangs(), "x", 8 * MiB); make(hangs(), "y", 8 * MiB);
+    const all = [1, 2, 3].map(i => make(body(i, 4 * MiB), i, 4 * MiB));
+    await turns();
+    t.mock.timers.tick(9_000);
+    await turns();
+    assert.deepEqual(now.read, []);
+    for (let i = 0; i < 3; i++) { t.mock.timers.tick(10_000); await turns(); }
+    assert.deepEqual([now.read, await Promise.all(all)], [[1, 2, 3], Array(3).fill(4 * MiB)]);
 });

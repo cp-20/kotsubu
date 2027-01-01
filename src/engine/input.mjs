@@ -62,6 +62,8 @@ function open(stream) {
 
 async function readStream(stream, { size = 0, turn } = {}) {
     const reader = open(stream), direct = !!reader.readAtLeast;
+    // More than somebody has said, or more than is sure
+    const limit = size > 0 && size < SURE_BYTES ? size + 1 : SURE_BYTES;
     let bytes = new Uint8Array(0), used = 0;
     // Make room for at least this many bytes. transfer() can often extend a large
     // block where it is, so this is faster than a copy.
@@ -81,7 +83,7 @@ async function readStream(stream, { size = 0, turn } = {}) {
             bytes = new Uint8Array(Math.min(size, MAX_INPUT_BYTES) + 1);
         }
         for (;;) {
-            if (used >= SURE_BYTES && turn) await wait();
+            if (used >= limit && turn) await wait();
             if (direct) {
                 if (!bytes.length) {
                     // Another stream that arrives at the same time gets one of its own.
@@ -128,8 +130,8 @@ async function readStream(stream, { size = 0, turn } = {}) {
     }
 }
 
-// `size` is what somebody has said about a stream. It doesn't have to be true. `turn` is called once before more than SURE_BYTES are in memory,
-// and the rest stays where it is until its promise is fulfilled.
+// `size` is what somebody has said about a stream. It doesn't have to be true. `turn` is called once before more than that or
+// more than SURE_BYTES are in memory, and the rest stays where it is until its promise is fulfilled.
 export function readInput(input, told) {
     if (isBytes(input)) {
         checkLength(input.byteLength);
