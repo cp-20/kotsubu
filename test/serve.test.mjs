@@ -69,7 +69,8 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
     const send = await start(), ask = (server, file, options = {}, headers = { Accept: all }, method = "GET") => send(`${server}/${file}?${new URLSearchParams({ n: name, options: JSON.stringify(options) })}`, { method, headers });
     await t.test("each browser gets its format, with the bytes of convert()", async () => {
         for (const [accept, type] of [[all, "avif"], ["image/webp,*/*", "webp"], ["*/*", "jpeg"]]) {
-            const right = await convert(photo, { width: 640, accept, cpuMs: Infinity }), answer = await ask("usual", "photo.jpg", { width: 640 }, { Accept: accept });
+            // An object has the time for smaller files.
+            const usual = { width: 640, accept, cpuMs: Infinity }, right = await convert(photo, name === "workerd" ? { ...usual, effort: "small" } : usual), answer = await ask("usual", "photo.jpg", { width: 640 }, { Accept: accept });
             assert.equal(answer.status, 200);
             assert.equal(answer.headers.get("Content-Type"), "image/" + type);
             assert.match(answer.headers.get("Vary"), /\bAccept\b/);

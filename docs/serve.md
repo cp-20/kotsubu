@@ -85,6 +85,10 @@ The configuration only needs the name of the class, and no binding for it:
 
 - **Each data center has four objects,** and the same picture always goes to the same one. So it's only converted once if many
   visitors want it at the same time. `cloudflare({ each: 8 })` makes it eight. We haven't compared these numbers.
+- **An object has time, so it uses `effort: "small"`.** For 1,497 public still pictures with `accept`, all files together get 2 % smaller than with the usual effort. 7 % of
+  them get larger, and about 12 by more than 2 %. Set `effort: "balanced"` if you want the usual one.
+- **With more time, some pictures become another kind of file.** Within 10 ms, 62 of these pictures with 360 pixels, and 204 with 1000, become WebP files without losses. They are
+  drawings and parts of screens. An object makes files with losses from them. If no pixel may change, set `lossless: true`.
 - **Files above 8 MiB have an object for themselves, which makes one after another.** Such a photo can need most of the 128 MB that Cloudflare gives. The
   others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB.
 - **The cache needs a domain of your own.** On `workers.dev`, expect that each request makes its picture again.

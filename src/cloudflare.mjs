@@ -31,7 +31,8 @@ const spread = text => { let n = 0; for (let i = 0; i < text.length; i++) n = Ma
 
 /**
  * `heavy` and `cache` for serve(). An object works on one picture at a time, so there are several for each data center. The same picture
- * always goes to the same one. Those above 8 MiB have one for themselves, which makes them one by one.
+ * always goes to the same one. Those above 8 MiB have one for themselves, which makes them one by one. There is time for smaller files, so
+ * `effort` is "small" unless somebody says something else.
  */
 export function cloudflare({ objects, each = 4 } = {}) {
     return {
@@ -39,7 +40,7 @@ export function cloudflare({ objects, each = 4 } = {}) {
             const all = objects ?? exports.Images;
             // Without the migration, it's only a class that nobody can start.
             if (!all?.idFromName || !(all.idFromName(key) instanceof Object)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
-            const { code, message, ...made } = await all.getByName(`${request.cf?.colo} ${size > SURE_BYTES ? "large" : spread(key) % each}`).convert(key, body, options, size);
+            const { code, message, ...made } = await all.getByName(`${request.cf?.colo} ${size > SURE_BYTES ? "large" : spread(key) % each}`).convert(key, body, { effort: "small", ...options }, size);
             if (code) throw new KotsubuError(code, message);
             return made;
         },

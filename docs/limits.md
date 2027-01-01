@@ -104,6 +104,8 @@ picture, and no Worker or object that we have a log of took too long. These are 
 | Recording as GIF, 5.7 MB, 93 frames | 406 to 812 ms | 1 to 2 ms |
 | The slowest: a recording as GIF, 7.7 MB, 250 frames | 2.7 s | 4 ms |
 
+- **Since then, objects use `effort: "small"`,** which makes smaller files and takes longer. On an EPYC 9V74, 1,497 public still pictures take 35 ms on average instead of 15 with 1,000
+  pixels, and 203 ms at most.
 - **The Worker took 2 ms in the median, and 8 ms at most,** in the 71 logs that we have of Workers that sent a picture to an object. Some logs are missing.
   The size of the source doesn't matter: with up to 150 KB, it was 2.1 ms on average, and above 5 MB 1.9 ms.
 - **Visitors waited for 0.33 s in the median,** and 9 of 10 for at most 1.1 s. These are 64 requests with 1,000 pixels, including the first
