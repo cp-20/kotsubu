@@ -25,7 +25,8 @@ fewer colors. Now the same is true for still WebP files with losses, with the sa
 ### Smaller and better
 
 **JPEG files of screenshots and drawings get finer colors sooner, and are smaller then.** A JPEG file usually has one color for 2 × 2 pixels. If a picture needed more than
-quality 82 to look good with that, it got the color of each pixel instead. Now this starts at 77, because such files need less quality for the same look. Of 1,524 files
+quality 82 to look good with that, it got the color of each pixel instead. Now this starts at 77, because such files need less quality for the same look. That is
+only for pictures from PNG, SVG, GIF, BMP and lossless WebP files. For those from JPEG, AVIF, HEIC, TIFF and lossy WebP files, it stays at 82. Of 1,524 files
 from public screenshots, drawings and icons, with up to 360 and 1000 pixels and without `quality`, 140 change:
 
 | | 0.14.0 | 0.15.0 |
@@ -36,7 +37,7 @@ from public screenshots, drawings and icons, with up to 360 and 1000 pixels and 
 
 - They change by -21 to +13 %. For 1,217 of all files, we also compared the same points: 41 are over 5 % smaller then, and 19 over 5 % larger. Together, all drawings get 0.3 %
   smaller with up to 360 pixels and 0.6 % with up to 1000, and all screenshots 0.3 %.
-- One screenshot gets worse, and larger by 3.4 %: from 73.2 to 70.7 points, with up to 1000 pixels. Of 500 photos, two change: their three files differ by -3 to +7 %.
+- One screenshot gets worse, and larger by 3.4 %: from 73.2 to 70.7 points, with up to 1000 pixels. JPEG files of photos that come from JPEG files stay as they are.
 - With `colors: "simple"` or `"fine"`, you decide it yourself, as before. The time stays the same.
 
 **Animated WebP files with losses leave fewer lines behind on flat places.** The encoder keeps what is on the screen if the new picture hardly differs. Two rows that

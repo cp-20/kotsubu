@@ -54,6 +54,32 @@ test("quality auto also chooses the colors of a still JPEG picture, unless the c
     assert.deepEqual([...ways].sort(), ["fine", "simple"]);
 });
 
+test("a source that has lost something only gets the color of each pixel if it needs more than Q82, and others from Q77 on", async () => {
+    // Hills with thin red lines
+    const width = 400, height = 300, data = Buffer.alloc(3 * width * height);
+    let seed = 1;
+    for (let i = 0; i < data.length; i++) {
+        seed = Math.imul(seed, 1103515245) + 12345 >>> 0;
+        const x = Math.floor(i / 3) % width, y = Math.floor(i / 3 / width), line = (x + y) % 30 < 2 ? [100, -50, -50][i % 3] : 0;
+        data[i] = 120 + 40 * Math.sin(x / 19 + y / 31) + line + (seed >>> 24) % 5;
+    }
+    const picture = sharp(data, { raw: { width, height, channels: 3 } }), whole = { chromaSubsampling: "4:4:4" };
+    const choice = async file => {
+        const auto = await convert(file, { format: "jpeg" });
+        for (const colors of ["simple", "fine"]) for (let quality = 60; quality <= 88; quality++)
+            if (same(auto, await convert(file, { format: "jpeg", quality, colors }))) return [colors, quality];
+        assert.fail("no quality gives this file");
+    };
+    // Pixels of a JPEG file with the four colors of printers don't come as planes.
+    for (const [kind, lossy] of [["webp", picture.clone().webp({ quality: 90 })], ["jpeg", picture.clone().toColourspace("cmyk").jpeg({ quality: 92, ...whole })], ["avif", picture.clone().avif({ quality: 80, ...whole })]]) {
+        const file = await lossy.toBuffer(), [colors, quality] = await choice(file);
+        assert(colors === "simple" && quality > 76 && quality <= 82, `${kind}: Q${quality}, ${colors}`);
+        // The same pixels in files without losses
+        const png = Buffer.from((await convert(file, { format: "png" })).data);
+        for (const exact of [png, await sharp(png).webp({ lossless: true }).toBuffer()]) assert.equal((await choice(exact))[0], "fine", `the pixels of the ${kind} file`);
+    }
+});
+
 test("without a quality, rare colors at the edges of a lossless WebP file move farther", async () => {
     // Discs whose edges have many shades. On the white ground, each one has a color that is no neighbour of another.
     const side = 240, data = Buffer.alloc(3 * side * side, 255), colors = [[200, 40, 30], [30, 90, 200], [20, 140, 60], [90, 30, 120]];

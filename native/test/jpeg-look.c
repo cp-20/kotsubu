@@ -10,7 +10,7 @@ static int least, between, highest, changed;
 static void
 check(void)
 {
-	const int width = 1 + some(300), height = 1 + some(300), shared = some(3), may_change = some(2), usual = 1 + some(100);
+	const int width = 1 + some(300), height = 1 + some(300), shared = some(3), most_shared = (const int[]) { 0, 76, 82 }[some(3)], usual = 1 + some(100);
 	const enum LookInput input = some(2) ? LOOK_BGRA : shared ? LOOK_HALVED : LOOK_WHOLE;
 	const size_t blocks = (size_t) ((width + 15) & ~15) * ((height + 15) & ~15), size = input == LOOK_BGRA ? 4 * (size_t) width * height : shared ? blocks / 2 * 3 : 3 * blocks;
 	uint8_t *const data = malloc(size);
@@ -19,7 +19,7 @@ check(void)
 		data[i] = i / 50 % 100 < (size_t) busy ? some(noise) : 128;
 	const Looks l = { data, input, width, height, input != LOOK_BGRA, { NULL } };
 	int halved = shared != 0;
-	const int before = halved, quality = jpeg_quality(&l, &halved, may_change, usual);
+	const int before = halved, quality = jpeg_quality(&l, &halved, most_shared, usual);
 	Look look;
 	find_look(&look, &l);
 	if (!look.known) {
@@ -30,18 +30,18 @@ check(void)
 	}
 	if (halved != before) {
 		changed++;
-		if (!before || !may_change)
+		if (!before || !most_shared)
 			fail("%d x %d: other colors than those that it has to have", width, height);
-		for (int q = 60; q <= 76; q++)
+		for (int q = 60; q <= most_shared; q++)
 			if (jpeg_points(&look, 1, q) >= 75)
 				fail("%d x %d: the color of each pixel, but one for 2 x 2 is good enough at %d", width, height, q);
 	}
-	const int most = halved && may_change ? 76 : 88;
+	const int most = halved && most_shared ? most_shared : 88;
 	if (quality < 60 || quality > most)
 		fail("%d x %d: quality %d of at most %d", width, height, quality, most);
 	else if (quality < most && jpeg_points(&look, halved, quality) < 75)
 		fail("%d x %d, halved %d: quality %d of at most %d is too low", width, height, halved, quality, most);
-	else if (quality == 76 && most == 76 && jpeg_points(&look, 1, 76) < 75)
+	else if (quality == most && most < 88 && jpeg_points(&look, 1, most) < 75)
 		fail("%d x %d: one color for 2 x 2 pixels isn't good enough", width, height);
 	for (int q = 60; q < quality; q++)
 		if (jpeg_points(&look, halved, q) >= 75)

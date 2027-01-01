@@ -232,7 +232,8 @@ PROMISE(
 	if (config->look) {
 		const Looks look = { img->planes ? img->planes : img->frame, !img->planes ? LOOK_BGRA : halved ? LOOK_HALVED : LOOK_WHOLE, w, h, img->type == 0xff };
 		/* Planes already have their colors. And a source with one color for 2 x 2 pixels has no others. */
-		quality = jpeg_quality(&look, &halved, !img->planes && !img->shares && config->colors == COLORS_AUTO, quality);
+		const int may_change = !img->planes && !img->shares && config->colors == COLORS_AUTO;
+		quality = jpeg_quality(&look, &halved, !may_change ? 0 : img->exact ? MOST_SHARED_EXACT : MOST_SHARED_JPEG, quality);
 	}
 	const JpegSettings settings = {
 		.width = w, .height = h, .quality = quality,
@@ -971,6 +972,20 @@ prefers_webp(const uint8_t *file, size_t len, int x, int y, int ways)
 	const int w = bounded(s.w, x), h = bounded(s.h, y);
 	return is_tiny(file[0], fit_width(s.w, s.h, w, h), fit_height(s.w, s.h, w, h)) || must_hurry(file[0], len, s, x, y, more_time(ways));
 }
+
+/* Whether a still picture is in a file that loses nothing: PNG, GIF, BMP, or WebP without losses. TIFF files can have JPEG data inside. */
+static int
+loses_nothing(const uint8_t *file, size_t len)
+{
+	WebpFile f;
+	WebpFrame only;
+	if (!len || file[0] != 'R')
+		return len && (file[0] == 0x89 || file[0] == 'G' || file[0] == 'B');
+	if (webp_file(&f, file, len))
+		return 0;
+	return f.frames ? !webp_frame(&f, file, &only) && only.picture.lossless : f.still.lossless;
+}
+
 /* The quality for AUTO_OUT is that of a WebP file. This much less, an AVIF file looks the same, see like() in pick.mjs. */
 #define LIKE_AVIF 10
 
@@ -1002,6 +1017,9 @@ PROMISE(
 		status = 400;
 	if (!status && !rw && len > MOST_FILE)
 		status = 413;
+	/* Pixels can come from an AVIF file. */
+	if (!status && !rw && (target == JPEG_OUT || target == BASELINE_OUT))
+		img.exact = loses_nothing(data, len);
 	if (!status)
 		status = rw ? read_pixels(&img, rw, rh, orientation, kernel) : read_file(&img, &config, &out);
 	img.took = time_for_file(img.type, len, (Sides) { img.source_w, img.source_h }, (Sides) { img.width, img.height });
@@ -1167,7 +1185,7 @@ PROMISE(
 {
 	const int automatic = FORMAT_IN(ways) == AUTO_OUT, chooses = FORMAT_IN(ways) >= AUTO_OUT;
 	const int target = automatic ? AVIF_OUT : chooses ? JPEG_OUT : FORMAT_IN(ways);
-	Image img = { .type = '<', .frames = 1, .target = target, .general = 1, .chooses = chooses, .lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)) };
+	Image img = { .type = '<', .exact = 1, .frames = 1, .target = target, .general = 1, .chooses = chooses, .lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
 	Drawing g;

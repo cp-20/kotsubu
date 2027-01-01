@@ -32,17 +32,17 @@ PROMISE(
 }
 
 int
-jpeg_quality(const Looks *l, int *halved, int may_change, int usual)
+jpeg_quality(const Looks *l, int *halved, int most_shared, int usual)
 {
 	Look look;
 	find_look(&look, l);
 	if (!look.known)
 		return usual;
-	const int most = *halved && may_change ? MOST_SHARED_JPEG : MOST_JPEG;
+	const int most = *halved && most_shared ? most_shared : MOST_JPEG;
 	int quality = good_enough(&look, *halved, most);
 	if (quality <= most)
 		return quality;
-	if (*halved && may_change) {
+	if (*halved && most_shared) {
 		*halved = 0;
 		quality = good_enough(&look, 0, MOST_JPEG);
 	}

@@ -47,6 +47,7 @@ typedef struct {
 	/* Whether a JPEG file that keeps its size may leave the result one color for 2 × 2 pixels if it has no more itself. Its reader
 	 * says whether that is so. */
 	int may_share, shares;
+	int exact;                   /* for a JPEG file: whether the source is of a kind that loses nothing */
 	/* Where colors are mixed, mix those of pixels, and not the planes of a file: the two are
 	 * different next to strong colors. */
 	int only_pixels;
