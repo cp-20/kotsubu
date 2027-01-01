@@ -58,6 +58,7 @@ symbols at once. On an EPYC 9V74, photos went from 10.1 to 9.4 ms with 360 pixel
 and drawings from 6.0 to 5.9 and from 19.0 to 18.5 ms.
 
 **The module that writes WebP files is 14 KB smaller**, or 4 KB with gzip: 343,057 bytes instead of 356,938, and 346,086 in 0.12.0. It takes about 0.01 ms longer for that. The one for JPEG files is 1 KB smaller.
+A Worker with `kotsubu/webp` has 356 KB after gzip instead of 359, with `kotsubu/avif` 320 instead of 319, and with everything 1,147 instead of 1,149.
 
 **Small lossy WebP files look a bit better for their bytes.** Up to about 450 × 450 pixels, the encoder chooses by their bits how to predict the squares that look like letters or lines, and no
 longer all below rows with many empty squares. For the same points of SSIMULACRA2, public pictures with 360 pixels then take fewer bytes than with 0.13.0:
