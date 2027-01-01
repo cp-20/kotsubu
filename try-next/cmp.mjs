@@ -1,0 +1,34 @@
+// node try-next/cmp.mjs PART/PARTS OUT: the animations of try-next/list.json as WebP from Kotsubu, libwebp's smallest settings and FFmpeg, at the same pixels: bytes, points of up to 12 moments, and the bytes of each frame
+import { execFile, spawnSync } from "node:child_process"; import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os"; import { promisify } from "node:util"; import sharp from "sharp";
+import { programs, save } from "../bench/quality.mjs"; import { ffmpeg } from "../bench/others.mjs"; import { convert } from "../dist/node.mjs";
+const [part, parts] = process.argv[2].split("/").map(Number), run = promisify(execFile), tools = await programs(), ff = await ffmpeg(), at = (d => n => join(d, n))(mkdtempSync(join(tmpdir(), "cmp-"))), out = []; sharp.concurrency(1); sharp.cache(false);
+const SIDE = +(process.env.SIDE ?? 360), MOST = +(process.env.MOST ?? 400), LEAST = +(process.env.LEAST ?? 0), FEW = !!process.env.FEW, end = Date.now() + 1000 * +(process.env.SECONDS_MOST ?? 2400), list = JSON.parse(readFileSync("try-next/list.json")).filter((_, i) => i % parts === part - 1);
+async function film(webp) { const s = sharp(webp, { animated: true, limitInputPixels: false }), { delay = [100], loop = 0, width: w, height, pageHeight: h = height } = await s.metadata(), data = await s.toColourspace("srgb").ensureAlpha().raw().toBuffer(), ends = []; let sum = 0; for (const d of delay) ends.push(sum += Math.max(d, 1)); return { w, h, n: delay.length, delay, loop, data, ends, sum, at: i => data.subarray(i * w * h * 4, (i + 1) * w * h * 4), when: t => { const i = ends.findIndex(e => t < e); return i < 0 ? delay.length - 1 : i; } }; }
+const picture = (f, i) => sharp(f.at(i), { raw: { width: f.w, height: f.h, channels: 4 } }).flatten({ background: "white" });
+/** Each frame: [ms, all bytes, those of alpha, of a lossy picture, of a lossless one, width, height] */
+function frames(b) { const l = []; for (let i = 12; i + 8 <= b.length;) { const n = b.readUInt32LE(i + 4); if (b.toString("latin1", i, i + 4) === "ANMF") { const f = [b.readUIntLE(i + 20, 3), n + 8, 0, 0, 0, b.readUIntLE(i + 14, 3) + 1, b.readUIntLE(i + 17, 3) + 1]; for (let j = i + 24; j + 8 <= i + 8 + n;) { const t = b.toString("latin1", j, j + 4), m = b.readUInt32LE(j + 4), k = { ALPH: 2, "VP8 ": 3, VP8L: 4 }[t]; if (k) f[k] += m + 8; j += 8 + m + (m & 1); } l.push(f); } i += 8 + n + (n & 1); } return l; }
+for (const p of list) { if (Date.now() > end) { out.push({ id: p.id, error: "no time" }); continue; } try {
+    const file = readFileSync(p.path), box = { width: SIDE, height: SIDE }, exact = Buffer.from((await convert(file, { ...box, format: "webp", lossless: true })).data), right = await film(exact); if (right.n < 2) continue; if (Math.max(right.w, right.h) < LEAST) { out.push({ id: p.id, g: p.g, error: "small" }); continue; } if (right.n > MOST) { out.push({ id: p.id, g: p.g, error: "long" }); continue; }
+    const n = right.n, some = Math.min(12, n), picks = [...new Set(Array.from({ length: some }, (_, k) => Math.round(k * (n - 1) / (some - 1))))], times = picks.map(i => ((i ? right.ends[i - 1] : 0) + right.ends[i]) / 2);
+    for (const [k, i] of picks.entries()) await save(picture(right, i), at(`s${k}.png`));
+    let changed = 0; for (let i = 1; i < n; i++) { const a = new Uint32Array(right.data.buffer, right.data.byteOffset + (i - 1) * right.w * right.h * 4, right.w * right.h), b = new Uint32Array(right.data.buffer, right.data.byteOffset + i * right.w * right.h * 4, right.w * right.h); let c = 0; for (let k = 0; k < a.length; k += 3) c += a[k] !== b[k]; changed += c / a.length * 3; }
+    let clear = 0; for (let k = 3; k < right.data.length; k += 28) clear += right.data[k] < 255;
+    const row = { id: p.id, g: p.g, set: p.set, kind: p.kind, size: [right.w, right.h, n], input: file.length, changed: +(changed / (n - 1)).toFixed(4), clear: +(clear / right.data.length * 28).toFixed(4), exact: frames(exact), exactBytes: exact.length, runs: {} };
+    const points = async (data, steady) => { const back = await film(data), l = []; for (const [k, t] of times.entries()) { await save(picture(back, back.when(steady ? (picks[k] + .5) / n * back.sum : t * back.sum / right.sum)), at("r.png")); l.push(+Number((await run(join(tools, "ssimulacra2"), [at(`s${k}.png`), at("r.png")])).stdout).toFixed(2)); } return l; };
+    const ways = {
+        ours: q => convert(file, { ...box, format: "webp", quality: q }).then(r => Buffer.from(r.data)),
+        small: q => convert(file, { ...box, format: "webp", quality: q, effort: "small" }).then(r => Buffer.from(r.data)),
+        lib: q => sharp(right.data, { raw: { width: right.w, height: right.h * n, channels: 4, pageHeight: right.h }, limitInputPixels: false }).webp({ quality: q, minSize: true, mixed: true, effort: 6, loop: right.loop, delay: right.delay }).toBuffer(),
+        ff: q => { const r = spawnSync(ff, ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${right.w}x${right.h}`, "-r", "10", "-i", "-", "-c:v", "libwebp_anim", "-quality", q, "-compression_level", "6", "-loop", "0", "-threads", "1", at("f.webp")].map(String), { input: right.data, maxBuffer: 1e6 }); if (r.status) throw new Error("ffmpeg " + r.stderr); return readFileSync(at("f.webp")); },
+    };
+    async function one(name, q) { const c = process.cpuUsage(), t = performance.now(), data = await ways[name](q), ms = Math.round(performance.now() - t); (row.runs[name] ??= []).push({ q, bytes: data.length, ms, points: await points(data, name === "ff"), frames: q === 80 || name === "lib" ? frames(data) : undefined }); }
+    for (const q of FEW ? [62, 74, 80] : [50, 62, 74, 80, 88]) await one("ours", q);
+    if (!FEW) for (const q of [62, 80]) await one("small", q);
+    for (const q of FEW ? [55, 75, 93] : [35, 55, 70, 82, 93]) await one("lib", q);
+    for (const q of [50, 75, 90]) await one("ff", q);
+    // libwebp with the quality at which its mean is that of ours at Q80
+    const mean = l => l.reduce((a, b) => a + b) / l.length, want = mean(row.runs.ours.find(r => r.q === 80).points), c = row.runs.lib.map(r => [r.q, mean(r.points)]); let i = 1; while (i < c.length - 1 && c[i][1] < want) i++;
+    const [a, b] = [c[i - 1], c[i]], q = Math.max(1, Math.min(100, Math.round(a[0] + (b[0] - a[0]) * (want - a[1]) / Math.max(.01, b[1] - a[1])))); row.match = q; await one("lib", q);
+    out.push(row);
+} catch (e) { out.push({ id: p.id, g: p.g, error: `${e.code ?? ""} ${String(e.message).slice(0, 160)}` }); } writeFileSync(process.argv[3], JSON.stringify(out)); }
+writeFileSync(process.argv[3], JSON.stringify(out)); console.log(out.length, "rows", out.filter(r => r.error).map(r => `${r.id} ${r.error}`).join("; ").slice(0, 700)); process.exit(0);

@@ -1,0 +1,3 @@
+# Downloads are tried five times: once, a machine didn't reach github.com and lost a tenth of the files.
+grep -m1 "model name" /proc/cpuinfo; rm -rf dist; tar -xJf try-next/dist.tar.xz; node try-next/fetch.mjs $PART/$PARTS; for try in 1 2 3 4 5; do node -e 'import("./bench/quality.mjs").then(m => m.programs())' < /dev/null && break; sleep $((10 * try)); done; for try in 1 2 3 4 5; do node -e 'import("./bench/others.mjs").then(m => m.ffmpeg())' < /dev/null && break; sleep $((10 * try)); done
+p=; for i in $(seq ${EACH:-4}); do node try-next/cmp.mjs $i/${EACH:-4} "$OUT/cmp$PART-$i.json" & p="$p $!"; done; e=0; for i in $p; do wait $i || e=1; done; exit $e
