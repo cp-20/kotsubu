@@ -242,6 +242,24 @@ copy_row(uint8_t *to, const uint8_t *from, int side)
 		wasm_v128_store(to + x, wasm_v128_load(from + x));
 }
 
+/* Copy a square of pixels with a side of 4, 8, 16 or 32 */
+STEP void
+copy_square(uint8_t *to, int step, const uint8_t *from, int stride, int n)
+{
+#pragma clang loop unroll(disable)
+	for (int y = 0; y < n; y++, to += step, from += stride) {
+		if (n < 16) {
+			memcpy(to, from, 4);
+			if (n == 8)
+				memcpy(to + 4, from + 4, 4);
+			continue;
+		}
+		wasm_v128_store(to, wasm_v128_load(from));
+		if (n == 32)
+			wasm_v128_store(to + 16, wasm_v128_load(from + 16));
+	}
+}
+
 /* A square of a plane with this many pixels in a row. Places behind its edges have the pixels there. */
 STEP void
 load_square(uint8_t *to, const uint8_t *plane, size_t stride, int width, int height, int x, int y, int side)
@@ -260,9 +278,10 @@ load_square(uint8_t *to, const uint8_t *plane, size_t stride, int width, int hei
 }
 
 /* Pixels between two others, in steps of 1 / 8: in blocks with sides of 4 pixels, if there is a place for them, and in larger ones. `next` is
- * where the next one is. No sum of products needs more than 16 bits: the positive factors add up to at most 78, and the others to 14. */
+ * where the next one is, and `stride` where the next row is. No sum of products needs more than 16 bits: the positive factors add up to at
+ * most 78, and the others to 14. */
 STEP void
-load_between(uint8_t *small, uint8_t *large, const uint8_t *from, int next, int part, int side)
+load_between(uint8_t *small, uint8_t *large, const uint8_t *from, size_t stride, ptrdiff_t next, int part, int side)
 {
 	const vec round = next == 1 ? SPLAT16(2) : SPLAT16(32);
 	for (int kind = !small; kind < 2; kind++) {
@@ -274,7 +293,7 @@ load_between(uint8_t *small, uint8_t *large, const uint8_t *from, int next, int 
 			factors[k] = wasm_i16x8_splat(f[k]);
 		for (int y = 0; y < side; y++) {
 			for (int x = 0; x < side; x += 8) {
-				const uint8_t *const at = from + y * PITCH + x;
+				const uint8_t *const at = from + y * stride + x;
 				vec sum = round;
 #pragma clang loop unroll(full)
 				for (int k = 0; k < 6; k++)

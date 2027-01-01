@@ -30,6 +30,7 @@ static int wild;
 #define LEAST_GUIDED (wild ? 1 + (int) some(20) : 16)
 #define MOST_EXACT (wild ? (int) some(5) : 2)
 #define VECTOR(found, square, number) any_vector(found, square, number)
+#define IS_FOUND(any) (wild || (any))
 #define COST_OF_FACTORS COST(56)
 #define COST_OF_SLANTED (wild ? (int) some(100) : 70)
 #define COST_OF_SAME_MODE COST(24)
@@ -347,7 +348,7 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 	uint8_t *const states = malloc((size_t) 4 * width * height * STATES);
 	for (int i = 0; i < STATES && returns; i++)
 		paint(states + (size_t) 4 * width * height * i, width, height, some(KINDS));
-	/* Vectors are only in the smallest animations. */
+	/* The smallest animations use the most ways. */
 	const enum Effort effort = frames > 1 && some(2) ? EFFORT_SMALL : some(3);
 	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .effort = effort, .animated = frames > 1 });
 	/* The encoder doesn't know the pixels after the filters. */
@@ -601,6 +602,48 @@ check_prices(void)
 	free(words);
 }
 
+/* A pixel in quarters of the way to the next one: the middle is rounded up, and so is what is between that and the closer one. */
+static int
+pixel_between(int a, int b, int quarters)
+{
+	const int mean = (a + b + 1) >> 1;
+	return !quarters ? a : quarters == 2 ? mean : (mean + (quarters == 1 ? a : b) + 1) >> 1;
+}
+
+/* How different squares are from others after a vector, and that the search doesn't leave the picture */
+static void
+check_distances(void)
+{
+	enum { AROUND = 3 * SIDE };
+	static uint8_t now[SIDE * PITCH], last[AROUND * AROUND];
+	const int width = 1 + some(AROUND), height = 1 + some(AROUND), side = some(2) ? 16 : 8, loud = some(2);
+	for (int i = 0; i < (int) sizeof(now); i++)
+		now[i] = loud ? 255 * some(2) : 100 + some(20);
+	for (int i = 0; i < (int) sizeof(last); i++)
+		last[i] = loud ? 255 * some(2) : 100 + some(20);
+	Hunt h = { .x = 16 * some((width + 15) / 16), .y = 16 * some((height + 15) / 16) };
+	find_limits(&h, width, height);
+	const Vector v = { QUARTER * ((int) some(8 * MOST_VECTOR) - 4 * MOST_VECTOR), QUARTER * ((int) some(8 * MOST_VECTOR) - 4 * MOST_VECTOR) };
+	const int left = h.x + (v.x >> 3), top = h.y + (v.y >> 3), across = v.x / QUARTER & 3, down = v.y / QUARTER & 3;
+	const int inside = h.x + 16 <= width && h.y + 16 <= height && left >= 0 && top >= 0 && left + 16 + !!across <= width && top + 16 + !!down <= height && abs(v.x) <= 8 * MOST_VECTOR && abs(v.y) <= 8 * MOST_VECTOR;
+	if (is_possible_vector(&h, v) != inside)
+		fail("a vector of %d, %d at %d, %d of %d x %d is%s possible", v.x, v.y, h.x, h.y, width, height, inside ? "n't" : "");
+	if (!inside)
+		return;
+	int halves[2] = { 0 };
+	for (int y = 0; y < side; y++) {
+		for (int x = 0; x < side; x++) {
+			const uint8_t *const p = last + (top + y) * AROUND + left + x;
+			const int there = pixel_between(pixel_between(p[0], across ? p[1] : 0, across), down ? pixel_between(p[AROUND], across ? p[AROUND + 1] : 0, across) : 0, down);
+			halves[y & 1] += abs(now[y * PITCH + x] - there);
+		}
+	}
+	const int most = some(4) ? LOST : 2 * (int) some(side * side * 128), is = (side == 16 ? distance_of_16 : distance_of_8)(now, last + h.y * AROUND + h.x, AROUND, v, most);
+	const int expected = halves[0] > most / 3 * 2 ? LOST : halves[0] + halves[1];
+	if (is != expected)
+		fail("%d x %d pixels differ by %d instead of %d after a vector of %d, %d", side, side, is, expected, v.x, v.y);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -614,6 +657,7 @@ main(int argc, char **argv)
 		check_transforms();
 		check_forward();
 		check_prices();
+		check_distances();
 		if (i % 10 == 0)
 			check_colors();
 		if (i % 100 == 0)

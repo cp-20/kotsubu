@@ -217,6 +217,7 @@ put_track(Av1 *a, uint32_t *to, enum Kind kind, int x, int y, int log)
 		t.vector = (Vector) { 2 * l->shift.x, 2 * l->shift.y };
 	if (kind == GUIDED) {
 		t.vector = g->vectors[y + x / 8];
+		g->found += 1 << 2 * (log - 3);
 		to = put_vector(to, &(Field) { g->tracks, a->width / 4, a->height / 4 }, t.vector, left, top, log, l->parts, &t.is_new);
 	}
 	const int across = at_most(1 << log, a->width - left) / 8, down = at_most(1 << log, a->height - top) / 8;
@@ -995,7 +996,7 @@ load_moved(Av1 *a, const Av1Picture *p, int width, int height, uint32_t mask)
 		/* A row has room for these. */
 		uint8_t around[(SIDE + 5) * PITCH];
 		load_square(around, l->planes[k], l->strides[k], w, h, x - 2, y - 2, side + 5);
-		load_between(half ? l->moved[k + 2] + CORNER : NULL, l->moved[k] + CORNER, around + 2 * PITCH + 2, l->shift.x ? 1 : PITCH, part, side);
+		load_between(half ? l->moved[k + 2] + CORNER : NULL, l->moved[k] + CORNER, around + 2 * PITCH + 2, PITCH, l->shift.x ? 1 : PITCH, part, side);
 	}
 	l->moved_same = l->between || (l->shift.x | l->shift.y) & 3 ? 0 : find_moved(a, p, width, height, mask);
 }
@@ -1272,7 +1273,7 @@ code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 		memcpy(a->later->next, a->tables, sizeof(a->tables));
 }
 
-/* What vectors need: only the smallest files have them. */
+/* What vectors need */
 static Guides *
 guides_new(const Av1 *a)
 {
@@ -1280,6 +1281,7 @@ guides_new(const Av1 *a)
 	if (!g)
 		return NULL;
 	memset(g, 0, sizeof(*g));
+	g->reach = &reaches[a->settings.effort];
 	g->tracks = malloc(a->width / 8 * (a->height / 8) * sizeof(*g->tracks));
 	g->known = calloc((a->width + 15) / 16 * ((a->height + 15) / 16), sizeof(*g->known));
 	return g;
@@ -1293,7 +1295,7 @@ later_new(const Av1 *a)
 	if (!l)
 		return NULL;
 	memset(l, 0, sizeof(*l));
-	const int guided = a->settings.effort == EFFORT_SMALL && !a->lossless;
+	const int guided = a->settings.effort != EFFORT_FAST && !a->lossless;
 	l->halved = a->scene.halved;
 	l->guides = guided ? guides_new(a) : NULL;
 	const size_t across = (a->width + SIDE - 1) & -SIDE, down = (a->height + SIDE - 1) & -SIDE;
@@ -1472,6 +1474,26 @@ find_changes(Av1 *a, const Av1Picture *p, Area *area)
 	return count;
 }
 
+/* Whether parts of the next picture can move on their own */
+static int
+is_guided(const Av1 *a, Guides *g)
+{
+	const Reach *const r = g->reach;
+	if (g->used && r->worth) {
+		g->pause = g->found * r->worth < 4 * (g->searches - g->before) ? at_most(2 * g->pause + 1, r->pause) : 0;
+		g->rest = g->pause;
+	}
+	g->before = g->searches;
+	g->found = 0;
+	/* The tiles of very wide pictures don't know each other, as below. */
+	if (a->later->changed < LEAST_GUIDED || tile_side(a->width) != a->width || g->searches >= r->most)
+		return 0;
+	if (!g->rest)
+		return 1;
+	g->rest--;
+	return 0;
+}
+
 /* What moves in the next picture. The tiles of very wide ones are coded one after another, so they can't use each other's pixels. */
 static Moves
 find_moves(Av1 *a, const Av1Picture *p, Area area)
@@ -1491,8 +1513,7 @@ find_moves(Av1 *a, const Av1Picture *p, Area area)
 	l->waits = l->moves;
 	Guides *const g = l->guides;
 	if (g) {
-		/* The tiles of very wide pictures don't know each other, as above. */
-		g->used = l->changed >= LEAST_GUIDED && tile_side(a->width) == a->width;
+		g->used = is_guided(a, g);
 		l->waits |= g->used;
 		l->parts |= g->used;
 		for (int i = 0; i < a->width / 8 * (a->height / 8) && g->used; i++)

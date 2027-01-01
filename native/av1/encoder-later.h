@@ -57,6 +57,10 @@ typedef struct {
 	Track *tracks;               /* of the picture, for each 8 x 8 pixels */
 	Vector *known;               /* the last vector of each 16 x 16 pixels that was found */
 	int used;                    /* in this frame */
+	const Reach *reach;
+	/* All squares of 16 x 16 pixels that were searched, those before this frame, and how many squares of 8 x 8 pixels got a vector in it */
+	int searches, before, found;
+	int pause, rest;             /* for how many frames the search stops, and how many of them are left */
 	/* For the superblock: is there any? For each 8 x 8 pixels, the vectors and their costs, and whether the end is exactly the same */
 	int any;
 	Vector vectors[64];
@@ -97,8 +101,7 @@ typedef struct {
 	Earlier earlier;
 	uint64_t back_same;
 	uint8_t back[PLANES][PLANE_BYTES] __attribute__((aligned(16)));
-	/* Only for the smallest files, or NULL */
-	Guides *guides;
+	Guides *guides;              /* NULL if only the whole picture can move */
 	/* For the current area: the kinds of blocks, the difference for those with CHANGED, MOVED, BACK and GUIDED, and which blocks of
 	 * 16 x 16 pixels have smaller transforms */
 	uint8_t kind[16];
@@ -346,7 +349,7 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 			else
 				kind = OWN;
 			/* A block from one place can also keep the transforms of its quarters. Those that are exactly somewhere need none. */
-			if (g && exact <= MOST_EXACT)
+			if (g && g->reach->joins && exact <= MOST_EXACT)
 				FOR_PLACES(j) {
 					const int cost = sums[j] - JOINED_SAVES + COST_OF_PLACE(j, x, y);
 					if (cost < whole) {

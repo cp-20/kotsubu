@@ -20,6 +20,20 @@ wait for a while, and get much smaller. For 251 public GIF, PNG and WebP animati
   frames since then. For 19 of our 250 animations, the points (SSIMULACRA 2) change by at most 0.12, and one file gets 1.3 % larger.
 - Safari [needs more time for each frame](docs/api.md#formats) the more frames are before it, so these files also play better there.
 
+**AVIF animations are 4.6 % smaller with the same look, because their parts can move on their own:** people, leaves, or a window over another one. Until now, only
+`effort: "small"` looked for that. The gain is where something moves. For 232 public animations with up to 360 pixels and 102 with up to 1000, at the same points (SSIMULACRA 2):
+
+| | 360 pixels | 1000 pixels |
+| --- | ---: | ---: |
+| Without `quality` | -4.7 % | -4.6 % |
+| `quality: 60` | -4.8 % | -4.6 % |
+| `quality: 75` | -3.7 % | -3.4 % |
+| Time on an EPYC 9V74, the mean of 56 and 55 recordings | 63 → 66 ms | 182 → 201 ms |
+
+- More than a third of the animations are at least 2 % smaller, and some a quarter or more. Half hardly change. 5 of the 232 are more than 0.5 % larger, by 1.8 % at most.
+- All 13 of those recordings that took less than 5 ms still do. The slowest files that we could make take at most about half a second longer.
+- With `effort: "small"`, animations take 4 % less time at 360 pixels, and have about the same size as before. `effort: "fast"` stays as it is.
+
 **AVIF files with `effort: "small"` take 3 to 7 % less time, and stay the same, byte for byte.** The encoder compares what two ways to code a block cost, and now adds up four
 symbols at once. On an EPYC 9V74, photos went from 10.1 to 9.4 ms with 360 pixels and from 55.0 to 51.2 ms with 1000, screenshots from 9.9 to 9.5 and from 30.8 to 29.7 ms,
 and drawings from 6.0 to 5.9 and from 19.0 to 18.5 ms.

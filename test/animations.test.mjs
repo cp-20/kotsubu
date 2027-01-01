@@ -184,7 +184,7 @@ test("what comes back in an AVIF animation needs few bytes", async () => {
 });
 
 // Everything moves at the same time, each part in its own way: one shift for the whole frame doesn't help.
-test("the smallest AVIF animations know where each part comes from", async () => {
+test("AVIF animations know where each part comes from, but not with effort \"fast\"", async () => {
     const some = random(13), w = 256, h = 192, colors = Array.from({ length: 64 }, () => [some(256), some(256), some(256)]), side = 48;
     const parts = Array.from({ length: 12 }, (_, i) => ({ x: 8 + i % 4 * 64, y: 8 + (i >> 2) * 64, across: some(5) - 2, down: some(5) - 2, pixels: Uint8Array.from({ length: side * side }, () => some(64)) }));
     const frame = k => {
@@ -197,11 +197,13 @@ test("the smallest AVIF animations know where each part comes from", async () =>
         return { x: 0, y: 0, w, h, indices: all, gone: 1, delay: 5 };
     };
     const gif = gifOf(w, h, colors, Array.from({ length: 6 }, (_, k) => frame(k))), wanted = await screens(gif);
-    const [usual, small] = await Promise.all(["balanced", "small"].map(effort => convert(gif, { format: "avif", quality: 70, effort })));
-    assert(small.data.length < usual.data.length / 2, `${small.data.length} bytes, and ${usual.data.length} without vectors`);
-    compare(await screens(Buffer.from(small.data)), wanted, w, "parts that move");
+    const efforts = ["fast", "balanced", "small"], [without, ...others] = await Promise.all(efforts.map(effort => convert(gif, { format: "avif", quality: 70, effort })));
+    for (const { data } of others) {
+        assert(data.length < without.data.length / 2, `${data.length} bytes, and ${without.data.length} without vectors`);
+        compare(await screens(Buffer.from(data)), wanted, w, "parts that move");
+    }
     // With one color for 2 × 2 pixels, parts that move by an odd number of pixels also need a correction.
-    const errors = await Promise.all(["balanced", "small"].map(async effort => {
+    const errors = await Promise.all(efforts.map(async effort => {
         const shown = await screens(Buffer.from((await convert(gif, { format: "avif", quality: 90, effort, colors: "simple" })).data));
         let sum = 0;
         for (const [k, want] of wanted.entries())
@@ -213,7 +215,7 @@ test("the smallest AVIF animations know where each part comes from", async () =>
                 }
         return sum / (wanted.length * w * h / 4);
     }));
-    assert(errors[1] < 1.3 * errors[0], `an error of ${errors[1]} in the colors, and ${errors[0]} without vectors`);
+    for (const error of errors.slice(1)) assert(error < 1.3 * errors[0], `an error of ${error} in the colors, and ${errors[0]} without vectors`);
     const exact = await convert(gif, { format: "avif", quality: 100, effort: "small" });
     (await screens(Buffer.from(exact.data))).forEach((screen, k) => assert.deepEqual(screen, wanted[k]));
 });

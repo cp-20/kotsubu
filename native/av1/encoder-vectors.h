@@ -1,13 +1,14 @@
-/* Frames of an animation in which parts move on their own, only for the smallest files
+/* Frames of an animation in which parts move on their own
  *
  * A block can tell which place of the last frame it comes from. Decoders make a list of likely vectors from the blocks around it,
  * section 7.10.2 of the specification. It has one of these, or a new one, which is a difference from one of them. */
 #pragma once
 #include "encoder-later.h"
 
-/* Tests can choose other vectors. */
+/* Tests can choose other vectors, also where none was found. */
 #ifndef VECTOR
 #define VECTOR(found, square, number) (found)
+#define IS_FOUND(any) (any)
 #endif
 
 enum {
@@ -236,49 +237,86 @@ put_vector(uint32_t *to, const Field *f, Vector v, int x, int y, int log, int pa
 
 /* ---- Pixels ---- */
 
-/* Pixels in quarters of the way to others: about those that decoders have there, for the search */
-INLINE vec
-between(vec a, vec b, int quarters)
+/* A place between two pixels in quarters of the way: where the nearer and the other one are, and all bits if it's in the middle */
+typedef struct {
+	ptrdiff_t near, far;
+	vec middle;
+} Between;
+
+INLINE Between
+between(int quarters, ptrdiff_t next)
 {
-	const vec half = wasm_u8x16_avgr(a, b);
-	return !quarters ? a : quarters == 2 ? half : wasm_u8x16_avgr(half, quarters == 1 ? a : b);
+	return (Between) { quarters == 3 ? next : 0, quarters == 1 || quarters == 2 ? next : 0, wasm_i8x16_splat(-(quarters == 2)) };
 }
 
 INLINE vec
-add_distances(vec sum, vec x, vec y)
+load_side(const uint8_t *at, int side)
 {
-	return wasm_i16x8_add(sum, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_or(wasm_u8x16_sub_sat(x, y), wasm_u8x16_sub_sat(y, x))));
+	return side == 16 ? wasm_v128_load(at) : wasm_v128_load64_zero(at);
+}
+
+/* About the pixels that decoders have there */
+INLINE vec
+mix(vec near, vec far, const Between *b)
+{
+	const vec mean = wasm_u8x16_avgr(near, far);
+	return wasm_u8x16_avgr(mean, wasm_v128_bitselect(mean, near, b->middle));
+}
+
+INLINE vec
+load_mixed(const uint8_t *at, const Between *b, int side)
+{
+	return b ? mix(load_side(at + b->near, side), load_side(at + b->far, side), b) : load_side(at, side);
+}
+
+/* How different every second row of a square is */
+INLINE int
+distance_of_rows(const uint8_t *now, const uint8_t *there, size_t stride, const Between *first, const Between *second, int side)
+{
+	vec sum = wasm_i16x8_const_splat(0);
+	for (int y = 0; y < side; y += 2) {
+		const uint8_t *const at = there + y * stride;
+		const vec x = load_side(now + y * PITCH, side);
+		const vec z = second ? mix(load_mixed(at + second->near, first, side), load_mixed(at + second->far, first, side), second) : load_mixed(at, first, side);
+		sum = wasm_i16x8_add(sum, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_or(wasm_u8x16_sub_sat(x, z), wasm_u8x16_sub_sat(z, x))));
+	}
+	return total(wasm_u32x4_extadd_pairwise_u16x8(sum));
 }
 
 /* How different a square of a superblock is from the end of a vector in the last frame. `there` is its own place, and a square has
  * 16 x 16 pixels, or 8 x 8. If the first half of the rows is so bad that `most` is out of reach, the result is LOST. */
 enum { LOST = INT32_MAX / 8 };
-#define DISTANCE(name, side, load) \
-STEP int \
-name(const uint8_t *now, const uint8_t *there, size_t stride, Vector v, int most) \
-{ \
-	const int across = v.x / QUARTER & 3, down = v.y / QUARTER & 3; \
-	int all = 0; \
-	there += (v.y >> 3) * (ptrdiff_t) stride + (v.x >> 3); \
-	for (int half = 0; half < 2; half++) { \
-		vec sum = wasm_i16x8_const_splat(0); \
-		for (int y = half; y < side; y += 2) { \
-			const uint8_t *const row = there + y * stride; \
-			vec there_ = load(row); \
-			if (across) \
-				there_ = between(there_, load(row + 1), across); \
-			if (down) \
-				there_ = between(there_, across ? between(load(row + stride), load(row + stride + 1), across) : load(row + stride), down); \
-			sum = add_distances(sum, load(now + y * PITCH), there_); \
-		} \
-		all += total(wasm_u32x4_extadd_pairwise_u16x8(sum)); \
-		if (!half && all > most / 3 * 2) \
-			return LOST; \
-	} \
-	return all; \
+
+INLINE int
+distance_between(const uint8_t *now, const uint8_t *there, size_t stride, const Between *first, const Between *second, int most, int side)
+{
+	const int half = distance_of_rows(now, there, stride, first, second, side);
+	return half > most / 3 * 2 ? LOST : half + distance_of_rows(now + PITCH, there + stride, stride, first, second, side);
 }
-DISTANCE(distance_of_16, 16, wasm_v128_load)
-DISTANCE(distance_of_8, 8, wasm_v128_load64_zero)
+
+INLINE int
+distance_of_square(const uint8_t *now, const uint8_t *there, size_t stride, Vector v, int most, int side)
+{
+	const Between across = between(v.x / QUARTER & 3, 1), down = between(v.y / QUARTER & 3, stride);
+	there += (v.y >> 3) * (ptrdiff_t) stride + (v.x >> 3);
+	if (!((v.x | v.y) % PIXEL))
+		return distance_between(now, there, stride, NULL, NULL, most, side);
+	if (v.x % PIXEL && v.y % PIXEL)
+		return distance_between(now, there, stride, &across, &down, most, side);
+	return distance_between(now, there, stride, v.x % PIXEL ? &across : &down, NULL, most, side);
+}
+
+STEP int
+distance_of_16(const uint8_t *now, const uint8_t *there, size_t stride, Vector v, int most)
+{
+	return distance_of_square(now, there, stride, v, most, 16);
+}
+
+STEP int
+distance_of_8(const uint8_t *now, const uint8_t *there, size_t stride, Vector v, int most)
+{
+	return distance_of_square(now, there, stride, v, most, 8);
+}
 
 /* A square of a plane from a place that is `across` and `down` eighths of a pixel behind x, y. Blocks with sides of 4 pixels have
  * another filter: theirs goes to `small`, unless it's NULL. */
@@ -286,14 +324,28 @@ STEP void
 load_moving(uint8_t *small, uint8_t *large, const uint8_t *plane, size_t stride, int width, int height, int x, int y, int across, int down, int side)
 {
 	if (!across && !down) {
-		load_square(large, plane, stride, width, height, x, y, side);
-		if (small)
-			load_square(small, plane, stride, width, height, x, y, side);
+		const int inside = x >= 0 && y >= 0 && x + side <= width && y + side <= height;
+		for (int i = 0; i < 1 + !!small; i++) {
+			if (inside)
+				copy_square(i ? small : large, PITCH, plane + y * stride + x, stride, side);
+			else
+				load_square(i ? small : large, plane, stride, width, height, x, y, side);
+		}
 		return;
 	}
-	/* The filters begin two pixels before the place, and end three behind it. */
+	/* The filters begin two pixels before the place, and end three behind it. They load 8 pixels at once. */
 	uint8_t around[(16 + 5) * PITCH];
-	load_square(around, plane, stride, width, height, x - 2, y - 2, side + 5);
+	const uint8_t *from = around;
+	if (x >= 2 && y >= 2 && x + side + 7 <= width && y + side + 3 <= height)
+		from = plane + (y - 2) * stride + x - 2;
+	else {
+		load_square(around, plane, stride, width, height, x - 2, y - 2, side + 5);
+		stride = PITCH;
+	}
+	if (side > 4 && !(across && down)) {
+		load_between(small, large, from + 2 * stride + 2, stride, across ? 1 : stride, across | down, side);
+		return;
+	}
 	for (int kind = side == 4; kind < 1 + !!small; kind++) {
 		const int8_t *const f = filters[kind][across], *const g = filters[kind][down];
 		uint8_t *const out = kind ? small : large;
@@ -304,7 +356,7 @@ load_moving(uint8_t *small, uint8_t *large, const uint8_t *plane, size_t stride,
 				vec sum = SPLAT16(2);
 #pragma clang loop unroll(full)
 				for (int k = 0; k < 6; k++)
-					sum = wasm_i16x8_add(sum, wasm_i16x8_mul(load_low16(around + i * PITCH + j + k), wasm_i16x8_splat(f[k])));
+					sum = wasm_i16x8_add(sum, wasm_i16x8_mul(load_low16(from + i * stride + j + k), wasm_i16x8_splat(f[k])));
 				rows[i][j / 8] = wasm_i16x8_shr(sum, 2);
 			}
 		}
@@ -335,18 +387,28 @@ load_moving(uint8_t *small, uint8_t *large, const uint8_t *plane, size_t stride,
 typedef struct {
 	const uint8_t *now, *there;
 	size_t stride;
-	int x, y, width, height;     /* the place in the picture, and its size */
+	int x, y;                    /* the place in the picture */
+	Vector first, last;          /* All from the first to the last one lead to 16 x 16 pixels of the picture, along both axes. */
 	float lambda;
 	Vector near, best;           /* one of the blocks around, and the best one */
 	int least, bits;             /* its cost, and the bits in it */
 } Hunt;
 
-/* Whether 16 x 16 pixels are in the picture, and come from there with a vector */
 INLINE int
 is_possible_vector(const Hunt *h, Vector v)
 {
-	const int x = h->x + (v.x >> 3), y = h->y + (v.y >> 3), more_x = (v.x & 7) != 0, more_y = (v.y & 7) != 0;
-	return h->x + 16 <= h->width && h->y + 16 <= h->height && abs(v.x) <= PIXEL * MOST_VECTOR && abs(v.y) <= PIXEL * MOST_VECTOR && x >= 0 && y >= 0 && x + 16 + more_x <= h->width && y + 16 + more_y <= h->height;
+	return v.x >= h->first.x && v.x <= h->last.x && v.y >= h->first.y && v.y <= h->last.y;
+}
+
+/* How far a square can come from. If it isn't completely in the picture, no vector is possible. */
+STEP void
+find_limits(Hunt *h, int width, int height)
+{
+	const int right = width - 16 - h->x, bottom = height - 16 - h->y;
+	h->first = (Vector) { -PIXEL * at_most(h->x, MOST_VECTOR), -PIXEL * at_most(h->y, MOST_VECTOR) };
+	h->last = (Vector) { PIXEL * at_most(right, MOST_VECTOR), PIXEL * at_most(bottom, MOST_VECTOR) };
+	if (right < 0 || bottom < 0)
+		h->last.x = h->first.x - 1;
 }
 
 INLINE void
@@ -385,9 +447,34 @@ go_down(Hunt *h, int first, int last)
 	}
 }
 
+/* How many quarters of a pixel the least distance is from a center, if it grows as quickly on both sides: two at most */
+INLINE int
+quarters_between(int before, int center, int after)
+{
+	const int most = before > after ? before : after, more = before - after;
+	if (most <= center)
+		return 0;
+	if (abs(more) >= most - center)
+		return more > 0 ? 2 : -2;
+	return (int) __builtin_rintf(2 * (float) more / (float) (most - center));
+}
+
+/* Guess the best vector between pixels from the distances one pixel away, and try it. */
+STEP void
+try_between(Hunt *h)
+{
+	const Vector v = h->best;
+	const Vector around[4] = { { v.x - PIXEL, v.y }, { v.x + PIXEL, v.y }, { v.x, v.y - PIXEL }, { v.x, v.y + PIXEL } };
+	const int center = distance_of_16(h->now, h->there, h->stride, v, LOST);
+	int distances[4];
+	for (int i = 0; i < 4; i++)
+		distances[i] = is_possible_vector(h, around[i]) ? distance_of_16(h->now, h->there, h->stride, around[i], LOST) : center;
+	try_vector(h, (Vector) { v.x + QUARTER * quarters_between(distances[0], center, distances[1]), v.y + QUARTER * quarters_between(distances[2], center, distances[3]) });
+}
+
 /* Find the vector of a square: from likely ones, and if nothing there is good, from a grid of others. */
 STEP void
-find_vector(Hunt *h, const Vector *likely, int count)
+find_vector(Hunt *h, const Reach *r, const Vector *likely, int count)
 {
 	for (int k = 0; k < count; k++) {
 		int before = 0;
@@ -397,7 +484,7 @@ find_vector(Hunt *h, const Vector *likely, int count)
 			try_vector(h, likely[k]);
 	}
 	go_down(h, 4 * PIXEL, PIXEL);
-	if (h->least >= LEAST_FOR_GRID) {
+	if (h->least >= r->for_grid) {
 		const int least = h->least;
 		for (int down = -MOST_OF_GRID; down <= MOST_OF_GRID; down += STEP_OF_GRID)
 			for (int across = -MOST_OF_GRID; across <= MOST_OF_GRID; across += STEP_OF_GRID)
@@ -405,8 +492,10 @@ find_vector(Hunt *h, const Vector *likely, int count)
 		if (h->least < least)
 			go_down(h, PIXEL * STEP_OF_GRID / 2, PIXEL);
 	}
-	if (h->least >= LEAST_FOR_PARTS)
-		go_down(h, PIXEL / 2, QUARTER);
+	if (h->least >= r->for_parts)
+		try_between(h);
+	if (h->least >= r->for_parts)
+		go_down(h, QUARTER, QUARTER);
 }
 
 /* Use the vector of one square for all four of 32 x 32 pixels if that is nearly as good. */
@@ -490,7 +579,8 @@ find_vectors(Later *l, const Scene *s, const Av1Settings *settings, const Av1Pic
 		const int left = 16 * (i % 4), top = 16 * (i / 4), across = x + left, down = y + top;
 		Hunt *const h = &hunts[i];
 		*h = (Hunt) { .now = s->pixels[LUMA] + CORNER + top * PITCH + left, .there = l->planes[LUMA] + down * l->strides[LUMA] + across,
-			.stride = l->strides[LUMA], .x = across, .y = down, .width = width, .height = height, .lambda = lambda };
+			.stride = l->strides[LUMA], .x = across, .y = down, .lambda = lambda };
+		find_limits(h, width, height);
 		if (across >= width || down >= height)
 			continue;
 		Vector *const here = known + i / 4 * columns + i % 4;
@@ -500,14 +590,20 @@ find_vectors(Later *l, const Scene *s, const Av1Settings *settings, const Av1Pic
 		if (across + 16 > width || down + 16 > height || (l->same & squares) == squares)
 			continue;
 		h->least = distance_of_16(h->now, h->there, h->stride, none, LOST);
-		if (h->least < LEAST_FOR_SEARCH)
+		if (h->least < g->reach->least)
 			continue;
 		const Vector beside = across ? here[-1] : none, above = down ? here[-columns] : none;
 		const Vector likely[] = { beside, above, down && across + 16 < width ? here[1 - columns] : none, before, { 2 * l->shift.x, 2 * l->shift.y } };
 		h->near = moves_by(beside) ? beside : above;
-		find_vector(h, likely, sizeof(likely) / sizeof(*likely));
+		g->searches++;
+		find_vector(h, g->reach, likely, sizeof(likely) / sizeof(*likely));
 		*here = h->best;
 	}
+	int found = 0;
+	for (int i = 0; i < 16; i++)
+		found |= moves_by(hunts[i].best);
+	if (!IS_FOUND(found))
+		return;
 	for (int i = 0; i < 4; i++)
 		join_squares(hunts, 8 * (i >> 1) + 2 * (i & 1));
 	for (int i = 0; i < 64; i++) {
@@ -520,7 +616,7 @@ find_vectors(Later *l, const Scene *s, const Av1Settings *settings, const Av1Pic
 		const Vector *const here = known + i / 4 * columns + i % 4;
 		if (h->x < width && h->y < height)
 			known[i / 4 * columns + i % 4] = h->best;
-		if (h->least < LEAST_FOR_QUARTERS)
+		if (h->least < g->reach->for_quarters)
 			continue;
 		const Vector others[MOST_OTHERS_AROUND] = { h->best, { 0, 0 }, h->x ? here[-1] : h->best, h->y ? here[-columns] : h->best, h->x && h->y ? here[-columns - 1] : h->best,
 			i % 4 < 3 ? hunts[i + 1].best : h->best, i < 12 ? hunts[i + 4].best : h->best };

@@ -25,24 +25,6 @@ copy_there_or_back(void *kept, void *now, size_t bytes, int back)
 	memcpy(back ? now : kept, back ? kept : now, bytes);
 }
 
-/* Copy a square of pixels with a side of 4, 8, 16 or 32 */
-STEP void
-copy_square(uint8_t *to, int step, const uint8_t *from, int stride, int n)
-{
-#pragma clang loop unroll(disable)
-	for (int y = 0; y < n; y++, to += step, from += stride) {
-		if (n < 16) {
-			memcpy(to, from, 4);
-			if (n == 8)
-				memcpy(to + 4, from + 4, 4);
-			continue;
-		}
-		wasm_v128_store(to, wasm_v128_load(from));
-		if (n == 32)
-			wasm_v128_store(to + 16, wasm_v128_load(from + 16));
-	}
-}
-
 /* What the errors of an area are worth in the planes from `first` on, in 1 / 8 bits: the squares of their waves, in steps of blocks of
  * 8 x 8 pixels. The area can't be smaller than that in any of these planes. */
 STEP int

@@ -77,7 +77,7 @@ returns the original, a repacked JPEG file or a vector.
 | --- | --- | --- |
 | Small details, too | `quality: 90` instead of the usual [`"auto"`](#one-look-for-all-pictures) | Bytes: files are about 1.7 times as large as WebP, 1.5 times with `accept`, and twice as JPEG or AVIF |
 | A smaller file | A low `quality`, such as 50 | The look |
-| A smaller file with the same look | `effort: "small"` saves 1 to 4 % for WebP, 4 to 7 % for still AVIF files, 2 to 12 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 10 % for small WebP pictures, 20 % for large ones and 30 % for large photos, 70 % for drawings as PNG and 100 to 230 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
+| A smaller file with the same look | `effort: "small"` saves 1 to 4 % for WebP, 4 to 7 % for still AVIF files, 3 to 5 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 10 % for small WebP pictures, 20 % for large ones and 30 % for large photos, 70 % for drawings as PNG and 100 to 230 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 3 to 5 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
@@ -505,12 +505,13 @@ filter. With `"small"`, it codes many areas of a picture twice, with one large b
 what costs less. It also tries more ways for each small block, and even smaller ones in screenshots and drawings. Still pictures
 are then 4 to 7 % smaller, and take 2 to 2.6 times as long, or 3.3 times for photos with 1000 pixels. At Q100, all pixels stay exact. The transparency of an animation always does.
 
-With `effort: "small"`, each part of an animation can move on its own: people, leaves, or a window over another one. A block of 8, 16, 32 or 64 pixels
-then tells how far it went since the last frame, in quarters of a pixel. Otherwise, only the whole picture moves. Animations with a
-camera or drawn scenes are 12 % smaller at the same look, and some almost by half. For recordings of screens, it's 2 to 7 %, mostly from those
-with something that moves. A few get up to 4 % larger. It takes about
-1.4 times as long as the default, and at most twice. To stay below the 30 s of the paid plan, this doesn't happen if [all frames count
+Each part of an animation can move on its own: people, leaves, or a window over another one. A block of 8, 16, 32 or 64 pixels
+then tells how far it went since the last frame, in quarters of a pixel. By default, the encoder only looks for that where much changed, and pauses for some
+frames if it finds little. With `effort: "small"`, it looks everywhere, and farther away. Files are then 3 to 5 % smaller again at the same look, one of 20
+by more than 10 %, and a few get up to 4 % larger. It takes about 1.3 times as long as the default, and at most twice. To stay below the
+30 s of the paid plan, this doesn't happen if [all frames count
 together](#limits-for-results) with more than 268,435,456 pixels before or 67,108,864 after resizing. Then the file is that of `effort: "balanced"`.
+With `"fast"`, only the whole picture can move.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,

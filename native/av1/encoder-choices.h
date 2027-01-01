@@ -86,22 +86,33 @@
 #define PRICE_OF_ERROR(error) ((error) * (error) * 16 / 9)
 #endif
 
-/* With the smallest files, parts of an animation can move on their own, see encoder-vectors.h. Only frames where so many squares of
- * 8 x 8 pixels changed are searched. A block with a vector costs this much more than its bits say, and one block with four parts so
- * much less than four blocks. They only become one if no more of them than the last number are exactly the same as somewhere:
- * these cost almost nothing on their own. */
+/* Parts of an animation can move on their own, see encoder-vectors.h. Only frames where so many squares of 8 x 8 pixels changed are
+ * searched. A block with a vector costs this much more than its bits say, and one block with four parts so much less than four blocks.
+ * They only become one if no more of them than the last number are exactly the same as somewhere: these cost almost nothing on their own. */
 #ifndef COST_OF_VECTOR
 #define COST_OF_VECTOR 40
 #define JOINED_SAVES 60
 #define LEAST_GUIDED 16
 #define MOST_EXACT 2
 #endif
-/* A square of 16 x 16 pixels isn't searched if its difference from the last frame is smaller than the first number. If it's still so
- * large after the usual search, vectors between pixels, others for its quarters, and a grid of far ones are tried. */
-#define LEAST_FOR_SEARCH 128
-#define LEAST_FOR_PARTS 256
-#define LEAST_FOR_QUARTERS 512
-#define LEAST_FOR_GRID 1024
+/* How far to look for the vectors of an animation */
+typedef struct {
+	/* A square of 16 x 16 pixels isn't searched if its difference from the last frame is smaller than the first number. If it's still so large
+	 * after the usual search, a grid of far vectors, others between pixels, and others for its quarters are tried. */
+	int least, for_grid, for_parts, for_quarters;
+	int joins;                   /* Whether one block can have four parts. This costs some quality. */
+	/* After a frame in which fewer than one in `worth` of the searched pixels got a vector, the next ones aren't searched: 1, then 3, 7 and so
+	 * on, up to `pause`. In half of all animations, nothing moves like that. */
+	int worth, pause;
+	/* After so many squares, the rest of an animation isn't searched. Each takes up to 4 µs with all that follows from it, and the longest
+	 * animations already take seconds. */
+	int most;
+} Reach;
+
+static const Reach reaches[] = {
+	[EFFORT_BALANCED] = { 512, INT_MAX, 256, INT_MAX, 0, 64, 7, 1 << 17 },
+	[EFFORT_SMALL] = { 128, 1024, 256, 512, 1, 0, 0, INT_MAX },
+};
 /* The grid goes this many pixels to each side, in such steps. */
 #define MOST_OF_GRID 32
 #define STEP_OF_GRID 4
