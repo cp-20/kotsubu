@@ -67,14 +67,14 @@ function lossless(d) {
 }
 /** WebP animations with the same points, which are measured apart from everything else, because libwebp takes up to minutes for one. Other files than ours, in %: files, mean, median, and how many are smaller. */
 const animations = {
-    version: "0.13.0",
-    rows: [["Recordings of screens", "360", [104, 25, 17, 22], [112, 30, 16, 14]], ["Others", "360", [98, 12, 9, 22], [102, 7, 7, 19]], ["Recordings of screens", "1000", [58, 39, 28, 9], [59, 45, 18, 1]], ["Others", "1000", [17, 19, 10, 4], [21, 5, 9, 6]]],
-    short: "WebP animations at the same points: with its smallest and slowest setting, sharp’s files are 25% larger than ours for recordings of screens and 12% for others, and FFmpeg’s 30% and 7%. About one in five of sharp’s is smaller than ours. The usual one takes sharp 14 s, FFmpeg 1.1 s and Kotsubu 0.03 s. ",
+    version: "0.14.0",
+    rows: [["Recordings of screens", "360", [107, 28, 18, 15], [114, 34, 22, 10]], ["Others", "360", [98, 13, 9, 22], [102, 7, 7, 19]], ["Recordings of screens", "1000", [63, 40, 28, 8], [64, 44, 23, 0]], ["Others", "1000", [17, 19, 10, 4], [21, 5, 9, 6]]],
+    short: "WebP animations at the same points: with its smallest and slowest setting, sharp’s files are 28% larger than ours for recordings of screens and 13% for others, and FFmpeg’s 34% and 7%. Nearly one in five of sharp’s is smaller than ours. The usual one takes sharp 21 s, FFmpeg 1.1 s and Kotsubu 0.03 s. ",
 };
 const moving = () => more("Animations", table(["How much larger than ours", "At most", ...["sharp", "FFmpeg"].map(name => [name, ["Files", "Mean", "Median", "Smaller than ours"]])], animations.rows.map(([name, side, ...others]) => [name, `${side} px`, ...others.flatMap(([files, mean, middle, smaller]) => [files, `+${mean}%`, `+${middle}%`, smaller])])),
     `<p>These are WebP files of Kotsubu ${animations.version} at quality 62, 74 and 80, and those of the others with the same points of SSIMULACRA2, as the mean of up to 12 frames. All programs wrote the same frames, in the same size. sharp used its options <code>minSize</code> and <code>mixed</code> with effort 6, and FFmpeg compression level 6.</p>
-  <p>The times are medians of 23 files with at most 360 pixels at quality 80, or 75 with FFmpeg. Ours includes reading and resizing the source. The others only wrote the file.</p>
-  <p>Of 243 animations with at most 360 pixels, 229 were measured. Kotsubu refuses 4 that are above its limits and 1 damaged file, and 9 with more than 400 frames were left out. If a program has no file with as many points, or none with as few, that animation isn’t in its column. At most 1000 pixels, only 85 were measured: those with at least 700 pixels and at most 200 frames, without the damaged file and 16 whose exact frames would be too large for this comparison.</p>`);
+  <p>The times are medians of 71 files with at most 360 pixels at quality 80, or 75 with FFmpeg. Ours includes reading and resizing the source. The others only wrote the file.</p>
+  <p>Of 243 animations with at most 360 pixels, 233 were measured. Kotsubu refuses 4 that are above its limits and 1 damaged file, and 5 with more than 400 different frames were left out. If a program has no file with as many points, or none with as few, that animation isn’t in its column. At most 1000 pixels, only 90 were measured: those with at least 700 pixels and at most 200 different frames, without the damaged file and 16 whose exact frames would be too large for this comparison.</p>`);
 /** Only the files that change, because a median of all of them would be 0 after a small version. There is no time: the package before runs less often in a row, so it's never as warm. */
 function before(d) {
     const ways = [["webp/80", "WebP"], ["jpeg/80", "JPEG"], ["png/100", "PNG"]], other = (p, key) => { const c = p.changes[key + "/before"]; return c && (c[1] !== 1 || c[2]) ? c : null; };

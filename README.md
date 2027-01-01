@@ -63,8 +63,9 @@ const result = await optimize(bytes, { width: 256 });
 console.log(result.action, result.contentType, result.data.byteLength);
 ```
 
-If you already need `convert`, read `width`, `height` and `frames` from its
-result. Calling `metadata` first can do the same work twice.
+If you already need `convert`, read `width` and `height` from its
+result. Calling `metadata` first can do the same work twice. An animation can have fewer `frames`
+in the result than in the source, because those in which nothing changes are joined.
 
 `optimize` can return the original file or a compact SVG. Those results may
 **exceed the requested dimensions** and keep embedded metadata. Check `result.action`
@@ -179,25 +180,25 @@ It depends on the format of the picture:
 
 | | All pictures | JPEG | PNG | WebP | AVIF | GIF | SVG |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Speed | **10×** | 13× | 8.2× | 7.2× | 6.8× | 120× | 9.9× |
-| Memory | **−76%** | −76% | −76% | −76% | −60% | −93% | −76% |
+| Speed | **9.8×** | 13× | 8.1× | 7.1× | 6.8× | 120× | 9.4× |
+| Memory | **−76%** | −78% | −76% | −76% | −60% | −93% | −76% |
 | File size at the same look | **−18%** | −14% | −21% | −19% | – | −14% | −44% |
 
-This is Kotsubu 0.13.0 next to wasm-image-optimization 2.0.15, with 1,647 public pictures, each
+This is Kotsubu 0.14.0 next to wasm-image-optimization 2.0.15, with 1,649 public pictures, each
 as a WebP of at most 360 × 360 pixels. Nobody chose a quality for Kotsubu, and the sizes are those
 of files with the same points of SSIMULACRA2, so that both look equally good. With at most
-1000 × 1000 pixels, the usual picture takes 12 ms instead of 320 ms.
+1000 × 1000 pixels, the usual picture takes 12 ms instead of 307 ms.
 
 AVIF photos, photos with many megapixels and long animations need more than the free 10 ms. By our
-estimate, 67% of the pictures take less than the 10 ms of CPU time that Workers Free has for a
-request, and 7% with wasm-image-optimization. With `accept`, which also gives AVIF files, 54% do.
-A still picture then usually takes 25% fewer bytes than a WebP file of wasm-image-optimization
-that looks as good. An AVIF file of that one takes 405 ms.
+estimate, 68% of the pictures take less than the 10 ms of CPU time that Workers Free has for a
+request, and 7% with wasm-image-optimization. With `accept`, which also gives AVIF files, 55% do.
+A still picture then usually takes 26% fewer bytes than a WebP file of wasm-image-optimization
+that looks as good. An AVIF file of that one takes 381 ms.
 [Read what fits, and how the rest can run in a Durable
 Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md), which has more time on
 the free plan, too.
 
-[On a server, 5.7 times as fast as sharp and FFmpeg](https://cp-20.github.io/kotsubu/compare.html).
+[On a server, 5.6 times as fast as sharp and FFmpeg](https://cp-20.github.io/kotsubu/compare.html).
 This page also has other runtimes, and says where the others are better.
 
 [The benchmark](https://cp-20.github.io/kotsubu/) has the numbers of every picture, and

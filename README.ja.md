@@ -47,7 +47,7 @@ const result = await optimize(bytes, { width: 256 });
 console.log(result.action, result.contentType, result.data.byteLength);
 ```
 
-画像も変換する場合は、`convert` の戻り値から `width`、`height`、`frames` を取得できます。先に `metadata` を呼ぶと、同じ変換を2回行うことがあります。
+画像も変換する場合は、`convert` の戻り値から `width` と `height` を取得できます。先に `metadata` を呼ぶと、同じ変換を2回行うことがあります。変化のないフレームは前のフレームにまとめるので、戻り値の `frames` は元のアニメーションより少ないことがあります。
 
 `optimize` では、原本や軽量化したSVGが選ばれると、指定した寸法を超えたり、元の形式やメタデータが残ったりします。配信時は `result.action` と `result.contentType` を確認してください。信頼できない画像を受け取る場合は `convert` でラスター画像に変換することを推奨します。SVGの無害化には使えません。
 
@@ -134,15 +134,15 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 | | 全体 | JPEG | PNG | WebP | AVIF | GIF | SVG |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 速度 | **10×** | 13× | 8.2× | 7.2× | 6.8× | 120× | 9.9× |
-| メモリ | **−76%** | −76% | −76% | −76% | −60% | −93% | −76% |
+| 速度 | **9.8×** | 13× | 8.1× | 7.1× | 6.8× | 120× | 9.4× |
+| メモリ | **−76%** | −78% | −76% | −76% | −60% | −93% | −76% |
 | 同じ見た目でのファイルサイズ | **−18%** | −14% | −21% | −19% | – | −14% | −44% |
 
-Kotsubu 0.13.0とwasm-image-optimization 2.0.15を、公開画像1,647枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で7.0ms (wasm-image-optimizationは74ms)、1000×1000ピクセル以内で12ms (同320ms) です。
+Kotsubu 0.14.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で6.9ms (wasm-image-optimizationは72ms)、1000×1000ピクセル以内で12ms (同307ms) です。
 
-AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで67%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと54%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう25%小さくなります。wasm-image-optimizationでAVIFを作ると405msかかります。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで68%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと55%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう26%小さくなります。wasm-image-optimizationでAVIFを作ると381msかかります。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
 
-[サーバーでは、sharpやFFmpegの5.7倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
+[サーバーでは、sharpやFFmpegの5.6倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 
 [ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の数字を見られます。[自分で測ることもできます](bench/README.md)。
 

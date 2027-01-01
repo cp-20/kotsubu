@@ -19,7 +19,7 @@ import { rows } from "./stats.mjs";
 
 const run = promisify(execFile), pairs = ["screens", "scans", "photos"], cut = { width: 160, height: 120 }, side = 88;
 // They show people. Look at new ones of the list that this script prints, and add them here.
-const people = ["photos/044", "photos/045", "photos/080", "photos/117"];
+const people = ["photos/044", "photos/045", "photos/069", "photos/080", "photos/095", "photos/117"];
 const chosen = {
     photos: "photos/019", camera: "large/050", "photos-webp": "photos-webp/040", "photos-avif": "photos-avif/116", papers: "comics/008", screens: "screens/084",
     "screens-webp": "screens-webp/034", graphics: "charts/013", drawings: "drawings/046", recordings: "recordings/022", small: "small/002",
