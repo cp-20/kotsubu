@@ -60,7 +60,8 @@ and drawings from 6.0 to 5.9 and from 19.0 to 18.5 ms.
 
 **The module that writes WebP files is 14 KB smaller**, or 4 KB with gzip. It takes about 0.01 ms longer for that. Another 26 KB, or 7 KB with gzip, moved to the one that reads them, so
 it has 317,001 bytes now instead of 356,938. The one for JPEG files is 1 KB smaller.
-A Worker with `kotsubu/webp` has 356 KB after gzip instead of 359, with `kotsubu/avif` 320 instead of 319, and with everything 1,147 instead of 1,149.
+A Worker with `kotsubu/webp` has 355 KB after gzip instead of 359, and with everything 1,147 instead of 1,149. With `kotsubu/custom` from JPEG and PNG to WebP, it's 287 instead of 297. With
+`kotsubu/avif`, it's 327 instead of 319, because that one can [read all WebP files](#fixed) now.
 
 **Small lossy WebP files look a bit better for their bytes.** Up to about 450 × 450 pixels, the encoder chooses by their bits how to predict the squares that look like letters or lines, and no
 longer all below rows with many empty squares. For the same points of SSIMULACRA2, public pictures with 360 pixels then take fewer bytes than with 0.13.0:
