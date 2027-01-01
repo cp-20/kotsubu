@@ -468,6 +468,8 @@ of the common one. These tests run for each change, with sanitizers:
   In many of them, blocks of all sizes get any vectors that can be written, up to the edges of the picture.
   The encoder knows what comes back unchanged by a number with 64 bits for each 8 × 8 pixels. Others could have the same number and
   then look wrong, but that is as unlikely as one in 2^64 for two random squares.
+- Pictures with one color all around have to keep it at their edge: exactly if it's white or black, and about for others. [Another script](../bench/edges.mjs)
+  counts this for real pictures.
 - [Whole files](../native/test/avif-writer.c) go through libavif with its strict rules. The result can't be too far from the
   source, and has to be the same at quality 100.
 - [Results of whole conversions](../native/test/readers/heif.mjs) have to look right in FFmpeg and libvips.

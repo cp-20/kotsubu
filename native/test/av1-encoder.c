@@ -338,11 +338,29 @@ check_again(void)
 	output_clear(&files[1]);
 }
 
+/* Give so many pixels at all edges one color: white, black or another one. */
+static void
+paint_margin(uint8_t *rgba, int width, int height, int margin, uint8_t color[3])
+{
+	const int gray = some(3);
+	for (int k = 0; k < 3; k++)
+		color[k] = gray < 2 ? 255 * gray : (int) some(256);
+	for (int y = 0; y < height; y++)
+		for (int x = 0; x < width; x++)
+			if (x < margin || y < margin || x >= width - margin || y >= height - margin) {
+				memcpy(rgba + 4 * (y * width + x), color, 3);
+				rgba[4 * (y * width + x) + 3] = 255;
+			}
+}
+
 static void
 check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, int alpha, int kind, int frames, int returns)
 {
 	uint8_t *rgba = malloc((size_t) 4 * width * height), *before = malloc((size_t) 4 * width * height);
 	paint(rgba, width, height, kind);
+	/* Blocks at an edge with one color are coded in other ways, also if the margin is narrower than they are. */
+	if (frames == 1 && !some(4))
+		paint_margin(rgba, width, height, 1 + some(12), (uint8_t[3]) { 0 });
 	/* Everything can come back again and again: each part of a frame is from one of these pictures. */
 	enum { STATES = 3 };
 	uint8_t *const states = malloc((size_t) 4 * width * height * STATES);
@@ -400,6 +418,51 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 	free(rgba);
 	free(before);
 	free(states);
+}
+
+/* A picture with one color all around, such as a product on white, stays on a page of this color. It's seen as a box if its edge has another one. So white and
+ * black have to stay exactly that, and other colors about the same: these can be between two steps of the quantizer, which are large with a low quality. Then
+ * the filters of a decoder can change a few pixels by 1 or 2, or by more if the last block at the right or below has only some pixels in the picture, and the
+ * one before it isn't completely in the margin. */
+static void
+check_frame(aom_codec_ctx_t *decoder)
+{
+	const int unit = some(2) ? 8 : 1, width = (24 + some(200)) & -unit, height = (24 + some(200)) & -unit, margin = 8 + some(20), quality = 20 + some(80), halved = some(2), kind = some(KINDS);
+	uint8_t *const rgba = malloc((size_t) 4 * width * height), color[3];
+	paint(rgba, width, height, kind);
+	for (int i = 0; i < width * height; i++)
+		rgba[4 * i + 3] = 255;
+	paint_margin(rgba, width, height, margin, color);
+	const int strict = (!color[0] || color[0] == 255) && color[1] == color[0] && color[2] == color[0];
+	wild = 0, filtered = 1;
+	const enum Effort effort = some(3);
+	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .effort = effort });
+	Output out = { 0 };
+	av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .bottom = height }, &out);
+	uint8_t *const data = malloc(out.size);
+	size_t size = 0;
+	for (const Piece *p = out.first; p; size += p->size, p = p->next)
+		memcpy(data + size, p->data, p->size);
+	aom_codec_iter_t next = NULL;
+	const aom_image_t *const image = aom_codec_decode(decoder, data, size, NULL) ? NULL : aom_codec_get_frame(decoder, &next);
+	const double luma = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2], colors[3] = { luma, 128 + (color[2] - luma) / 1.772, 128 + (color[0] - luma) / 1.402 };
+	double own = 0, shown = image ? 0 : 255;
+	for (int plane = 0; plane < PLANES && image; plane++) {
+		const int w = plane ? (width + halved) >> halved : width, h = plane ? (height + halved) >> halved : height;
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x += y && y < h - 1 && w > 1 ? w - 1 : 1) {
+				own = fmax(own, fabs(kept_pixels[plane][y * ROW + x] - colors[plane]));
+				shown = fmax(shown, fabs(image->planes[plane][y * image->stride[plane] + x] - colors[plane]));
+			}
+	}
+	const int rest = width % 8 > height % 8 ? width % 8 : height % 8, wide = margin >= 8 + rest, most = wide ? strict ? 0 : quality < 40 ? 9 : 6 : 12;
+	if (own > most || shown > (most ? most : 2))
+		fail("%d x %d, quality %d, halved %d, effort %d, kind %d, margin %d: the edge with %d, %d, %d is off by %.1f, and %.1f after the filters", width, height, quality, halved,
+			effort, kind, margin, color[0], color[1], color[2], own, shown);
+	output_clear(&out);
+	av1_free(a);
+	free(data);
+	free(rgba);
 }
 
 /* The inverse transforms have to be exactly those of the specification for all
@@ -665,6 +728,8 @@ main(int argc, char **argv)
 	}
 	for (int i = 0; i < n / 2; i++)
 		check_again();
+	for (int i = 0; i < n; i++)
+		check_frame(&decoder);
 	/* The largest changes that there can be */
 	for (int i = 0; i < PATTERNS; i++) {
 		for (int quality = 1; quality <= 100; quality += 33)

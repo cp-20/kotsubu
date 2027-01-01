@@ -42,6 +42,7 @@ typedef struct {
 	int across, down, has_above, has_left;
 	const Search *search;
 	int drawn;                   /* a screenshot, logo or chart, see av1_is_drawn() */
+	int framed;                  /* whether all pixels at the edge of the picture are the same */
 	int photo;                   /* another still picture */
 	int as_one[5], as_four[5];   /* For the four quarters and the area: the cost of one block there, and that of smaller ones */
 	int least_tried;             /* Blocks that cost more are tried in many ways then. */
@@ -251,6 +252,8 @@ plan8(Plan *p, const uint8_t *at, int number, int x, int y, const Quantizer q[SI
 		if (!palette->count) {
 			/* Values close to each other become one color. The error of that costs about half as much as the same error of waves. */
 			find_palette(palette, at, q->usual / 8);
+			if (palette->count && p->framed)
+				keep_most_values(palette, palette->places, at, 8);
 			if (palette->count)
 				palette->cost += (int) (83.2f * 64 * (float) fill_palette(palette, (uint8_t *) at, 0) / ((float) q->usual * q->usual));
 		}
@@ -441,11 +444,13 @@ down_of(int i)
 
 /* What 16 x 16 pixels cost as one block with a palette, or MOST_COST if they have too many colors */
 STEP int
-plan_large_palette(LargePalette *p, const uint8_t *at, int step)
+plan_large_palette(LargePalette *p, const uint8_t *at, int step, int framed)
 {
 	find_large_palette(p, at, 0);
 	if (!p->list.count) {
 		find_large_palette(p, at, step / 8);
+		if (p->list.count && framed)
+			keep_most_values(&p->list, p->places, at, 16);
 		if (p->list.count)
 			p->list.cost += (int) (83.2f * 64 * (float) fill_large_palette(p, (uint8_t *) at, 0) / ((float) step * (float) step));
 	}
@@ -480,7 +485,7 @@ plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top,
 			p->as_one[quarter] = whole, p->as_four[quarter] = parts;
 			if (p->drawn)
 				whole += whole * LARGE_IN_DRAWN / 100;
-			const int palette = with && !too_many && (thorough || p->drawn) ? plan_large_palette(&p->large_palettes[quarter], here, q->usual) : MOST_COST;
+			const int palette = with && !too_many && (thorough || p->drawn) ? plan_large_palette(&p->large_palettes[quarter], here, q->usual, p->framed) : MOST_COST;
 			if (palette < whole) {
 				p->has_large[quarter] = 1;
 				p->as_one[quarter] = whole = palette;

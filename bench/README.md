@@ -56,6 +56,18 @@ doesn't disturb them, so half a minute is enough. The change of the time is
 usually about half as large. This needs `perf`, and a computer that lets it count
 instructions. Most virtual machines don't.
 
+### Do edges keep their color?
+
+```sh
+node bench/fetch.mjs --every=8
+node bench/edges.mjs --every=8 --package=dist
+```
+
+A product on white looks like a gray box if its white became a little darker. So this
+converts each picture that has only one color all around, and looks at its
+outermost pixels again. It lists the results where most of them changed, and
+fails if an AVIF is among them.
+
 ### How large a Worker is
 
 ```sh

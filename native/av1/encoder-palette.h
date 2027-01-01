@@ -101,6 +101,30 @@ least_byte(vec x)
 	return wasm_u8x16_extract_lane(wasm_u8x16_min(x, wasm_u16x8_shr(x, 8)), 0);
 }
 
+/* Where a color stands for several values of a square with sides of 8 or 16, it's the middle of them. But if at least half of its pixels have the darkest or
+ * the brightest one of these, like those of a ground, it becomes that. */
+STEP void
+keep_most_values(Palette *p, const vec *places, const uint8_t *at, int side)
+{
+	struct {
+		int all, darkest, brightest;
+		uint8_t from, to;
+	} groups[MOST_COLORS] = { 0 };
+	for (int i = 0; i < side * side; i++) {
+		const int value = at[i / side * PITCH + i % side], n = ((const uint8_t *) places)[i];
+		if (!groups[n].all || value < groups[n].from)
+			groups[n].from = value, groups[n].darkest = 0;
+		if (!groups[n].all || value > groups[n].to)
+			groups[n].to = value, groups[n].brightest = 0;
+		groups[n].all++;
+		groups[n].darkest += value == groups[n].from;
+		groups[n].brightest += value == groups[n].to;
+	}
+	for (int n = 0; n < p->count; n++)
+		if (2 * (groups[n].darkest > groups[n].brightest ? groups[n].darkest : groups[n].brightest) >= groups[n].all)
+			p->colors[0][n] = groups[n].darkest > groups[n].brightest ? groups[n].from : groups[n].to;
+}
+
 /* The colors of 16 x 16 pixels of one plane, as find_palette() */
 STEP void
 find_large_palette(LargePalette *p, const uint8_t *at, int width)

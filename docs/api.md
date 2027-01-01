@@ -507,6 +507,8 @@ transparent pixel isn't kept.
 
 **AVIF.** Still pictures where many pixels are the same as the next one count as drawn: screenshots, logos and
 charts. They get other settings than photos, which make their files smaller. Photos on a white ground stay photos.
+If all pixels at the edge of a still picture have the same color, such as those of a product on white, they keep it, so that no box
+shows on a page with this color. White and black usually stay exactly the same, unless something else is less than 16 pixels away. Other colors are rounded, as everywhere.
 
 With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
 the next, and codes each block in the way that seems best at first. Files of photos are then about 4 % larger, those of screenshots

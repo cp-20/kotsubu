@@ -251,6 +251,9 @@ static const Search search_of_drawn = { 200, 300, 100, 0.8f, 0.5f, 2, 100, 100, 
 #define FILTERED 1
 #endif
 
+/* Still pictures with only one color at their edge keep it, see code_ground(). White and black always stay exactly the same. */
+enum { EXACT = 2 };
+
 /* How strong the filter between blocks of a drawing is at most */
 #define MOST_EDGES 8
 

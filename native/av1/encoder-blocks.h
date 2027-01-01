@@ -168,6 +168,99 @@ predict_straight(uint8_t *at, const vec *source, const Edges *e, const Straight 
 	fill_mode(at, 1 << log, e, m->mode, m->flat);
 }
 
+/* ---- Ground ----
+ *
+ * A picture is often seen on a page that has the same color as its ground. Then the eye sees the edge of the picture if its ground is only a little
+ * darker or brighter. So blocks with a single color have exactly that again, also where the blocks around them don't: then they get one wave. For
+ * white and black, it can be larger, because values above white become white. Without that, an error would go on from block to block up to the edge. */
+
+INLINE int
+is_filled(const uint8_t *at, int n, int value)
+{
+	vec differs = wasm_i8x16_const_splat(0);
+	for (int y = 0; y < n; y++, at += PITCH)
+		for (int x = 0; x < n; x += 16) {
+			const vec row = n == 4 ? wasm_v128_load32_splat(at) : n == 8 ? wasm_v128_load64_splat(at) : wasm_v128_load(at + x);
+			differs = wasm_v128_or(differs, wasm_v128_xor(row, bytes_of(value)));
+		}
+	return !wasm_v128_any_true(differs);
+}
+
+/* Which prediction makes all pixels of a block these values, for as many planes: a mode, or -1 */
+INLINE int
+mode_for_ground(const Edges *e, const int *flat, int planes, int n, const int *values, int has_above, int has_left)
+{
+	int is_flat = 1;
+	vec above = wasm_i8x16_const_splat(0), left = above;
+	for (int k = 0; k < planes; k++) {
+		const int last = n > 16;
+		is_flat &= flat[k] == values[k];
+		const vec x = bytes_of(values[k]), known = n < 8 ? KEPT8(-1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) : n < 16 ? wasm_i64x2_const(-1, 0) : wasm_i64x2_const_splat(-1);
+		above = wasm_v128_or(above, wasm_v128_and(known, wasm_v128_or(wasm_v128_xor(e[k].above[0], x), wasm_v128_xor(e[k].above[last], x))));
+		left = wasm_v128_or(left, wasm_v128_and(known, wasm_v128_or(wasm_v128_xor(e[k].left[0], x), wasm_v128_xor(e[k].left[last], x))));
+	}
+	return is_flat ? FLAT : has_above && !wasm_v128_any_true(above) ? FROM_ABOVE : has_left && !wasm_v128_any_true(left) ? FROM_LEFT : -1;
+}
+
+/* The level of the first wave that makes all pixels `value` if they are `flat` before, or MOST_COST if there is none */
+STEP int
+level_for_ground(const Quantizer *q, uint8_t *at, int log, int flat, int value)
+{
+	const int sign = value < flat ? -1 : 1, step = wasm_i16x8_extract_lane(q->step[0], 0), need = abs(value - flat) << (log == 5 ? 7 : 3 + log);
+	for (int level = (need << q->halved) / step, turn = 0; turn < 3; turn++, level++) {
+		const int wave = level * step >> q->halved;
+		if (wave > 32767)
+			break;
+		fill_flat(at, 1 << log, flat);
+		inverse_flat(sign * wave, at, log);
+		if (*at == value)
+			return sign * level;
+	}
+	return MOST_COST;
+}
+
+/* Code one plane or both colors of a block, if each of them has one value and can get that again. Otherwise the block doesn't change. */
+STEP int
+fill_ground(Scene *s, Block *b, uint8_t *const at[PLANES], int first, int count)
+{
+	const int colors = first > LUMA, log = b->log - (colors ? s->halved : 0), n = 1 << log;
+	Edges e[2];
+	int flat[2], levels[2] = { 0 }, values[2];
+	for (int k = 0; k < count; k++) {
+		values[k] = *at[first + k];
+		if (!is_filled(at[first + k], n, values[k]))
+			return 0;
+		load_edges(&e[k], at[first + k], n, b->has_above, b->has_left);
+		flat[k] = flat_value(&e[k], n, b->has_above, b->has_left);
+	}
+	const int mode = mode_for_ground(e, flat, count, n, values, b->has_above, b->has_left);
+	int possible = 1;
+	for (int k = 0; k < count && mode < 0; k++) {
+		levels[k] = level_for_ground(&s->quantizers[colors][log - 2], at[first + k], log, flat[k], values[k]);
+		possible &= levels[k] != MOST_COST;
+	}
+	for (int k = 0; k < count; k++) {
+		fill_flat(at[first + k], n, values[k]);
+		if (!possible)
+			continue;
+		memset(s->levels[first + k], 0, sizeof(s->levels[first + k]));
+		s->levels[first + k][0] = levels[k];
+		b->ends[first + k][0] = levels[k] != 0;
+	}
+	*(colors ? &b->color_mode : &b->mode) = mode < 0 ? FLAT : mode;
+	return possible;
+}
+
+/* Code a block if it has only one color. Returns how many planes are finished, with the brightness as the first one. */
+STEP int
+code_ground(Scene *s, Block *b, uint8_t *const at[PLANES], int planes)
+{
+	if (!fill_ground(s, b, at, LUMA, 1))
+		return 0;
+	memset(s->seen, 0, sizeof(s->seen));
+	return planes > 1 && fill_ground(s, b, at, BLUE, 2) ? PLANES : 1;
+}
+
 /* The brightness of a block with one transform. `source` are its waves. */
 INLINE void
 code_whole(Scene *s, Block *b, uint8_t *at, const vec *source, int log)

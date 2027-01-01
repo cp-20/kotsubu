@@ -57,6 +57,20 @@ pages fit, if the result has at most 8192 pixels on a side. Before, PNG and TIFF
 - **All pictures that fitted before have the same bytes.**
 - For JPEG files, nothing changes: 200 megapixels, with results of at most half the size above 50.
 
+### White stays white at the edge of AVIF files
+
+**A product on a white ground no longer shows as a box on a white page.** An AVIF file could make its white a little darker up to the edge, such as 254 or 252 instead of 255. Now still
+AVIF files keep the color at their edge if it's the same all around. We converted all such public pictures of ours to AVIF, with up to 360 and 1000 pixels:
+
+| Files with one color at their edge | Files | Most of the edge has another color: 0.16.0 | 0.17.0 |
+| --- | ---: | ---: | ---: |
+| White or black, which has to stay exactly the same | 255 | 23 | 1 |
+| Another color, which can be 2 off in red, green or blue after rounding | 99 | 5 | 0 |
+
+- In the one that is left, the ground is narrower than 8 pixels. Its white is 254.
+- **Only files of such pictures change.** Together, they get 0.2 % larger, and 0.9 % on average. 24 of the 354 get more than 5 % larger, which is at most 1 KB. All other
+  AVIF files stay the same, byte for byte, and so do animations. It takes no more time.
+
 ## 0.16.0
 
 ### Large pictures on the free plan of Cloudflare

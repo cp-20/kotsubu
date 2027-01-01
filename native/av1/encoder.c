@@ -43,6 +43,7 @@ struct Av1 {
 	Av1Settings settings;
 	int lossless, planes, quantizer;
 	Weights weights;
+	int framed;                  /* whether all pixels at the edge of a still picture are the same, and EXACT if they are white or black */
 	int drawn;                   /* 1 for a screenshot, logo or chart, see av1_is_drawn() */
 	/* Each superblock has one of these quantizers, of which most are never needed. For the superblock before and this one:
 	 * how far they are from that of the picture, in STEP_OF_INDEX */
@@ -445,12 +446,152 @@ find_way(Av1 *a, Block *b, uint8_t *at, int x, int y, int number, int most)
 	return 1;
 }
 
+/* Code the brightness of a block as its plan says. */
+STEP void
+code_brightness(Av1 *a, Block *b, uint8_t *const at[PLANES], int x, int y, int log, int number)
+{
+	Scene *const s = &a->scene;
+	const Plan *const p = &s->plan;
+	b->split = log == 3 && p->parts[number] == SPLIT;
+	b->angle = log == 3 ? p->angle8[number] : log == 4 ? p->angle16[number / 4] : 0;
+	if (b->angle)
+		b->around = around_of(p, at[LUMA], x, y, 1 << log);
+	const Palette *const palette = log == 3 && p->parts[number] == WITH_PALETTE ? &p->palettes[number] : NULL;
+	/* The plan compares palettes only with quick estimates of other ways. */
+	const int tried = log == 3 && p->known[number].tried && (!palette || a->drawn);
+	if (tried && find_way(a, b, at[LUMA], x, y, number, palette ? palette->cost : MOST_COST))
+		;
+	else if (palette) {
+		b->palettes[0] = palette;
+		fill_palette(palette, at[LUMA], 1);
+		forward8(at[LUMA], s->seen);
+	}
+	else if (log == 4 && p->has_large[number / 4]) {
+		b->large = &p->large_palettes[number / 4];
+		b->palettes[0] = &b->large->list;
+		b->angle = 0;
+		fill_large_palette(b->large, at[LUMA], 1);
+		forward16(at[LUMA], s->seen);
+	}
+	else if (b->split)
+		code_split(s, b, at[LUMA], p->of4[number]);
+	else if (b->angle)
+		code_slanted(s, b, at[LUMA], log == 3 ? p->of8[number] : p->of16[number / 4], log);
+	else if (log == 3)
+		code_whole8(s, b, at[LUMA], p->of8[number]);
+	else if (log == 4)
+		code_whole16(s, b, at[LUMA], p->of16[number / 4]);
+	else
+		code_whole32(s, b, at[LUMA], p->of32);
+}
+
+/* ---- The edge of a picture with one color ----
+ *
+ * See code_ground(). Blocks at the edge can also have other colors on the inside, whose errors would reach the edge. */
+
+/* Whether the pixel at u, v of a block with 8 x 8 pixels, or 4 x 4 colors if they are halved, is at the edge of the picture */
+INLINE int
+is_edge_pixel(const Av1 *a, int x, int y, int u, int v, int halved)
+{
+	const int column = ((a->x + x) >> halved) + u, row = ((a->y + y) >> halved) + v;
+	return !column || !row || column == (a->settings.width - 1) >> halved || row == (a->settings.height - 1) >> halved;
+}
+
+/* Whether the pixels of a block at the edge of the picture differ from the source in the planes from `first` to before `end` */
+STEP int
+is_edge_stained(const Av1 *a, uint8_t *const at[PLANES], uint8_t source[PLANES][8 * PITCH], int first, int end, int x, int y)
+{
+	for (int k = first; k < end; k++) {
+		const int halved = k ? a->scene.halved : 0;
+		for (int v = 0; v < 8 >> halved; v++)
+			for (int u = 0; u < 8 >> halved; u++)
+				if (at[k][v * PITCH + u] != source[k][v * PITCH + u] && is_edge_pixel(a, x, y, u, v, halved))
+					return 1;
+	}
+	return 0;
+}
+
+/* A palette for the brightness of a block at the edge which has the color of the edge, and others for about the same colors if there are too many.
+ * Returns 0 for a single color. */
+STEP int
+find_edge_palette(const Av1 *a, Palette *p, const uint8_t *source, int x, int y)
+{
+	find_palette(p, source, 0);
+	for (int width = 3; !p->count; width *= 2)
+		find_palette(p, source, width);
+	for (int i = 0; i < 64; i++)
+		if (is_edge_pixel(a, x, y, i % 8, i / 8, 0))
+			p->colors[0][((const uint8_t *) p->places)[i]] = source[i / 8 * PITCH + i % 8];
+	return p->count > 1;
+}
+
+/* The filters between blocks reach 6 pixels far. So if the last block of a row or column has less in the picture, the one before it counts as the edge, too.
+ * This is how many pixels the last one has then, or 0. */
+INLINE int
+within_end(int side)
+{
+	return side % 8 < 7 ? side % 8 : 0;
+}
+
+INLINE int
+is_at_edge(const Av1 *a, int x, int y, int side)
+{
+	const int right = a->settings.width - within_end(a->settings.width), bottom = a->settings.height - within_end(a->settings.height);
+	return a->framed && (a->x + x == 0 || a->y + y == 0 || a->x + x + side >= right || a->y + y + side >= bottom);
+}
+
+/* Code 8 x 8 pixels again with palettes that have the color of the edge, where the first way changed that. Returns 0 if there are none. */
+STEP int
+code_edge_again(Av1 *a, Block *b, uint8_t *const at[PLANES], uint8_t source[PLANES][8 * PITCH], int x, int y, int number)
+{
+	Scene *const s = &a->scene;
+	Palette *const palettes = s->palettes;
+	int again[2] = { 0 };
+	if (is_edge_stained(a, at, source, LUMA, BLUE, x, y))
+		again[0] = find_edge_palette(a, &palettes[0], source[LUMA], x, y);
+	if (a->planes > 1 && !s->halved && is_edge_stained(a, at, source, BLUE, PLANES, x, y)) {
+		find_pairs(&palettes[1], source[BLUE], source[RED]);
+		again[1] = palettes[1].count > 1;
+	}
+	if (!again[0] && !again[1])
+		return 0;
+	*b = (Block) { .log = 3, .has_above = b->has_above, .has_left = b->has_left };
+	for (int k = 0; k < a->planes; k++)
+		copy_block(at[k], source[k], 8 >> (k ? s->halved : 0));
+	if (again[0]) {
+		b->palettes[0] = &palettes[0];
+		fill_palette(&palettes[0], at[LUMA], 1);
+		forward8(at[LUMA], s->seen);
+	}
+	else
+		code_brightness(a, b, at, x, y, 3, number);
+	if (again[1])
+		b->palettes[1] = &palettes[1];
+	else if (a->planes > 1)
+		code_colors(s, b, at, x, y);
+	return 1;
+}
+
+/* Whether a large block at the edge keeps its color. Others are divided until the blocks there have 8 x 8 pixels: errors of what is on the inside can't
+ * reach the edge then, and each of them can go on from the one before. White and black are always exact that way. Other colors can be between two steps
+ * of the quantizer, which smaller blocks don't change. */
+STEP int
+keeps_edge(Av1 *a, int x, int y, int log)
+{
+	uint8_t *at[PLANES];
+	Block b = { .log = log, .has_above = a->y + y > 0, .has_left = a->x + x > a->first };
+	find_planes(&a->scene, x, y, at);
+	for (int k = 0; k < a->planes; k++)
+		if (!is_filled(at[k], 1 << log >> (k ? a->scene.halved : 0), *at[k]))
+			return 0;
+	return a->framed < EXACT || code_ground(&a->scene, &b, at, a->planes) == a->planes;
+}
+
 /* Code a block of the plan, where its number is that of its first 8 x 8 pixels. */
 STEP uint32_t *
 code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 {
 	Scene *const s = &a->scene;
-	const Plan *const p = &s->plan;
 	uint8_t *at[PLANES];
 	find_planes(s, x, y, at);
 	if (a->number && a->later->kind[number] != OWN) {
@@ -459,39 +600,23 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 		if (code_change(s, a->later, &b, at, a->planes, number, kind))
 			return put_block(a, to, &b, kind, x, y);
 	}
-	Block b = { .log = log, .has_above = a->y + y > 0, .has_left = a->x + x > a->first, .split = log == 3 && p->parts[number] == SPLIT };
-	b.angle = log == 3 ? p->angle8[number] : log == 4 ? p->angle16[number / 4] : 0;
-	if (b.angle)
-		b.around = around_of(p, at[LUMA], x, y, 1 << log);
-	const Palette *const palette = log == 3 && p->parts[number] == WITH_PALETTE ? &p->palettes[number] : NULL;
-	/* The plan compares palettes only with quick estimates of other ways. */
-	const int tried = log == 3 && p->known[number].tried && (!palette || a->drawn);
-	if (tried && find_way(a, &b, at[LUMA], x, y, number, palette ? palette->cost : MOST_COST))
-		;
-	else if (palette) {
-		b.palettes[0] = palette;
-		fill_palette(palette, at[LUMA], 1);
-		forward8(at[LUMA], s->seen);
+	Block b = { .log = log, .has_above = a->y + y > 0, .has_left = a->x + x > a->first };
+	if (a->framed) {
+		const int done = code_ground(s, &b, at, a->planes);
+		if (done && done < a->planes)
+			code_colors(s, &b, at, x, y);
+		if (done)
+			return put_block(a, to, &b, OWN, x, y);
 	}
-	else if (log == 4 && p->has_large[number / 4]) {
-		b.large = &p->large_palettes[number / 4];
-		b.palettes[0] = &b.large->list;
-		b.angle = 0;
-		fill_large_palette(b.large, at[LUMA], 1);
-		forward16(at[LUMA], s->seen);
-	}
-	else if (b.split)
-		code_split(s, &b, at[LUMA], p->of4[number]);
-	else if (b.angle)
-		code_slanted(s, &b, at[LUMA], log == 3 ? p->of8[number] : p->of16[number / 4], log);
-	else if (log == 3)
-		code_whole8(s, &b, at[LUMA], p->of8[number]);
-	else if (log == 4)
-		code_whole16(s, &b, at[LUMA], p->of16[number / 4]);
-	else
-		code_whole32(s, &b, at[LUMA], p->of32);
+	uint8_t source[PLANES][8 * PITCH];
+	const int edge = log == 3 && is_at_edge(a, x, y, 8);
+	for (int k = 0; k < a->planes && edge; k++)
+		copy_block(source[k], at[k], 8 >> (k ? s->halved : 0));
+	code_brightness(a, &b, at, x, y, log, number);
 	if (a->planes > 1)
 		code_colors(s, &b, at, x, y);
+	if (edge)
+		code_edge_again(a, &b, at, source, x, y, number);
 	return put_block(a, to, &b, OWN, x, y);
 }
 
@@ -872,13 +997,14 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 		else
 			plan_area(plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, x, y, a->right - x, a->bottom - y, a->scene.quantizers);
 	}
-	if ((log == 4 || log == 5) && a->scene.plan.search->thorough && !a->number && !a->lossless && x + (1 << log) <= a->right && y + (1 << log) <= a->bottom)
+	const int stained = (log == 4 || log == 5) && is_at_edge(a, x, y, 1 << log) && !keeps_edge(a, x, y, log);
+	if ((log == 4 || log == 5) && !stained && a->scene.plan.search->thorough && !a->number && !a->lossless && x + (1 << log) <= a->right && y + (1 << log) <= a->bottom)
 		return code_both(a, to, x, y, log, number);
 	if (log == 3 && a->drawn && a->scene.plan.search->thorough)
 		return code_one_or_fourths(a, to, x, y, number);
 	const int half = 1 << log >> 1, inside = x + half < a->right && y + half < a->bottom;
 	const int predictions = a->lossless ? a->exact.of[log - 3][y >> log][x >> log] : 0;
-	const int split = log > 3 && (same ? !inside : a->lossless ? !inside || !is_exact(predictions) : log == 6 || a->scene.plan.log[number] < log);
+	const int split = log > 3 && (same ? !inside : a->lossless ? !inside || !is_exact(predictions) : log == 6 || a->scene.plan.log[number] < log || stained);
 	to = put_split(a, to, x, y, log, split);
 	if (split) {
 		const int quarter = log == 6 ? 0 : 1 << 2 * (log - 4);
@@ -1554,12 +1680,30 @@ find_earlier(Av1 *a, const Av1Picture *p)
 		choose_place(e, same, a->number);
 }
 
+/* Whether all pixels at the edge of a picture are the same, and nothing shines through them. Of planes, only the brightness matters. */
+STEP int
+has_frame(const Av1Picture *p, int width, int height)
+{
+	const int size = p->rgba ? 4 : 1;
+	const uint8_t *const at = p->rgba ? p->rgba : p->planes[0], *const last = at + (size_t) (height - 1) * p->stride;
+	if (p->rgba && at[3] < 255)
+		return 0;
+	for (int x = 0; x < width; x++)
+		if (memcmp(at + size * x, at, size) || memcmp(last + size * x, at, size))
+			return 0;
+	for (int y = 0; y < height; y++)
+		if (memcmp(at + (size_t) y * p->stride, at, size) || memcmp(at + (size_t) y * p->stride + size * (width - 1), at, size))
+			return 0;
+	return (*at && *at != 255) || (p->rgba && (at[1] != *at || at[2] != *at)) ? 1 : EXACT;
+}
+
 /* Choose the steps, weights and filters by the first picture. */
 STEP void
 choose_settings(Av1 *a, const Av1Picture *p)
 {
 	const int animated = a->settings.animated, halved = a->scene.halved, quality = a->settings.quality;
 	a->drawn = !animated && !a->lossless && av1_is_drawn(p, a->settings.width, a->settings.height, a->settings.alpha);
+	a->framed = a->scene.plan.framed = !animated && !a->lossless && !a->settings.alpha ? has_frame(p, a->settings.width, a->settings.height) : 0;
 	a->scene.plan.drawn = a->drawn;
 	a->scene.plan.photo = !animated && !a->drawn;
 	if (a->drawn)
