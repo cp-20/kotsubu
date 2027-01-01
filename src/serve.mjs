@@ -81,7 +81,8 @@ export function serve({ convert, heavy, cache, onError = (error, request) => con
             const shown = accepted(asked("Accept"));
             settings.accept = ["avif", "webp", "jpeg", "png"].filter(format => shown.includes(format));
         }
-        const name = await digest(text.encode(JSON.stringify([key ?? (own ? request.url : String(source)), settings, String(settings.cpuMs)])));
+        // All of it, so that nobody can find another picture with the same name. Only very long ones get a hash, because addresses have a limit.
+        const whole = encodeURIComponent(JSON.stringify([key ?? (own ? request.url : String(source)), settings, String(settings.cpuMs)])), name = whole.length < 8000 ? whole : await digest(text.encode(whole));
         const place = new URL(`/.kotsubu/${name}`, request.url).href, head = request.method === "HEAD";
 
         function answer(response) {

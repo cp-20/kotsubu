@@ -1,4 +1,4 @@
-// The same server on every platform, and the same checks. Bun and Deno only if this computer has them: BUN=/path/to/bun for a version that isn't the usual one.
+// The same server on every platform, and the same checks. Bun and Deno only if this computer has them, or from scripts/runtimes.sh, as in CI. Then they have to be there.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -59,7 +59,8 @@ const platforms = {
 };
 const all = "image/avif,image/webp,*/*", bytes = async response => Buffer.from(await response.arrayBuffer());
 
-for (const [name, start] of Object.entries(platforms)) test(`pictures from ${name}`, { skip: start ? false : "not on this computer" }, async t => {
+for (const [name, start] of Object.entries(platforms)) test(`pictures from ${name}`, { skip: start || process.env.ALL_PLATFORMS ? false : "not on this computer" }, async t => {
+    assert(start, `${name} isn't here, or it's too old.`);
     const send = await start(), ask = (server, file, options = {}, headers = { Accept: all }, method = "GET") => send(`${server}/${file}?${new URLSearchParams({ n: name, options: JSON.stringify(options) })}`, { method, headers });
     await t.test("each browser gets its format, with the bytes of convert()", async () => {
         for (const [accept, type] of [[all, "avif"], ["image/webp,*/*", "webp"], ["*/*", "jpeg"]]) {
