@@ -1,7 +1,9 @@
 // Small parts of what answers requests: names of formats and options, and originals
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { patiently } from "../dist/engine/options.mjs";
 import { named, nameOf, offer, offered } from "../dist/serve/formats.mjs";
+import { quickly } from "../dist/serve/here.mjs";
 import { check } from "../dist/serve/known.mjs";
 import { original } from "../dist/serve/original.mjs";
 
@@ -36,6 +38,12 @@ test("a wrong name says what to write", () => {
     assert.equal(says({ accept: "a" }, { accept: "Not here." }), "Not here.");
     // Names that every object has are no options.
     assert.equal(says({ toString: 1 }), "Unknown option: toString.");
+});
+
+test("without a provider, a thread that also has to answer others takes the fast effort, unless somebody has chosen one", async () => {
+    const seen = [], formats = offer([{ reads: "png" }, { writes: "jpeg" }], () => ({ convert: async (_, options) => { seen.push(options.effort); } })), ask = options => quickly({ task: "convert", options, formats, open: async () => ({ body: new Uint8Array(1), size: 1 }) });
+    for (const options of [patiently({ width: 5 }), patiently({ effort: "balanced" }), patiently({ effort: "small" })]) await ask(options);
+    assert.deepEqual(seen, [undefined, "balanced", "small"]);
 });
 
 test("an original can be many things", async () => {
