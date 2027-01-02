@@ -1,6 +1,7 @@
 // A HEIC photo consists of cells that don't need each other. So several threads can decode them, and one of these makes the picture smaller. The picture
 // gets the same numbers as when somebody decodes all cells at once, so the file is the same, too. See JoinedStill in native/avif-reader.h. arriving-heic.mjs does the
 // same with one thread, while the photo is still on its way.
+import { gone } from "./input.mjs";
 import { boundsOf } from "./options.mjs";
 
 /** A status: the next row of cells has to come first. */
@@ -26,8 +27,7 @@ export function sharing(make, crew) {
         own = undefined;
         const ptr = heic._malloc(file.length);
         if (ptr) heic.HEAPU8.set(file, ptr);
-        // Gone at once, and not when the garbage collector finds it
-        file.buffer.transfer?.(0);
+        gone(file);
         const at = ptr && heic._share_decode(ptr, size, ptr + size, sets, ...form), cell = at ? heic.HEAPU8.slice(at, at + heic.HEAPU32[at >>> 2]) : undefined;
         heic._free(at);
         heic._free(ptr);
@@ -63,7 +63,7 @@ export function sharing(make, crew) {
                     heic.HEAPU8.set(cell, to);
                     const wrong = heic._share_take(left + i, to, cell.length);
                     heic._free(to);
-                    cell.buffer.transfer?.(0);
+                    gone(cell);
                     if (wrong) return;
                 }
                 status = heic._share_rows(1);

@@ -40,6 +40,26 @@ function unknown() {
     throw new KotsubuError("INVALID_INPUT", "Expected a Uint8Array, ArrayBuffer, or readable byte stream.");
 }
 
+// Buffers that this thread has made, or that a reader gave back. In Node.js 22, a whole process ends if transfer() changes the length of one that came from another thread.
+const mine = new WeakSet();
+/** Nobody else uses the buffer of these bytes, and it's from this thread. So it may grow. */
+export function owned(bytes) {
+    mine.add(bytes.buffer);
+    return bytes;
+}
+/** These bytes, which start at the beginning of their buffer, in one of another length. All of src/ does that here, see test/transfer.test.mjs. transfer() can often
+ * extend a large block where it is, so that is faster than a copy. Any buffer of somebody else stays as it is. */
+export function resized(bytes, length) {
+    if (mine.has(bytes.buffer)) return owned(new Uint8Array(bytes.buffer.transfer(length)));
+    const copy = owned(new Uint8Array(length));
+    copy.set(bytes.length > length ? bytes.subarray(0, length) : bytes);
+    return copy;
+}
+/** These bytes, and what is free behind them if their buffer is ours */
+export const roomy = bytes => mine.has(bytes.buffer) ? new Uint8Array(bytes.buffer) : bytes;
+/** Nobody needs these bytes any more. So their memory goes at once, and not when the garbage collector finds it. */
+export const gone = bytes => void bytes?.buffer.transfer?.(0);
+
 export function checkLength(n, most = MAX_INPUT_BYTES) {
     if (n > most) throw new KotsubuError("LIMIT_EXCEEDED", `Input exceeds ${most % 2 ** 20 ? most + " bytes" : most / 2 ** 20 + " MiB"}.`);
     if (!n) throw new KotsubuError("INVALID_INPUT", "The input image is empty.");
@@ -73,7 +93,7 @@ export async function more(reader, own, used) {
     if (own) {
         const { value, done } = await reader.readAtLeast(own.length - used, own.subarray(used));
         // The buffer has moved into the answer.
-        return { own: new Uint8Array(value.buffer), value, done };
+        return { own: owned(new Uint8Array(value.buffer)), value, done };
     }
     const { value, done } = await reader.read();
     if (!done && !isBytes(value))
@@ -106,11 +126,10 @@ export async function collect(reader, direct, bytes, used, { size = 0, turn, mos
     // More than somebody has said, or more than is sure
     const limit = size > 0 && size < SURE_BYTES ? size + 1 : SURE_BYTES;
     let goes = false;
-    // Make room for at least this many bytes. transfer() can often extend a large
-    // block where it is, so this is faster than a copy.
+    // Make room for at least this many bytes.
     function grow(needed) {
         const room = Math.max(needed, needed > SURE_BYTES ? Math.min(MAX_INPUT_BYTES, used + (used >> 1)) : Math.min(SURE_BYTES, 4 * used, used + STEP, opens && used < LARGE ? LARGE : Infinity, size > used ? size + 1 : Infinity));
-        bytes = new Uint8Array(bytes.buffer.transfer(room));
+        bytes = resized(bytes, room);
     }
     async function wait() {
         const ready = turn?.();
@@ -123,7 +142,7 @@ export async function collect(reader, direct, bytes, used, { size = 0, turn, mos
         await wait();
         // One more, so that the end shows before there has to be more room
         const room = Math.min(size, MAX_INPUT_BYTES) + 1;
-        if (room > bytes.length) bytes = new Uint8Array(bytes.buffer.transfer(room));
+        if (room > bytes.length) bytes = resized(bytes, room);
     }
     try {
         if (size > SURE_BYTES && !opens) await large();

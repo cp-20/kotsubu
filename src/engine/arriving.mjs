@@ -1,7 +1,7 @@
 // A large source that is still on its way. Whoever can read it from the start begins with the bytes that are there, and is done shortly after the last
 // one has come. Then nobody needs to have all of the file in memory, either.
 import { KotsubuError } from "../errors.mjs";
-import { PIECE, Source, checkLength, collect, more } from "./input.mjs";
+import { PIECE, Source, checkLength, collect, gone, more, owned, resized, roomy } from "./input.mjs";
 
 class Arriving extends Source {
     #reader; #own; #first; #turn; #most; #keeps = false; #kept; #used = 0; #ended = false;
@@ -37,8 +37,8 @@ class Arriving extends Source {
             const at = this.#used;
             checkLength(this.#used += bytes.length, this.#most);
             if (this.#keeps) {
-                this.#kept ??= new Uint8Array(Math.max(this.size, this.#used));
-                if (this.#kept.length < this.#used) this.#kept = new Uint8Array(this.#kept.buffer.transfer(Math.max(this.#used, 2 * at)));
+                this.#kept ??= owned(new Uint8Array(Math.max(this.size, this.#used)));
+                if (this.#kept.length < this.#used) this.#kept = resized(this.#kept, Math.max(this.#used, 2 * at));
                 this.#kept.set(bytes, at);
             }
             return bytes;
@@ -54,15 +54,16 @@ class Arriving extends Source {
     take() {
         const all = this.#kept;
         this.#kept = undefined;
-        return all.buffer.byteLength === this.#used ? all : new Uint8Array(all.buffer.transfer(this.#used));
+        return all.buffer.byteLength === this.#used ? all : resized(all, this.#used);
     }
     /** The whole file, for those who can't go on with a part of it. `before`: all bytes that next() has given, in a buffer of their own */
     async all(before = new Uint8Array(0)) {
         if (before.length !== this.#used) throw new KotsubuError("CODEC_ERROR", "Some bytes of the source are gone.");
         const first = this.#first ?? new Uint8Array(0);
-        let bytes = before.length ? before : first, used;
+        // The first bytes can come from another thread.
+        let bytes = before.length ? owned(before) : first, used;
         if (before.length && first.length) {
-            bytes = new Uint8Array(before.length + first.length);
+            bytes = owned(new Uint8Array(before.length + first.length));
             bytes.set(before);
             bytes.set(first, before.length);
         }
@@ -70,15 +71,15 @@ class Arriving extends Source {
         this.#first = undefined;
         if (this.#ended) this.#reader.releaseLock();
         else {
-            // It grows from here on. Nobody else sees this buffer, neither the first one of collect() nor a copy.
-            bytes = await collect(this.#reader, !!this.#own, new Uint8Array(bytes.buffer), used, { size: this.size, turn: this.#turn });
+            // It grows from here on.
+            bytes = await collect(this.#reader, !!this.#own, roomy(bytes), used, { size: this.size, turn: this.#turn });
         }
         this.#kept = bytes;
         this.#used = bytes.length;
         return bytes;
     }
-    /** Nobody needs what is here any more. So its memory goes at once, and not when the garbage collector finds it. */
-    drop() { this.#kept?.buffer.transfer(0); }
+    /** Nobody needs what is here any more. */
+    drop() { gone(this.#kept); }
     /** Nobody needs the rest. */
     stop(reason) {
         // A tee may not settle cancellation until its other branch finishes.

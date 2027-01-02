@@ -1,5 +1,5 @@
 import { SURE_BYTES } from "../errors.mjs";
-import { counted, readInput } from "./input.mjs";
+import { counted, gone, readInput } from "./input.mjs";
 
 // Even a small file gets a buffer of this size, see input.mjs.
 const LEAST = 512 << 10;
@@ -44,7 +44,7 @@ export function inLine(work, { most = 2 * SURE_BYTES, opens, large = {} } = {}) 
             return await work(bytes, options);
         } finally {
             // Gone at once, and not when the garbage collector finds it: the next one comes right now. Bytes that came without a stream belong to somebody else.
-            if (body.getReader) bytes?.drop ? bytes.drop() : bytes?.buffer.transfer(0);
+            if (body.getReader) bytes?.drop ? bytes.drop() : gone(bytes);
             if (mine) {
                 busy = false;
                 if (large.turn === own) large.turn = undefined;

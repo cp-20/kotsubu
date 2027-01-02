@@ -74,7 +74,10 @@ test("large photos that are still coming", async () => {
     await assert.rejects(threaded.convert(inParts(jpeg, 65_536), { width: 5, more: () => {} }), { code: "INVALID_OPTIONS" });
 });
 
-test("a thread that waits for a source also works for others, and keeps the source for a second file", async () => {
+test("a thread that waits for a source also works for others, and keeps the source for a second file", async t => {
+    // As a server does: the second file alone doesn't keep a process alive.
+    const alive = setInterval(() => {}, 1000);
+    t.after(() => clearInterval(alive));
     const heavy = threaded.threads(1), options = { width: 200, format: "avif" };
     let go, asked = 0;
     const waits = new Promise(done => { go = done; }), body = inParts(jpeg, 65_536, { before: at => { asked++; return at > 600_000 && waits; } });

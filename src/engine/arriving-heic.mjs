@@ -1,7 +1,7 @@
 // A HEIC photo consists of cells that don't need each other, see share.mjs. So the first ones become pixels while the others are still on their way.
 import { MAX_INPUT_BYTES } from "../errors.mjs";
 import { arrival } from "./arriving.mjs";
-import { LEAST, PIECE } from "./input.mjs";
+import { LEAST, PIECE, gone } from "./input.mjs";
 import { boundsOf } from "./options.mjs";
 import { still } from "./render.mjs";
 import { WAITS } from "./share.mjs";
@@ -37,7 +37,7 @@ class Kept {
         while (this.#parts.length && this.from + this.#parts[0].length <= before) {
             const part = this.#parts.shift();
             this.from += part.length;
-            if (own) part.buffer.transfer?.(0);
+            if (own) gone(part);
         }
     }
 }
