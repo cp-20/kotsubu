@@ -87,6 +87,27 @@ export function modules(factories) {
                 }
             }
         },
+        // Lend instances to somebody who waits for something while they work, such as the rest of a source. Nobody else gets them until then. If that
+        // never happens, because a request has ended, they just go.
+        async hold(names, work) {
+            const found = {};
+            do {
+                if (running) reset();
+                for (const name of names) if (!active[name]) {
+                    const made = factories[name]();
+                    if (made instanceof Promise) await made;
+                    else active[name] = made;
+                }
+            } while (running || names.some(name => !active[name]));
+            for (const name of names) {
+                found[name] = active[name];
+                delete active[name];
+            }
+            const value = await work(found);
+            // There can be another one meanwhile.
+            for (const name of names) if (!active[name] && small(name, found[name])) active[name] = found[name];
+            return value;
+        },
         // `used` is an instance that once had too little memory. It doesn't stay.
         done(used, large) {
             if (running) reset();

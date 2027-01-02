@@ -9,6 +9,8 @@ import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { measureMovie, nativeFrame, nativeMovie } from "./sequence.mjs";
 import { upTo } from "./frame.mjs";
+import { Arriving, follow } from "./arriving.mjs";
+import { steps } from "./steps.mjs";
 
 // With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
 // `quickly` takes 1.5 ms and at most 2.6, and up to `alone`, where nothing else happens, at most 5.
@@ -44,6 +46,11 @@ export function createOptimizer(m, writes) {
             if (output.status === 409 && movie)
                 output = await run(["core", "avif"], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
+        return written(run, output, p);
+    }
+
+    // The module for AVIF files writes what the reader has made for it. Everything else is a file already.
+    async function written(run, output, p) {
         if (output.kind === "rgba") {
             const raw = output, quality = p.format === "auto" ? qualityFor("avif", p) : p.quality;
             output = { ...await run(["avif"], ({ avif }) => writeAvif(avif, raw, { ...p, quality })), vector: raw.vector, safe: raw.safe };
@@ -99,7 +106,21 @@ export function createOptimizer(m, writes) {
         return packed.status ? best : choose(best, packed);
     }
 
-    return async function run(bytes, kind, p, operation) {
+    // A source that is still coming, or nothing if only all of its bytes together are enough
+    async function arriving(source, kind, p) {
+        const { needs, start } = steps[kind], output = await m.hold(needs(p), found => {
+            const machine = start(found, p, source);
+            return machine ? follow(source, machine) : { again: new Uint8Array(0) };
+        });
+        return output.again ? output : attempt((use, p) => written(use, output, p), p);
+    }
+
+    async function run(bytes, kind, p, operation) {
+        if (bytes instanceof Arriving) {
+            const result = await arriving(bytes, kind, p);
+            if (!result.again) return result;
+            bytes = await bytes.all(result.again);
+        }
         if (bytes.length > SURE_BYTES) p = { ...p, large: true };
         if (operation === "metadata") return attempt((use, p) => measure(use, bytes, kind, p), p);
         // One frame of an animation is another picture than the source, so that is never the result.
@@ -144,5 +165,8 @@ export function createOptimizer(m, writes) {
         // The source may hold scripts or links to other files.
         if (result.safe && shown("svg")) files.unshift(original);
         return files.length ? files.reduce(choose) : result;
-    };
+    }
+    /** Whether the start of such a file is enough to begin with it. Everything else compares the result with the source, which has to be there then. */
+    run.begins = (kind, p, operation) => operation === "convert" && !!steps[kind]?.fits(p);
+    return run;
 }

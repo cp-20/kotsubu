@@ -46,6 +46,28 @@ test("every kind of stream gives all of its bytes, at each size around those of 
         }
 });
 
+test("large streams of every kind can be read piece by piece, and all at once from any place on", async () => {
+    const large = 1 << 20, piece = 64 << 10;
+    for (const source of [...direct, ...others]) for (const n of [start, large - 1, large, large + 1, 3 * large + 5]) {
+        const file = body(n), right = { bytes: n, digest: digest(file), locked: false };
+        // Nobody has said the size, somebody has, and that was wrong.
+        for (const size of [undefined, n, 2 * large, 5]) for (const until of [undefined, 1, large + 1, n]) {
+            const how = { size, until }, { pieces, head, ...out } = await (await ask("read/" + source, file, { headers: { how: JSON.stringify(how) } })).json(), what = `${source}, ${n} bytes, ${JSON.stringify(how)}`;
+            assert.deepEqual(out, right, what);
+            assert.equal(pieces > 0, n > large || size >= large || (n === large && pieces > 0), what);
+            // With a size, the work begins with the first bytes.
+            if (size >= large && direct.includes(source)) assert(head <= piece, what);
+        }
+    }
+    for (const source of ["fails", "made-fails"]) for (const size of [undefined, 3 * large])
+        assert.deepEqual(await (await ask("read/" + source, body(3 * large), { headers: { how: JSON.stringify({ size }) } })).json(), { error: "transport", locked: false }, source);
+    for (const size of [undefined, 9 * large]) {
+        const { given, cancelled, ...out } = await (await ask("read/endless", body(1), { headers: { how: JSON.stringify({ size }) } })).json();
+        assert.deepEqual([out, cancelled], [{ error: "LIMIT_EXCEEDED", locked: false }, true]);
+        assert(given <= MAX_INPUT_BYTES + step, `${given} bytes were read.`);
+    }
+});
+
 test("streams that arrive together or one after another keep their own bytes", async () => {
     const files = [20000, 3 * start, 90000, 300000, start, 1].map((n, i) => body(n).map(x => x + 40 * i));
     const expected = files.map(file => ({ bytes: file.length, digest: digest(file) }));

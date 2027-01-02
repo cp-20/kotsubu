@@ -1,4 +1,5 @@
 import { MAX_INPUT_BYTES, SURE_BYTES, KotsubuError } from "../errors.mjs";
+import { Arriving, PIECE } from "./arriving.mjs";
 
 // A different realm has its own constructors. The built-in getters still
 // recognize its bytes, and distinguish ArrayBuffer from shared memory.
@@ -60,15 +61,36 @@ function open(stream) {
     return reader;
 }
 
-async function readStream(stream, { size = 0, turn, most } = {}) {
+// From this size on, it pays to begin before everything is here. Nobody waits long for less.
+const LARGE = 1 << 20;
+
+/** The next bytes of a stream, or nothing at its end. `own` is a buffer for a reader that fills one. Its place in there says how many bytes it has already. */
+async function more(reader, own, used) {
+    if (own) {
+        const { value, done } = await reader.readAtLeast(own.length - used, own.subarray(used));
+        // The buffer has moved into the answer.
+        return { own: new Uint8Array(value.buffer), value, done };
+    }
+    const { value, done } = await reader.read();
+    if (!done && !isBytes(value))
+        throw new KotsubuError("INVALID_INPUT", "Expected a stream of Uint8Array chunks.");
+    return { value, done };
+}
+
+async function readStream(stream, { size = 0, turn, most, opens } = {}) {
     const reader = open(stream), direct = !!reader.readAtLeast;
+    return collect(reader, direct, new Uint8Array(0), 0, { size, turn, most, opens });
+}
+
+/** All bytes of a stream, of which the first `used` are in `bytes` already. If it's a large one, `opens` gets its start, and says whether somebody can begin with that. */
+async function collect(reader, direct, bytes, used, { size, turn, most, opens }) {
     // More than somebody has said, or more than is sure
     const limit = size > 0 && size < SURE_BYTES ? size + 1 : SURE_BYTES;
-    let bytes = new Uint8Array(0), used = 0;
+    let goes = false;
     // Make room for at least this many bytes. transfer() can often extend a large
     // block where it is, so this is faster than a copy.
     function grow(needed) {
-        const size = Math.max(needed, needed > SURE_BYTES ? Math.min(MAX_INPUT_BYTES, used + (used >> 1)) : Math.min(SURE_BYTES, 4 * used, used + STEP));
+        const size = Math.max(needed, needed > SURE_BYTES ? Math.min(MAX_INPUT_BYTES, used + (used >> 1)) : Math.min(SURE_BYTES, 4 * used, used + STEP, opens && used < LARGE ? LARGE : Infinity));
         bytes = new Uint8Array(bytes.buffer.transfer(size));
     }
     async function wait() {
@@ -76,35 +98,42 @@ async function readStream(stream, { size = 0, turn, most } = {}) {
         turn = undefined;
         await ready;
     }
+    // Somebody says that the file is large.
+    async function large() {
+        await wait();
+        // One more, so that the end shows before there has to be more room
+        const room = Math.min(size, MAX_INPUT_BYTES) + 1;
+        if (room > bytes.length) bytes = new Uint8Array(bytes.buffer.transfer(room));
+    }
     try {
-        if (size > SURE_BYTES) {
-            await wait();
-            // One more, so that the end shows before there has to be more room
-            bytes = new Uint8Array(Math.min(size, MAX_INPUT_BYTES) + 1);
-        }
+        if (size > SURE_BYTES && !opens) await large();
         for (;;) {
+            if (opens && used && (used >= LARGE || size >= LARGE)) {
+                if (opens(bytes.subarray(0, used))) {
+                    goes = true;
+                    return new Arriving(reader, direct, bytes.subarray(0, used), size, { more, collect, checkLength });
+                }
+                opens = undefined;
+                if (size > SURE_BYTES) await large();
+            }
             if (used >= limit && turn) await wait();
             if (direct) {
                 if (!bytes.length) {
                     // Another stream that arrives at the same time gets one of its own.
-                    bytes = spare ?? new Uint8Array(START);
-                    spare = undefined;
+                    bytes = opens && size >= LARGE ? new Uint8Array(PIECE) : spare ?? new Uint8Array(START);
+                    if (bytes === spare) spare = undefined;
                 } else if (used === bytes.length) {
                     // At the limit, one more byte shows that the file is too large.
                     grow(used + 1);
                 }
-                const room = bytes.length - used;
-                const { value, done } = await reader.readAtLeast(room, bytes.subarray(used));
-                // The buffer has moved into the answer.
-                bytes = new Uint8Array(value.buffer);
+                const { own, value, done } = await more(reader, bytes, used);
+                bytes = own;
                 used += value.length;
                 if (used) checkLength(used, most);
                 if (done) break;
             } else {
-                const { value, done } = await reader.read();
+                const { value, done } = await more(reader);
                 if (done) break;
-                if (!isBytes(value))
-                    throw new KotsubuError("INVALID_INPUT", "Expected a stream of Uint8Array chunks.");
                 if (!value.length) continue;
                 const needed = used + value.length;
                 checkLength(needed, most);
@@ -115,7 +144,7 @@ async function readStream(stream, { size = 0, turn, most } = {}) {
         }
         checkLength(used);
         const data = bytes.subarray(0, used);
-        if (!direct || bytes.length > START) return data;
+        if (!direct || bytes.length !== START) return data;
         const own = data.slice();
         // The next stream may be of somebody else, and its code can look into this buffer.
         bytes.fill(0);
@@ -126,12 +155,13 @@ async function readStream(stream, { size = 0, turn, most } = {}) {
         reader.cancel(error).catch(() => {});
         throw error;
     } finally {
-        reader.releaseLock();
+        if (!goes) reader.releaseLock();
     }
 }
 
 // `size` is what somebody has said about a stream. It doesn't have to be true. `turn` is called once before more than that or
-// more than SURE_BYTES are in memory, and the rest stays where it is until its promise is fulfilled. A stream with more than `most` bytes is an error.
+// more than SURE_BYTES are in memory, and the rest stays where it is until its promise is fulfilled. With `opens`, the result can be an
+// Arriving. Without it, a stream with more than `most` bytes is an error.
 export function readInput(input, told) {
     if (isBytes(input)) {
         checkLength(input.byteLength);

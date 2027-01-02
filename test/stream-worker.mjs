@@ -1,14 +1,15 @@
 // The Worker of streams.test.mjs: makes a stream of the kind in the path from the body, and reads it.
 import { optimize } from "./dist/lite-worker.mjs";
+import { follow } from "./dist/engine/arriving.mjs";
 import { readInput } from "./dist/engine/input.mjs";
 
 const type = "bytes", PART = 7000, pause = ms => new Promise(f => setTimeout(f, ms));
-let reads = 0;
+let reads = 0, arrives = false;
 const { readAtLeast } = ReadableStreamBYOBReader.prototype;
 ReadableStreamBYOBReader.prototype.readAtLeast = function (count, buffer) {
     reads++;
     // A stream that somebody made can look into the buffer, so nothing of another file may be there.
-    if (buffer.some(value => value)) throw new Error("The buffer isn't empty.");
+    if (!arrives && buffer.some(value => value)) throw new Error("The buffer isn't empty.");
     return readAtLeast.call(this, count, buffer);
 };
 
@@ -96,6 +97,25 @@ async function several(order, request) {
     return Promise.all(all.map(about));
 }
 
+// Take a stream piece by piece. `until`: after so many bytes, somebody needs all of them at once.
+async function collected(stream, { size, until = Infinity }) {
+    let heads = 0;
+    const input = await readInput(stream, { size, opens: head => (heads++, head.length > 0) });
+    if (input instanceof Uint8Array) return { data: input, pieces: 0 };
+    const pieces = [], all = () => { const data = new Uint8Array(pieces.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of pieces) { data.set(p, at); at += p.length; } return data; };
+    let ends = 0;
+    const result = await follow(input, {
+        take(bytes, ended) {
+            if (input.used >= until) return { again: (pieces.push(bytes.slice()), all()) };
+            if (ended) return { data: all() };
+            pieces.push(bytes.slice());
+        },
+        end() { ends++; },
+    });
+    if (heads !== 1 || ends !== 1) throw new Error("Only once");
+    return { data: result.again ? await input.all(result.again) : result.data, pieces: pieces.length, head: pieces[0].length };
+}
+
 async function read(name, request) {
     const count = { given: 0, cancelled: false };
     let stream;
@@ -114,7 +134,13 @@ async function read(name, request) {
         stream = await sources[name](own ? undefined : new Uint8Array(await request.arrayBuffer()), request);
     }
     reads = 0;
+    const how = JSON.parse(request.headers.get("how") ?? "null");
+    arrives = !!how;
     try {
+        if (how) {
+            const { data, pieces, head } = await collected(stream, how);
+            return { ...await about(data), locked: stream.locked, pieces, head };
+        }
         const data = await readInput(stream);
         return { ...await about(data), locked: stream.locked, reads };
     } catch (error) {
