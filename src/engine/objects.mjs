@@ -119,6 +119,11 @@ export function cloudflare({ objects, each = 4, store } = {}) {
         after: waitUntil,
     };
     platform.heavy.most = MOST_COMING_BYTES;
+    // An object needs a while to start, and the source a while to come. So both happen at the same time. One that has just answered still runs.
+    platform.heavy.soon = ({ key, request }) => {
+        const all = objects ?? exports.Images, name = `${request.cf?.colo} ${spread(key) % each}`;
+        if (usable(all) && !(Date.now() - heard[name] < AWAKE)) all.getByName(name).soon().catch(() => {});
+    };
     return platform;
 }
 

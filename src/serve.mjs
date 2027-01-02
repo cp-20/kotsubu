@@ -71,7 +71,7 @@ const next = (value, list) => { const all = [...list].sort((a, b) => a - b); ret
 /**
  * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results. `after` gets what goes
  * on when the visitor has the answer, where a platform has to know that. `store` has files that stay after their time. Larger sources than `maxBytes` stay as they are. With `strip: false`, they keep the camera's data.
- * A JPEG file can have as many bytes as `heavy.most` says. All others can have 32 MiB.
+ * A JPEG file can have as many bytes as `heavy.most` says. All others can have 32 MiB. `heavy.soon` hears of a picture before its source is there.
  * `onError` gets what went wrong when a visitor gets the picture as it is, which nobody would notice otherwise.
  */
 export function serve({ convert, heavy, strip = true, cache, store, after, maxBytes, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
@@ -143,6 +143,8 @@ export function serve({ convert, heavy, strip = true, cache, store, after, maxBy
          */
         const create = async (before, late, gone = () => false) => {
             const refuse = (status, file) => { file.body?.cancel().catch(() => {}); return new Response(null, { status, headers: { "Cache-Control": "no-store" } }); };
+            // Something may have to start there. If light pictures stay here, nobody knows yet whether this is one.
+            if (!before && !late && !convert) heavy.soon?.({ key: name, request });
             const file = await open(), length = Number(file.headers.get("Content-Length")) || 0;
             if (!file.ok || !file.body) return refuse(file.ok ? 404 : file.status, file);
             const lifetime = cacheControl ?? file.headers.get("Cache-Control") ?? "public, max-age=86400", headers = { "Cache-Control": lifetime, "X-Content-Type-Options": "nosniff", ...vary.length && { Vary: vary.join(", ") }, ...vary.includes("Sec-CH-DPR") && { "Accept-CH": "Sec-CH-DPR" } };

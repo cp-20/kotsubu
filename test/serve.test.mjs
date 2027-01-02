@@ -86,7 +86,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: more => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].map(className => ({ className, useSQLite: true })), ...more });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Early", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
         // Miniflare hands on the body of an answer that it then forgets, and the garbage collector ends such a body if nobody has read it yet. So this reads it at once.
         return async (path, more) => { const answer = await app.dispatchFetch("http://localhost/" + path, more); return new Response(answer.body && await answer.arrayBuffer(), { status: answer.status, headers: [...answer.headers] }); };
@@ -346,6 +346,17 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         for (let left = 40; left; left--) { later = await send("Slow/photo.jpg?w=470", headers); const data = await bytes(later); if (!later.headers.get("X-Kotsubu-Error")) { assert.deepEqual([(await metadata(data)).width, later.headers.get("Content-Type")], [470, "image/avif"]); break; } await new Promise(done => setTimeout(done, 100)); }
         assert.equal(later.headers.get("X-Kotsubu-Error"), null);
         assert.match((await (await send("said")).json()).join(), /^(?:[^,]*more than 1000 ms[^,]*,?){2}$/);
+    });
+    if (name === "workerd") await t.test("an object hears of a picture before its source is there, if it may have to start", async () => {
+        const look = async (file, width) => { const answer = await send(`Early/${file}?w=${width}`, { headers: { Accept: all } }), data = await bytes(answer); assert.deepEqual([answer.status, answer.headers.get("X-Kotsubu-Error")], [200, null]); return data; };
+        const right = await convert(photo, { width: 431, accept: all, cpuMs: Infinity });
+        alike(await look("photo.jpg", 431), Buffer.from(right.data));
+        assert.deepEqual(await (await send("soon")).json(), ["soon", "convert"]);
+        // Each of the four objects hears of it until it has answered for the first time.
+        for (let width = 432; width < 448; width++) await look("photo.jpg", width);
+        const then = (await (await send("soon")).json()).filter(what => what === "soon");
+        assert(then.length > 0 && then.length <= 3, String(then.length));
+        assert.deepEqual(await (await send("alone")).json(), []);
     });
     if (name === "workerd") await t.test("another object makes the picture if the first one doesn't start", async () => {
         const look = async (path, width) => {

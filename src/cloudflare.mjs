@@ -84,6 +84,8 @@ export class Images extends DurableObject {
     async read(name) { return this.#disk.read(await place(name), name); }
     async write(name, data, headers, limits) { return this.#disk.write(await place(name), name, data, headers, limits); }
     async erase(name) { this.#disk.erase(await place(name)); }
+    /** There will be a picture soon. Nothing more than the start of this object has to happen. */
+    soon() {}
     async improve(key) {
         const made = await this.#later.improve(key);
         return made && tagged(made);

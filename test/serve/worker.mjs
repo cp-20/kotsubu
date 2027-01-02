@@ -19,6 +19,12 @@ export class Tired extends Images { improve() { this.ctx.abort("no memory left")
 /** One that never makes second files, so that the sources stay */
 let held = 0;
 export class Idle extends Images { improve() { held++; } }
+/** One that writes down when it hears of a picture, and when the picture comes */
+const soon = [];
+export class Early extends Images {
+    soon() { soon.push("soon"); }
+    convert(...all) { soon.push("convert"); return super.convert(...all); }
+}
 /** One that takes its time, and one that never answers */
 export class Slow extends Images { async convert(...all) { await new Promise(done => setTimeout(done, 1800)); return super.convert(...all); } }
 export class Stuck extends Images { convert() { return new Promise(done => setTimeout(done, 60_000)); } }
@@ -58,7 +64,8 @@ addEventListener("unhandledrejection", ({ reason }) => alone.push(String(reason)
 const make = name => serve({ ...cloudflare({ objects: exports[name] }), onError });
 let often;
 // Only this one knows which objects have answered before.
-const ending = name => name === "Often" ? often ??= make(name) : make(name);
+let early;
+const ending = name => name === "Often" ? often ??= make(name) : name === "Early" ? early ??= make(name) : make(name);
 export default {
     fetch(request) {
         const [, name, file] = new URL(request.url).pathname.split("/"), width = Number(new URL(request.url).searchParams.get("w"));
@@ -67,7 +74,8 @@ export default {
         if (name === "begins") return request.arrayBuffer().then(start => Response.json(!!comes(new Uint8Array(start), 5 << 20)));
         if (name === "held") return Response.json(held);
         if (name === "alone") return Response.json(alone.splice(0));
+        if (name === "soon") return Response.json(soon.splice(0));
         if (name === "said") return Response.json(said.splice(0));
-        return ["Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].includes(name) ? ending(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width, ...["Slow", "Stuck"].includes(name) && { patience: "auto" } }) : usual(request);
+        return ["Early", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].includes(name) ? ending(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width, ...["Slow", "Stuck"].includes(name) && { patience: "auto" } }) : usual(request);
     },
 };

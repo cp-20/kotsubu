@@ -41,6 +41,13 @@ find time at once, 11 and 9 of the 30 became smaller later, for 1.6 % and 2.5 %.
 - This is for `kotsubu/cloudflare` and `kotsubu/nodejs`, with each cache. The source is read once more for it.
 - With a `heavy` of your own, a result with `unfinished: true` gets the same. Then `heavy` is called again with `late: true`.
 
+### The first picture after a while comes sooner
+
+**On Cloudflare, an object starts while the source is on its way,** and not only when it's there. After 12 minutes without any visitor, a photo was ready 78 ms after its source had answered, and not 127, in the median of 40 each.
+Right after an upload of the Worker, it was 55 ms instead of 115. The source answered after 0.15 s. If it's there at once, less is saved. [More about it](docs/serve.md#cloudflare-workers)
+
+- Such a picture takes one more request to an object. Nothing changes for pictures that are in the cache, and for objects that have just answered.
+
 ## 0.20.0
 
 **Kotsubu doesn't read HEIC files any more.** HEVC, the codec in them, has patents. Nothing else changes: all other files become the same results, byte for byte.
