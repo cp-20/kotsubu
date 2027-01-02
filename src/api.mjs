@@ -3,7 +3,7 @@ import { Source, counted, readInput } from "./engine/input.mjs";
 import { modules } from "./engine/modules.mjs";
 import { createOptimizer } from "./engine/optimizer.mjs";
 import { accepted } from "./engine/accept.mjs";
-import { choices, chosen, enough, fits, look } from "./engine/options.mjs";
+import { asked, chosen, enough, fits, look, wrong } from "./engine/options.mjs";
 import { pick } from "./engine/pick.mjs";
 import { identify, mime } from "./engine/policy.mjs";
 import { warmUp } from "./engine/warm-up.mjs";
@@ -18,12 +18,14 @@ function invalid(message) {
 export function options(input = {}, operation, usual) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         invalid("Expected an options object.");
+    const problem = wrong(input);
+    if (problem) invalid(problem);
     for (const key of Reflect.ownKeys(input)) {
-        const size = key === "width" || key === "height" || key === "dpr" || key === "fit" || key === "position", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || key === "frame" || Object.hasOwn(choices, key);
+        const size = key === "width" || key === "height" || key === "dpr" || key === "fit" || key === "position", known = size || key === "format" || key === "quality" || key === "accept" || key === "frame" || key === "effort" || key === "lossless" || key === "_";
         if (operation === "metadata" ? !size : operation === "placeholder" ? !size && key !== "frame" : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, dpr = 1, fit = "inside", position, cpuMs, frame, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
+    const { width, height, dpr = 1, fit = "inside", position, frame, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
@@ -48,8 +50,6 @@ export function options(input = {}, operation, usual) {
     const auto = quality === "auto";
     if (!auto && (!Number.isInteger(quality) || quality < 1 || quality > 100))
         invalid('Quality must be an integer from 1 to 100, or "auto".');
-    if (cpuMs !== undefined && !(typeof cpuMs === "number" && cpuMs > 0))
-        invalid("The option cpuMs must be a number above 0, or Infinity.");
     if (frame !== undefined && !(Number.isSafeInteger(frame) && frame >= 0))
         invalid("The option frame must be an integer from 0.");
     const automatic = format === "auto";
@@ -57,11 +57,10 @@ export function options(input = {}, operation, usual) {
         invalid('With the option accept, the format can only be "auto".');
     if (!automatic && !outputs.includes(format) && !(operation === "optimize" && format === "svg"))
         invalid("Unsupported output format.");
-    const ways = chosen(input);
-    if (ways < 0)
-        invalid("Expected one of these values: " + Object.entries(choices).map(([name, all]) => name + " " + all.join(", ")).join("; ") + ".");
-    if (!automatic && !fits(format, lossless))
-        invalid(`The option lossless: ${lossless} makes no sense for ${format}.`);
+    const choice = asked(input), ways = chosen(choice);
+    if (ways < 0) invalid("Unknown choices for the C functions.");
+    if (!automatic && !fits(format, choice.lossless))
+        invalid(`The option lossless makes no sense for ${format}. It's for WebP and PNG files.`);
     // With format "auto", the quality is about a WebP file, see pick.mjs.
     // Errors are harder to see on a dense screen, so a picture needs less quality there.
     const all = { width: across, height: down, ...covers && { place: [x, y].map(n => Math.round(65536 * n)) }, ...auto && dense > 1 && { dense }, ...frame !== undefined && { frame }, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };

@@ -23,13 +23,13 @@ export function position(text) {
 const qualities = { __proto__: null, low: 25, mid: 50, high: 80, max: 100 };
 
 /** What Astro says about a picture, as options of convert() */
-export function options({ width, height, format, quality, fit, position: where }, { quality: usual, effort, colors } = {}) {
+export function options({ width, height, format, quality, fit, position: where }, { quality: usual, effort } = {}) {
     quality = qualities[quality] ?? (Number(quality) || usual);
     // Without `fit`, sharp cuts, too.
     const cut = width && height && (!fit || fit === "cover"), at = cut && where ? position(where) : undefined;
     return {
         ...width && { width }, ...height && { height }, ...cut && { fit: "cover" }, ...at && { position: at },
-        ...format && { format: format === "jpg" ? "jpeg" : format }, ...quality && { quality }, ...effort && { effort }, ...colors && { colors },
+        ...format && { format: format === "jpg" ? "jpeg" : format }, ...quality && { quality }, ...effort && { effort },
     };
 }
 

@@ -71,7 +71,7 @@ test("a picture of a visitor goes through the package, and the result onto the p
         assert.equal(text(".drop b"), "Input exceeds 8 MiB"); assert(!done());
         // Once to start, and once for the time. Both have to become the best file, whatever it takes.
         answer = { data: new Uint8Array(20_100), contentType: "image/avif", width: 300, height: 200 }; asked.length = 0; await choose(200_000, "holiday.photo.jpg"); assert(done());
-        assert.deepEqual(asked.map(([size, { accept, cpuMs }]) => [size, accept, cpuMs]), Array(2).fill([200_000, "image/avif,image/webp", Infinity]));
+        assert.deepEqual(asked.map(([size, { accept, effort }]) => [size, accept, effort]), Array(2).fill([200_000, "image/avif,image/webp", "balanced"]));
         assert.deepEqual([text("#less"), text("#what"), text("#took"), document.querySelector("#save").download], ["89%", "smaller, as AVIF with 300 × 200 pixels", "0.0 ms", "holiday.photo.avif"]);
         assert.deepEqual(all(".result b > i").map(e => e.textContent), ["200 KB", "20 KB"]);
         // A browser that can't show the source gets a picture of it without losses.

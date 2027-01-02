@@ -62,7 +62,7 @@ const mistakes = [
     ["optimizer.mjs", "raw.most && size > raw.most", "false", "a WebP file that is shorter than AVIF"],
     ["core.mjs", `p.format === "avif" && p.quality === 100`, "false", "exact pixels as AVIF"],
     ["pick.mjs", "Math.round(a[column]", "Math.floor(a[column]", "how such a quality is rounded"],
-    ["pick.mjs", "p.quality === 100)", "false)", "format auto at quality 100"],
+    ["pick.mjs", "p.quality === 100;", "false;", "format auto at quality 100"],
     ["pick.mjs", `can("png") ? "simple" : "jpeg"`, `"jpeg"`, "JPEG or PNG"],
     ["pick.mjs", "fewPixels = 30000", "fewPixels = 3000", "tiny animations"],
     ["pick.mjs", "enoughTime = 5;", "enoughTime = 50;", "animations that take too long as AVIF"],

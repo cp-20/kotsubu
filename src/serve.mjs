@@ -4,6 +4,7 @@ import { clean } from "./engine/clean.mjs";
 import { readInput } from "./engine/input.mjs";
 import { changed, grace, life, shared } from "./engine/lifetime.mjs";
 import { LIGHT_BYTES, light } from "./engine/light.mjs";
+import { patiently } from "./engine/options.mjs";
 import { shows, usual } from "./engine/patience.mjs";
 import { version } from "./engine/version.mjs";
 import { KotsubuError, MAX_INPUT_BYTES, SURE_BYTES } from "./errors.mjs";
@@ -87,7 +88,7 @@ export function serve({ convert, heavy, strip = true, cache, store, after, maxBy
     // With `await` for each one: before the compatibility date 2026-03-03, a Worker reports each failed promise that nobody waits for yet, even if somebody does right after that.
     async function make(file, options, key, request, improve, open, late) {
         if (!heavy) return await convert(file.body, options);
-        const big = { cpuMs: Infinity, ...options };
+        const big = patiently(options);
         let body = file.body;
         if (convert && file.size && file.size <= LIGHT_BYTES) {
             body = new Uint8Array(await file.arrayBuffer());
@@ -125,7 +126,7 @@ export function serve({ convert, heavy, strip = true, cache, store, after, maxBy
             settings.accept = ["avif", "webp", "jpeg", "png"].filter(format => shown.includes(format));
         }
         // All of it, so that nobody can find another picture with the same name. Only very long ones get a hash, because addresses have a limit.
-        const whole = encodeURIComponent(JSON.stringify([key ?? (own ? request.url : String(source)), settings, String(settings.cpuMs)])), name = whole.length < 8000 ? whole : await digest(text.encode(whole));
+        const whole = encodeURIComponent(JSON.stringify([key ?? (own ? request.url : String(source)), settings])), name = whole.length < 8000 ? whole : await digest(text.encode(whole));
         const place = new URL(`/.kotsubu/${name}`, request.url).href, head = request.method === "HEAD", stored = new URL(`/.kotsubu/${version}/${name}`, request.url).href;
 
         function answer(response) {

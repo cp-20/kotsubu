@@ -1,8 +1,10 @@
 // GIF files that are converted while they come: the results have the same bytes as from the whole file, however it comes
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { convert } from "kotsubu";
+import { convert as convertGiven } from "kotsubu";
 import readGif from "../dist/parts/node/read-gif.mjs";
+import { wide } from "../native/test/wide.mjs";
+const convert = wide(convertGiven);
 
 const word = n => [n & 255, n >> 8];
 /** The indices as LZW data that never repeats anything: nine bits for each one */

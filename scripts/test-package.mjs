@@ -134,7 +134,7 @@ try {
         for (const [query, width] of [["?w=400", 400], ["?w=401", 800], ["", 900]]) {
             const response = await ask("/photo.png" + query, { headers: { Accept: "image/avif,image/webp,*/*" } }), out = Buffer.from(await response.arrayBuffer());
             assert.equal(response.status, 200, out.toString("utf8", 0, 200));
-            assert.deepEqual(out, Buffer.from((await convert(photo, { accept: ["avif", "webp", "jpeg", "png"], width: width === 900 ? 1600 : width, cpuMs: Infinity })).data));
+            assert.deepEqual(out, Buffer.from((await convert(photo, { accept: ["avif", "webp", "jpeg", "png"], width: width === 900 ? 1600 : width, effort: "balanced" })).data));
             assert.equal((await metadata(out)).width, width);
         }
     };

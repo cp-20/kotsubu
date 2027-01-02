@@ -8,6 +8,7 @@ import { createAPI } from "../../src/api.mjs";
 import { instantiate } from "../../src/engine/instance.mjs";
 import { joined } from "../../src/engine/links.mjs";
 import { identify } from "../../src/engine/policy.mjs";
+import { own } from "../../native/test/wide.mjs";
 
 const option = (name, usual) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? usual;
 const seed = option("seed", "1"), [part, parts] = option("part", "1/1").split("/").map(Number);
@@ -31,7 +32,7 @@ async function add(name, file, operation, options) {
     const bytes = new Uint8Array(file);
     let result;
     try {
-        const { data, ...rest } = await api[operation](bytes, options);
+        const { data, ...rest } = await api[operation](bytes, operation === "metadata" ? options : own(options));
         result = { ...rest, ...data && { size: data.length, sha256: createHash("sha256").update(data).digest("hex") } };
     } catch (error) {
         if (!error.code) throw error;

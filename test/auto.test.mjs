@@ -13,8 +13,9 @@ import writeJpeg from "kotsubu/write/jpeg";
 import writePng from "kotsubu/write/png";
 import writeWebp from "kotsubu/write/webp";
 import { movie } from "./inputs.mjs";
+import { wide } from "../native/test/wide.mjs";
 
-const { accepted, convert, optimize } = full;
+const { accepted } = full, convert = wide(full.convert), optimize = wide(full.optimize);
 const chrome = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", oldSafari = "image/webp,image/png,image/svg+xml,image/*;q=0.8,video/*;q=0.8,*/*;q=0.5";
 const code = wanted => error => error instanceof KotsubuError && error.code === wanted;
 
@@ -258,14 +259,14 @@ test("only formats with a writer come out, and the usual one if none of them is 
     }
 });
 
-test("a picture that would take too long as AVIF becomes WebP, unless effort is small", async () => {
+test("a picture that would take too long as AVIF becomes WebP, unless the effort is higher", async () => {
     // By our estimate, this result takes 3.5 ms as WebP on a fast server, and 5.4 as AVIF.
-    const source = await sharp(await picture("photo", 640, 480)).jpeg({ quality: 60 }).toBuffer(), call = effort => convert(source, { width: 460, quality: 80, format: "auto", accept: chrome, effort });
-    assert.equal((await call("balanced")).format, "webp");
-    assert.equal((await call("small")).format, "avif");
+    const source = await sharp(await picture("photo", 640, 480)).jpeg({ quality: 60 }).toBuffer(), call = effort => full.convert(source, { width: 460, quality: 80, format: "auto", accept: chrome, effort });
+    for (const effort of [undefined, "fast"]) assert.equal((await call(effort)).format, "webp");
+    for (const effort of ["balanced", "small"]) assert.equal((await call(effort)).format, "avif");
 });
 
-test("cpuMs says how long a conversion should take, and never makes one fail", async () => {
+test("the time for the C functions says how long a conversion should take, and never makes one fail", async () => {
     const source = await sharp(await picture("photo", 640, 480)).jpeg({ quality: 60 }).toBuffer(), drawn = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"><radialGradient id="a"><stop stop-color="#fe8"/><stop offset="1" stop-color="#137"/></radialGradient><circle cx="450" cy="450" r="400" fill="url(#a)"/></svg>';
     const { data: recording } = await convert(await film(200, 200, 10), { quality: 60 });
     const all = { photo: [source, { width: 460, quality: 80 }], drawing: [Buffer.from(drawn), {}], recording: [recording, {}] };

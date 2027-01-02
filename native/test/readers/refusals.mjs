@@ -15,10 +15,12 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import sharp from "sharp";
 import { createAPI } from "../../../dist/api.mjs";
 import { instantiate } from "../../../dist/engine/instance.mjs";
-import { convert } from "../../../dist/lite-node.mjs";
+import { convert as convertGiven } from "../../../dist/lite-node.mjs";
 import { addNoise, source } from "../../../test/memory-cases.mjs";
 import { gifOf } from "../../../test/screens.mjs";
 import { chance, gifFile, movie, pngFile } from "./sources.mjs";
+import { own, wide } from "../wide.mjs";
+const convert = wide(convertGiven);
 
 const build = new URL("../../../build/", import.meta.url).pathname, show = build + "native/lake/bin/show", folder = build + "readers/refusals";
 const wasm = new WebAssembly.Module(readFileSync(folder + "/raster.wasm")), wanted = process.argv.slice(2);
@@ -96,7 +98,7 @@ async function attempt(input, options, ...refused) {
             return v;
         },
     });
-    return { ...await convert(input, options).catch(error => ({ code: error.code, cause: error.cause })), instances };
+    return { ...await convert(input, own(options)).catch(error => ({ code: error.code, cause: error.cause })), instances };
 }
 
 // All pixels of all screens, with nothing where they are transparent, and the times

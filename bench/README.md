@@ -296,7 +296,7 @@ node bench/quality.mjs    # results.json gets these numbers when versus-join.mjs
 the benchmark without logos and without faces that somebody could recognize: `node bench/wall.mjs`
 writes it with Kotsubu, and `results/wall.json` has their names. The tiles appear in real time, as many in a second as
 the usual time of each package allows. "Try yours" runs the published package from jsDelivr, in the version of the results.
-`flower.avif` is `flower.jpg` after `convert(input, { accept: "image/avif", cpuMs: Infinity })`. Both files of the
+`flower.avif` is `flower.jpg` after `convert(input, { accept: "image/avif", effort: "balanced" })`. Both files of the
 pudding come from `web/045`: `pudding.avif` with `format: "avif"` and a width of 720, and `pudding-2x.avif` with 360 and `dpr: 2`.
 `iceberg.avif` is a small one of the photo that the page loads from Wikimedia Commons when somebody asks for it:
 `{ width: 360, height: 340, dpr: 2, fit: "cover", format: "avif" }`.
@@ -314,4 +314,4 @@ npm run bench:check
 ```
 
 `bench:report` also puts the numbers into both READMEs and `docs/limits.md`, and the last command checks them.
-The sentences about JPEG and `effort: "fast"` in `docs/limits.md` are written by hand.
+The sentences about JPEG in `docs/limits.md` are written by hand.

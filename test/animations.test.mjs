@@ -2,9 +2,11 @@
 // would show old pixels.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { convert } from "kotsubu";
+import { convert as convertGiven } from "kotsubu";
 import { apngOf, riff } from "./inputs.mjs";
 import { gifOf, gifScreens, pngScreens, random, randomGif } from "./screens.mjs";
+import { wide } from "../native/test/wide.mjs";
+const convert = wide(convertGiven);
 
 // The screens of a file, or those at the times of these frames of a GIF file
 const screens = async (file, options, frames) => pngScreens((await convert(file, { format: "png", ...options })).data, frames?.map(f => 10 * f.delay));

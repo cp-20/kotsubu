@@ -2,6 +2,25 @@
 
 ## 0.21.0
 
+### Fewer options
+
+**`colors` and `cpuMs` are gone, `effort` says what both were mostly used for, and `lossless` is only `true`.** Whoever set none of these doesn't have to change anything: every file is the same, byte for byte. An option that is gone is the error `INVALID_OPTIONS`,
+whose text says what to write instead.
+
+| Until now | From now on |
+| --- | --- |
+| No `effort`, or `effort: "balanced"` | Nothing. The default is now called `"fast"`, and makes the same files. |
+| `cpuMs: 10` | Nothing |
+| `cpuMs: Infinity`, or a number above 10 | `effort: "balanced"`, which has as much time as it needs |
+| `cpuMs` below 10 | Nothing, or `format: "webp"`, which takes the least time |
+| `effort: "small"` | The same. With `cpuMs` next to it, leave that out. |
+| `effort: "fast"` | Nothing. The shorter filter is gone: its files were 3 to 12 % larger, and it saved little time. |
+| `colors` with any value | Nothing. For the color of each pixel in a JPEG file, `quality: 90` or more is enough. |
+| `lossless: "auto"` or `false` | Nothing. Without it, Kotsubu takes the smaller kind of file. |
+
+- **`"balanced"` means something else now.** With `accept`, public animations with 1000 pixels take 46 % fewer bytes than without it, in 1.8 times the time, and still pictures 6 %. With a fixed `format`, it changes nearly nothing. [All numbers](docs/api.md#how-long-a-conversion-should-take)
+- `serve()`, `website()` and `kotsubu/astro` still take as much time as they need if you set no `effort`. With `heavy` of your own, a job has `effort: "balanced"` then, and not `cpuMs: Infinity`. So its options also work as JSON.
+
 ### Smaller pictures for a whole website
 
 **`website()` makes the pictures of any website smaller, and no page has to change.** For a website whose domain is on Cloudflare, a Worker of three lines is enough, also on the free plan. `/photo.jpg` stays `/photo.jpg`, and browsers that show AVIF or WebP get such a file there. 30 public photos

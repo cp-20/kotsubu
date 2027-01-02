@@ -31,10 +31,10 @@ function sides(b, first) {
     }
 }
 
-export function light(bytes, { width = Infinity, height = Infinity, dpr = 1, fit, format = "webp", accept, quality = "auto", effort = "balanced", lossless, frame }) {
+export function light(bytes, { width = Infinity, height = Infinity, dpr = 1, fit, format = "webp", accept, quality = "auto", effort = "fast", lossless, frame }) {
     const gif = bytes[0] === 0x47, price = prices[gif ? 0x89 : bytes[0]], size = price && bytes.length <= LIGHT_BYTES && sides(bytes, frame === 0);
     // Nobody has measured the others.
-    if (!size || quality !== "auto" || effort === "small" || lossless || format === "png" || frame) return false;
+    if (!size || quality !== "auto" || effort !== "fast" || lossless || format === "png" || frame) return false;
     const [w, h] = size, across = Math.min(1, width * dpr / w), down = Math.min(1, height * dpr / h), scale = Math.min(across, down), [all, file, source, result] = price[format === "avif" || accept?.includes("avif") ? "avif" : "webp"];
     return all + file * bytes.length / 1e5 + ((source + (gif ? drawing : 0)) * w * h + result * w * h * (fit === "cover" ? across * down : scale * scale)) / 1e6 <= enough;
 }

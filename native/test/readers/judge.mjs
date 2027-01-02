@@ -26,11 +26,13 @@ import sharp from "sharp";
 import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { chosen } from "../../../dist/engine/options.mjs";
 import { factory } from "../../../test/engine.mjs";
-import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
+import { convert as convertGiven, metadata, optimize as optimizeGiven } from "../../../dist/lite-node.mjs";
 import { all as profiles, profileWith, same as srgb, withoutProfile, withProfile } from "../../../test/properties/profiles.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
 import { compare, compareScreen, planesOf, valuesOf } from "./loss.mjs";
 import { bmpFile, chance, during, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, timesOf, webpFile, webpFrames } from "./sources.mjs";
+import { wide } from "../wide.mjs";
+const convert = wide(convertGiven), optimize = wide(optimizeGiven);
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const effort = process.env.EFFORT;

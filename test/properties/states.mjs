@@ -24,6 +24,7 @@ import { CLEAN, DRAW, convert, convertSvg } from "../../src/engine/core.mjs";
 import { chosen } from "../../src/engine/options.mjs";
 import { jpegStart } from "../../src/engine/policy.mjs";
 import { nativeMovie } from "../../src/engine/sequence.mjs";
+import { own } from "../../native/test/wide.mjs";
 
 const PATIENCE = Number(process.env.PATIENCE ?? 90);                 // seconds for a conversion with the sanitizers, which are about 30 times slower
 
@@ -201,7 +202,7 @@ async function againTest(mode, tools, seed) {
         } }, early);
         return Object.assign(api, { loads: 0 });
     }
-    const once = (api, { operation, options, file }) => api[operation](file, operation === "metadata" ? { ...options.width && { width: options.width }, ...options.height && { height: options.height } } : options).then(({ data, ...rest }) => ({ data: data && Buffer.from(data), rest: JSON.stringify(rest) }), ({ code, message }) => ({ rest: code ?? message }));
+    const once = (api, { operation, options, file }) => api[operation](file, operation === "metadata" ? { ...options.width && { width: options.width }, ...options.height && { height: options.height } } : own(options)).then(({ data, ...rest }) => ({ data: data && Buffer.from(data), rest: JSON.stringify(rest) }), ({ code, message }) => ({ rest: code ?? message }));
     // This timer only ends if nothing runs: then the conversion waits for something. If that comes at the second attempt, the promise was lost when the one before was stopped, as in a
     // Worker. But if one instance never gets out of it, that's a mistake.
     const patient = (api, example) => { let timer; return Promise.race([once(api, example), new Promise(done => timer = setTimeout(done, 5000))]).finally(() => clearTimeout(timer)); };

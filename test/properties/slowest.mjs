@@ -8,9 +8,10 @@ import { parseArgs } from "node:util";
 import { ownChance } from "../../native/test/readers/sources.mjs";
 import { changed, ordinary } from "./ordinary.mjs";
 import { formFor, kindOfFile, ordinaryFile, wishFor } from "./sources.mjs";
+import { wide } from "../../native/test/wide.mjs";
 
 const { values, positionals: [dist] } = parseArgs({ allowPositionals: true, options: { seconds: { type: "string", default: "60" }, seed: { type: "string", default: "1" }, format: { type: "string", default: "webp" }, moving: { type: "boolean" }, effort: { type: "string" }, out: { type: "string" } } });
-const { convert } = await import(pathToFileURL(resolve(dist, "node.mjs"))), random = ownChance(+values.seed + 9e6, 0), end = Date.now() + 1000 * values.seconds, { often, one } = random;
+const { convert: given } = await import(pathToFileURL(resolve(dist, "node.mjs"))), convert = wide(given), random = ownChance(+values.seed + 9e6, 0), end = Date.now() + 1000 * values.seconds, { often, one } = random;
 // Medians of ordinary pictures on the lab server, for a source with a million pixels and a result with a million pixels
 const usual = { webp: [8, 45], jpeg: [8, 25], png: [8, 45] }, most = values.moving ? 2e5 : 1.5e6;
 

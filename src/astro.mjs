@@ -2,12 +2,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build, objects } from "./astro/shared.mjs";
+import { wrong } from "./engine/options.mjs";
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const file = name => fileURLToPath(new URL(name, import.meta.url));
 
-/** `quality`, `effort` and `colors` are those of convert(), for all pictures that don't say something else. */
+/** `quality` and `effort` are those of convert(), for all pictures that don't say something else. */
 export default function kotsubu(options = {}) {
+    const problem = wrong(options);
+    if (problem) throw new Error(`kotsubu(): ${problem}`);
     // The names of all files depend on these two, so that an older build doesn't count after a change. So there must not be a path of this computer.
     // JSON has no Infinity.
     const service = { entrypoint: "kotsubu/astro/service", config: { ...options, ...options.patience === Infinity && { patience: undefined }, version } };

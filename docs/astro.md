@@ -70,7 +70,7 @@ For these pictures, the Worker took 3 to 7 ms of CPU time.
 
 ## Options
 
-`kotsubu({ quality, effort, colors, patience, store })`: the first three are [the options of `convert`](api.md#options) for all pictures that don't say something else. Without them, each picture gets the quality that it
+`kotsubu({ quality, effort, patience, store })`: the first two are [the options of `convert`](api.md#options) for all pictures that don't say something else. Without them, each picture gets the quality that it
 needs. While the website is built, `effort` is `"small"`. With [`patience`](serve.md#if-nobody-should-wait-long), visitors of pages on demand get the original if the smaller
 file takes longer than that. `"auto"` isn't for pictures with a `fit` or a `position`. [`store`](serve.md#keep-what-is-made) keeps the files of pages on demand, so that nobody has to make them again.
 

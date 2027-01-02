@@ -27,7 +27,7 @@ test("every module compiles without them, and its own bytes stay as they are", a
 test("the same files from all of them", async () => {
     const other = creating(loading(async name => WebAssembly.compile(await withoutRelaxed(bytesOf(`${name}.wasm`)))))(all), flower = name => readFileSync(new URL(`../docs/flower.${name}`, import.meta.url));
     for (const input of [flower("jpg"), flower("avif"), png(300, 200, true), movie(), svg])
-        for (const options of [{ width: 200 }, { width: 200, format: "avif" }, { format: "png" }, { width: 150, format: "jpeg" }, { width: 64, lossless: true }, { width: 90, format: "avif", effort: "small" }, { width: 333, colors: "fine", quality: 95 }]) {
+        for (const options of [{ width: 200 }, { width: 200, format: "avif" }, { format: "png" }, { width: 150, format: "jpeg" }, { width: 64, lossless: true }, { width: 90, format: "avif", effort: "small" }, { width: 333, effort: "balanced", quality: 95 }]) {
             const [a, b] = await Promise.all([usual, other].map(api => api.convert(input, options).catch(error => error.code)));
             assert.deepEqual(b, a, JSON.stringify(options));
         }

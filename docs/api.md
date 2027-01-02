@@ -61,15 +61,15 @@ same file, byte for byte.
 | Animated GIF | 1 MiB | Each frame, as a part of the result |
 
 This also works with `serve()`, but GIF files for `kotsubu/cloudflare` [wait for their last byte](serve.md#cloudflare-workers). It works in [threads](#threads), too. `optimize` and `metadata` read the whole file first, and so does
-`convert` for an animation with `frame`, and for a JPEG file with `colors: "fine"` or a result above 4 megapixels.
+`convert` for an animation with `frame`, and for a JPEG file with a result above 4 megapixels.
 
 For GIF files, there is more to know:
 
 - Nobody waits less for the source. If a file with 250 frames comes in 2 s and takes 0.7 s to convert, the result is there after 2 s, and not after 2.7.
-- With `format: "auto"` and the usual `cpuMs`, all frames together decide between AVIF and WebP. A stream doesn't tell how long it is, so the work only begins early if its first frames are already
-  too many for an AVIF file. Otherwise, everything happens behind the last byte, as for other files. `format: "webp"` and `"avif"` always begin early, and so does `cpuMs: Infinity`.
+- With `accept` and the usual `effort`, all frames together decide between AVIF and WebP. A stream doesn't tell how long it is, so the work only begins early if its first frames are already
+  too many for an AVIF file. Otherwise, everything happens behind the last byte, as for other files. `format: "webp"` and `"avif"` always begin early, and so do the other efforts.
 - A late frame can show that another way is right, mostly if it's the first one with transparent pixels. Then the work begins again. That takes about twice as much CPU
-  time, or up to four times in `kotsubu/cloudflare` with a `cpuMs` of your own.
+  time.
 - Files with one frame are read as a whole first.
 
 ### Options
@@ -86,11 +86,9 @@ All options are optional. Most pages only need `width`, `height`, `accept` and s
 | `position` | `{ x, y }` with numbers from 0 to 1, for `fit: "cover"`: [which part stays](#cut-to-a-shape) | `{ x: 0.5, y: 0.5 }`, the middle |
 | `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"`, or `"auto"` for [the smallest one](#the-smallest-format) | `"webp"`, or `"auto"` with `accept` |
 | `accept` | For the format `"auto"`: the `Accept` header of a request, or a list of formats. | WebP, JPEG and PNG |
-| `quality` | Integer from 1 to 100, or `"auto"` for [what each picture needs](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `"auto"` |
-| `effort` | `"fast"`, `"balanced"`, `"small"`. Time against bytes, for about the same look. | `"balanced"` |
-| `cpuMs` | A number above 0, or `Infinity`. [How many milliseconds a conversion should take](#how-long-a-conversion-should-take) on Cloudflare. | 10, or `Infinity` with `effort: "small"` |
-| `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
-| `lossless` | `"auto"`, `true`, `false`. Whether a WebP file keeps the exact pixels. PNG only takes `"auto"` and `true`, all others only `"auto"`. | `"auto"` |
+| `quality` | Integer from 1 to 100, or `"auto"` for [what each picture needs](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless. | `"auto"` |
+| `effort` | `"fast"`, `"balanced"`, `"small"`. [Time against bytes](#how-long-a-conversion-should-take), for about the same look. | `"fast"` |
+| `lossless` | `true`, if a WebP file has to keep the exact pixels. PNG files always do. All other formats refuse it. | The smaller kind of WebP file |
 | `frame` | Integer from 0. Only [this frame of an animation](#one-frame-of-an-animation), as a still picture. | All frames |
 
 Without `fit`, the result fits inside the box and keeps the aspect ratio. If a raster image gets
@@ -109,12 +107,9 @@ returns the original, a repacked JPEG file or a vector.
 | A banner, or tiles of the same size | [`fit: "cover"`](#cut-to-a-shape) with `width` and `height` | What is outside of this shape |
 | A smaller file | A low `quality`, such as 50 | The look |
 | A smaller file for phones and other dense screens | [`dpr: 2`](#dense-screens) and half the `width` | Details that only show if somebody enlarges the picture |
-| A smaller file with the same look | `effort: "small"` saves about 10 % for photos and 14 to 21 % for screenshots and drawings as still AVIF files, 1 to 4 % for WebP, 3 to 5 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 10 % for small WebP pictures, 20 % for large ones and 30 % for large photos, and 70 % for drawings as PNG. Still AVIF files take 12 to 25 times as long, such as 0.4 s instead of 0.015 for a photo with 1000 pixels on our server, unless [`cpuMs`](#how-long-a-conversion-should-take) says that this is too much. Animations as AVIF take up to twice as long. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
-| Smaller files from SVG | `cpuMs: Infinity` with [`accept`](#the-smallest-format) saves 17 % with 1000 pixels: then there is time for an AVIF file, too | Time: about 21 ms instead of 11 on our server. The files have losses more often |
+| A smaller file with the same look | `effort: "small"` saves about 10 % for photos and 14 to 21 % for screenshots and drawings as still AVIF files, 1 to 4 % for WebP, 3 to 5 % for AVIF animations, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 10 % for small WebP pictures, 20 % for large ones and 30 % for large photos, and 70 % for drawings as PNG. Still AVIF files take 12 to 25 times as long, such as 0.4 s instead of 0.015 for a photo with 1000 pixels on our server. Animations as AVIF take up to twice as long. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
+| Smaller files for browsers, and you have more than 10 ms | `effort: "balanced"` with [`accept`](#the-smallest-format). Then more files are AVIF: animations with 1000 pixels take about half the bytes, and still pictures 6 % less. With a fixed `format`, it hardly changes anything | Time: about 1.8 times as much for animations with 1000 pixels, and 1.3 times for still pictures. The files have losses more often |
 | Less time | A smaller `width` or `height` | Pixels |
-| PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 3 to 5 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
-| JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
-| Cleaner thin colored lines | `colors: "fine"` for JPEG below Q90, and for WebP from GIF recordings | About 10 % more bytes for JPEG, and 2 to 3 ms more for a recording |
 | The smallest format that a browser shows | [`accept`](#the-smallest-format) | Time, if that is AVIF: on our server, about 1 ms more for a photo with a width of 360 pixels, and 8 ms for 1000. A Worker needs [about twice as long](limits.md) |
 | Exact pixels | `lossless: true` for WebP | Bytes: photos are about 10 times as large, and 5 to 6 times as large as at Q90 |
 
@@ -122,8 +117,7 @@ The percentages are sums for public pictures of each kind, with a width of 360 o
 Q80 and Q90. A single file can differ. With `effort: "small"`, a lossy one can also grow, because it
 keeps more of the picture. The worst of our random pictures, a smooth one, got 76 % larger.
 
-[Formats](#formats) says what each option does in detail. All formats accept `effort` and
-`colors`, also where they change nothing.
+[Formats](#formats) says what each option does in detail. All formats accept `effort`, also where it changes nothing.
 
 - `metadata` accepts only `width`, `height`, `dpr`, `fit` and `position`.
 - `accept` makes `"auto"` the usual format. With any other format, it's an error.
@@ -172,7 +166,7 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
 - **Time comes first.** AVIF takes longer. If that would probably be too long for the 10 ms of a free Worker, and WebP would
   be ready well before, the result is WebP. Kotsubu estimates this from the size of the file and both pictures, and is often
   30 % off, so it only does that for a few pictures. If you have more time, such as on the paid plan or in Node.js, set
-  `cpuMs`: with `Infinity`, Kotsubu makes both files where either could be the better one, and takes the one without losses if it's at most a fifth larger. [More about it](#how-long-a-conversion-should-take)
+  `effort: "balanced"`. Then Kotsubu makes both files where either could be the better one, and takes the one without losses if it's at most a fifth larger. [More about it](#how-long-a-conversion-should-take)
 - **`optimize`** only returns the original if its own format is accepted. From a header, this is so for JPEG, PNG, GIF, BMP and
   SVG unless it refuses them, and for WebP, AVIF and TIFF if it names them. An original that isn't accepted and is too
   large to convert is the error `LIMIT_EXCEEDED`.
@@ -249,46 +243,42 @@ Kotsubu can stop decoding when it knows that the image is too large.
 
 ### How long a conversion should take
 
-Kotsubu leaves out some work if a conversion would probably end too late with it. Usually, that is after 10 ms of CPU time on Cloudflare, the limit of
-[the free plan](limits.md). If you have more time, say so with `cpuMs`. For the smallest files, write `Infinity`, such as on the paid plan, in a Durable Object or on a
-server of your own:
+`effort` says how much time there is:
+
+| Value | Time | For |
+| --- | --- | --- |
+| `"fast"`, the default | Kotsubu leaves out some work if a conversion would probably take more than 10 ms of CPU time on Cloudflare with it. That is the limit of [the free plan](limits.md) | Workers that convert pictures themselves |
+| `"balanced"` | As long as it needs, but without a long search | The paid plan, a server of your own, or results that stay in a cache |
+| `"small"` | As long as it takes: the encoder also [searches for the smallest file](#formats). Most still AVIF files take 12 to 25 times as long | Websites that are built once, or work in the background |
 
 ```js
-await convert(input, { width: 800, accept: request.headers.get("Accept"), cpuMs: Infinity });
+await convert(input, { width: 800, accept: request.headers.get("Accept"), effort: "balanced" });
 ```
 
-A number is a limit, like `cpu_ms` in the settings of a Worker. If only WebP would be ready within it, the result is WebP. If not even that would be, the smaller file wins,
-except for long animations.
-**So a file can also get larger with a higher number:** a recording that takes 40 ms as WebP and 80 as AVIF becomes AVIF with 10, WebP with 50, and AVIF with `Infinity`.
+With a Durable Object, [`serve()`](serve.md) takes all the time that it needs, and makes the smallest file later. So it needs no `effort`.
 
-| Bytes of public pictures, compared with 10 | 20 | 50 | `Infinity` | Mean CPU time, 10 → `Infinity` |
-| --- | ---: | ---: | ---: | ---: |
-| 424 photos with 360 pixels, `accept` | -1.5 % | -1.5 % | -1.5 % | 4.9 → 4.9 ms |
-| The same with 1000 pixels | +0.1 % | +4.7 % | 0 % | 17.6 → 17.5 ms |
-| 732 screenshots, icons, charts and drawings with 1000 pixels, `accept` | +4.3 % | -7.7 % | -8.6 % | 8.4 → 13.5 ms |
-| 91 recordings of screens with 360 pixels, `accept` | -21 % | -27 % | -42 % | 60 → 91 ms |
-| 764 pictures with 1000 pixels that aren't JPEG files, `format: "webp"` | -1.9 % | -2.5 % | -2.5 % | 3.6 → 3.7 ms |
-| The same with `quality: 90` | -0.5 % | -3.5 % | -3.5 % | 3.8 → 4.1 ms |
-| 697 screenshots, icons, charts and drawings with 1000 pixels, `lossless: true` | -0.3 % | -0.4 % | -0.4 % | 3.2 → 3.2 ms |
-| The 424 photos, `optimize` with `lossless: true` | -0.2 % | -0.9 % | -8.2 % | 0.3 → 42 ms |
+| Bytes of public pictures, compared with `"fast"` | `"balanced"` | `"small"` | Usual CPU time, in this order |
+| --- | ---: | ---: | ---: |
+| 190 still pictures with 360 pixels, `accept` | -1.3 % | -12.5 % | 4, 5, 70 ms |
+| The same with 1000 pixels | -6.4 % | -17.6 % | 14, 18, 295 ms |
+| The same, `format: "webp"` | -1.3 % | -3.9 % | 6, 6, 9 ms |
+| The same, `format: "avif"` | 0 % | -14.3 % | 16, 16, 288 ms |
+| 30 animations with 360 pixels, `accept` | -22.3 % | -25.2 % | 54, 67, 112 ms |
+| The same with 1000 pixels | -45.7 % | -47.7 % | 65, 119, 244 ms |
+| The same, `format: "avif"` | 0 % | -5.2 % | |
 
-The times are for about 40 % of these pictures, or 80 of the 732, in Node.js on an AMD EPYC 9V74. Cloudflare needs about twice as long.
+These are means of the changes of all files, and medians of the times in Node.js on a server. Cloudflare needs up to twice as long.
 
 - **It never makes a conversion fail.** If a picture needs more time in any case, you still get a result, and Kotsubu doesn't stop when the time is over.
   To save time, ask for a smaller picture.
 - **It's about estimates, not a clock.** Workers have none while they calculate. So the same options always give the same file, and a single conversion can take
-  longer than its number. These are milliseconds on Cloudflare: a fast server, such as one with an AMD EPYC 9V74, needs about half of them.
-- **Long animations stay WebP.** With up to 10, that's true if an animation has more than 1000 frames, or if [all of them count
-  together](#limits-for-results) with more than 67,108,864 pixels before or 16,777,216 after resizing. With 20, it's twice as many, and so on.
-  With `Infinity`, they become AVIF, too.
-- **What it decides:** whether a picture or an opaque animation can become AVIF with [`format: "auto"`](#the-smallest-format), whether it makes a lossless WebP file next to the AVIF file and takes the better one, up to which size `optimize` [repacks a
-  JPEG file](#repacked-jpeg-files), how long the encoder looks for copies in lossless WebP files, and whether a still picture is also tried as a [lossless WebP file with
-  fewer colors](#formats). All of these limits grow by the same factor. With a fixed `format`, only WebP files can change, and photos hardly ever do.
-- **With `effort: "small"`, it also decides how a still AVIF file is made.** The [search for the smallest one](#formats) takes about 1.3 ms for 1000 pixels. So with
-  `cpuMs: 100`, only pictures with up to 320 × 240 pixels get it, and with 1000, those with up to 1000 × 750. Without a number, all do.
-- **`effort` is something else:** it decides how hard the encoder tries at each step, whatever time there is. `effort: "small"` also means `cpuMs: Infinity`, unless you
-  set a number.
-- With less than 10, more becomes WebP, and fewer files are repacked.
+  longer than 10 ms with `"fast"`.
+- **What `"fast"` leaves out:** a picture or an opaque animation becomes WebP with [`accept`](#the-smallest-format) if an AVIF file would take too long and a WebP file wouldn't. Such a picture never
+  gets both files to compare. `optimize` only [repacks JPEG files](#repacked-jpeg-files) up to a certain size. The encoder looks for copies in lossless WebP files for a shorter time, and
+  fewer still pictures are also tried as a [lossless WebP file with fewer colors](#formats). So with a fixed `format`, only WebP files can change, and photos hardly ever do.
+- **Long animations stay WebP with `"fast"`:** those with more than 1000 frames, or if [all of them count
+  together](#limits-for-results) with more than 67,108,864 pixels before or 16,777,216 after resizing. With the other two, they become AVIF, too.
+- **A file can get larger with more time,** because Kotsubu picks a format by an estimate, and because a lossy file with `"small"` can keep more of the picture.
 
 ### Repacked JPEG files
 
@@ -300,10 +290,11 @@ are left out. For public JPEG files, this saves about 20 % up to 110 KB, and 9 %
 
 | You ask for | When Kotsubu repacks a JPEG source |
 | --- | --- |
-| `effort: "balanced"` | If the source has up to 70,000 bytes, and the new encoding isn't smaller. This takes about 2 ms. With [`cpuMs`](#how-long-a-conversion-should-take), the limit is 7,000 bytes for each millisecond. |
-| The same with `lossless: true`, but no `width` or `height` | If the source has up to 90,000 bytes, or 9,000 for each millisecond of `cpuMs`. This takes up to 5 ms. |
-| `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. With `lossless: true` and no `width` or `height`, always. A value of `cpuMs` limits both as above. |
-| `effort: "fast"`, `format: "baseline-jpeg"`, or `format: "auto"` if JPEG [isn't accepted](#the-smallest-format) | Never. |
+| `effort: "fast"` | If the source has up to 70,000 bytes, and the new encoding isn't smaller. This takes about 2 ms. |
+| The same with `lossless: true`, but no `width` or `height` | If the source has up to 90,000 bytes. This takes up to 5 ms. |
+| `effort: "balanced"` | If the new encoding isn't smaller. With `lossless: true` and no `width` or `height`, always. |
+| `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. With `lossless: true` and no `width` or `height`, always. |
+| `format: "baseline-jpeg"`, or `format: "auto"` if JPEG [isn't accepted](#the-smallest-format) | Never. |
 
 Without a limit for the time, that is about 5 ms for each 100 KB, so more than 100 ms for most photos of a phone.
 
@@ -556,19 +547,11 @@ transparent pictures on white. JPEG always has losses, also at Q100.
 
 In progressive files below Q97, `effort` decides if the last bits of brightness are sent apart.
 These bits don't change the pixels. They make photos about 1 % smaller, but take 3 to 5 % more
-time. `"small"` always does it, `"fast"` never, and `"balanced"` up to 409,600 pixels
+time. `"small"` always does it, and the others up to 409,600 pixels
 (640 × 640). Screenshots and drawings are often a bit smaller without it.
 
-`"fast"` can also change the pixels. Pictures that get smaller are usually made with a shorter
-filter. With `colors: "fine"`, a JPEG file of the same size as its JPEG source can have slightly
-different colors, if the source has one color for 2 × 2 pixels.
-
-To write JPEG files even faster from Q90 on, also set `colors: "simple"`. At Q90 and widths of
-360 to 1000 pixels, photos then take 15 to 30 % less time and about 10 % fewer bytes, but lose
-fine details of the colors. Screenshots and drawings get as much smaller, but hardly take less time.
-
 Most JPEG photos have one color for 2 × 2 pixels. If such a file becomes a JPEG file of the same
-size, it keeps that at every quality, unless you set `colors: "fine"`. More colors would only take
+size, it keeps that at every quality. More colors would only take
 bytes, because the source doesn't have them.
 
 With `"jpeg"`, a picture without any color becomes a grayscale JPEG file if that is
@@ -580,22 +563,20 @@ pixels that are too bright, an old bug of Java. If this could be a problem, use
 **PNG** has no losses, and ignores `quality`. `effort` decides how long it looks for a short way to
 write the pixels:
 
-- With `"fast"`, drawings, icons and photos take about 15 % less time, and screenshots 7 to 10 %.
-  Files are usually 2 to 4 % larger, and up to 25 % if noise repeats itself. Photos and
-  JPEG files that get smaller are usually made with a shorter filter, so they have slightly different pixels.
+- `"fast"` and `"balanced"` give the same PNG files.
 - With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No still picture gets a larger
-  file than with `"balanced"`. Only those with up to 256 colors and more than about 66,000
+  file than without it. Only those with up to 256 colors and more than about 66,000
   pixels change. With up to 16 colors, it takes about 130,000 pixels, and with up to 4, about 260,000.
-- In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
+- In animations, with `"small"`, each
   frame gets as much time as a still picture: screen recordings are 1 to 9 % smaller, and take 35 to 100 %
   more time. Small animations like stickers take 2 to 3 times as long, and some 6 times. A few files get
   larger, by 0.2 % at most in our tests.
 
 **WebP** can store a picture without losses, or with losses, which is usually smaller for photos.
-`lossless` decides:
+There are two ways to ask for it:
 
-- **`true`:** a file has exactly the pixels of the resized picture, in each frame and at any quality.
-- **`"auto"`** does the same at Q100. Below, Kotsubu looks for the smallest of three kinds of
+- **With `lossless: true`, or at Q100,** a file has exactly the pixels of the resized picture, in each frame and at any quality.
+- **Without that,** Kotsubu looks for the smallest of three kinds of
   files for a still picture:
   1. A lossless one. It's also taken if it needs about as few bytes as a lossy one.
   2. A lossless one with fewer colors, which is usual for drawings, and for many screenshots and stamps: rare colors at
@@ -609,20 +590,13 @@ write the pixels:
   Kotsubu often estimates the sizes instead of making all files. So another kind would
   sometimes be smaller. It also estimates the time: near the end of [what a conversion should take](#how-long-a-conversion-should-take),
   it tries fewer files.
-- **`false`:** a still picture gets a lossy file, also at Q100. Only if there is too little memory
-  for that, it becomes lossless.
 
-An animation can have both kinds of frames, unless all have to be lossless. That is also so with
-`false`, and all frames can be lossless if that is smaller. Small differences to the frame before can
+An animation can have both kinds of frames, unless all have to be lossless. Small differences to the frame before can
 be left out, also if a frame itself is stored without losses.
-
-With `effort: "fast"`, photos and JPEG files that get smaller are usually made with a shorter filter.
-So the pixels of a lossless file can be slightly different. `"balanced"` and `"small"` give the same ones.
 
 With `effort: "small"`, each frame of a lossless animation is searched like a still picture. Screen
 recordings then take 12 % fewer bytes in their own size and 4 to 5 % fewer at a width of 360 pixels, but
-1.6 to 2.4 times as much time. Without a resize, `"fast"` doesn't change these animations: the usual way
-is the fastest already.
+1.6 to 2.4 times as much time.
 
 "Without losses" is about the resized pixels with 8 bits for each channel. Resizing
 and a change of the format before that can still lose details. The color of a fully
@@ -633,14 +607,9 @@ charts. They get other settings than photos, which make their files smaller. Pho
 If all pixels at the edge of a still picture have the same color, such as those of a product on white, they keep it, so that no box
 shows on a page with this color. White and black usually stay exactly the same, unless something else is less than 16 pixels away. Other colors are rounded, as everywhere.
 
-With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
-the next, and codes each block in the way that seems best at first. Files of photos are then about 4 % larger, those of screenshots
-15 to 20 % and those of drawings 40 to 60 %. Pictures that get smaller also have the shorter
-filter. With `"small"`, it searches for the smallest file: it codes each part of a still picture with blocks of all shapes,
+With `effort: "small"`, the encoder searches for the smallest file: it codes each part of a still picture with blocks of all shapes,
 such as squares, halves and stripes, each in many ways, and keeps what costs the fewest bits for its errors. Photos are then about 10 % smaller, screenshots 14 to 18 %
-and drawings 17 to 21 %. This takes 12 to 25 times as long. If [`cpuMs`](#how-long-a-conversion-should-take) has too little time for that, it only codes many areas twice,
-with one large block and with four small ones, and tries more ways for each small block. Files are then 4 to 7 % smaller, and take 2 to 3.3 times as long.
-At Q100, all pixels stay exact, and the search isn't used. The transparency of an animation always stays exact, too.
+and drawings 17 to 21 %. This takes 12 to 25 times as long. At Q100, all pixels stay exact, and the search isn't used. The transparency of an animation always stays exact, too.
 
 Each part of an animation can move on its own: people, leaves, or a window over another one. A block of 8, 16, 32 or 64 pixels
 then tells how far it went since the last frame, in quarters of a pixel. By default, the encoder only looks for that where much changed, and pauses for some
@@ -648,27 +617,16 @@ frames if it finds little. With `effort: "small"`, it looks everywhere, and fart
 by more than 10 %, and a few get up to 4 % larger. It takes about 1.3 times as long as the default, and at most twice. To stay below the
 30 s of the paid plan, this doesn't happen if [all frames count
 together](#limits-for-results) with more than 268,435,456 pixels before or 67,108,864 after resizing. Then the file is that of `effort: "balanced"`.
-With `"fast"`, only the whole picture can move.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,
-and the file larger. `colors` decides that for JPEG and AVIF files, and how a GIF animation becomes WebP:
+and the file larger. Kotsubu decides that for each file:
 
-| Value | JPEG | AVIF | GIF animations as WebP |
-| --- | --- | --- | --- |
-| `"auto"` | The color of each pixel from Q90 on, and without `quality` where [a picture needs it](#one-look-for-all-pictures), unless the source is a JPEG file with one color for 2 × 2 pixels and keeps its size | The color of each pixel, but for JPEG photos only from Q75 on | Below Q90 the fast way, up to Q94 only if the first frames are small with it. Files with few colors take the other one |
-| `"simple"` | One color for 2 × 2 pixels, at every quality | One color for 2 × 2 pixels below Q100 | Nearly always the fast way, if the animation also gets smaller |
-| `"fine"` | The color of each pixel, at every quality | The color of each pixel, at every quality | Keeps thin colored lines better, such as a red frame around a button |
-
-`"fine"` also has an effect on other pictures that become WebP files:
-
-- Photos with very strong colors take longer and keep them better.
-- For still pictures with up to 64 colors, or 255 in SVG files, Kotsubu also tries a lossless file
-  below Q90. It rarely takes this file if `"auto"` makes a lossy one.
-- Animated WebP and PNG files with up to 64 colors in the first frame usually become lossless in all
-  frames below Q90, too, and not only from Q90 on.
-
-The last two don't happen with `lossless: false`.
+- **JPEG:** the color of each pixel from Q90 on, and without `quality` where [a picture needs it](#one-look-for-all-pictures). If the source is a JPEG file with one color for 2 × 2 pixels and
+  keeps its size, its result has the same.
+- **AVIF:** the color of each pixel, but for JPEG photos only from Q75 on.
+- **GIF animations as WebP** have one color for 2 × 2 pixels in lossy frames. Below Q90, and up to Q94 if the first frames are small with it, Kotsubu takes a fast way to them. Thin colored lines can look a bit dirty then, such as a red frame around a button. At `quality: 95` they
+  stay clean, and so they do as AVIF.
 
 ### One look for all pictures
 
@@ -683,8 +641,7 @@ and Q69 as AVIF.
 
 A JPEG file usually has one color for 2 × 2 pixels. If a picture from a PNG, SVG, GIF, BMP or lossless WebP file wouldn't look good with that at
 Q76, its file gets the color of each pixel, for example for thin red lines. Pictures from all other files only get it if Q82 isn't enough, because most of them have
-lost some of their colors already. With `colors: "simple"` or `"fine"`, the colors stay as you say, and only the quality follows
-the picture. JPEG files as sources nearly always keep one color for 2 × 2 pixels.
+lost some of their colors already. JPEG files as sources nearly always keep one color for 2 × 2 pixels.
 
 The goal is 75 points of [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2). The guess is about 3 points off, so
 some files look worse than that. All WebP files together had these sizes compared with Q80. Behind them is how many had less than 71 points,
@@ -892,7 +849,7 @@ untrusted uploads.
 ### Resource bounds
 
 A file can have 32 MiB. With `convert`, a JPEG file can have 256 MiB, because it never has to be in memory as a whole. That is so in all entries, and for `serve()` with `cloudflare()` or `threads()`, but not for progressive files,
-with [`colors: "fine"`](#options), or for results above 4 megapixels. These can have 32 MiB, too.
+or for results above 4 megapixels. These can have 32 MiB, too.
 Each side of a JPEG, PNG, TIFF or AVIF picture can have 16384 pixels, and 16368 in a WebP file. In all other files and in
 animations it's 8192. Up to 8 MiB and 8192 pixels, the guarantees below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much
 memory. BMP files and animated PNG files can only have 8 MiB. The table is about the
@@ -963,7 +920,7 @@ A result has limits too. Use `width` and `height` to stay below them.
 | Result | Most pixels |
 | --- | --- |
 | WebP, JPEG, PNG | 6,000,000 |
-| WebP with `lossless: true`, or with `"auto"` at Q100 | 2,400,000 |
+| WebP with `lossless: true` or at Q100 | 2,400,000 |
 | AVIF | 6,000,000, or 2,400,000 at Q100 |
 | Animated AVIF | 2,400,000, or 500,000 from an AVIF animation |
 

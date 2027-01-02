@@ -17,7 +17,7 @@ test("options", () => {
         [{ width: 300, format: "webp" }, { width: 300, format: "webp" }], [{ ...size, format: "jpg" }, { ...size, fit: "cover", format: "jpeg" }], [{ ...size, fit: "cover", position: "top" }, { ...size, fit: "cover", position: { x: .5, y: 0 } }],
         [{ ...size, fit: "contain", position: "top" }, size], [{ width: 300, fit: "cover", position: "top" }, { width: 300 }], [{ ...size, position: "attention" }, { ...size, fit: "cover" }],
         [{ quality: "high" }, { quality: 80 }], [{ quality: "max" }, { quality: 100 }], [{ quality: "55" }, { quality: 55 }], [{ quality: null }, {}], [{ quality: "no" }, {}], [{ quality: "constructor" }, {}],
-        [{}, { quality: 70, effort: "fast", colors: "fine" }, { quality: 70, effort: "fast", colors: "fine" }], [{ quality: 20 }, { quality: 20 }, { quality: 70 }],
+        [{}, { quality: 70, effort: "fast" }, { quality: 70, effort: "fast" }], [{ quality: 20 }, { quality: 20 }, { quality: 70 }],
     ]) assert.deepEqual(options(asked, usual), right, JSON.stringify(asked));
 });
 

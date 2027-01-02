@@ -1,5 +1,5 @@
-// The options with a few values, by their names. The first value is the default, and native/options.h has all of them in
-// the same order. So a new name only needs a change here and in index.d.mts.
+// What the C functions can choose, by name. The first value is the default, and native/options.h has all of them in the same order.
+// Callers only have a part of it, see `asked`.
 export const choices = {
     effort: ["balanced", "fast", "small"],
     colors: ["auto", "simple", "fine"],
@@ -38,6 +38,26 @@ export function qualityOf({ quality, dense, width, height }, raw) {
 /** Both bounds for the C functions. `place` says where the part is that fills them, in 65536ths of what is left out: see native/options.h. `true` means that
     the rest is gone already. */
 export const boundsOf = ({ width, height, place }) => place ? [width, height].map((side, i) => side + (place === true ? 65538 : place[i] + 1) * 16384) : [width, height];
+
+/** The efforts for callers: what the C functions get, with the ms that a conversion should take on Cloudflare. "fast" is the default. */
+const efforts = { __proto__: null, fast: { effort: "balanced", cpuMs: 10 }, balanced: { effort: "balanced", cpuMs: Infinity }, small: { effort: "small", cpuMs: Infinity } };
+/** Why an option of older versions is an error, with what to write instead */
+const GONE = {
+    __proto__: null,
+    cpuMs: 'The option cpuMs is gone. Use effort: "balanced" or "small", which have as much time as they need. The default, "fast", is for 10 ms of CPU time.',
+    colors: "The option colors is gone. Leave it out: this now always follows from the format, the quality and the source. For time against bytes, use effort.",
+};
+/** What is wrong with the names and values of these options, or nothing. */
+export function wrong({ effort, lossless, ...others }) {
+    for (const name in GONE) if (Object.hasOwn(others, name)) return GONE[name];
+    if (effort !== undefined && !(typeof effort === "string" && efforts[effort])) return `The option effort is ${Object.keys(efforts).map(name => `"${name}"`).join(", ").replace(/, ([^,]*)$/, " or $1")}.`;
+    if (lossless !== undefined && lossless !== true) return "The option lossless can only be true. Leave it out to get the smaller kind of file, or use effort for time against bytes.";
+}
+/** The choices for the C functions, from these options. Those in `_` are only for other parts of this package, such as serve.mjs, and for its tests. */
+export const asked = ({ effort = "fast", lossless, _ }) => ({ ...efforts[effort], lossless, ..._ });
+/** For those who keep their results: a conversion has all its time if nobody has chosen an effort. The empty `_` tells later.mjs that nobody has. It may become JSON on its way. */
+export const patiently = options => options.effort ? options : { ...options, effort: "balanced", _: {} };
+export const nobodyChose = ({ effort, _ }) => !effort || !!_;
 
 // One number for all of them, which the C functions take together with the format. It's 0 without any options.
 export function chosen(values) {

@@ -15,7 +15,7 @@ import { movie, png, svg } from "../test/inputs.mjs";
 const versions = process.argv.length > 2 ? process.argv.slice(2) : ["1.54.0", "1.59.0"];
 const types = { ".mjs": "text/javascript", ".wasm": "application/wasm", ".html": "text/html" }, read = path => readFileSync(new URL("../" + path, import.meta.url));
 const inputs = { drawing: png(300, 200, true), photo: png(300, 200), movie: movie(), svg, ...Object.fromEntries(["flower.jpg", "flower.avif", "wall.webp", "wall.avif"].map(name => [name, read("docs/" + name)])) };
-const options = [{ width: 200 }, { width: 800 }, { width: 200, format: "avif" }, { width: 800, format: "avif" }, { width: 300, format: "png" }, { width: 333, format: "jpeg" }, { width: 64, lossless: true }, { width: 120, effort: "small" }, { width: 250, colors: "fine", quality: 95 }];
+const options = [{ width: 200 }, { width: 800 }, { width: 200, format: "avif" }, { width: 800, format: "avif" }, { width: 300, format: "png" }, { width: 333, format: "jpeg" }, { width: 64, lossless: true }, { width: 120, effort: "small" }, { width: 250, quality: 95 }];
 const right = {};
 for (const [name, input] of Object.entries(inputs)) right[name] = await Promise.all(options.map(one => convert(input, one).then(({ data }) => createHash("sha256").update(data).digest("hex"), error => error.code)));
 

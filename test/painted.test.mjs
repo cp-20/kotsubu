@@ -7,7 +7,7 @@ import { paint, paintedResults, watch } from "./painted.mjs";
 import { gifOf, random, randomGif } from "./screens.mjs";
 
 watch();
-const { convert, warmUp } = await import("kotsubu");
+const { convert: convertGiven, warmUp } = await import("kotsubu"), { wide } = await import("../native/test/wide.mjs"), convert = wide(convertGiven);
 await warmUp({ format: "auto" });
 
 const W = 120, H = 88, some = random(1);

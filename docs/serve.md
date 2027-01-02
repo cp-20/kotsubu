@@ -36,7 +36,7 @@ You need `heavy`, `convert` or both. Two entries have the rest for a platform:
 
 - **The format follows from the header `Accept`:** AVIF or WebP if the browser shows it, or else JPEG or PNG, as with
   [`accept`](api.md#the-smallest-format). Set `format` if you always want the same one.
-- **`cpuMs` is `Infinity` for `heavy`,** because there is time for the smallest file. Set a number if you want it sooner.
+- **Without an `effort`, `heavy` has all the time that it needs,** because the result stays. With `effort: "fast"`, more pictures become WebP files, which are ready sooner.
 - **For sharp screens,** `dpr: "auto"` takes `?dpr=2`, or the header `Sec-CH-DPR` of browsers that send it, and makes it 1, 2 or 3. It
   is the [option of `convert`](api.md#dense-screens): the sides get so many times as long, and photos only about half the bytes of other files with so many pixels. Most pages don't need this: `<img srcset="…">` with `?w=` works in every browser.
 - **For banners and tiles,** `fit: "cover"` and `position` work [as in `convert`](api.md#cut-to-a-shape). With `widths`, the `height` belongs to `width`, or to the largest one of `widths`
@@ -193,7 +193,7 @@ The configuration only needs the name of the class, and no binding for it:
 - **With more time, some pictures become another kind of file.** Within 10 ms, 63 of these pictures with 360 pixels, and 202 with 1000, become WebP files, and most of them keep all or nearly all
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
 - **Large JPEG files become small ones while they come.** So they are never in memory as a whole, and can have 256 MiB. Objects that share a thread read four of them at the same time, and the next ones wait. Progressive files, and those with
-  `colors: "fine"` or results above 4 megapixels, need all of their bytes first. They can have 32 MiB, as all other formats.
+  results above 4 megapixels, need all of their bytes first. They can have 32 MiB, as all other formats.
 - **GIF files only become pictures when all of their bytes are there.** A large one can need several seconds of CPU time. In trials where they began early, pieces of other files waited so long
   that Cloudflare ended the object, also with 16 objects only for them.
 - **Many large GIF files at once still take a while.** With 30 of them, of 2.8 to 7.3 MiB, half of the files took more than 4.4 s on 2027-01-02, in Japan, the USA and Germany, and the slowest one 17 s. On top of that comes the way to the visitor.
@@ -332,8 +332,7 @@ const heavy = async ({ key, body, size, options, request }) => {
 };
 ```
 
-- `body` is the source: a stream that nobody has read, or a `Uint8Array`. `options` are those for `convert`. In JSON, `cpuMs: Infinity` becomes
-  `null`, so leave it out there and set it at the other end.
+- `body` is the source: a stream that nobody has read, or a `Uint8Array`. `options` are those for `convert`, also as JSON. If nobody has set an `effort`, it's `"balanced"`.
 - `size` says how many bytes the source has, or 0 if nobody knows it. A file above 8 MiB can need most of 128 MB, so don't make several at once in one Worker.
 - `key` is the same for the same work. `request` is that of the visitor.
 - `improve` is true if the result goes to a cache. Then the answer can have a function `improve()`, too, which gives a smaller file later, or nothing. With `held: true`, you promise to

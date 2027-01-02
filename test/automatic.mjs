@@ -3,6 +3,7 @@
 import { options } from "../src/api.mjs";
 import { choices } from "../src/engine/options.mjs";
 import { pick } from "../src/engine/pick.mjs";
+import { own } from "../native/test/wide.mjs";
 
 const formats = ["avif", "webp", "jpeg", "png"], usual = "webp";
 const accepts = [undefined, null, "*/*", "image/webp,*/*", "image/avif,image/webp,image/apng,*/*;q=0.8", "image/avif;q=0, image/webp, image/png;q=0", ["avif", "webp"], ["jpeg", "png"]];
@@ -17,7 +18,7 @@ export function automatic({ some, one, often }) {
         // Some entries have no writer for AVIF.
         const writes = new Set(often(85) ? formats : formats.slice(1));
         try {
-            const p = options(asked, "convert", usual), still = p.formats ? pick(p, { writes, usual }) : p;
+            const p = options(own(asked), "convert", usual), still = p.formats ? pick(p, { writes, usual }) : p;
             // The API refuses this, too.
             if (!writes.has(p.formats ? "webp" : p.format) || still.lossless === true && still.format === "jpeg") continue;
             return { asked, still, moving: still.moving ?? still };

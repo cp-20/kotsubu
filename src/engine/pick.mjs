@@ -20,7 +20,7 @@ export const qualityFor = (format, p) => p.ways & look ? enough[format === "simp
  * same for JPEG and PNG.
  */
 export function pick(p, { writes, usual }) {
-    const can = format => p.formats.includes(format) && writes.has(format), exact = p.lossless === true || (p.lossless !== false && p.quality === 100);
+    const can = format => p.formats.includes(format) && writes.has(format), exact = p.lossless === true || p.quality === 100;
     const as = format => ({ ...p, format, quality: exact ? 100 : qualityFor(format, p) });
     // AVIF keeps exact pixels too, but its files are larger then.
     const still = exact ? ["webp", "png", "avif", "jpeg"].find(can)

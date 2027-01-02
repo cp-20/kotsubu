@@ -6,4 +6,4 @@ import type { ConvertOptions } from "./index.mjs";
  * `store` keeps the results of pages on demand: `true` on Cloudflare, and the path of a folder with Node.js.
  * While a website is built, `effort` is "small", and elsewhere the one of kotsubu/serve.
  */
-export default function kotsubu(options?: Pick<ConvertOptions, "quality" | "effort" | "colors"> & { patience?: number | "auto"; store?: boolean | string | { bytes?: number; rows?: number } }): { name: string; hooks: Record<string, (options: any) => void> };
+export default function kotsubu(options?: Pick<ConvertOptions, "quality" | "effort"> & { patience?: number | "auto"; store?: boolean | string | { bytes?: number; rows?: number } }): { name: string; hooks: Record<string, (options: any) => void> };

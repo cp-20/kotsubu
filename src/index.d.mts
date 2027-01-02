@@ -50,27 +50,21 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
     format?: F;
     /**
      * Default "auto": enough for each picture, so that nearly all look good, and no more bytes than that takes. Or 1–100, where 90 keeps small details, too.
-     * WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes, unless lossless is false. PNG ignores quality.
+     * WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes. PNG ignores quality.
      * With format "auto", the result looks about as good as a lossy WebP file with this number, whatever its format is.
      */
     quality?: number | "auto";
-    /** Time against bytes, for about the same look. "fast" also makes pictures smaller with a shorter filter, so pixels differ slightly, and promises nothing about the losses of lossy files. "small" is smaller in total, but takes longer: 12 to 25 times as long for still AVIF files, unless `cpuMs` is too short for that, often about twice as long for animations without losses, and 6 times for some small ones. Default "balanced". */
+    /**
+     * Time against bytes, for about the same look. Default "fast": a conversion should take 10 ms on Cloudflare, as on the free plan. "balanced" has as much time as it needs, so more pictures become
+     * AVIF files with format "auto", more JPEG files are repacked, and some files get smaller. "small" also looks for the smallest file: 12 to 25 times as long for still AVIF
+     * files, often about twice as long for animations without losses, and 6 times for some small ones. This is a wish, and never an error: the time is only estimated, and the same options always give the same file.
+     */
     effort?: "fast" | "balanced" | "small";
     /**
-     * How many milliseconds a conversion should take on Cloudflare, like the limit `cpu_ms` of a Worker: a number above 0, or Infinity. Default 10, as on the
-     * free plan, or Infinity with effort "small". With more time, more pictures become AVIF files with format "auto", more JPEG files are repacked, and some
-     * WebP files get smaller. This is a wish, and never an error: the time is only estimated, and the same options always give the same file.
+     * Exactly the same pixels, for WebP. PNG also takes this, because it never has losses. With other formats, it's INVALID_OPTIONS. Without it, a picture becomes the smaller kind of
+     * file, and has exact pixels at quality 100. With this and without a size, optimize() writes a JPEG source as a JPEG file again, or returns it.
      */
-    cpuMs?: number;
-    /** Thin colored lines and edges against time and bytes. Default "auto": this follows from the format, the quality and the source. */
-    colors?: "auto" | "simple" | "fine";
-    /**
-     * For WebP. true: exactly the same pixels. false: a still picture only becomes a lossless file if there is too little memory for a lossy one.
-     * Frames of an animation can still be lossless if that makes them smaller. Default "auto": the smaller kind, and exact pixels at quality 100.
-     * PNG also takes true, because it never has losses. All other combinations are INVALID_OPTIONS.
-     * With true and without a size, optimize() writes a JPEG source as a JPEG file again, or returns it.
-     */
-    lossless?: "auto" | boolean;
+    lossless?: true;
     /**
      * For an animation: only this frame of it as a still picture, from 0 on. If there are fewer, it's the last one. 0 is the fastest, because all frames before
      * this one have to be read, too. Still pictures don't change. optimize() doesn't return an animation as it is then.

@@ -49,8 +49,7 @@ the server. So look at the CPU times of your own Worker.
 - **Ask for less.** A smaller `width` or `height` helps most. With at most 360 × 360 pixels,
   JPEG results usually take less time than WebP: about 10 % less for photos, 20 % for screenshots and
   35 % for drawings. But the files of photos are usually about 30 % larger and those of screenshots
-  80 %, and nothing can be transparent. `effort: "fast"` is no way to stay below 10 ms: it saves about
-  6 %, and only about 2 % more of the pictures would fit with it.
+  80 %, and nothing can be transparent.
   [Which option changes what](api.md#which-option-to-change)
 - **Convert each picture once.** Put the result into a cache or a bucket, so
   that only the first request pays for it. The free plan accepts that a request
@@ -59,7 +58,7 @@ the server. So look at the CPU times of your own Worker.
   for files that won't fit. The number of bytes is a good measure for photos.
 - **Convert them in a Durable Object.** It has more time, also on the free
   plan. [`kotsubu/serve` does that for you](serve.md#cloudflare-workers).
-- **Or use the paid plan.** It allows 30 s by default. Then tell Kotsubu with [`cpuMs`](api.md#how-long-a-conversion-should-take) that it has more time, for
+- **Or use the paid plan.** It allows 30 s by default. Then tell Kotsubu with [`effort: "balanced"`](api.md#how-long-a-conversion-should-take) that it has more time, for
   smaller files.
 
 ## Long animations

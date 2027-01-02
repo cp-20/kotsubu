@@ -23,7 +23,7 @@ async function thumbnail(request: Request) {
     if (vector.action === "svg") {
         const mime: "image/svg+xml" = vector.contentType;
     }
-    const preferred = await optimize(request.body, { quality: 95, effort: "small", colors: "fine", lossless: true, cpuMs: Infinity });
+    const preferred = await optimize(request.body, { quality: 95, effort: "small", lossless: true });
     if (preferred.action === "encoded") {
         const frames: number = preferred.frames;
     } else {
@@ -43,9 +43,13 @@ await lite.warmUp({ format: "auto" });
 await lite.warmUp({ format: "avif" });
 // @ts-expect-error The pictures have their own sizes.
 await warmUp({ width: 9 });
-await lite.convert(new Uint8Array(), { accept: "image/webp", cpuMs: 50 });
-// @ts-expect-error The time is a number.
-await convert(new Uint8Array(), { cpuMs: "50ms" });
+await lite.convert(new Uint8Array(), { accept: "image/webp", effort: "balanced" });
+// @ts-expect-error The effort stands for the time.
+await convert(new Uint8Array(), { cpuMs: 50 });
+// @ts-expect-error The colors follow from the others.
+await convert(new Uint8Array(), { colors: "fine" });
+// @ts-expect-error It can only be left out.
+await convert(new Uint8Array(), { lossless: false });
 
 const bytes = new Uint8Array();
 const dimensions = await metadata(bytes, { height: 32 });
@@ -106,7 +110,7 @@ await metadata(bytes, { quality: 90 });
 // @ts-expect-error Each option only has its own values.
 await convert(bytes, { effort: "auto" });
 // @ts-expect-error They aren't for metadata either.
-await lite.metadata(bytes, { colors: "fine" });
+await lite.metadata(bytes, { effort: "small" });
 
 // Only the formats of these writers, and WebP without a format only if its writer is there
 const some = createKotsubu([readJpeg, writeWebp, writeJpeg]), someWebp: "webp" = (await some.convert(bytes)).format;

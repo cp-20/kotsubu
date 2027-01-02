@@ -34,7 +34,7 @@ async function ask(path, headers = { Accept: all }, method = "GET") {
 const picture = (site, url, more = "&w=300&q=75") => `${site}/_next/image?url=${url}${more}`;
 
 for (const [name, usual] of [["vinext", {}], ["opennext", { effort: "balanced", quality: 60 }]]) test(`pictures of ${name}`, async t => {
-    const ours = async (options, source = photo) => Buffer.from((await convert(source, { cpuMs: Infinity, width: 300, ...options, ...usual })).data);
+    const ours = async (options, source = photo) => Buffer.from((await convert(source, { effort: "balanced", width: 300, ...options, ...usual })).data);
     await t.test("each browser gets its format, and 75 is what nobody has chosen", async () => {
         for (const [accept, format] of [["image/webp,*/*", "webp"], ["*/*", "jpeg"]]) {
             const answer = await ask(picture(name, "photo.jpg"), { Accept: accept });
@@ -43,7 +43,7 @@ for (const [name, usual] of [["vinext", {}], ["opennext", { effort: "balanced", 
             assert.equal(answer.headers.get("Cache-Control"), "public, max-age=14400");
         }
         const answer = await ask(picture(name, "photo.jpg", "&w=300&q=40"), { Accept: "image/webp" });
-        assert.deepEqual(answer.data, Buffer.from((await convert(photo, { cpuMs: Infinity, width: 300, effort: "small", ...usual, accept: "image/webp", quality: 40 })).data));
+        assert.deepEqual(answer.data, Buffer.from((await convert(photo, { width: 300, effort: "small", ...usual, accept: "image/webp", quality: 40 })).data));
         assert.equal((await metadata((await ask(picture(name, "photo.jpg"))).data)).format, "avif");
         assert.equal((await metadata((await ask(picture(name, "film.gif", "&w=48&q=75"))).data)).frames, 4);
     });

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import * as full from "kotsubu";
+import * as given from "kotsubu";
 import * as lite from "kotsubu/lite";
 import * as threaded from "kotsubu/nodejs";
 import { flat, heic, movie, png, svg } from "./inputs.mjs";
 import { source } from "./memory-cases.mjs";
 import { pngScreens } from "./screens.mjs";
+import { widely } from "../native/test/wide.mjs";
+const full = widely(given);
 
 const bounds = { width: 17, height: 13 };
 const mime = format => format === "svg" ? "image/svg+xml" : "image/" + format;

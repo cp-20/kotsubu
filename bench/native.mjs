@@ -190,8 +190,8 @@ async function equal(p, lane) {
 
 const before = option("before"), old = step === "options" && before ? await kotsubu(before) : null;
 const settings = {
-    "webp/80": [{}, { effort: "fast" }, { effort: "small" }, { colors: "simple" }, { colors: "fine" }, { lossless: true }, { quality: "auto" }, { format: "auto", quality: "auto", accept: ["avif", "webp"] }], "webp/90": [{}, { effort: "fast" }, { effort: "small" }],
-    "jpeg/80": [{}, { effort: "fast" }, { effort: "small" }, { colors: "simple" }, { colors: "fine" }], "jpeg/90": [{}, { colors: "simple" }], "png/100": [{}, { effort: "fast" }, { effort: "small" }],
+    "webp/80": [{}, { effort: "small" }, { lossless: true }, { quality: "auto" }, { format: "auto", quality: "auto", accept: ["avif", "webp"] }], "webp/90": [{}, { effort: "small" }],
+    "jpeg/80": [{}, { effort: "small" }], "jpeg/90": [{}], "png/100": [{}, { effort: "small" }],
 };
 async function options(p) {
     const body = readFileSync(p.path), from = at("in"); writeFileSync(from, body);

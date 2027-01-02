@@ -19,10 +19,11 @@ import sharp from "sharp";
 import { compare } from "./loss.mjs";
 import { ownChance } from "./sources.mjs";
 import { meanSteps, waveSteps } from "./writers/vp8.mjs";
+import { wide } from "../wide.mjs";
 
 const [count = 16, seed = 1, first = 0] = process.argv.slice(2).map(Number), seconds = Number(process.env.SECONDS) || Infinity, wrong = (quality, { scene }) => process.env.WRONG ? (2 + Math.max(0.5, (100 - quality) / 10)) * (scene === "dark" ? 1 : -1) : 0;
 const load = async folder => (await import(pathToFileURL(resolve(folder, "node.mjs")))).convert;
-const convert = await load(process.env.DIST ?? new URL("../../../dist", import.meta.url).pathname), olds = process.env.OLD ? await Promise.all(process.env.OLD.split(":").map(load)) : [];
+const convert = wide(await load(process.env.DIST ?? new URL("../../../dist", import.meta.url).pathname)), olds = process.env.OLD ? await Promise.all(process.env.OLD.split(":").map(load)) : [];
 const temp = mkdtempSync(join(tmpdir(), "kotsubu-photos-"));
 const within = (v, low, high) => Math.min(high, Math.max(low, v));
 

@@ -80,7 +80,7 @@ passes on requests without a body. So only give it the addresses of your picture
   with a fast connection doesn't.
 - **Everybody else waits for 4 ms more per picture than without it,** before the smaller file comes: 12 to 13 ms instead of 8 to 9.
 - **If a picture takes too long, its original comes,** and the smaller one is ready for the next visitor. That is [`patience: "auto"`](serve.md#if-nobody-should-wait-long), and you can give a number.
-- **The pictures look a little different,** because each one is compressed again. Screenshots and drawings can lose some of their colors. [`quality`, `effort` and `colors`](api.md#options) are as for `convert`.
+- **The pictures look a little different,** because each one is compressed again. Screenshots and drawings can lose some of their colors. [`quality` and `effort`](api.md#options) are as for `convert`.
 - **No picture has more than 2048 pixels in one direction.** `width` and `height` change that.
 - **Whoever saves `photo.jpg` has an AVIF file with that name.** Some old programs can't open it.
 

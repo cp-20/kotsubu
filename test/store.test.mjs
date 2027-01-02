@@ -203,7 +203,7 @@ test("nothing stays that only some may see", async () => {
 
 test("another version, and other settings, never get an old file", async () => {
     const { ask, files } = website();
-    for (const more of [{}, { quality: 50 }, { width: 101 }, { effort: "small" }, { colors: "fine" }, { format: "png" }]) await ask({}, more);
+    for (const more of [{}, { quality: 50 }, { width: 101 }, { effort: "small" }, { effort: "fast" }, { format: "png" }]) await ask({}, more);
     assert.equal(files.size, 6);
     for (const key of files.keys()) assert(key.startsWith(`https://example.com/.kotsubu/${version}/`), key);
 });

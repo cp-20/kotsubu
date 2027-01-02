@@ -52,8 +52,8 @@ function weak(d, own) {
 
 const reference = "Both others make a picture smaller with a Lanczos filter, which is sharp and leaves halos. Kotsubu does the same for JPEG, WebP and AVIF, and takes averages for PNG and GIF. So the score (SSIMULACRA2) of a whole conversion depends on which way counts as right. The table has both.";
 /* ---- Options, and the version before ---- */
-const optionRows = [["webp/80", "quality=auto", 'WebP, no quality'], ["webp/80", "format=auto", 'accept with AVIF, no quality'], ["webp/80", "effort=fast", 'WebP, effort: "fast"'], ["webp/80", "effort=small", 'WebP, effort: "small"'], ["webp/80", "colors=fine", 'WebP, colors: "fine"'], ["webp/80", "lossless=true", "WebP, lossless: true", "photos"], ["webp/80", "lossless=true", "WebP, lossless: true", "screens"], ["jpeg/80", "effort=fast", 'JPEG, effort: "fast"'], ["jpeg/80", "effort=small", 'JPEG, effort: "small"'],
-    ["jpeg/80", "colors=fine", 'JPEG, colors: "fine"'], ["jpeg/90", "colors=simple", 'JPEG at quality 90, colors: "simple"'], ["png/100", "effort=fast", 'PNG, effort: "fast"'], ["png/100", "effort=small", 'PNG, effort: "small"']];
+const optionRows = [["webp/80", "quality=auto", 'WebP, no quality'], ["webp/80", "format=auto", 'accept with AVIF, no quality'], ["webp/80", "effort=small", 'WebP, effort: "small"'], ["webp/80", "lossless=true", "WebP, lossless: true", "photos"], ["webp/80", "lossless=true", "WebP, lossless: true", "screens"], ["jpeg/80", "effort=small", 'JPEG, effort: "small"'],
+    ["png/100", "effort=small", 'PNG, effort: "small"']];
 const changed = (list, key, i) => typical(list, p => p.changes[key]?.[i], v => v - 1);
 function options(d) {
     const of = kind => kind ? d.options.filter(p => rows.find(r => r.id === kind).kinds.includes(p.kind)) : d.options, heads = optionRows.filter(([key, what, , kind]) => kind !== "screens" && d.options.some(p => p.changes[`${key}/${what}`]));

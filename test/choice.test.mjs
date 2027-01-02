@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import { convert } from "kotsubu";
+import { convert as convertGiven } from "kotsubu";
 import { cases, frames, gradients, picture } from "./mixed.mjs";
 import { profileOf } from "./properties/files.mjs";
+import { wide } from "../native/test/wide.mjs";
+const convert = wide(convertGiven);
 
 /** The chunk with the pixels */
 function kind(file) {

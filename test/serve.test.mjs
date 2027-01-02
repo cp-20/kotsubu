@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { convert, metadata } from "kotsubu";
+import { convert as convertGiven, metadata } from "kotsubu";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import sharp from "sharp";
 import { kept } from "../dist/engine/kept.mjs";
@@ -22,6 +22,8 @@ import { memory, serve } from "../dist/serve.mjs";
 import { bundle, compatibilityDate, worker } from "../scripts/workerd.mjs";
 import { flatJpeg } from "./inputs.mjs";
 import { avif, size } from "../native/test/readers/writers/avif.mjs";
+import { wide } from "../native/test/wide.mjs";
+const convert = wide(convertGiven);
 
 const here = name => fileURLToPath(new URL(name, import.meta.url)), folder = mkdtempSync(join(tmpdir(), "kotsubu-serve-"));
 cpSync(here("../dist"), join(folder, "dist"), { recursive: true });
@@ -676,8 +678,8 @@ test("threads make the smallest file at once if nobody waits for it", async () =
 });
 
 test("sources stay for a second file, but only few", async () => {
-    const calls = [], make = kind => async (bytes, { effort, cpuMs }) => { calls.push(`${kind} ${effort} ${cpuMs}`); return { kind, data: new Uint8Array(kind === "first" ? 50 : bytes.length) }; };
-    const { make: first, find, improve } = later({ first: make("first"), second: make("second"), most: 100 }), ask = async (key, size, options = { format: "avif", cpuMs: Infinity }, want = true) => { await first(size.length ? size : new Uint8Array(size), { key, options, improve: want }); return find(key)?.mine; };
+    const calls = [], make = kind => async (bytes, { effort, _ }) => { calls.push(`${kind} ${effort} ${_?.cpuMs}`); return { kind, data: new Uint8Array(kind === "first" ? 50 : bytes.length) }; };
+    const { make: first, find, improve } = later({ first: make("first"), second: make("second"), most: 100 }), ask = async (key, size, options = { format: "avif", _: { cpuMs: Infinity } }, want = true) => { await first(size.length ? size : new Uint8Array(size), { key, options, improve: want }); return find(key)?.mine; };
     assert.deepEqual([await ask("a", 40), await ask("b", 60), await ask("c", 1)], [true, true, undefined], "there is room for 100 bytes");
     assert.deepEqual([find("a").mine, find("a").made.kind], [false, "first"], "only one has to ask for it");
     assert.equal((await improve("a")).data.length, 40);

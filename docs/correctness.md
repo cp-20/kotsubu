@@ -123,10 +123,9 @@ changes, one frame of the result can stay for several of them ([`spread`](../nat
 rules](../native/proofs/Spec/Results.lean) count:
 
 - **Smaller pictures** are weighted means of the source. The rules say which
-  weights are right, and limit the rounding error. With `effort: "fast"`, most
-  pictures get a shorter filter than these rules say, and some JPEG photos are
-  made from 6 × 6 samples of each block instead of 8 × 8. Tests compare both with
-  formulas.
+  weights are right, and limit the rounding error. The C code also has a shorter
+  filter for most pictures, and can make some JPEG photos from 6 × 6 samples of each block instead of 8 × 8.
+  No option of the package asks for that any more. Tests still compare both with formulas.
 - **PNG, and WebP at Q100 or with `lossless: true`,** have exactly these pixels. The color
   of a fully transparent pixel doesn't count.
 - **JPEG, and all other WebP files,** can differ from these pixels. That includes
@@ -156,17 +155,9 @@ rules](../native/proofs/Spec/Results.lean) count:
   and not pixels. An opaque still picture may follow [these
   planes](../native/proofs/Spec/LossPlanes.lean) instead of the pixels, also if the picture
   keeps its size. Next to strong colors, the two are different.
-  With `colors: "fine"`, photos in which many colors are too strong for a pixel follow their pixels.
   If a conversion runs out of memory, Kotsubu tries again in a way that needs less of it. Then the
   colors of a WebP file made from a JPEG photo can differ by more than the limits.
-- **With `effort: "balanced"` or `"small"`,** a file should keep the limits of its own
-  quality. **`"fast"` promises no limits for lossy files.** All public photos,
-  large photos and screenshots that we checked kept the limits of quality 70 (from
-  quality 70 on). That was before photos as lossy WebP got coarser steps. Small patterns with
-  strong colors in a JPEG file can lose much more.
-- **`colors: "simple"` for JPEG from quality 90 on** keeps the limits of quality 66.
-  Public pictures even kept those of their own quality. We counted this, and haven't
-  proven it.
+- **With each `effort`,** a file should keep the limits of its own quality.
 - **Each screen of an animated WebP file that doesn't have to be lossless** has to be
   right like a still picture. One screen can show parts of lossy and of lossless frames. In
   the lossy parts, 2 × 2 pixels share one color. In the others, each pixel has its own. So

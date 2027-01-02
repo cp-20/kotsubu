@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import { convert } from "kotsubu";
+import { convert as convertGiven } from "kotsubu";
 import { tiff } from "./inputs.mjs";
+import { wide } from "../native/test/wide.mjs";
+const convert = wide(convertGiven);
 
 const w = 320, h = 200;
 // Strong colors next to each other, which `colors: "fine"` reads again if they are mixed, and soft ones

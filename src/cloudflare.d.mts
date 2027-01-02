@@ -46,7 +46,7 @@ export function cloudflare(options?: ObjectOptions): { heavy(job: Job): Promise<
  * or rotate. Pictures never grow. Without `quality`, each one gets what it needs. With `request`, all visitors of a data center share its objects. Nothing stays in a cache.
  */
 export function imagesBinding(options?: ObjectOptions & { request?: Request }): ImagesBinding;
-export interface WebsiteOptions extends ObjectOptions, Pick<ConvertOptions, "quality" | "effort" | "colors"> {
+export interface WebsiteOptions extends ObjectOptions, Pick<ConvertOptions, "quality" | "effort"> {
     /** No picture gets more pixels than that in one direction. By default, both are 2048. */
     width?: number;
     height?: number;

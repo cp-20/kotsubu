@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import { convert, metadata, optimize, KotsubuError } from "kotsubu";
+import { convert as convertGiven, metadata, optimize as optimizeGiven, KotsubuError } from "kotsubu";
 import { movie } from "./inputs.mjs";
 import { enough } from "../src/engine/options.mjs";
+import { wide } from "../native/test/wide.mjs";
+const convert = wide(convertGiven), optimize = wide(optimizeGiven);
 
 // Smooth hills with some noise, or flat areas with a few sharp edges
 function pixels(width, height, noise, flat) {

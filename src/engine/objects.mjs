@@ -7,6 +7,7 @@ import { inLine } from "./line.mjs";
 import { long } from "./long.mjs";
 import all from "../parts/all.mjs";
 import { near } from "./near.mjs";
+import { nobodyChose } from "./options.mjs";
 import { opening, stepsOf } from "./steps.mjs";
 
 /** If a class can really start. Without the migration, it's only a class that the main module exports. */
@@ -140,8 +141,8 @@ export function anywhere(options = {}) {
             if (usable(options.objects ?? exports.Images)) return all.heavy(job);
             if (!said) console.warn("[kotsubu] This Worker converts pictures itself. On the free plan of Cloudflare, it has 10 ms of CPU time, and most pictures need more. Then visitors get an error instead. With a Durable Object, this limit doesn't count: https://github.com/cp-20/kotsubu/blob/main/docs/serve.md#cloudflare-workers");
             said = true;
-            const { cpuMs, ...others } = job.options;
-            return here(job.body, cpuMs === Infinity ? others : job.options, job.size);
+            // That is for an object, and there is none.
+            return here(job.body, nobodyChose(job.options) ? { ...job.options, effort: undefined, _: undefined } : job.options, job.size);
         },
     };
     platform.heavy.most = MOST_COMING_BYTES;

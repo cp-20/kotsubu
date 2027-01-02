@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import * as full from "kotsubu";
+import * as given from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { animated, apng, filtered, movie, png, stream, svg } from "./inputs.mjs";
 import { gifOf } from "./screens.mjs";
+import { widely } from "../native/test/wide.mjs";
 
-const invalid = error => error instanceof full.KotsubuError && error.code === "INVALID_OPTIONS";
+// Most of these are about all that the C functions can do. Callers only see a part of it.
+const full = widely(given);
+const invalid = error => error instanceof given.KotsubuError && error.code === "INVALID_OPTIONS";
 
 test("both entries validate options before taking a stream", async () => {
-    for (const api of [full, lite]) {
+    for (const api of [given, lite]) {
         const body = stream(movie());
         for (const call of [api.metadata, api.convert, api.optimize]) {
             for (const options of [null, false, [], "webp", 1, { crop: true }, { width: { value: 1 } }])
@@ -27,12 +30,13 @@ test("both entries validate options before taking a stream", async () => {
             for (const position of ["center", null, [0, 0], { x: 1.1 }, { y: -0.1 }, { x: NaN }, { x: "0" }, { x: null }, { x: 0, z: 0 }]) await assert.rejects(call(body, { width: 9, height: 9, fit: "cover", position }), invalid);
             await assert.rejects(call(body, { width: 9, height: 9, position: { x: 0 } }), invalid);
         }
-        for (const key of ["effort", "colors", "lossless"])
-            for (const value of ["", "Fast", "none", null, 0, 1, NaN, [], ["auto"], {}, Symbol("auto"), ...key === "lossless" ? ["true", "near"] : [true, false]])
+        for (const key of ["effort", "lossless"])
+            for (const value of ["", "Fast", "none", "auto", null, 0, 1, NaN, false, [], ["fast"], {}, Symbol("auto"), key === "lossless" ? "true" : true])
                 for (const call of [api.convert, api.optimize]) await assert.rejects(call(body, { [key]: value }), invalid);
-        for (const cpuMs of [0, -1, -Infinity, NaN, "10", null, true, 10n, {}])
-            for (const call of [api.convert, api.optimize]) await assert.rejects(call(body, { cpuMs }), invalid);
-        for (const options of [{ format: "webp" }, { cpuMs: 10 }, { quality: 90 }, { effort: "balanced" }, { colors: "auto" }, { lossless: "auto" }])
+        // Until 0.20.0, there were more options. Whoever still has them reads what to write instead.
+        for (const [options, message] of [[{ cpuMs: 50 }, /cpuMs is gone.*effort: "balanced" or "small"/], [{ cpuMs: undefined }, /cpuMs is gone/], [{ colors: "fine" }, /colors is gone.*effort/], [{ lossless: false }, /lossless can only be true.*effort/], [{ lossless: "auto" }, /lossless can only be true/], [{ effort: "high" }, /"fast", "balanced" or "small"/]])
+            for (const call of [api.convert, api.optimize]) await assert.rejects(call(body, options), error => invalid(error) && message.test(error.message));
+        for (const options of [{ format: "webp" }, { quality: 90 }, { effort: "balanced" }, { lossless: true }])
             await assert.rejects(api.metadata(body, options), invalid);
         for (const format of ["svg", "jpg", "PNG", "", null, 1])
             await assert.rejects(api.convert(body, { format }), invalid);
@@ -45,10 +49,10 @@ test("both entries validate options before taking a stream", async () => {
 test("all own keys count, even on an object without a prototype", async () => {
     const file = png();
     for (const options of [{ [Symbol("crop")]: 1 }, Object.defineProperty({}, "widht", { value: 2 })])
-        await assert.rejects(full.convert(file, options), invalid);
+        await assert.rejects(given.convert(file, options), invalid);
     const options = Object.create(null);
     Object.defineProperty(options, "width", { value: 12 });
-    assert.equal((await full.convert(file, options)).width, 12);
+    assert.equal((await given.convert(file, options)).width, 12);
 });
 
 test("valid bounds include both ends, either side on its own and very thin images", async () => {
@@ -93,6 +97,25 @@ test("without the options that choose between ways, each has its default", async
         assert.deepEqual(await run(defaults), usual);
         for (const key in defaults) assert.deepEqual(await run({ [key]: undefined }), usual);
     }
+});
+
+test("each effort stands for a search of the C functions and a time", async () => {
+    // A photo that is AVIF or WebP by the time, and a source that is repacked with more of it
+    const some = Buffer.alloc(3 * 640 * 480).map((_, i) => 128 + 90 * Math.sin(i % 1920 / 90) * Math.cos(i / 1920 / 40) + i * 7919 % 13), photo = await sharp(some, { raw: { width: 640, height: 480, channels: 3 } }).jpeg({ quality: 60 }).toBuffer();
+    const accept = "image/avif,image/webp", sizes = {}, right = { fast: { effort: "balanced", cpuMs: 10 }, balanced: { effort: "balanced", cpuMs: Infinity }, small: { effort: "small", cpuMs: Infinity } };
+    for (const [file, options] of [[photo, { accept, width: 460, quality: 80 }], [photo, { format: "avif", width: 200 }], [png(73, 47, true), { format: "png" }], [png(73, 47, true), { lossless: true }], [movie(), { accept }], [svg, {}]]) {
+        for (const effort in right) {
+            const { data, format } = await given.convert(file, { ...options, effort });
+            assert.deepEqual(data, (await full.convert(file, { ...options, ...right[effort] })).data, `${effort} ${JSON.stringify(options)}`);
+            if (options.quality) sizes[effort] = [format, data.length];
+        }
+        // Without an effort, it's the first one.
+        const usual = (await given.convert(file, options)).data;
+        for (const effort of [undefined, "fast"]) assert.deepEqual((await given.convert(file, { ...options, effort })).data, usual);
+        assert.deepEqual(usual, (await full.convert(file, options)).data);
+    }
+    assert.deepEqual(Object.values(sizes).map(([format]) => format), ["webp", "avif", "avif"]);
+    assert(sizes.small[1] < sizes.balanced[1]);
 });
 
 /** The names of the chunks with pixels, also those in the frames of an animation */

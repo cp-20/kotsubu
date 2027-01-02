@@ -33,8 +33,7 @@ const others = process.argv.slice(3).filter(a => /^\w[\w.-]*=/.test(a)).map(a =>
 
 // As the README recommends it. The other package has nothing like warmUp().
 const kotsubu = from => `import { convert, warmUp } from ${JSON.stringify(from)};\nawait warmUp();\nexport const transform = (image, { height, format, ...options }) =>
-    format === "webp-fast" ? convert(image, { ...options, height, format: "webp", effort: "fast" })
-    : format === "auto" ? convert(image, { ...options, height, format, accept: ["avif", "webp"] }) : convert(image, { ...options, height, format });`;
+    format === "auto" ? convert(image, { ...options, height, format, accept: ["avif", "webp"] }) : convert(image, { ...options, height, format });`;
 const codes = {
     k: kotsubu("kotsubu"),
     ...Object.fromEntries(others.map(([name, folder]) => [name, kotsubu(resolve(folder, "worker.mjs"))])),
@@ -168,8 +167,8 @@ async function times(list, tables) {
         writes an AVIF file, or converts another picture in between if `alone`. */
     async function both(p, format, width, most, alone = false) {
         const body = readFileSync(p.path), result = {}, taken = {}, rounds = smoke ? 2 : most, auto = format === "auto";
-        const ours = await running.k.convert(body, target(format === "webp-fast" ? "webp" : format, width), warm);
-        const size = await sizeOf(p, width, ours), path = target(format, width), theirs = auto ? `avif/${avifLike}/${size}` : `${format.replace("-fast", "")}/${format.startsWith("webp") && !moving.includes(p.group) ? webpLike : 80}/${size}`;
+        const ours = await running.k.convert(body, target(format, width), warm);
+        const size = await sizeOf(p, width, ours), path = target(format, width), theirs = auto ? `avif/${avifLike}/${size}` : `${format}/${format === "webp" && !moving.includes(p.group) ? webpLike : 80}/${size}`;
         if (alone) result.o = { error: "NOT ASKED" };
         for (let n = 0; n < rounds; n++) for (const id of engines.length > 2 ? engines.map((_, i) => engines[(i + n) % engines.length]) : n % 2 ? engines.toReversed() : engines) {
             const mine = taken[id] ??= [], last = mine.at(-1) ?? 0;
@@ -192,7 +191,6 @@ async function times(list, tables) {
         const row = {};
         for (const width of widths) row[width] = await both(p, "webp", width, 9);
         if (!others.length) {
-            row[360].fast = (await both(p, "webp-fast", 360, 7)).k;
             // The other package writes AVIF files only as still pictures. Ours can be animations.
             const { k, o } = await both(p, "auto", 360, 7, moving.includes(p.group));
             row[360].auto = k; if (!moving.includes(p.group)) row[360].avif = o;

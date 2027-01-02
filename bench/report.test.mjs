@@ -185,7 +185,7 @@ test("numbers of made-up results", async () => {
         assert.equal(row("files", "JPEG"), "JPEGphotos80%59%100%120%−20%");
         assert.equal(row("files", "GIF"), "GIFrecordings50%100%−50%");
         assert(all(".bar, .race div").every(i => { const v = Number(i.style.getPropertyValue("--v") || 0); return v >= 0 && v <= 1; }), "each bar is between nothing and all");
-        assert.match(document.body.textContent, /50% of the pictures fit into the free plan.*With another, 25% fit.*With effort: "fast", 75% fit/s);
+        assert.match(document.body.textContent, /50% of the pictures fit into the free plan.*With another, 25% fit/s);
         assert.match(text(".cons"), /The Worker takes longer to start.*314 ms instead of 204 ms/);
         assert.doesNotMatch(text(".cons"), /AVIF|refuses/);
         assert.equal(all(".pairs").length, 0);

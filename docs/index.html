@@ -166,7 +166,7 @@ async function take(chosen) {
     file = chosen; say.textContent = "One moment"; drop.classList.add("busy");
     let answer;
     try {
-        const { convert } = await import(kotsubu), options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
+        const { convert } = await import(kotsubu), options = { width: 1600, height: 1600, accept: "image/avif,image/webp", effort: "balanced" };
         // The first time has the start of the threads and modules, too. The second one is what it takes from then on.
         await convert(chosen, options); const began = performance.now(), made = await convert(chosen, options);
         answer = { ...made, took: performance.now() - began };

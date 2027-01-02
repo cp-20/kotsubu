@@ -1,18 +1,19 @@
 import { SURE_BYTES } from "../errors.mjs";
+import { nobodyChose } from "./options.mjs";
 
 /**
  * The first visitor shouldn't wait for the smallest file. Only the search for a small AVIF file takes long, about ten times as long as the usual one for a
  * still picture. So that one comes later, when nobody waits. All other files are small at once, and so are those from GIF animations, where it
  * hardly takes longer. One `frame` of them is a still picture.
  */
-const waits = (bytes, { format, accept, effort, frame }) => effort === undefined && (format === "avif" || !!accept?.includes("avif")) && (bytes[0] !== 0x47 || frame !== undefined);
+const waits = (bytes, { format, accept, frame }) => (format === "avif" || !!accept?.includes("avif")) && (bytes[0] !== 0x47 || frame !== undefined);
 // A large picture could take many seconds, and nobody else would get one from the same thread meanwhile. With so many, files with up to 1.5 megapixels get the whole search.
 const MOST_MS = 2000;
 // So long a source stays at most. Whoever asks for the second file does it right after the first one, and doesn't wait longer, as Cloudflare ends a Worker 30 s after its answer.
 const KEEP_MS = 30_000;
 
 /** The options for the smallest file, when nobody waits */
-export const smallest = options => ({ ...options, effort: "small", cpuMs: Math.min(options.cpuMs ?? MOST_MS, MOST_MS) });
+export const smallest = options => ({ ...options, effort: "small", _: { cpuMs: MOST_MS } });
 /** How many bytes are in there. Counted each time, so that only what is really there counts. */
 export const held = stock => { let sum = 0; for (const { size, bytes, made } of stock) sum += size ?? bytes?.length ?? made.data.length; return sum; };
 
@@ -30,7 +31,7 @@ export function later({ first, second, most, stock = new Set() }) {
     return {
         /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. It's `unfinished` if there is only no room for that now. */
         async make(source, { key, options, improve }) {
-            const two = waits(source.head ?? source, options), settings = { ...options, effort: options.effort ?? (two ? "balanced" : "small") }, fits = size => size <= SURE_BYTES && held(stock) + size <= most;
+            const open = nobodyChose(options), two = open && waits(source.head ?? source, options), settings = { ...options, ...open && { effort: two ? "balanced" : "small" } }, fits = size => size <= SURE_BYTES && held(stock) + size <= most;
             const one = { options, since: Date.now() };
             clean();
             // A source that is still coming has to know before its first bytes go. Its place is taken from now on.

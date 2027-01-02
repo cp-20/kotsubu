@@ -3,8 +3,10 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { convert } from "../../../dist/lite-node.mjs";
+import { convert as convertGiven } from "../../../dist/lite-node.mjs";
 import { chance, gifFile, movie, pngFile } from "./sources.mjs";
+import { wide } from "../wide.mjs";
+const convert = wide(convertGiven);
 
 const [count = 1500, first = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, show = build + "native/lake/bin/show", folder = build + "readers/results";

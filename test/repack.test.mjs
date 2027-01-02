@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
-import { convert, metadata, optimize } from "kotsubu";
+import { convert, metadata, optimize as optimizeGiven } from "kotsubu";
 import { optimize as optimizeToWebp } from "kotsubu/webp";
 import { all as profiles, profileIn, profileWith, same as srgb, saysSame, withoutProfile, withProfile } from "./properties/profiles.mjs";
+import { wide } from "../native/test/wide.mjs";
+const optimize = wide(optimizeGiven);
 
 /** A picture with areas, lines and some noise. Its pixels are always the same. */
 function picture(width, height, noise = 24) {

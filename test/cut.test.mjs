@@ -40,7 +40,7 @@ for (const kind in files) test(`a part of a picture is the same as a file with o
         // The smaller file may not lose anything again.
         if (side(p.a, p.b, across, down) !== p.a || side(p.b, p.a, down, across) !== p.b) continue;
         // The time depends on the length of the file, so there has to be enough of it.
-        const options = { width, height, dpr, fit: "cover", cpuMs: Infinity, ...one([{ format: "png" }, { format: "webp" }, { format: "webp", quality: 80 }, { format: "webp", lossless: true }, { format: "jpeg" }]) };
+        const options = { width, height, dpr, fit: "cover", effort: "balanced", ...one([{ format: "png" }, { format: "webp" }, { format: "webp", quality: 80 }, { format: "webp", lossless: true }, { format: "jpeg" }]) };
         const about = `round ${i}: ${w} × ${h}, orientation ${o}, ${JSON.stringify({ ...options, position })}, part ${JSON.stringify(p)}`;
         const whole = await files[kind](pixels, w, h, o), only = await files[kind](cut(pixels, w, p), p.w, p.h, o);
         const got = await convert(whole, { ...options, ...position && { position } }), right = await convert(only, options);
@@ -87,7 +87,7 @@ for (const kind in moving) test(`a part of an animation is the same as a file wi
         made.frames[0].gone = 0;
         const x = one([0, .5, 1, some(1001) / 1000]), y = one([0, .5, 1, some(1001) / 1000]), width = 1 + some(w + 9), height = 1 + some(h + 9), p = partOf(w, h, width, height, Math.round(65536 * x) / 65536, Math.round(65536 * y) / 65536, 1);
         if (side(p.a, p.b, width, height) !== p.a || side(p.b, p.a, height, width) !== p.b) continue;
-        const about = `round ${i}: ${count} frames of ${w} × ${h} to ${width} × ${height} at ${x}, ${y}: ${JSON.stringify(p)}`, options = { width, height, fit: "cover", format: "webp", lossless: true, cpuMs: Infinity };
+        const about = `round ${i}: ${count} frames of ${w} × ${h} to ${width} × ${height} at ${x}, ${y}: ${JSON.stringify(p)}`, options = { width, height, fit: "cover", format: "webp", lossless: true, effort: "balanced" };
         const only = pngFile({ w: p.w, h: p.h, plays: 1, frames: screensOf(made, kind === "gif").map((pixels, k) => ({ x: 0, y: 0, w: p.w, h: p.h, pixels: cut(pixels, w, p), delay: made.frames[k].delay, unit: 100, gone: 0, blend: 0 })) });
         const source = await moving[kind](made), got = await convert(source, { ...options, position: { x, y } }), right = await convert(only, options);
         assert.equal(`${got.width} × ${got.height}`, `${Math.min(p.a, width)} × ${Math.min(p.b, height)}`, about);
@@ -169,8 +169,8 @@ const furthest = (a, b) => a.reduce((most, v, i) => Math.max(most, Math.abs(v - 
 // The module for AVIF gives the whole frames.
 test("a part of an AVIF animation", async () => {
     const random = ownChance(SEED, "cut moving avif"), [w, h] = [96, 54], made = many(4, () => draw(random, w, h).map((v, i) => i % 4 === 3 ? 255 : v));
-    const source = (await convert(pngFile({ w, h, plays: 1, frames: made.map(pixels => ({ x: 0, y: 0, w, h, pixels, delay: 5, unit: 100, gone: 0, blend: 0 })) }), { format: "avif", cpuMs: Infinity })).data;
-    const lossless = { format: "webp", lossless: true, cpuMs: Infinity }, whole = await frames((await convert(source, lossless)).data);
+    const source = (await convert(pngFile({ w, h, plays: 1, frames: made.map(pixels => ({ x: 0, y: 0, w, h, pixels, delay: 5, unit: 100, gone: 0, blend: 0 })) }), { format: "avif", effort: "balanced" })).data;
+    const lossless = { format: "webp", lossless: true, effort: "balanced" }, whole = await frames((await convert(source, lossless)).data);
     assert.equal(whole.all.length, 4);
     for (const [x, y] of [[0, 0], [1, 1], [0.25, 0.5]]) for (const [a, b] of [[54, 54], [96, 30]]) {
         const options = { width: a, height: b, fit: "cover", position: { x, y } }, part = { x: Math.floor((w - a) * x + 0.5), y: Math.floor((h - b) * y + 0.5), w: a, h: b };
@@ -183,7 +183,7 @@ test("a part of an AVIF animation", async () => {
         const right = await frames((await convert(only, { width: a / 2, height: b / 2, ...lossless })).data);
         small.all.forEach((screen, k) => assert(furthest(screen, right.all[k]) <= 1, `${furthest(screen, right.all[k])}, smaller frame ${k} at ${x}, ${y}`));
         for (const format of ["avif", "webp"]) {
-            const { width, height, frames: count } = await convert(source, { ...options, format, cpuMs: Infinity });
+            const { width, height, frames: count } = await convert(source, { ...options, format, effort: "balanced" });
             assert.deepEqual([width, height, count], [a, b, 4], format);
         }
     }

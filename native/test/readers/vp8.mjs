@@ -9,10 +9,12 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
-import { convert } from "../../../dist/lite-node.mjs";
+import { convert as convertGiven } from "../../../dist/lite-node.mjs";
 import * as libwebp from "./libwebp.mjs";
 import { check, defined, each, encoded, ffmpegStills, finish, ours, oursMoving, reason } from "./programs.mjs";
 import { many, pngFile } from "./sources.mjs";
+import { wide } from "../wide.mjs";
+const convert = wide(convertGiven);
 import { columns, filled, frame, join, meanSteps, modes, random, randomFrame, rareFrame, rows, segments, smallModes, stepsOf, strongFrame,
     tokenOf, tokens, waveSteps, webp, write, writePartitions, writePlain, zigzag } from "./writers/vp8.mjs";
 
