@@ -1,5 +1,5 @@
 // kotsubu/browser in real browsers, without and with bundlers. They need some packages of others and a browser, so this isn't a part of `npm test`.
-// node scripts/test-browser.mjs [--newest] [chromium|firefox|webkit] [plain|cdn|csp|esbuild|webpack|vite|vite-dev]...
+// node scripts/test-browser.mjs [--newest] [chromium|firefox|webkit|safari] [plain|cdn|csp|esbuild|webpack|vite|vite-dev]...
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,12 +8,13 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { convert } from "kotsubu";
 import { phone, png } from "../test/inputs.mjs";
 
 /** Nothing newer than this gets installed, also not what these packages need. --newest takes whatever there is now. */
 const day = "2027-01-02", packages = { playwright: "1.66.1", esbuild: "0.28.2", vite: "8.4.6", webpack: "5.114.5", "webpack-cli": "8.0.0" };
-const given = process.argv.slice(2), newest = given.includes("--newest"), which = given.find(name => /^(?:chromium|firefox|webkit)$/.test(name)) ?? "chromium", names = given.filter(name => name !== "--newest" && name !== which);
+const given = process.argv.slice(2), newest = given.includes("--newest"), which = given.find(name => /^(?:chromium|firefox|webkit|safari)$/.test(name)) ?? "chromium", names = given.filter(name => name !== "--newest" && name !== which);
 const root = mkdtempSync(join(tmpdir(), "kotsubu-browser-")), run = (...command) => execFileSync("npx", command, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], timeout: 300_000 });
 const write = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
 const ends = [];
@@ -22,22 +23,31 @@ process.on("exit", () => { for (const end of ends) end(); rmSync(root, { recursi
 const pack = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", root], { encoding: "utf8" }))[0].filename;
 write("package.json", JSON.stringify({ private: true, type: "module", dependencies: { ...newest ? Object.fromEntries(Object.keys(packages).map(name => [name, "latest"])) : packages, kotsubu: "file:" + pack } }));
 execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", ...newest ? [] : ["--before", day]], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
-if (!process.env.CHANNEL) run("playwright", "install", ...which === "chromium" ? ["--only-shell"] : [], which);
+if (!process.env.CHANNEL && which !== "safari") run("playwright", "install", ...which === "chromium" ? ["--only-shell"] : [], which);
 
 const photo = phone(), options = { width: 300 }, drawing = png(300, 200, true), sum = bytes => createHash("sha256").update(bytes).digest("hex");
 const right = { photo: sum((await convert(photo, options)).data), drawing: sum((await convert(drawing, { format: "avif" })).data), error: await convert(new Uint8Array(20)).catch(error => error.code) };
 const page = from => `import { convert, KotsubuError } from ${JSON.stringify(from)};
 const sum = async bytes => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(one => one.toString(16).padStart(2, "0")).join("");
+let threads = 0;
+window.Worker = class extends Worker {
+    constructor(...all) {
+        super(...all);
+        this.addEventListener("message", ({ data }) => { if (data.ready) threads++; });
+    }
+};
 window.results = async () => {
     const [photo, drawing] = await Promise.all(["photo.heic", "drawing.png"].map(async name => (await fetch("/" + name)).blob()));
     let longest = 0, last = performance.now();
     const clock = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 1);
     const all = [await convert(photo, ${JSON.stringify(options)}), await convert(drawing, { format: "avif" })];
     clearInterval(clock);
-    return { photo: await sum(all[0].data), drawing: await sum(all[1].data), error: await convert(new Uint8Array(20)).catch(error => error instanceof KotsubuError && error.code), longest };
+    return { photo: await sum(all[0].data), drawing: await sum(all[1].data), error: await convert(new Uint8Array(20)).catch(error => error instanceof KotsubuError && error.code), longest, threads };
 };`;
 const html = file => `<!doctype html><meta charset="utf-8"><title>Kotsubu</title><script type="module" src="${file}"></script>`;
 write("main.js", page("kotsubu/browser"));
+// Bundlers take the same one for this name.
+write("short.js", page("kotsubu"));
 for (const folder of ["public", "plain", "cdn", "esbuild", "webpack"]) { write(folder + "/photo.heic", photo); write(folder + "/drawing.png", drawing); }
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".heic": "image/heic", ".png": "image/png" };
@@ -77,12 +87,12 @@ const cases = {
         return site("webpack");
     },
     vite() {
-        write("index.html", html("/main.js"));
+        write("index.html", html("/short.js"));
         run("vite", "build", "--outDir", "vite", "--logLevel", "warn");
         return site("vite");
     },
     "vite-dev": () => new Promise((done, failed) => {
-        write("index.html", html("/main.js"));
+        write("index.html", html("/short.js"));
         const own = spawn("npx", ["vite", "--host", "127.0.0.1"], { cwd: root, detached: true, env: { ...process.env, NO_COLOR: "1" } });
         ends.push(() => { try { process.kill(-own.pid, "SIGKILL"); } catch {} });
         let said = "";
@@ -91,21 +101,52 @@ const cases = {
     }),
 };
 
-const browser = await createRequire(join(root, "package.json"))("playwright")[which].launch({ channel: process.env.CHANNEL });
-ends.push(() => browser.close());
-console.log(`${which} ${browser.version()}`);
+/** Opens a page in one of the browsers that Playwright brings, and gives its results. */
+async function byPlaywright() {
+    const browser = await createRequire(join(root, "package.json"))("playwright")[which].launch({ channel: process.env.CHANNEL });
+    ends.push(() => browser.close());
+    return [browser.version(), async (address, said) => {
+        const tab = await browser.newPage();
+        tab.on("pageerror", error => said.push(String(error))).on("console", message => said.push(message.text())).on("response", answer => answer.status() > 399 && said.push(`${answer.status()} ${answer.url()}`));
+        await tab.goto(address);
+        await tab.waitForFunction("window.results", null, { timeout: 30_000 });
+        const got = await tab.evaluate(() => window.results());
+        await tab.close();
+        return got;
+    }];
+}
+/** The same in the real Safari, on a Mac where somebody has called `sudo safaridriver --enable` */
+async function bySafari() {
+    const driver = spawn("safaridriver", ["-p", "4444"], { stdio: "ignore" });
+    ends.push(() => driver.kill());
+    // It takes some seconds until it answers.
+    for (let left = 60; !await fetch("http://127.0.0.1:4444/status").catch(() => false); left--) {
+        assert(left, "safaridriver doesn't answer.");
+        await sleep(500);
+    }
+    async function ask(path, body) {
+        const answer = await fetch("http://127.0.0.1:4444/session" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(400_000) }), { value } = await answer.json();
+        if (!answer.ok) throw new Error(JSON.stringify(value));
+        return value;
+    }
+    const { sessionId, capabilities } = await ask("", { capabilities: { alwaysMatch: { browserName: "safari" } } });
+    await ask(`/${sessionId}/timeouts`, { script: 120_000 });
+    return [capabilities.browserVersion, async address => {
+        await ask(`/${sessionId}/url`, { url: address });
+        const got = await ask(`/${sessionId}/execute/async`, { args: [], script: "const done = arguments[0], go = () => window.results ? window.results().then(done, error => done({ failed: String(error) })) : setTimeout(go, 50); go();" });
+        if (got.failed) throw new Error(got.failed);
+        return got;
+    }];
+}
+
+const [version, results] = await (which === "safari" ? bySafari : byPlaywright)();
+console.log(`${which} ${version}`);
 for (const name of names.length ? names : Object.keys(cases)) {
     assert(cases[name], `${name} is none of ${Object.keys(cases).join(", ")}.`);
-    const address = await cases[name](), tab = await browser.newPage(), said = [];
-    tab.on("pageerror", error => said.push(String(error))).on("console", message => said.push(message.text())).on("response", answer => answer.status() > 399 && said.push(`${answer.status()} ${answer.url()}`));
-    await tab.goto(address);
-    await tab.waitForFunction("window.results", null, { timeout: 30_000 });
-    const { longest, ...got } = await tab.evaluate(() => Promise.race([window.results(), new Promise((_, failed) => setTimeout(failed, 60_000, new Error("No result")))])).catch(error => { throw new Error(`${name}: ${error.message}\n${said.join("\n")}`); });
+    const said = [], { longest, threads, ...got } = await Promise.race([cases[name]().then(address => results(address, said)), sleep(120_000).then(() => { throw new Error("no result"); })]).catch(error => { throw new Error(`${name}: ${error.message}\n${said.join("\n")}`); });
     assert.deepEqual(got, right, `${name}\n${said.join("\n")}`);
-    // Where nothing forbids them, it's the threads that work. WebKit tells nobody about threads that come from a Blob.
-    const threads = tab.workers().length;
-    if (name === "csp") assert.equal(threads, 0); else if (which !== "webkit") assert(threads > 0, `${name}: no threads\n${said.join("\n")}`);
+    // Where nothing forbids them, it's the threads that work.
+    assert(name === "csp" ? !threads : threads, `${name}: ${threads} threads\n${said.join("\n")}`);
     console.log(`${name} passed with ${threads} threads. The page stood still for ${longest.toFixed(0)} ms at most.`);
-    await tab.close();
 }
 process.exit();

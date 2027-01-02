@@ -87,6 +87,25 @@ jobs:
       # The versions are fixed. newest.yml tries the newest ones.
       - run: npm run test:sites -- ${{ matrix.site }}
 
+  # The WebKit of Playwright knows instructions that Safari doesn't know, so only a Mac shows whether a page works there.
+  browser:
+    name: "Web page in ${{ matrix.browser == 'safari' && 'Safari' || 'Chromium' }}"
+    needs: build
+    runs-on: ${{ matrix.browser == 'safari' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, safari]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - if: ${{ matrix.browser == 'safari' }}
+        run: sudo safaridriver --enable
+      - run: npm run test:browser -- ${{ matrix.browser }}
+
   simd:
     name: "Native code: simd"
     needs: build
