@@ -3,7 +3,7 @@
 [API](api.md) · [Performance](../bench/README.md) · [What is
 proven](correctness.md)
 
-**With [`kotsubu/serve`](serve.md), you don't need to know this:** it makes large pictures on the free plan, too, because it
+**With [`new Kotsubu(cloudflare())`](cloudflare.md), you don't need to know this:** it makes large pictures on the free plan, too, because it
 sends them to a [Durable Object](#large-pictures-on-the-free-plan). This page is for everybody who calls `convert` in a Worker.
 
 Workers Free allows [10 ms of CPU
@@ -57,7 +57,7 @@ the server. So look at the CPU times of your own Worker.
 - **Look at the size first.** A Worker can send the original, or a placeholder,
   for files that won't fit. The number of bytes is a good measure for photos.
 - **Convert them in a Durable Object.** It has more time, also on the free
-  plan. [`kotsubu/serve` does that for you](serve.md#cloudflare-workers).
+  plan. [`cloudflare()` does that for you](cloudflare.md).
 - **Or use the paid plan.** It allows 30 s by default. Then tell Kotsubu with [`effort: "balanced"`](api.md#how-long-a-conversion-should-take) that it has more time, for
   smaller files.
 
@@ -90,7 +90,7 @@ const { data, contentType } = await convert(input, { width: 360 });
 [Cloudflare's
 limits](https://developers.cloudflare.com/durable-objects/platform/limits/) give
 a Durable Object 30 s of CPU time for each request, and don't name less for
-Workers Free. [`kotsubu/cloudflare`](serve.md#cloudflare-workers) makes all pictures there. On 2027-01-01, we sent it 95 requests in Tokyo, with a free account. Every one got a
+Workers Free. [`cloudflare()`](cloudflare.md) makes all pictures there. On 2027-01-01, we sent it 95 requests in Tokyo, with a free account. Every one got a
 picture, and no Worker or object that we have a log of took too long. These are from 1,000 pixels and `accept`:
 
 | Source | CPU time of the object | CPU time of the Worker |
@@ -112,7 +112,7 @@ picture, and no Worker or object that we have a log of took too long. These are 
   pictures took at most 1.2 s in four more tries each.
 - **11 requests got the picture as it was.** All of them were within half a minute after the same upload of the Worker, when some of Cloudflare's servers didn't
   know it yet. We have no message of these errors.
-- **Cloudflare only promises the cache for a domain of your own.** On `workers.dev`, pictures stayed there when we tried it on 2027-01-02, but don't count on it. [Workers Cache](serve.md#workers-cache) works on both.
+- **Cloudflare only promises the cache for a domain of your own.** On `workers.dev`, pictures stayed there when we tried it on 2027-01-02, but don't count on it. [Shared results](cloudflare.md#visitors-from-many-cities) work on both.
 
 **A photo with 200 megapixels became an AVIF file in 2.5 s, also on the free plan.** On 2027-01-02, we sent 12 more requests to the [Worker of the README](../README.md#in-a-cloudflare-worker) with version
 0.16.0, one after another, from two minutes after the upload on. The sources were files that belong to the Worker, except for the last one:

@@ -45,18 +45,20 @@ try {
         import * as lite from "kotsubu/lite";
         import * as webpOnly from "kotsubu/webp";
         import * as avifOnly from "kotsubu/avif";
-        import { createKotsubu, KotsubuError } from "kotsubu/custom";
+        import { Kotsubu, KotsubuError } from "kotsubu/custom";
+        import { node } from "kotsubu/node";
         import png from "kotsubu/read/png";
         import webp from "kotsubu/write/webp";
         const { convert, metadata } = full;
-        const names = ["KotsubuError", "MAX_INPUT_BYTES", "accepted", "convert", "metadata", "optimize", "warmUp"];
+        const names = ["Kotsubu", "KotsubuError", "MAX_INPUT_BYTES", "accepted", "convert", "metadata", "optimize", "warmUp"];
         for (const entry of [full, lite, webpOnly, avifOnly]) {
             // A placeholder is a WebP file.
             assert.deepEqual(Object.keys(entry).sort(), entry === avifOnly ? names : [...names, "placeholder"].sort());
             assert.equal(entry.MAX_INPUT_BYTES, 33554432);
             assert.equal(entry.KotsubuError, KotsubuError);
         }
-        assert.deepEqual(await createKotsubu([png, webp]).convert(read("input.png")), await full.convert(read("input.png")));
+        assert.deepEqual(await new Kotsubu({ formats: [png, webp] }).convert(read("input.png")), await full.convert(read("input.png")));
+        assert.deepEqual(await new full.Kotsubu(node()).convert(read("input.png")), await full.convert(read("input.png")));
         assert.equal((await metadata(read("thumb.webp"))).width, 256);
         assert.equal((await lite.convert(read("input.gif"))).frames, 3);
         assert.equal((await convert(read("input.svg"))).format, "webp");
@@ -118,11 +120,11 @@ try {
     assert.equal(await refuse(convert, metadata, movie()), undefined);
     assert.equal((await refuse(convert, metadata, Buffer.concat([movie(), Buffer.alloc(200_000)]))).status, 413);
 
-    // The servers of the READMEs and of docs/serve.md, as they are there, only with another address of the source
+    // The servers of the READMEs and of the other documents, as they are there, only with another address of the originals
     const photo = png(900, 600), origin = createServer((request, response) => response.writeHead(200, { "Content-Type": "image/png", "Content-Length": photo.length }).end(photo));
     await new Promise(done => origin.listen(0, "127.0.0.1", done));
     const from = `http://127.0.0.1:${origin.address().port}`, block = (file, heading, language) => {
-        const code = readFileSync(file, "utf8").split(`\n${heading}\n`)[1]?.split(/\n##+ /)[0].split("```" + language + "\n")[1]?.split("```")[0];
+        const text = readFileSync(file, "utf8"), code = (heading ? text.split(`\n${heading}\n`)[1] : text)?.split(/\n##+ /)[0].split("```" + language + "\n")[1]?.split("```")[0];
         assert(code, `${file} has no example in ${language} below "${heading}"`);
         return code.replaceAll("https://example.com", from);
     };
@@ -139,7 +141,7 @@ try {
         }
     };
     try {
-        for (const [file, heading] of [["README.md", "### In a Cloudflare Worker"], ["README.ja.md", "### Cloudflare Workersで"], ["docs/serve.md", "## Cloudflare Workers"]]) {
+        for (const [file, heading] of [["README.md", "### In a Cloudflare Worker"], ["README.ja.md", "### Cloudflare Workersで"], ["docs/cloudflare.md"]]) {
             const { main, migrations: [{ new_sqlite_classes: classes }] } = JSON.parse(block(file, heading, "json"));
             writeFileSync(join(cwd, main), block(file, heading, "js"));
             const app = worker(bundle(cwd, main), { additionalUnboundDurableObjects: classes.map(className => ({ className, useSQLite: true })), r2Buckets: ["BUCKET"] });
@@ -150,9 +152,9 @@ try {
                 await app.dispose();
             }
         }
-        for (const [file, heading] of [["README.md", "### In Node.js"], ["README.ja.md", "### Node.jsで"], ["docs/serve.md", "## Node.js, Bun and Deno"]]) {
-            const code = block(file, heading, "js").replace("width: 800", "widths: [400, 800, 1600]"), own = code.replace("listen(3000)", 'listen(0, "127.0.0.1", function () { console.log(this.address().port); })');
-            assert.notEqual(own, code);
+        for (const [file, heading] of [["README.md", "### In Node.js, Bun and Deno"], ["README.ja.md", "### Node.js・Bun・Denoで"], ["docs/serve.md", "## Node.js, Bun and Deno"]]) {
+            const code = block(file, heading, "js"), own = code.replace("listen(3000, ", "const server = listen(0, ") + 'server.once("listening", () => console.log(server.address().port));';
+            assert.notEqual(own.indexOf("const server"), -1);
             writeFileSync(join(cwd, "server.mjs"), own);
             const server = spawn(process.execPath, ["server.mjs"], { cwd, stdio: ["ignore", "pipe", "inherit"] });
             try {

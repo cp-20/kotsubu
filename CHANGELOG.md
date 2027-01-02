@@ -2,6 +2,33 @@
 
 ## 0.21.0
 
+### One class for everything that answers requests
+
+**`new Kotsubu(cloudflare())` takes the place of `serve()`, and `images.fetch(request)` answers.** Everything that had to be put together is in the provider now: `cloudflare()`, or `node()` for Node.js, Bun and Deno. This is the whole Worker for the pictures of `example.com`:
+
+```js
+import { Kotsubu } from "kotsubu";
+import { cloudflare } from "kotsubu/cloudflare";
+export { Images } from "kotsubu/cloudflare";
+
+const images = new Kotsubu(cloudflare());
+
+export default {
+  fetch: request => images.fetch(request, { origin: "https://example.com", widths: [400, 800, 1600] }),
+};
+```
+
+**`serve()` is gone, so whoever uses it has to change their code.** [What to write in place of what](docs/moving.md). `convert()`, `optimize()`, `metadata()`, `placeholder()` and `warmUp()` of `kotsubu` stay.
+
+- **The same class also converts single pictures:** `images.convert(photo, { width: 800 })` works in an object of Cloudflare or in a thread of Node.js.
+- **A file of R2 can be the original as it is:** `source: () => env.BUCKET.get(name)`. So can a `Blob`, or bytes.
+- **With `Cookie` or `Authorization` in a request, `source` runs each time.** So one address can have another picture for each visitor, and nobody gets that of somebody else.
+- **Eight options are gone, and Kotsubu decides:** `patience`, `cacheControl`, `key`, `maxBytes`, `strip`, `objects`, `each`, and `accept` of `serve()`. Each of them is an error that says what to write.
+- **A Worker with `kotsubu/cloudflare` only has the formats of its `Kotsubu`.** With `import { Kotsubu } from "kotsubu/lite"`, it has 300 KB less after gzip. Until now, it always had all of them.
+- `kotsubu/custom` has the same class with the option `formats`, in place of `createKotsubu()`. Such a Worker has 13 KB more.
+- `kotsubu/nodejs` is called `kotsubu/node` now, and `imagesBinding()` is in `kotsubu/cloudflare-images`.
+- **Somebody else's queue, server or bucket can be a provider, too.** It needs one function. [How to write one](docs/provider.md)
+
 ### Fewer options
 
 **`colors` and `cpuMs` are gone, `effort` says what both were mostly used for, and `lossless` is only `true`.** Whoever set none of these doesn't have to change anything: every file is the same, byte for byte. An option that is gone is the error `INVALID_OPTIONS`,
@@ -19,16 +46,16 @@ whose text says what to write instead.
 | `lossless: "auto"` or `false` | Nothing. Without it, Kotsubu takes the smaller kind of file. |
 
 - **`"balanced"` means something else now.** With `accept`, public animations with 1000 pixels take 46 % fewer bytes than without it, in 1.8 times the time, and still pictures 6 %. With a fixed `format`, it changes nearly nothing. [All numbers](docs/api.md#how-long-a-conversion-should-take)
-- `serve()`, `website()` and `kotsubu/astro` still take as much time as they need if you set no `effort`. With `heavy` of your own, a job has `effort: "balanced"` then, and not `cpuMs: Infinity`. So its options also work as JSON.
+- `images.fetch()` and `kotsubu/astro` still take as much time as they need if you set no `effort`.
 - **The Go package has the same options:** `Effort` is `Fast` (the default), `Balanced` or `Small`, `Lossless` is a `bool`, and `Colors`, `CPUTime` and `Unlimited` are gone. Write `Effort: kotsubu.Balanced` in place of `CPUTime: kotsubu.Unlimited`, and
   `Lossless: true` in place of `kotsubu.Exact`.
 
 ### Smaller pictures for a whole website
 
-**`website()` makes the pictures of any website smaller, and no page has to change.** For a website whose domain is on Cloudflare, a Worker of three lines is enough, also on the free plan. `/photo.jpg` stays `/photo.jpg`, and browsers that show AVIF or WebP get such a file there. 30 public photos
+**`images.fetch(request)` without `origin` and `source` makes the pictures of your own website smaller, and no page has to change.** For a website whose domain is on Cloudflare, a Worker of five lines is enough, also on the free plan. `/photo.jpg` stays `/photo.jpg`, and browsers that show AVIF or WebP get such a file there. 30 public photos
 became 73 KB on average and not 338, and 12 screenshots 11 KB and not 222, with the same number of pixels. [How to use it, and what visitors notice](docs/website.md)
 
-- It's also in `kotsubu/nodejs`, for Node.js, Bun and Deno.
+- It also works in Node.js, Bun and Deno.
 - **Pictures behind a login stay as they are,** and nobody else gets them. Your website still decides for each request who may see what.
 - The first visitor in a data center waits for about 0.2 s per picture, and everybody else for 4 ms more than before.
 - **Each request for a picture counts for the free plan then,** which has 100,000 in a day. For static files of a Worker, these were free before.
@@ -36,22 +63,21 @@ became 73 KB on average and not 338, and 12 screenshots 11 KB and not 222, with 
 ### Pictures for visitors from many cities
 
 **On Cloudflare, data centers near each other can share their pictures.** Until now, each of them made a picture again for its first visitor. If somebody nearby has it, this visitor of a photo of 5 MB now waits for 103 ms and not 347, and gets the smaller file
-at once. Export `Pictures` from `kotsubu/cloudflare`, and add one line to the configuration. [How it works, who needs it, and what it can cost](docs/serve.md#visitors-from-many-cities)
+at once. Export `Pictures` from `kotsubu/cloudflare`, and add one line to the configuration. [How it works, who needs it, and what it can cost](docs/cloudflare.md#visitors-from-many-cities)
 
 - Your own code still runs for every request, so it can still decide who may see a picture.
 - The first visitor of a region waits for about 0.04 s more.
-- A cache of your own can have `nearby()`, which looks somewhere else, and `share()`, which gets the last file for each key. You can leave out both.
 
 ### Nobody makes the same picture again
 
-**With the new option `store`, results stay when their time in the cache is over.** Until now, somebody waited for the same conversion again after that, which is every four hours for Next.js, and every day if nobody has said anything else. Now the next visitor gets the old file at once, and then
-`serve()` asks the source if it's still the same. On Cloudflare, this visitor waited for 35 ms and not
+**With the new option `keep`, results stay when their time in the cache is over.** Until now, somebody waited for the same conversion again after that, which is every four hours for Next.js, and every day if nobody has said anything else. Now the next visitor gets the old file at once, and then
+Kotsubu asks the source if it's still the same. On Cloudflare, this visitor waited for 35 ms and not
 148 if somebody had been there two minutes before. After 12 minutes without anybody, it was 57 and not 169 ms for the first picture of a page, and 31 and not 188 for the next one.
 
-- **On Cloudflare,** `cloudflare({ store: true })` keeps them in the storage of a Durable Object, also on the free plan. `withImages()` for Next.js and `kotsubu/astro` have this option, too.
-- **In Node.js, Bun and Deno,** `folder("./pictures")` of `kotsubu/nodejs` keeps them in a folder, also after a restart.
+- **On Cloudflare,** `cloudflare({ keep: true })` keeps them in the storage of a Durable Object, also on the free plan. `withImages()` for Next.js and `kotsubu/astro` have this option, too.
+- **In Node.js, Bun and Deno,** `node({ keep: "./pictures" })` keeps them in a folder, also after a restart.
 - It's off unless you turn it on. [How old a file can be, what never stays, and the limits](docs/serve.md#keep-what-is-made)
-- `fromR2()` now passes on the `ETag` of the file.
+- A file of R2 now passes on its `ETag`.
 
 ### Smaller files for busy pages, too
 
@@ -59,13 +85,12 @@ at once. Export `Pictures` from `kotsubu/cloudflare`, and add one line to the co
 large photos on a page: with one thread for all objects, 24 of 30 kept their first file. Now the next visitor after ten minutes still gets that one at once, and then, when nobody waits, all 24 became smaller within 15 s. The page then had 3.4 % fewer bytes with 1000 pixels, and 5.4 % with 360. On Cloudflare, where more of them
 find time at once, 11 and 9 of the 30 became smaller later, for 1.6 % and 2.5 %.
 
-- This is for `kotsubu/cloudflare` and `kotsubu/nodejs`, with each cache. The source is read once more for it.
-- With a `heavy` of your own, a result with `unfinished: true` gets the same. Then `heavy` is called again with `late: true`.
+- This is for `cloudflare()` and `node()`. The source is read once more for it.
 
 ### The first picture after a while comes sooner
 
 **On Cloudflare, an object starts while the source is on its way,** and not only when it's there. After 12 minutes without any visitor, a photo was ready 78 ms after its source had answered, and not 127, in the median of 40 each.
-Right after an upload of the Worker, it was 55 ms instead of 115. The source answered after 0.15 s. If it's there at once, less is saved. [More about it](docs/serve.md#cloudflare-workers)
+Right after an upload of the Worker, it was 55 ms instead of 115. The source answered after 0.15 s. If it's there at once, less is saved. [More about it](docs/cloudflare.md#how-it-works)
 
 - Such a picture takes one more request to an object. Nothing changes for pictures that are in the cache, and for objects that have just answered.
 
@@ -82,8 +107,7 @@ objects of their own. We asked Cloudflare for 10 GIF files of 2.8 to 7.3 MiB and
 | 30 photos alone | 0.51 s | 0.47 s | 1.0 s | 0.97 s |
 
 - **Files that stayed as they were:** 2 of these 1,080 before, because requests had waited too long for an object, and none now.
-- **You don't need to change anything.** They use the same class. If you have set `each`, all pictures still take that number of objects, unless you set
-  [`animations`](docs/serve.md#cloudflare-workers), too. `withImages()` for Next.js and `website()` also have this option.
+- **You don't need to change anything.** They use the same class.
 - That is also for animated WebP, AVIF and PNG files. Their first bytes say that they move.
 - **Objects that share a thread have at most 32 MiB of sources together,** and not 16 for each of them. On Cloudflare, each one mostly has a thread of its own.
 
@@ -229,16 +253,16 @@ pages on demand, on Cloudflare and in Node.js. [How it works, and what differs f
 - Results stay in the cache, and later visitors get smaller files. With Cloudflare Images, vinext 1.4.9 and OpenNext 1.21.2 ask for every picture again, unless you add a cache yourself.
 - We have tried all three once on Cloudflare, on the free plan.
 
-**`imagesBinding()` of `kotsubu/cloudflare` has the methods of the binding for Cloudflare Images,** for code that calls `env.IMAGES`. [What it can do](docs/serve.md#in-place-of-the-binding-for-cloudflare-images)
+**`imagesBinding()` of `kotsubu/cloudflare` has the methods of the binding for Cloudflare Images,** for code that calls `env.IMAGES`. [What it can do](https://github.com/cp-20/kotsubu/blob/v0.19.0/docs/serve.md#in-place-of-the-binding-for-cloudflare-images)
 
 ### `serve()`
 
-- **`serve({ convert, maxBytes: 1_000_000 })` leaves larger files as they are,** also those that don't say their size. [How it works](docs/serve.md#no-large-files)
-- **`patience` sends the original if a conversion takes too long,** and the smaller file to the next visitors. Originals can tell where a photo was taken, so this is only for you to turn on. [How it works](docs/serve.md#if-nobody-should-wait-long)
+- **`serve({ convert, maxBytes: 1_000_000 })` leaves larger files as they are,** also those that don't say their size. [How it works](https://github.com/cp-20/kotsubu/blob/v0.19.0/docs/serve.md#no-large-files)
+- **`patience` sends the original if a conversion takes too long,** and the smaller file to the next visitors. Originals can tell where a photo was taken, so this is only for you to turn on. [How it works](https://github.com/cp-20/kotsubu/blob/v0.19.0/docs/serve.md#if-nobody-should-wait-long)
 - **Visitors of a new Worker on Cloudflare get smaller files right from the start.** Before, 17 of 101 got the picture as it was, and now none of 99: if a Durable Object can't start, or hasn't after 0.7 s, another one makes the picture. Workers that exist already never had this problem in our tests. [What we measured](docs/limits.md#the-first-half-minute-of-a-new-worker)
 - **`heavy` can call the `convert` of any entry** in TypeScript: `heavy: ({ body, options }) => convert(body, options)` was an error with `kotsubu/lite` and `createKotsubu()`.
 - **A `heavy` that fails at once leaves no error in the log of a Worker any more.** The answer was right, but with a `compatibility_date` before 2026-03-03, the log also had an unhandled rejection.
-- [How to use it with Workers Cache](docs/serve.md#workers-cache), which answers before your Worker runs.
+- [How to use it with Workers Cache](https://github.com/cp-20/kotsubu/blob/v0.19.0/docs/serve.md#workers-cache), which answers before your Worker runs.
 
 ### Half the memory after `warmUp()`
 
@@ -264,7 +288,7 @@ so that only reduced copies of such photos worked. The library for HEIC is gone.
 Two of the photos of iPhones end too early. Most of the others that don't work are damaged, or movies, or don't say which picture is the main one.
 
 **A photo of 12 megapixels takes about 105 ms** for a WebP file with 360 pixels, in the median of 51 photos of iPhones on an EPYC 9V74. That is too long for a Worker
-on the free plan, but [a Durable Object](docs/serve.md#cloudflare-workers) has the time.
+on the free plan, but [a Durable Object](https://github.com/cp-20/kotsubu/blob/v0.19.0/docs/serve.md#cloudflare-workers) has the time.
 
 - **The module for HEIC has 63 KB after gzip,** and not 291.
 - **No part of the package has the LGPL any more.** Only the library for HEIC had it. So `dist/relink/` is gone, too.
@@ -419,7 +443,7 @@ so it runs in Cloudflare Workers, Node.js, Bun and Deno. [How to use it](docs/se
 - **With `kotsubu/cloudflare`, a Durable Object does the work.** It has 30 s of CPU time for each picture, also on the free plan, where a Worker has 10 ms. So
   a picture doesn't have to fit into these any more: by our estimate, 67 % of our 1,649 public pictures did with 360 pixels. All of them get an answer now. 10 can't be converted with 360 or 1000 pixels,
   and come back as they are.
-- **There is time for smaller files in an object,** so it uses `effort: "small"`. [What that changes](docs/serve.md#cloudflare-workers)
+- **There is time for smaller files in an object,** so it uses `effort: "small"`. [What that changes](https://github.com/cp-20/kotsubu/blob/v0.19.0/docs/serve.md#cloudflare-workers)
 - **With `kotsubu/nodejs`, threads do it,** so that other requests go on.
 - **Or it's a function of your own,** for another Worker, a queue or another server.
 - **On the free plan, a photo of a phone with 200 megapixels became an AVIF file in 2.5 s,** and one with 48 megapixels in 2 s. The Worker needed 2 to 4 ms for them.

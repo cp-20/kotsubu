@@ -11,65 +11,76 @@ npm install kotsubu
 ### Cloudflare Workersで
 
 ```js
-import { cloudflare, Images } from "kotsubu/cloudflare";
-import { serve } from "kotsubu/serve";
+import { Kotsubu } from "kotsubu";
+import { cloudflare } from "kotsubu/cloudflare";
+export { Images } from "kotsubu/cloudflare";
 
-export { Images };
-const images = serve(cloudflare());
+const images = new Kotsubu(cloudflare());
 
 export default {
-  fetch(request) {
-    const { pathname } = new URL(request.url);
-    return images(request, { source: "https://example.com" + pathname, widths: [400, 800, 1600] });
-  },
+  fetch: request => images.fetch(request, { origin: "https://example.com", widths: [400, 800, 1600] }),
 };
 ```
 
-`wrangler.json` にクラスの名前を書きます。
+これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにした画像になります。形式は、ブラウザーが表示できればAVIFかWebPです。
+画像は `Images` が作るので、無料プランでも時間が足ります。`wrangler.json` に名前を書いてください。
 
 ```json
 {
   "name": "images",
   "main": "index.js",
-  "compatibility_date": "2026-09-01",
+  "compatibility_date": "2026-12-01",
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Images"] }]
 }
 ```
 
-これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにしたものになります。無料プランのWorkerが1リクエストに使えるCPU時間は10msで、足りない画像が多くあります。そこでKotsubuは、30秒使えるDurable Objectの中で変換します。独自ドメインなら、結果はCloudflareのキャッシュに残ります。変換できないファイルは、元のまま返します。ほとんどのJPEGの写真は256MiBまで、ほかは32MiBまで変換できます。[すべてのオプションと、R2のファイルの使い方](docs/serve.md) (英語) · [無料プランで測った結果](docs/limits.md#large-pictures-on-the-free-plan) (英語)
+独自ドメインなら、結果はCloudflareのキャッシュに残ります。変換できないファイルは、元のまま返します。ほとんどのJPEGの写真は256MiBまで、ほかは32MiBまで変換できます。[すべてのオプション](docs/serve.md) (英語) · [Cloudflareでの詳しい使い方](docs/cloudflare.md) (英語) · [無料プランで測った結果](docs/limits.md#large-pictures-on-the-free-plan) (英語)
 
-### Node.jsで
+### Node.js・Bun・Denoで
 
 ```js
-import { createServer } from "node:http";
-import { listener, threads } from "kotsubu/nodejs";
-import { memory, serve } from "kotsubu/serve";
+import { Kotsubu } from "kotsubu";
+import { listen, node } from "kotsubu/node";
 
-const images = serve({ heavy: threads(), cache: memory() });
-const site = request => images(request, { source: "https://example.com" + new URL(request.url).pathname, widths: [400, 800, 1600] });
-createServer(listener(site)).listen(3000);
+const images = new Kotsubu(node());
+
+listen(3000, request => images.fetch(request, { origin: "https://example.com", widths: [400, 800, 1600] }));
 ```
 
-変換は別のスレッドで行うので、ほかのリクエストは止まりません。`Bun.serve({ fetch: site })` と `Deno.serve(site)` でも動きます。
+変換は別のスレッドで行うので、ほかのリクエストは止まりません。[結果をフォルダーに残す方法など](docs/serve.md#nodejs-bun-and-deno) (英語)
+
+### 自分のアプリの中で
+
+```js
+app.get("/avatars/:id", c => images.fetch(c.req.raw, {
+  source: () => c.env.BUCKET.get(c.req.param("id")),
+  width: 96, height: 96, fit: "cover",
+}));
+```
+
+この `app` はHonoのものです。`Request` を受け取って `Response` を返すものなら、どれでも同じように使えます。見てよい人が限られる画像は、[先に確かめてから](docs/serve.md#pictures-for-some-only) (英語) 渡してください。
+
+### 今あるサイトの前で
+
+```js
+export default { fetch: request => images.fetch(request) };
+```
+
+サイトの画像が、同じアドレスのまま小さくなります。ページは書き換えなくてかまいません。[置き方と、見る人にとって変わること](docs/website.md) (英語)
+
+### 1枚だけ
+
+```js
+const { data, contentType } = await images.convert(photo, { width: 800 });
+```
+
+これも、CloudflareならDurable Objectが、Node.jsならスレッドが変換します。その場で変換したいときは、[`convert` をそのまま呼びます](#ファイルを1つ変換する)。
 
 ### AstroとNext.jsで
 
 Astroは、`integrations: [kotsubu()]` の1行で、`<Image>` と `<Picture>` の画像をKotsubuが作ります。ビルド時にも、リクエスト時にも使えます。[Astroでの使い方](docs/astro.md) (英語)
 
 `next/image` は、vinextなら2行、OpenNextなら小さなファイル1つで使えます。ほかの環境では、数行のRouteを足します。[Next.jsでの使い方](docs/next.md) (英語)
-
-### 今あるサイトの前に置く
-
-`website()` は、サイト全体の画像を、同じアドレスのまま小さくします。ページは書き換えなくてかまいません。Cloudflareを通しているサイトなら、Workerはこれだけです。
-
-```js
-import { website } from "kotsubu/cloudflare";
-
-export { Images } from "kotsubu/cloudflare";
-export default website();
-```
-
-[置き方と、見る人にとって変わること](docs/website.md) (英語)
 
 ### Webページの中で
 
@@ -170,11 +181,11 @@ export default {
 
 `format: "auto"` か `"avif"` を使うなら、AVIFを書き出せるエントリーポイントで `warmUp({ format: "auto" })` と呼んでください。起動の時間が約6ms延びる代わりに、最初のAVIFが早くできます。
 
-[Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` はそのまま渡せます。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、無料プランの[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。そのときは[`kotsubu/serve`](#cloudflare-workersで)を使ってください。
+[Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` はそのまま渡せます。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、無料プランの[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。そのときは[`new Kotsubu(cloudflare())`](#cloudflare-workersで)を使ってください。これにも `convert` があります。
 
 ## 読み込む機能を選ぶ
 
-Workerには、使わない形式も含めて、インポートしたものがすべて入ります。必要な形式がそろう、いちばん小さいものを選んでください。
+**ほとんどの人は `kotsubu` のままでかまいません。** Workerの上限は、どのプランでもgzip前で64 MiBです。ただしWorkerには、使わない形式も含めて、インポートしたものがすべて入ります。小さくしたいときは、必要な形式がそろう、いちばん小さいものを選んでください。
 
 | インポート | 読み込み | 書き出し | Workerの大きさ (gzip後) |
 | --- | --- | --- | ---: |
@@ -189,13 +200,16 @@ Workerには、使わない形式も含めて、インポートしたものが�
 `kotsubu/custom` では、形式を1つずつ選んで組み合わせます。
 
 ```js
-import { createKotsubu } from "kotsubu/custom";
+import { Kotsubu } from "kotsubu/custom";
 import jpeg from "kotsubu/read/jpeg";
 import png from "kotsubu/read/png";
 import webp from "kotsubu/write/webp";
 
-const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
+const images = new Kotsubu({ formats: [jpeg, png, webp] });
+const small = await images.convert(photo);
 ```
+
+どれにも、その形式を持つクラス `Kotsubu` があります。`kotsubu/cloudflare` の `Images` も同じ形式を使うので、`import { Kotsubu } from "kotsubu/lite";` のように1語を替えるだけです。
 
 選べる形式とその大きさは、[APIリファレンス](docs/api.md#choose-the-formats)にあります。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size) (どのプランでも、gzip前で64 MiB) と比較してください。
 
@@ -222,7 +236,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 Kotsubu 0.17.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で7.1ms (wasm-image-optimizationは73ms)、1000×1000ピクセル以内で12ms (同320ms) です。
 
-AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで66%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと54%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう26%小さくなります。wasm-image-optimizationでAVIFを作ると394msかかります。どんな画像が収まるかは、[こちら](docs/limits.md) (英語) にまとめています。[`kotsubu/serve`](#cloudflare-workersで)なら、無料枠でも時間に余裕のあるDurable Objectで変換するので、収まる必要はありません。
+AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで66%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと54%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう26%小さくなります。wasm-image-optimizationでAVIFを作ると394msかかります。どんな画像が収まるかは、[こちら](docs/limits.md) (英語) にまとめています。[`cloudflare()`](#cloudflare-workersで)なら、無料枠でも時間に余裕のあるDurable Objectで変換するので、収まる必要はありません。
 
 [サーバーでは、sharpやFFmpegの5.5倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 

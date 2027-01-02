@@ -5,11 +5,11 @@
 Both `kotsubu` and `kotsubu/lite` export `convert`, `optimize`, `metadata`,
 `placeholder`, `warmUp`, `accepted`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same codecs.
 So do `kotsubu/webp` and `kotsubu/avif`, which have fewer formats, and `kotsubu/custom` makes
-these functions for [the formats that you choose](#choose-the-formats).
+these functions for [the formats that you choose](#choose-the-formats). All of them also have the class `Kotsubu`, which [answers requests](serve.md).
 Each entry manages its own instances, so import just one in a Worker.
 
-**To answer requests for pictures, use [`kotsubu/serve`](serve.md).** It calls `convert` for you, and adds the cache, the headers and more time
-on the free plan of Cloudflare.
+**To answer requests for pictures, use [`new Kotsubu(cloudflare())` or `new Kotsubu(node())`](serve.md).** It calls `convert` for you, and adds the cache, the headers and more time
+on the free plan of Cloudflare. It also has `convert`, `optimize`, `metadata` and `placeholder`, which work in an object of Cloudflare or in a thread, and take the same options.
 
 ## Choose a function
 
@@ -60,7 +60,7 @@ same file, byte for byte.
 | JPEG, not progressive | 1 MiB | Each row, at its small size. The file is never in memory as a whole. |
 | Animated GIF | 1 MiB | Each frame, as a part of the result |
 
-This also works with `serve()`, but GIF files for `kotsubu/cloudflare` [wait for their last byte](serve.md#cloudflare-workers). It works in [threads](#threads), too. `optimize` and `metadata` read the whole file first, and so does
+This also works with `new Kotsubu()`, but GIF files for `cloudflare()` [wait for their last byte](cloudflare.md#how-it-works). It works in [threads](#threads), too. `optimize` and `metadata` read the whole file first, and so does
 `convert` for an animation with `frame`, and for a JPEG file with a result above 4 megapixels.
 
 For GIF files, there is more to know:
@@ -171,7 +171,7 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
   SVG unless it refuses them, and for WebP, AVIF and TIFF if it names them. An original that isn't accepted and is too
   large to convert is the error `LIMIT_EXCEEDED`.
 
-**Caches need to know** that the answer depends on the header. [`kotsubu/serve`](serve.md) does all of this for you. For browsers and other caches, send `Vary: Accept`. But there are many
+**Caches need to know** that the answer depends on the header. [`new Kotsubu()`](serve.md) does all of this for you. For browsers and other caches, send `Vary: Accept`. But there are many
 different headers, and a cache may keep a copy for each one. So use what `accepted()` makes of them as a part of your own key.
 It always returns the formats in the same order, and `convert` takes its result, too:
 
@@ -255,7 +255,7 @@ Kotsubu can stop decoding when it knows that the image is too large.
 await convert(input, { width: 800, accept: request.headers.get("Accept"), effort: "balanced" });
 ```
 
-With a Durable Object, [`serve()`](serve.md) takes all the time that it needs, and makes the smallest file later. So it needs no `effort`.
+With a Durable Object, [`new Kotsubu(cloudflare())`](serve.md) takes all the time that it needs, and makes the smallest file later. So it needs no `effort`.
 
 | Bytes of public pictures, compared with `"fast"` | `"balanced"` | `"small"` | Usual CPU time, in this order |
 | --- | ---: | ---: | ---: |
@@ -373,7 +373,7 @@ four of five pictures fit into the 10 ms of a free Worker, and photos with 12 me
 - **Transparent pictures don't hide what is behind them.** So remove the background when they are there: `onload="this.style.background = 'none'"`.
 - **No CSS filter is necessary.** Browsers draw smooth colors between the few pixels, and `filter: blur()` makes the edges pale.
 - **In Next.js,** use `<Image placeholder="blur" blurDataURL={dataURL}>`. It makes the picture even softer.
-- It needs [the writer for WebP](#choose-the-formats), so `kotsubu/avif` doesn't have it. With `kotsubu/custom`, `createPlaceholder(kotsubu)` makes this function from what `createKotsubu` returns.
+- It needs [the writer for WebP](#choose-the-formats), so `kotsubu/avif` doesn't have it.
 - Workers that don't import it don't contain it.
 - The colors of Display P3, as in photos of phones, become those of sRGB.
 
@@ -417,11 +417,14 @@ measurement, a new process of Node.js took 55 ms for that, and 147 ms with `warm
 
 ## Threads
 
-`kotsubu/nodejs` and `kotsubu/browser` have `convert`, `optimize`, `metadata`, `placeholder` and `warmUp`, too. They take the same options and give the same files, but
+`new Kotsubu(node())` and `kotsubu/browser` have `convert`, `optimize`, `metadata` and `placeholder`, too. They take the same options and give the same files, but
 all of the work happens in other threads:
 
 ```js
-import { convert } from "kotsubu/nodejs";
+import { Kotsubu } from "kotsubu";
+import { node } from "kotsubu/node";
+
+const { convert } = new Kotsubu(node());
 ```
 
 - **Your own thread stays free,** for example for other requests.
@@ -429,7 +432,7 @@ import { convert } from "kotsubu/nodejs";
 
 There are up to four threads, and one less than the computer has CPUs. They start when somebody needs them, and end after 10 seconds without work, or 30 in a browser. Each of them takes about
 14 MB in Node.js, and more while it works.
-If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. For a server, [`threads()`](serve.md#nodejs-bun-and-deno) has the same ones with a number that you choose.
+If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. [For requests, there are more threads](serve.md#nodejs-bun-and-deno).
 
 ### In web pages
 
@@ -463,18 +466,20 @@ A Worker contains every module that it imports, used or not. Two entries have th
 | `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP |
 | `kotsubu/avif` | JPEG, PNG, WebP | AVIF, which is the default there |
 
-For other formats, `createKotsubu` from `kotsubu/custom` takes an
-array of parts, and returns `{ convert, optimize, metadata, warmUp }` for their formats. Each part has an import of its
+For other formats, the class `Kotsubu` of `kotsubu/custom` takes an
+array of parts as the option `formats`. It has `convert`, `optimize`, `metadata`, `placeholder` and `warmUp` for them, and [`fetch`](serve.md) as all others. Each part has an import of its
 own, because Wrangler uploads all modules that a file names, even if your code ignores them:
 
 ```ts
-import { createKotsubu } from "kotsubu/custom";
+import { Kotsubu } from "kotsubu/custom";
 import jpeg from "kotsubu/read/jpeg";
 import png from "kotsubu/read/png";
 import webp from "kotsubu/write/webp";
 
-export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
+export const images = new Kotsubu({ formats: [jpeg, png, webp] });
 ```
+
+With a provider, that's `new Kotsubu(cloudflare(), { formats: [jpeg, png, webp] })`. Write it at the top level of your main module, so that the objects have the same formats.
 
 | Part | After gzip | Also needs |
 | --- | ---: | --- |
@@ -848,7 +853,7 @@ untrusted uploads.
 
 ### Resource bounds
 
-A file can have 32 MiB. With `convert`, a JPEG file can have 256 MiB, because it never has to be in memory as a whole. That is so in all entries, and for `serve()` with `cloudflare()` or `threads()`, but not for progressive files,
+A file can have 32 MiB. With `convert`, a JPEG file can have 256 MiB, because it never has to be in memory as a whole. That is so in all entries, and for `cloudflare()` and `node()`, but not for progressive files,
 or for results above 4 megapixels. These can have 32 MiB, too.
 Each side of a JPEG, PNG, TIFF or AVIF picture can have 16384 pixels, and 16368 in a WebP file. In all other files and in
 animations it's 8192. Up to 8 MiB and 8192 pixels, the guarantees below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much

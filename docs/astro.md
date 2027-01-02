@@ -40,8 +40,8 @@ AVIF files are about 3 % smaller, and WebP files 14 %. That is for the 33 and 35
 
 ## Pages on demand
 
-Pages with `prerender = false` ask for their pictures at `/_image` when somebody opens them. `kotsubu/astro` answers there as [`kotsubu/serve`](serve.md) does: the first visitor
-gets a file soon, a smaller one [takes its place when nobody waits](serve.md#smaller-files-when-nobody-waits), and the results stay in a cache. [With visitors from many cities](serve.md#visitors-from-many-cities), data centers of Cloudflare can share them.
+Pages with `prerender = false` ask for their pictures at `/_image` when somebody opens them. `kotsubu/astro` answers there as [`new Kotsubu()`](serve.md) does: the first visitor
+gets a file soon, a smaller one [takes its place when nobody waits](serve.md#smaller-files-when-nobody-waits), and the results stay in a cache. [With visitors from many cities](cloudflare.md#visitors-from-many-cities), data centers of Cloudflare can share them.
 
 **On Cloudflare, add a Durable Object.** Without one, your Worker converts the pictures. It has 10 ms of CPU time on the free plan, and most pictures need more, so visitors would get an error.
 Kotsubu warns about that when you build the website. An object has 30 s, also on the free plan. This is the whole `cloudflare.config.ts` if you have none yet:
@@ -70,9 +70,9 @@ For these pictures, the Worker took 3 to 7 ms of CPU time.
 
 ## Options
 
-`kotsubu({ quality, effort, patience, store })`: the first two are [the options of `convert`](api.md#options) for all pictures that don't say something else. Without them, each picture gets the quality that it
-needs. While the website is built, `effort` is `"small"`. With [`patience`](serve.md#if-nobody-should-wait-long), visitors of pages on demand get the original if the smaller
-file takes longer than that. `"auto"` isn't for pictures with a `fit` or a `position`. [`store`](serve.md#keep-what-is-made) keeps the files of pages on demand, so that nobody has to make them again.
+`kotsubu({ quality, effort, keep })`: the first two are [the options of `convert`](api.md#options) for all pictures that don't say something else. Without them, each picture gets the quality that it
+needs. While the website is built, `effort` is `"small"`. [`keep`](serve.md#keep-what-is-made) keeps the files of pages on demand, so that nobody has to make
+them again: `true` on Cloudflare, and the path of a folder with Node.js.
 
 | What Astro says | What Kotsubu does |
 | --- | --- |

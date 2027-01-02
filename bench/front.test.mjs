@@ -35,7 +35,7 @@ test("the front page has few words, and everything that it shows is there", () =
     const readme = readFileSync("README.md", "utf8"), lines = page.match(/<pre>([^]*?)<\/pre>/)[1].replace(/<[^>]+>/g, "").replaceAll("&quot;", '"').split("\n").filter(line => /^(import|export \{|const)/.test(line));
     assert.equal(lines.length, 4); for (const line of lines) assert(readme.includes(line), line);
     // Only the package itself and a large photo come from other servers. It's the one of this commit, because the page may offer what the version with the numbers can't do yet.
-    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), ["https://upload.wikimedia.org/", "https://commons.wikimedia.org/", `https://cdn.jsdelivr.net/npm/kotsubu@${JSON.parse(readFileSync("package.json", "utf8")).version}/`]);
+    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`&]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), ["https://upload.wikimedia.org/", "https://commons.wikimedia.org/", `https://cdn.jsdelivr.net/npm/kotsubu@${JSON.parse(readFileSync("package.json", "utf8")).version}/`]);
     assert.match(readFileSync("docs/third-party.md", "utf8"), new RegExp(`\\[${wall.length} others\\]`));
     // The list of authors has every picture of the wall.
     const known = new Set(data.pictures.map(p => p.id)), from = new Map(pictures.map(p => [p.id, p]));

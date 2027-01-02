@@ -14,16 +14,16 @@ const { version } = JSON.parse(readFileSync(new URL("../package.json", import.me
 /** For visitors without a picture at hand: a large photo. It comes from Wikimedia Commons, which lets other websites read its files. docs/iceberg.avif is a small one of it. */
 const large = { url: "https://upload.wikimedia.org/wikipedia/commons/e/e6/Iceberg_in_North_Star_Bay%2C_Greenland.jpg", page: "https://commons.wikimedia.org/wiki/File:Iceberg_in_North_Star_Bay,_Greenland.jpg", by: "Jeremy Harbeck, NASA", about: "An iceberg below the stars" };
 /** All that a Worker needs. The words between stars get the color. */
-const inWorker = `import { cloudflare, Images } from "kotsubu/cloudflare";
-import { serve } from "kotsubu/serve";
+const inWorker = `import { Kotsubu } from "kotsubu";
+import { cloudflare } from "kotsubu/cloudflare";
+export { Images } from "kotsubu/cloudflare";
 
-export { Images };
-const images = serve(cloudflare());
+const images = new Kotsubu(cloudflare());
 
 export default {
-  fetch: request => images(request, {
-    source: "https://example.com/photo.jpg",
-    *width: 800*,
+  fetch: request => images.fetch(request, {
+    origin: "https://example.com",
+    *widths: [400, 800, 1600]*,
   }),
 };`;
 /** ¼ says more than 0.24 */

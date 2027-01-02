@@ -14,50 +14,71 @@ npm install kotsubu
 ### In a Cloudflare Worker
 
 ```js
-import { cloudflare, Images } from "kotsubu/cloudflare";
-import { serve } from "kotsubu/serve";
+import { Kotsubu } from "kotsubu";
+import { cloudflare } from "kotsubu/cloudflare";
+export { Images } from "kotsubu/cloudflare";
 
-export { Images };
-const images = serve(cloudflare());
+const images = new Kotsubu(cloudflare());
 
 export default {
-  fetch(request) {
-    const { pathname } = new URL(request.url);
-    return images(request, { source: "https://example.com" + pathname, widths: [400, 800, 1600] });
-  },
+  fetch: request => images.fetch(request, { origin: "https://example.com", widths: [400, 800, 1600] }),
 };
 ```
 
-Name the class in `wrangler.json`:
+Now `/photo.jpg?w=800` is `https://example.com/photo.jpg` with a width of 800 pixels, as AVIF or WebP if the browser shows that. `Images` makes the
+pictures, and has enough time for them on the free plan, too. So name it in `wrangler.json`:
 
 ```json
 {
   "name": "images",
   "main": "index.js",
-  "compatibility_date": "2026-09-01",
+  "compatibility_date": "2026-12-01",
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Images"] }]
 }
 ```
 
-Then `/photo.jpg?w=800` is `https://example.com/photo.jpg` with a width of 800 pixels. A Worker on the free plan only has 10 ms of CPU time for
-a request, which is too little for many pictures. So Kotsubu converts them in a Durable Object, which has 30 s. With a domain of your own, the
-result stays in Cloudflare's cache. A file that can't be converted comes back as it is. Most JPEG photos can have 256 MiB, and all other files 32 MiB.
-[All options, and files of R2](https://github.com/cp-20/kotsubu/blob/main/docs/serve.md) ·
-[What we measured on the free plan](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md#large-pictures-on-the-free-plan)
+With a domain of your own, the results stay in Cloudflare's cache. A file that can't be converted comes back as it is. Most JPEG photos can have 256 MiB, and all other files 32 MiB.
+[All options](https://github.com/cp-20/kotsubu/blob/main/docs/serve.md) · [More about Cloudflare](https://github.com/cp-20/kotsubu/blob/main/docs/cloudflare.md) · [What we measured on the free plan](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md#large-pictures-on-the-free-plan)
 
-### In Node.js
+### In Node.js, Bun and Deno
 
 ```js
-import { createServer } from "node:http";
-import { listener, threads } from "kotsubu/nodejs";
-import { memory, serve } from "kotsubu/serve";
+import { Kotsubu } from "kotsubu";
+import { listen, node } from "kotsubu/node";
 
-const images = serve({ heavy: threads(), cache: memory() });
-const site = request => images(request, { source: "https://example.com" + new URL(request.url).pathname, widths: [400, 800, 1600] });
-createServer(listener(site)).listen(3000);
+const images = new Kotsubu(node());
+
+listen(3000, request => images.fetch(request, { origin: "https://example.com", widths: [400, 800, 1600] }));
 ```
 
-Threads do the work, so other requests go on. `Bun.serve({ fetch: site })` and `Deno.serve(site)` work, too.
+Threads do the work, so other requests go on. [More about Node.js, and how to keep results in a folder](https://github.com/cp-20/kotsubu/blob/main/docs/serve.md#nodejs-bun-and-deno)
+
+### In your own app
+
+```js
+app.get("/avatars/:id", c => images.fetch(c.req.raw, {
+  source: () => c.env.BUCKET.get(c.req.param("id")),
+  width: 96, height: 96, fit: "cover",
+}));
+```
+
+This `app` is one of Hono. Everything that has a `Request` and takes a `Response` works like this. If only some may see a picture, [check that first](https://github.com/cp-20/kotsubu/blob/main/docs/serve.md#pictures-for-some-only).
+
+### In front of a website
+
+```js
+export default { fetch: request => images.fetch(request) };
+```
+
+The pictures of your website get smaller at the same addresses, so no page has to change. [How to put it there, and what visitors notice](https://github.com/cp-20/kotsubu/blob/main/docs/website.md)
+
+### One picture
+
+```js
+const { data, contentType } = await images.convert(photo, { width: 800 });
+```
+
+The provider does this, too: an object on Cloudflare, or a thread in Node.js. Without a provider, [`convert` does it right here](#convert-one-file).
 
 ### In Astro and Next.js
 
@@ -66,19 +87,6 @@ One line gives the files of `<Image>` and `<Picture>` in Astro to Kotsubu, while
 
 `next/image` needs two lines with vinext, and a small file with OpenNext. Other servers need a route of a few lines.
 [Next.js](https://github.com/cp-20/kotsubu/blob/main/docs/next.md)
-
-### In front of any website
-
-`website()` makes the pictures of a whole website smaller at the same addresses, so no page has to change. For one behind Cloudflare, this is the whole Worker:
-
-```js
-import { website } from "kotsubu/cloudflare";
-
-export { Images } from "kotsubu/cloudflare";
-export default website();
-```
-
-[How to put it there, and what visitors notice](https://github.com/cp-20/kotsubu/blob/main/docs/website.md)
 
 ### In a web page
 
@@ -126,7 +134,7 @@ To show something before a picture is there, put a tiny blurred one into the HTM
 characters, the size and the average color. [How to use it](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#placeholderinput-options)
 
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
-adds AVIF, and [smaller entries](#choose-an-entry-point) have fewer formats. In Node.js, those of `kotsubu/nodejs` work in [threads](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#threads). All accept a `Uint8Array`, `ArrayBuffer`,
+adds AVIF, and [smaller entries](#choose-an-entry-point) have fewer formats. In Node.js, those of `new Kotsubu(node())` work in [threads](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#threads). All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer`, `Blob` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
 for SVG files. `convert` takes [most JPEG photos up to 256 MiB](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
 
@@ -208,11 +216,11 @@ also maps decoder errors to HTTP responses. You can pass `request.body` as it is
 there is no need for `arrayBuffer()`. The conversion starts when the whole file is
 there, and runs on the request thread. Large images and long animations can exceed the
 [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) of the free plan. For those, use
-[`kotsubu/serve`](#in-a-cloudflare-worker).
+[`new Kotsubu(cloudflare())`](#in-a-cloudflare-worker), which also has `convert`.
 
 ## Choose an entry point
 
-A Worker contains everything that it imports, even if no request ever uses it. So import the
+**Most people can take `kotsubu`.** Cloudflare allows 64 MiB before gzip, on all plans. But a Worker contains everything that it imports, even if no request ever uses it. So if you want a small one, import the
 smallest entry that has your formats:
 
 | Import | Reads | Writes | Worker, after gzip |
@@ -229,13 +237,16 @@ support has limits. For example, a multi-frame image cannot be converted to a st
 With `kotsubu/custom`, you put the formats together yourself:
 
 ```js
-import { createKotsubu } from "kotsubu/custom";
+import { Kotsubu } from "kotsubu/custom";
 import jpeg from "kotsubu/read/jpeg";
 import png from "kotsubu/read/png";
 import webp from "kotsubu/write/webp";
 
-const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
+const images = new Kotsubu({ formats: [jpeg, png, webp] });
+const small = await images.convert(photo);
 ```
+
+All entries have the class `Kotsubu` with their formats, and `Images` of `kotsubu/cloudflare` uses the same ones. So only this one word changes: `import { Kotsubu } from "kotsubu/lite";`.
 
 [All parts and their sizes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#choose-the-formats)
 are in the API reference. Check your app with `wrangler deploy --dry-run` and compare
@@ -285,7 +296,7 @@ estimate, 66% of the pictures take less than the 10 ms of CPU time that Workers 
 request, and 7% with wasm-image-optimization. With `accept`, which also gives AVIF files, 54% do.
 A still picture then usually takes 26% fewer bytes than a WebP file of wasm-image-optimization
 that looks as good. An AVIF file of that one takes 394 ms.
-[Read what fits](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md). With [`kotsubu/serve`](#in-a-cloudflare-worker), none of them has to: it
+[Read what fits](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md). With [`cloudflare()`](#in-a-cloudflare-worker), none of them has to: it
 converts them in a Durable Object, which has more time on the free plan, too.
 
 [On a server, 5.5 times as fast as sharp and FFmpeg](https://cp-20.github.io/kotsubu/compare.html).
