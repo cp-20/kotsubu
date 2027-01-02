@@ -13,7 +13,7 @@ We tried it on Cloudflare on 2027-01-02, with a page of public pictures that hav
 | 12 screenshots, on average | 222 KB | 11 KB |
 | The whole page | 12.8 MB | 2.3 MB |
 
-That was with the static files of a Worker. The way with a route, which comes next, we only tried in workerd, the program in which Cloudflare runs Workers, on a server of our own.
+That was with the static files of a Worker. On the same day, we also tried the way with a route, which comes next, at a real domain on the free plan: in front of another Worker, and in front of files of R2 that were in the cache of Cloudflare already. All pictures got the same small files there, and everything else stayed as it was.
 
 Your website saves less if its files are small already. If you can write the addresses yourself, [`widths`](serve.md#options) also give phones fewer pixels, which this can't do.
 
