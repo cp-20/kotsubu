@@ -181,6 +181,9 @@ test("JPEG files can have more than 32 MiB, and others can't", async () => {
     for (const input of [usual, inParts(usual), new Blob([usual])]) assert(Buffer.from(made.data).equals((await inThreads(input, options)).data));
     for (const file of [progressive, Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(33 << 20)]), behind(small, 40 << 20), behind(small, 257 << 20)]) for (const input of [file, inParts(file), new Blob([file])]) await assert.rejects(convert(input, options), refused);
     for (const input of [progressive, inParts(progressive), new Blob([progressive])]) await assert.rejects(inThreads(input, options), refused);
+    // With so many pixels, this could be a page with text until 13 MiB are there, if nobody says how many will come.
+    const gray = await sharp(Buffer.alloc(13_000 * 8600, Buffer.alloc(1_000_003).map((_, i) => 100 + i * i % 61)), { raw: { width: 13_000, height: 8600, channels: 1 } }).jpeg({ quality: 92 }).toBuffer(), [one, two] = await Promise.all([gray, inParts(gray)].map(input => convert(input, { width: 1600, format: "webp" })));
+    assert(gray.length > MAX_INPUT_BYTES && Buffer.from(one.data).equals(two.data), `${gray.length}`);
     // A small result becomes a WebP file, whatever the browser can show.
     const [tiny, same] = await Promise.all([usual, inParts(usual)].map(input => convert(input, { width: 30, accept: ["avif", "webp"] })));
     assert.equal(tiny.format, "webp");

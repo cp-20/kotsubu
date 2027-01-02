@@ -1078,8 +1078,9 @@ PROMISE(
 #define COMING_LEAST (192 << 10)
 #endif
 enum {
-	/* Not more than so many: its headers have to fit in, and later what jpeg-reader.c needs at once. */
-	COMING_MOST = 8 << 20,
+	/* Not more than so many: its headers have to fit in, and later what jpeg-reader.c needs at once. If nobody has said how large the file is, that can be all
+	 * that a page with 200 megapixels can have, see is_page(). */
+	COMING_MOST = 1 << 25,
 	/* No file has more bytes. See MOST_COMING_BYTES in errors.mjs. */
 	COMING_ALL = 1 << 28,
 	/* With more pixels, memory can run out, and another attempt begins with the first byte. */
@@ -1158,7 +1159,7 @@ coming_room(size_t n)
 			jpeg_reader_move(coming.reader, img, passed);
 	}
 	if (coming.room - img->len < n) {
-		const size_t room = img->len + n + COMING_LEAST / 2;
+		const size_t room = img->len + n + larger(COMING_LEAST / 2, img->len / 4);
 		uint8_t *const more = room > COMING_MOST ? NULL : realloc(img->src, room);
 		if (!more)
 			return NULL;
