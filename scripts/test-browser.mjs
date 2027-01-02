@@ -1,8 +1,9 @@
 // kotsubu/browser in real browsers, without and with bundlers. They need some packages of others and a browser, so this isn't a part of `npm test`.
 // node scripts/test-browser.mjs [--newest] [chromium|firefox|webkit|safari] [plain|cdn|csp|esbuild|webpack|vite|vite-dev]...
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -119,21 +120,36 @@ async function byPlaywright() {
         return got;
     }];
 }
-/** The same in the real Safari, on a Mac where somebody has called `sudo safaridriver --enable` */
-async function bySafari() {
-    const driver = spawn("safaridriver", ["-p", "4444"], { stdio: "ignore" });
+/** Asks the driver of Safari for something, and gives its answer. */
+async function ask(path, body) {
+    const answer = await fetch("http://127.0.0.1:4444/session" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(400_000) }), { value } = await answer.json();
+    if (!answer.ok) throw Object.assign(new Error(JSON.stringify(value)), { code: value.error });
+    return value;
+}
+/** Starts Safari. Machines of GitHub sometimes don't get it to start in time, so there it gets three tries. Nowhere else, because this closes Safari with everything that is open in it. */
+async function startSafari(tries = process.env.GITHUB_ACTIONS ? 3 : 1) {
+    const driver = spawn("safaridriver", ["-p", "4444"], { stdio: "ignore" }), ended = once(driver, "exit");
     ends.push(() => driver.kill());
     // It takes some seconds until it answers.
     for (let left = 60; !await fetch("http://127.0.0.1:4444/status").catch(() => false); left--) {
         assert(left, "safaridriver doesn't answer.");
         await sleep(500);
     }
-    async function ask(path, body) {
-        const answer = await fetch("http://127.0.0.1:4444/session" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(400_000) }), { value } = await answer.json();
-        if (!answer.ok) throw new Error(JSON.stringify(value));
-        return value;
+    try {
+        return await ask("", { capabilities: { alwaysMatch: { browserName: "safari" } } });
+    } catch (error) {
+        if (error.code !== "session not created" || tries === 1) throw error;
+        console.log(`Safari didn't start, so it gets another try. ${error.message}`);
     }
-    const { sessionId, capabilities } = await ask("", { capabilities: { alwaysMatch: { browserName: "safari" } } });
+    driver.kill();
+    await ended;
+    // This succeeds as long as there is a Safari. One that hangs doesn't end by itself.
+    for (let left = 20; left && !spawnSync("killall", [left > 10 ? "-TERM" : "-KILL", "Safari"]).status; left--) await sleep(500);
+    return startSafari(tries - 1);
+}
+/** The same in the real Safari, on a Mac where somebody has called `sudo safaridriver --enable` */
+async function bySafari() {
+    const { sessionId, capabilities } = await startSafari();
     await ask(`/${sessionId}/timeouts`, { script: 120_000 });
     return [capabilities.browserVersion, async address => {
         await ask(`/${sessionId}/url`, { url: address });
