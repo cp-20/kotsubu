@@ -112,7 +112,12 @@ export async function warmUp(convert, { reads, writes, usual, format: wanted }) 
     // Without a part of kotsubu that a conversion needs, there is no result, and also none of the conversions that begin with it.
     const make = async (input, width, format = usual, quality = "auto") => input && reads.has(identify(input)) && writes.has(format)
         ? (await convert(input, { width, format, quality })).data : undefined;
-    const file = base64 => Uint8Array.from(atob(base64), letter => letter.charCodeAt());
+    // Uint8Array.from() would leave a text and more for each letter.
+    const file = base64 => {
+        const text = atob(base64), bytes = new Uint8Array(text.length);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = text.charCodeAt(i);
+        return bytes;
+    };
     for (let i = 0, random = 1; i < noise.length; i++) {
         // A shift register, whose numbers stay below 2^30
         for (let k = 0; k < 7; k++) random = random >> 1 ^ -(random & 1) & 0x20000029;
