@@ -76,16 +76,16 @@ footer { padding: 72px 0; } footer .in { display: flex; justify-content: space-b
 <div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.907"></i></div><div class="n">−18%</div><p><b>file size</b>at the same look, or −26% with AVIF</p></div>
 </div><a class="all" href="numbers.html">All pictures and numbers</a></div></section>
 <section class="use"><div class="in"><div><h2>Even on the free plan.</h2><p>The smallest file for each browser, in Workers, Node.js, Bun and Deno.</p><a class="all" href="https://github.com/cp-20/kotsubu/blob/main/docs/serve.md">How to serve pictures</a></div>
-<pre><code>import { cloudflare, Images } from &quot;kotsubu/cloudflare&quot;;
-import { serve } from &quot;kotsubu/serve&quot;;
+<pre><code>import { Kotsubu } from &quot;kotsubu&quot;;
+import { cloudflare } from &quot;kotsubu/cloudflare&quot;;
+export { Images } from &quot;kotsubu/cloudflare&quot;;
 
-export { Images };
-const images = serve(cloudflare());
+const images = new Kotsubu(cloudflare());
 
 export default {
-  fetch: request => images(request, {
-    source: &quot;https://example.com/photo.jpg&quot;,
-    <mark>width: 800</mark>,
+  fetch: request => images.fetch(request, {
+    origin: &quot;https://example.com&quot;,
+    <mark>widths: [400, 800, 1600]</mark>,
   }),
 };</code></pre></div></section>
 </main>
