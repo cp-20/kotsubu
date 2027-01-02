@@ -206,7 +206,7 @@ function withoutRelaxed(module) {
     }
     return new Blob([bytes.subarray(0, 8), ...sections.map(part => part instanceof Uint8Array ? part : Uint8Array.from(part))]).arrayBuffer();
 }
-const at = "https://cdn.jsdelivr.net/npm/kotsubu@0.17.0/dist/";
+const at = "https://cdn.jsdelivr.net/npm/kotsubu@0.18.0/dist/";
 async function get(name) {
     const answer = await fetch(at + "wasm/" + name + ".wasm");
     return knows() ? WebAssembly.compileStreaming(answer) : WebAssembly.compile(await withoutRelaxed(new Uint8Array(await answer.arrayBuffer())));
