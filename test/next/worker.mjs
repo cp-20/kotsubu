@@ -5,9 +5,16 @@ import * as vinext from "./dist/vinext.mjs";
 
 /** At first, objects never have time for the smallest file. */
 let busy = false;
-export class Images extends vinext.Images { better(...all) { return busy ? undefined : super.better(...all); } }
+const asked = {}, seen = { vinext: 0, opennext: 0, refused: 0 };
+export class Images extends vinext.Images {
+    alone(source, ...all) {
+        // With bytes, it's the second file of a picture that another object has just made.
+        if (!busy || source.getReader) return super.alone(source, ...all);
+        seen.refused++;
+    }
+}
 const now = Date.now.bind(Date);
-const asked = {}, seen = { vinext: 0, opennext: 0 };
+let ahead = 0;
 /** What vinext does with each answer, and what costs so much time: all of it comes through code. */
 function counted(answer) {
     const reader = answer.body?.getReader();
@@ -39,7 +46,7 @@ export default {
         const env = { ...own, ASSETS: { fetch: asked => fetch(asked) } };
         const [, name] = new URL(request.url).pathname.split("/");
         if (name === "busy") { busy = true; return new Response(); }
-        if (name === "later") { Date.now = () => now() + 601_000; return new Response(); }
+        if (name === "later") { ahead += 601_000; Date.now = () => now() + ahead; return new Response(); }
         return name === "asked" ? Response.json(asked) : name === "seen" ? Response.json(seen) : name === "test" ? new Response(sites.vinext.test() + sites.opennext.test()) : sites[name].fetch(request, env, context);
     },
 };

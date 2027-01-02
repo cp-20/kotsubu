@@ -84,13 +84,21 @@ test("the bytes of a source don't go through code in the Worker, which would tak
 
 test("with vinext, too, a smaller file comes ten minutes later", async () => {
     await ask("busy");
-    const path = picture("plain", "photo.jpg", "&w=310&q=75"), first = await ask(path);
+    const path = picture("plain", "photo.jpg", "&w=310&q=75"), refused = async () => JSON.parse((await ask("seen")).data).refused, before = await refused(), first = await ask(path);
+    // Somebody has asked for the second file, and there was no time for it. The clock only moves after that.
+    for (let left = 100; await refused() === before; left--) { assert(left, "Nobody has asked for the second file."); await sleep(50); }
     await sleep(200);
     assert.equal((await ask(path)).headers.get("ETag"), first.headers.get("ETag"));
     await ask("later");
     assert.equal((await ask(path)).headers.get("ETag"), first.headers.get("ETag"));
-    for (let left = 100; left; left--) { const next = await ask(path); if (next.headers.get("ETag") !== first.headers.get("ETag")) { assert(next.data.length < first.data.length); return; } await sleep(100); }
-    assert.fail("There is no smaller file after 10 s.");
+    for (let left = 200; left; left--) {
+        const next = await ask(path);
+        if (next.headers.get("ETag") !== first.headers.get("ETag")) { assert(next.data.length < first.data.length); return; }
+        // On a slow computer, the first file can have come into the cache after the clock moved. Then its ten minutes only begin there.
+        if (left % 50 === 1) await ask("later");
+        await sleep(100);
+    }
+    assert.fail("There is no smaller file after 20 s.");
 });
 
 test("vinext still decides who may see a picture", async () => {

@@ -26,7 +26,10 @@ const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN: `http://1
 after(async () => { await app.dispose(); origin.close(); rmSync(folder, { recursive: true, force: true }); });
 
 const ask = async (path, headers = {}) => { const answer = await app.dispatchFetch("http://example.com/" + path, { headers: { Accept: "image/avif,image/webp,*/*", ...headers } }); return { status: answer.status, headers: answer.headers, tag: answer.headers.get("ETag"), data: Buffer.from(await answer.arrayBuffer()) }; };
+/** What has happened since the last time */
 const log = async () => JSON.parse((await ask("log")).data), set = more => ask("set?" + new URLSearchParams(more));
+/** Until nothing of earlier pictures happens any more. It would be in the list of the next one. */
+async function calm() { for (let left = 50; left; left--) { await pause(200); if (!(await log()).length) return; } throw new Error("something still happens"); }
 /** Until the smaller file has come, and everybody can have it */
 async function settled(path) { const first = await ask(path); for (let i = 0; i < 100; i++) { await pause(50); const now = await ask(path); if (now.tag !== first.tag) { await pause(100); return [first, now]; } } throw new Error("no smaller file"); }
 
@@ -166,8 +169,8 @@ test("a source that ends in the middle leaves nothing that others could get", as
 });
 
 test("if the answer from there takes longer, the picture is made meanwhile, and whoever is first has won", async () => {
+    await calm();
     await set({ mode: "slow" });
-    await log();
     const began = Date.now(), made = await ask("open/photo.jpg?w=301"), events = await log();
     assert.equal((await metadata(new Uint8Array(made.data))).width, 301);
     assert(Date.now() - began < 650, `${Date.now() - began} ms`);
