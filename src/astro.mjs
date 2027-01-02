@@ -9,7 +9,8 @@ const file = name => fileURLToPath(new URL(name, import.meta.url));
 /** `quality`, `effort` and `colors` are those of convert(), for all pictures that don't say something else. */
 export default function kotsubu(options = {}) {
     // The names of all files depend on these two, so that an older build doesn't count after a change. So there must not be a path of this computer.
-    const service = { entrypoint: "kotsubu/astro/service", config: { ...options, version } };
+    // JSON has no Infinity.
+    const service = { entrypoint: "kotsubu/astro/service", config: { ...options, ...options.patience === Infinity && { patience: undefined }, version } };
     return {
         name: "kotsubu",
         hooks: {

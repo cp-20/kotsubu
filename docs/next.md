@@ -83,7 +83,7 @@ If you have migrations already, add one with a new tag. The binding `IMAGES` isn
 - **Results stay for four hours** if the file doesn't say anything else, as with `minimumCacheTTL` of Next.js. Files that you import stay for a year.
 - A picture that Kotsubu can't convert comes as it is. SVG files stay SVG files.
 
-`withImages(site, options)` takes `quality`, `effort`, `colors`, `cpuMs` and `format` of [`convert`](api.md#options), and `objects` and `each` of [`cloudflare()`](serve.md#cloudflare-workers). Without the Durable Object,
+`withImages(site, options)` takes `quality`, `effort`, `colors`, `cpuMs` and `format` of [`convert`](api.md#options), [`patience`](serve.md#if-nobody-should-wait-long), and `objects` and `each` of [`cloudflare()`](serve.md#cloudflare-workers). Without the Durable Object,
 your Worker converts the pictures. It has 10 ms of CPU time on the free plan, and most pictures need more. The log says so once.
 
 **The Worker gets larger,** with OpenNext from 3.6 to 6.1 MB for a small website, or from 0.8 to 1.7 MB after gzip. Cloudflare allows 64 MiB before gzip.

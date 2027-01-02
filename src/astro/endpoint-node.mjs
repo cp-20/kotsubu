@@ -4,7 +4,7 @@ import { baseService } from "astro/assets";
 import { GET as astro } from "astro/assets/endpoint/node";
 import { threads } from "kotsubu/nodejs";
 import { memory, serve } from "kotsubu/serve";
-import { options, stays } from "./shared.mjs";
+import { options, patience, stays } from "./shared.mjs";
 import { untouched } from "./untouched.mjs";
 
 export const prerender = false;
@@ -17,5 +17,5 @@ export async function GET(context) {
     url.searchParams.set("untouched", untouched.word ??= crypto.randomUUID());
     const source = () => astro({ request: new Request(url, { headers: request.headers }), logger });
     if (!asked?.src || stays(asked.format, asked.src)) return source();
-    return images(request, { ...options(asked, imageConfig.service?.config), source, key: asked.src });
+    return images(request, { ...options(asked, imageConfig.service?.config), patience: patience(asked, imageConfig.service?.config), source, key: asked.src });
 }

@@ -15,6 +15,7 @@ import { memory, serve } from "kotsubu/serve";
 const images = serve({ convert, heavy: threads(), cache: memory(), onError: error => console.error(error) });
 createServer(listener(request => images(request, { source: "https://example.com/photo.jpg", widths: [320, 640], dpr: "auto" })));
 serve({ convert: small, maxBytes: 1_000_000 });
+images(new Request("https://example.com"), { source: "https://example.com/photo.jpg", patience: "auto" });
 // The way of the documentation, with each entry that has a convert()
 const some = createKotsubu([jpeg, png, webp]), other = createKotsubu([jpeg, writeAvif]), one = createKotsubu([png, writePng]);
 serve({ heavy: ({ body, options }) => convert(body, options) });

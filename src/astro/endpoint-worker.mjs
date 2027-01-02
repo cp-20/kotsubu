@@ -5,7 +5,7 @@ import { isRemoteAllowed } from "astro/assets/utils";
 import { env } from "cloudflare:workers";
 import { anywhere } from "../engine/objects.mjs";
 import { serve } from "../serve.mjs";
-import { options, stays } from "./shared.mjs";
+import { options, patience, stays } from "./shared.mjs";
 
 export const prerender = false;
 
@@ -25,5 +25,5 @@ export async function GET({ request }) {
         const file = await open();
         return file.ok ? new Response(file.body, { headers: { ...Object.fromEntries(file.headers), ...harmless } }) : refuse(file.status);
     }
-    return images(request, { ...options(asked, imageConfig.service?.config), source: open, key: source.href, ...own && { cacheControl: "public, max-age=31536000" } });
+    return images(request, { ...options(asked, imageConfig.service?.config), patience: patience(asked, imageConfig.service?.config), source: open, key: source.href, ...own && { cacheControl: "public, max-age=31536000" } });
 }

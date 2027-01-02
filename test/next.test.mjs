@@ -82,6 +82,13 @@ test("the bytes of a source don't go through code in the Worker, which would tak
     assert.deepEqual([bytes < 200, after.opennext], [true, 0], `vinext read ${bytes} bytes of 2 × ${photo.length}, and OpenNext got ${after.opennext} other streams`);
 });
 
+test("a visitor who doesn't wait gets the original, and the next one the smaller file", async () => {
+    const path = picture("hurried", "photo.jpg"), first = await ask(path);
+    assert.deepEqual([first.type, first.headers.get("X-Kotsubu-Error"), first.data.equals(photo)], ["image/jpeg", "TOO_SLOW", true]);
+    for (let left = 100; left; left--) { const next = await ask(path); if (next.type === "image/avif") return; await sleep(100); }
+    assert.fail("There is no smaller file after 10 s.");
+});
+
 test("vinext still decides who may see a picture", async () => {
     const path = picture("vinext", "secret.jpg");
     assert.equal((await ask(path, { Accept: all, Cookie: "me=1" })).status, 200);

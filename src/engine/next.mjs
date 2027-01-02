@@ -31,7 +31,8 @@ export function withImages(site, { original, always, hidden = [] }, { objects, e
             if (always) { before = await open(); if (other) return other; }
             const answer = await images(request, { ...options, source: open, ...w > 0 && { width: w }, quality: q && q !== 75 ? q : quality ?? "auto" });
             before?.body.cancel().catch(() => {});
-            return other ?? answer;
+            // Another try can fail while the first one still succeeds.
+            return answer.ok || answer.status === 304 ? answer : other ?? answer;
         },
     };
 }

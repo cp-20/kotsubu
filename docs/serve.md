@@ -3,7 +3,7 @@
 [Quick start](../README.md) · [API](api.md) · [What fits into 10 ms](limits.md) · [Astro](astro.md) · [Next.js](next.md)
 
 `serve()` makes a function from a `Request` to a `Response`. It gets the source, makes it as small as this browser allows, and
-keeps the result in a cache. [When nobody waits, it looks for an even smaller file.](#smaller-files-when-nobody-waits) It only uses web standards, imports no codec, and has 4 KB after gzip. So it runs wherever these
+keeps the result in a cache. [When nobody waits, it looks for an even smaller file.](#smaller-files-when-nobody-waits) It only uses web standards, imports no codec, and has 5 KB after gzip. So it runs wherever these
 standards do: we test it in Cloudflare Workers, Node.js, Bun and Deno.
 
 ```js
@@ -30,6 +30,7 @@ You need `heavy`, `convert` or both. Two entries have the rest for a platform:
 | `widths` | The widths that visitors can choose with `?w=`. They get the next larger one, or else the largest |
 | `dpr` | How many pixels the screen has for each one of the page: a number, or `"auto"` |
 | `key` | The name of the source in the cache. Without it, that is its address, or the one of the request if `source` is a function |
+| `patience` | [How many milliseconds a visitor waits](#if-nobody-should-wait-long) before the original comes instead, or `"auto"`. Without it, visitors always wait |
 | `cacheControl` | The header `Cache-Control` of the answer. Without it, that is the one of the source, or a day |
 
 - **The format follows from the header `Accept`:** AVIF or WebP if the browser shows it, or else JPEG or PNG, as with
@@ -77,12 +78,28 @@ With `threads(3)` in Node.js, the 30 take 0.28 s, and the smaller files were the
 - Pictures with more than about 1.5 megapixels get a shorter search, which saves less.
 - Nothing comes later if the result may not stay in a cache: with `private`, `no-cache` or `no-store` in `Cache-Control`, without `cache`, and on `workers.dev`.
 
+## If nobody should wait long
+
+Most new pictures take less than half a second on Cloudflare. But an object that has to start can take [several seconds](limits.md#large-pictures-on-the-free-plan). If you set `patience`, a visitor gets the original after so many milliseconds,
+with `X-Kotsubu-Error: TOO_SLOW`. The conversion goes on, and its result goes to the cache for everybody who comes later. Until then, others get the original at once. Browsers keep it for a minute at most.
+
+**Only set it if everybody may see the originals. They can tell where a photo was taken,** and everything else that the camera has written. A conversion leaves that out. So by default, visitors always wait.
+
+`patience: "auto"` waits about as long as the original takes at 10 Mbit/s, but at least 1 s and at most 8 s: 1 s for 1 MB, and 3.2 s for 4 MB. Of 54 requests that we had timed on Cloudflare before, one took longer, with 11 s. So it doesn't make a usual day faster.
+It's for objects that don't answer.
+
+- **Everybody waits as before** if the browser doesn't show the original, such as HEIC and TIFF files, and if the result may not stay in `cache`. With `"auto"`, that's also so for `fit: "cover"` and `frame`, because the original would be another picture.
+- `serve()` asks for the source a second time then. If that takes longer than the conversion, the visitor gets the smaller file after all.
+- This is only about `heavy`. With `convert` alone, nothing else can happen in the same thread meanwhile.
+- `onError` hears about it. In a Worker, `after` has to keep the conversion alive, as with `cloudflare()`. Cloudflare gives it 30 s after the answer.
+
 ## When a picture can't be converted
 
 The visitor gets it as it is, which is better than none, and the header `X-Kotsubu-Error` has [the code of the
 error](api.md#errors). That is so for damaged files, for files above 32 MiB, or above 8 MiB without `heavy`, and if `heavy` fails twice. Of the 1,649 public pictures
 of our benchmark, 10 come back like this with 360 or 1000 pixels, and all others are converted.
 
+- **Such a file still has everything that the camera has written,** such as the place where a photo was taken. A conversion leaves that out.
 - Such a file could have scripts, above all as SVG. So it gets a `Content-Security-Policy` that runs none.
 - If the source isn't called a picture in its `Content-Type`, the answer is 415 without any content. If the source has another
   status than 200, the answer has the same one.

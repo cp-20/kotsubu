@@ -59,6 +59,12 @@ export interface PictureOptions extends Omit<ConvertOptions, "format" | "dpr"> {
     widths?: readonly number[];
     /** Pixels of the screen for each one of the page: a number, or "auto" for ?dpr=… and the header Sec-CH-DPR, which become 1, 2 or 3. */
     dpr?: number | "auto";
+    /**
+     * How many milliseconds a visitor waits for `heavy`. After that, this one gets the picture as it is, which can tell where a photo was taken, and the smaller one
+     * goes to the cache when it's ready. By default, visitors always wait. "auto": as long as the original takes at 10 Mbit/s, but 1 to 8 s, and always for
+     * `fit: "cover"` and `frame`, where the original is another picture.
+     */
+    patience?: number | "auto";
     /** The header of the answer. By default, this is that of the source, or a day. */
     cacheControl?: string;
 }

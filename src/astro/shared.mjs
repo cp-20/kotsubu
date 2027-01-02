@@ -1,5 +1,7 @@
 // What the service and the endpoints for Astro have in common
 
+import { usual } from "../engine/patience.mjs";
+
 /** If this process is building a website now. Then there is time for the smallest files. */
 export const build = globalThis[Symbol.for("kotsubu.astro.build")] ??= { now: false };
 
@@ -30,6 +32,9 @@ export function options({ width, height, format, quality, fit, position: where }
         ...format && { format: format === "jpg" ? "jpeg" : format }, ...quality && { quality }, ...effort && { effort }, ...colors && { colors },
     };
 }
+
+/** Astro always names both sides, so only `fit` and `position` say whether the shape is another one than that of the original. */
+export const patience = ({ fit, position }, { patience: own } = {}) => own !== "auto" ? own : fit || position ? Infinity : usual;
 
 /** Why a picture would look different from what somebody has asked for */
 export function* different({ width, height, fit, position: where, background }) {

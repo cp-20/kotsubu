@@ -13,6 +13,7 @@ import { kept } from "../dist/engine/kept.mjs";
 import { later } from "../dist/engine/later.mjs";
 import { light } from "../dist/engine/light.mjs";
 import { inLine } from "../dist/engine/line.mjs";
+import { usual } from "../dist/engine/patience.mjs";
 import { threads } from "../dist/nodejs.mjs";
 import { memory, serve } from "../dist/serve.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
@@ -60,7 +61,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: more => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired"].map(className => ({ className, useSQLite: true })), ...more });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
         return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
     },
@@ -259,6 +260,19 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         assert.deepEqual([dead.status, dead.headers.get("X-Kotsubu-Error"), dead.headers.get("Cache-Control"), (await bytes(dead)).length], [200, "CODEC_ERROR", "public, max-age=60", photo.length]);
         assert.match((await (await send("said")).json()).join(), /^[^,]*no memory left[^,]*$/);
     });
+    if (name === "workerd") await t.test("nobody waits long for an object that is slow or stuck", async () => {
+        const headers = { headers: { Accept: all } }, began = Date.now(), firsts = await Promise.all(["Slow", "Stuck"].map(name => send(`${name}/photo.jpg?w=470`, headers)));
+        for (const first of firsts) { assert.deepEqual([first.status, first.headers.get("X-Kotsubu-Error"), first.headers.get("Cache-Control"), first.headers.get("Content-Type")], [200, "TOO_SLOW", "public, max-age=60", "image/jpeg"]); alike(await bytes(first), photo); }
+        assert(Date.now() - began < 1750, `${Date.now() - began} ms`);
+        // The next one doesn't wait at all.
+        const again = Date.now(), next = await send("Stuck/photo.jpg?w=470", headers);
+        alike(await bytes(next), photo);
+        assert(Date.now() - again < 500);
+        let later;
+        for (let left = 40; left; left--) { later = await send("Slow/photo.jpg?w=470", headers); const data = await bytes(later); if (!later.headers.get("X-Kotsubu-Error")) { assert.deepEqual([(await metadata(data)).width, later.headers.get("Content-Type")], [470, "image/avif"]); break; } await new Promise(done => setTimeout(done, 100)); }
+        assert.equal(later.headers.get("X-Kotsubu-Error"), null);
+        assert.match((await (await send("said")).json()).join(), /^(?:[^,]*more than 1000 ms[^,]*,?){2}$/);
+    });
     await t.test("many at once get the right ones", async () => {
         const widths = Array.from({ length: 24 }, (_, i) => 41 + 10 * (i % 12)), answers = await Promise.all(widths.map(width => ask("usual", "photo.jpg", { width }).then(bytes)));
         for (const [i, answer] of answers.entries()) assert.equal((await metadata(answer)).width, widths[i]);
@@ -337,6 +351,82 @@ test("maxBytes", async () => {
     for (let i = 0; i < 2; i++) assert.equal(await ask(n - 1, unknown, { cache }), limit);
     assert.deepEqual([got["photo-large.jpg"] - before, jobs, said], [3, [], []]);
     for (const wrong of [0, -1, NaN, "a", null]) assert.throws(() => serve({ convert, maxBytes: wrong }), { code: "INVALID_OPTIONS" });
+});
+
+test("a visitor waits for a conversion about as long as the original takes, and the next one gets the result", async t => {
+    for (const [bytes, ms] of [[0, 2000], [1e5, 1000], [1e6, 1000], [4e6, 3200], [3e7, 8000]]) assert.equal(usual(bytes), ms);
+    const made = { data: new Uint8Array(3).fill(5), contentType: "image/webp" }, wait = ms => new Promise(done => setTimeout(done, ms)), address = ORIGIN + "photo.jpg", LATE = "TOO_SLOW";
+    /** A server whose conversions end when the test says so */
+    function slow({ type = "image/jpeg", accept = "image/webp", source, serve: more, ...options } = {}) {
+        const jobs = [], said = [], works = [], heavy = () => new Promise((resolve, reject) => jobs.push({ resolve, reject })), images = serve({ heavy, cache: memory(), after: work => works.push(work), onError: error => said.push(error.code ?? error.message), ...more });
+        let asked = 0;
+        const from = source ?? (() => { asked++; return new Response(photo, { headers: { "Content-Type": type, "Content-Length": photo.length, "Cache-Control": "public, max-age=999" } }); });
+        return { jobs, said, works, count: () => asked, ask: async () => { const answer = await images(new Request("https://example.com/a", { headers: { Accept: accept } }), { source: from, patience: 30, ...options }); return { code: answer.headers.get("X-Kotsubu-Error"), life: answer.headers.get("Cache-Control"), type: answer.headers.get("Content-Type"), data: await bytes(answer) }; } };
+    }
+    const asIs = { code: LATE, life: "public, max-age=60", type: "image/jpeg", data: photo }, done = { code: null, life: "public, max-age=999", type: "image/webp", data: Buffer.from(made.data) };
+    const same = (a, b) => { alike(a.data, b.data); assert.deepEqual({ ...a, data: 0 }, { ...b, data: 0 }); };
+    await t.test("the first one gets the original, the second one the result", async () => {
+        const { ask, jobs, said, works, count } = slow();
+        same(await ask(), asIs);
+        // Until then, nobody waits again, and nobody converts it twice.
+        same(await ask(), asIs);
+        assert.deepEqual([jobs.length, said, count()], [1, [LATE], 3]);
+        jobs[0].resolve(made);
+        await Promise.all(works);
+        same(await ask(), done);
+        assert.deepEqual([jobs.length, said], [1, [LATE]]);
+    });
+    await t.test("a result in time changes nothing", async () => {
+        const { ask, jobs, said, count } = slow({ patience: 5000 }), answer = ask();
+        await wait(40);
+        jobs[0].resolve(made);
+        same(await answer, done);
+        assert.deepEqual([said, count()], [[], 1]);
+    });
+    await t.test("the smaller file comes after that, too", async () => {
+        const { ask, jobs, works } = slow();
+        same(await ask(), asIs);
+        jobs[0].resolve({ ...made, held: true, improve: async () => ({ ...made, data: new Uint8Array(2) }) });
+        await Promise.all(works);
+        assert.equal((await ask()).data.length, 2);
+    });
+    await t.test("somebody hears of a failure after that", async () => {
+        const { ask, jobs, said, works } = slow();
+        same(await ask(), asIs);
+        jobs[0].reject(Object.assign(new Error("broken"), { code: "DECODE_FAILED" }));
+        await Promise.all(works);
+        same(await ask(), { ...asIs, code: "DECODE_FAILED", life: "public, max-age=999" });
+        assert.deepEqual([said, jobs.length], [[LATE, "DECODE_FAILED"], 1]);
+    });
+    await t.test("who can't show the original waits, and so does who would get another picture", async () => {
+        for (const options of [{ type: "image/heic" }, { type: "image/tiff" }, { type: "image/avif" }, { type: "image/webp", accept: "image/avif" }, { type: "text/plain" }, { fit: "cover", width: 9, height: 9, patience: "auto" }, { frame: 0, patience: "auto" }, { patience: undefined }, { patience: Infinity }, { serve: { cache: undefined } }, { cacheControl: "private" }]) {
+            const { ask, jobs, said } = slow(options), answer = ask();
+            await wait("patience" in options ? 1100 : 60);
+            jobs[0].resolve(made);
+            const { code, data } = await answer;
+            assert.deepEqual([code, data.length, said], [null, 3, []], JSON.stringify(options));
+        }
+        assert.equal((await slow({ fit: "cover", width: 9, height: 9 }).ask()).code, LATE, "a number also counts for these");
+        for (const type of ["image/png", "image/gif", "image/webp", "image/svg+xml"]) assert.equal((await slow({ type }).ask()).code, LATE, type);
+        for (const [type, format, code] of [["image/webp", "webp", LATE], ["image/jpeg", "webp", LATE]]) assert.equal((await slow({ type, format, accept: undefined }).ask()).code, code);
+    });
+    await t.test("the result also counts if it's sooner there than the original, or if there is none any more", async () => {
+        for (const second of [() => wait(3000).then(() => new Response(photo)), () => new Response(null, { status: 503 }), () => { throw new Error("gone"); }]) {
+            let first = true;
+            const source = () => first ? (first = false, new Response(photo, { headers: { "Content-Type": "image/jpeg", "Content-Length": photo.length, "Cache-Control": "public, max-age=999" } })) : second(), { ask, jobs, said } = slow({ source }), answer = ask();
+            await wait(80);
+            jobs[0].resolve(made);
+            same(await answer, done);
+            assert.deepEqual(said, []);
+        }
+    });
+    await t.test("nobody asks for bytes that are here already", async () => {
+        let asked = 0;
+        const source = () => { asked++; return new Response(photo, { headers: { "Content-Type": "image/jpeg" } }); }, { ask } = slow({ source, serve: { maxBytes: 1e6 } });
+        alike((await ask()).data, photo);
+        assert.equal(asked, 1);
+    });
+    for (const patience of [-1, NaN, "a", null]) await assert.rejects(serve({ convert })(new Request("https://example.com"), { source: address, patience }), { code: "INVALID_OPTIONS" });
 });
 
 test("the same work only once", async () => {

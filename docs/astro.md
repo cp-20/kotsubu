@@ -70,8 +70,9 @@ For these pictures, the Worker took 3 to 7 ms of CPU time.
 
 ## Options
 
-`kotsubu({ quality, effort, colors })` are [the options of `convert`](api.md#options) for all pictures that don't say something else. Without them, each picture gets the quality that it
-needs. While the website is built, `effort` is `"small"`.
+`kotsubu({ quality, effort, colors, patience })`: the first three are [the options of `convert`](api.md#options) for all pictures that don't say something else. Without them, each picture gets the quality that it
+needs. While the website is built, `effort` is `"small"`. With [`patience`](serve.md#if-nobody-should-wait-long), visitors of pages on demand get the original if the smaller
+file takes longer than that. `"auto"` isn't for pictures with a `fit` or a `position`.
 
 | What Astro says | What Kotsubu does |
 | --- | --- |

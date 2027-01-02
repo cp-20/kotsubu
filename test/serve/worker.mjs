@@ -18,6 +18,9 @@ export class Tired extends Images { improve() { this.ctx.abort("no memory left")
 /** One that never makes second files, so that the sources stay */
 let held = 0;
 export class Idle extends Images { improve() { held++; } }
+/** One that takes its time, and one that never answers */
+export class Slow extends Images { async convert(...all) { await new Promise(done => setTimeout(done, 1800)); return super.convert(...all); } }
+export class Stuck extends Images { convert() { return new Promise(done => setTimeout(done, 60_000)); } }
 export class Dead extends Images { convert() { this.ctx.abort("no memory left"); } }
 
 const usual = app({ ORIGIN: env.ORIGIN, convert, ...cloudflare() }), said = [], onError = error => said.push(String(error));
@@ -31,6 +34,6 @@ export default {
         if (name === "held") return Response.json(held);
         if (name === "alone") return Response.json(alone.splice(0));
         if (name === "said") return Response.json(said.splice(0));
-        return ["Dying", "Dead", "Idle", "Tired"].includes(name) ? ending(name)(request, { source: env.ORIGIN + file, width }) : usual(request);
+        return ["Dying", "Dead", "Idle", "Tired", "Slow", "Stuck"].includes(name) ? ending(name)(request, { source: env.ORIGIN + file, width, ...name.startsWith("S") && { patience: "auto" } }) : usual(request);
     },
 };
