@@ -1,4 +1,4 @@
-import type { Accept, AutoFormat, ConvertOptions, OutputFormat } from "./index.mjs";
+import type { Accept, ConvertOptions, OutputFormat } from "./index.mjs";
 
 /** What a picture needs to become a new file somewhere else. All of it can be sent: to a thread, another Worker or another computer. */
 export interface Job {
@@ -8,8 +8,11 @@ export interface Job {
     body: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>;
     /** The bytes of the source, if it says its Content-Length, or else 0. Above 8 MiB, one can need most of 128 MB of memory. */
     size: number;
-    /** For convert() */
-    options: ConvertOptions & { format?: OutputFormat; accept?: readonly AutoFormat[] };
+    /**
+     * For convert(), of any entry: nobody knows here which formats yours can write, so `format` and `accept` have no type. They are an OutputFormat and a list
+     * of "avif", "webp", "jpeg" and "png", and one of them is always there.
+     */
+    options: Omit<ConvertOptions, "format"> & { format?: any; accept?: any };
     /** What the visitor has sent, for example to choose a place nearby. */
     request: Request;
     /** Whether the result goes to a cache, where a smaller one could take its place: then the answer can have `improve`. */

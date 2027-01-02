@@ -17,6 +17,7 @@ pages on demand, on Cloudflare and in Node.js. [How it works, and what differs f
 
 ### `serve()`
 
+- **`heavy` can call the `convert` of any entry** in TypeScript: `heavy: ({ body, options }) => convert(body, options)` was an error with `kotsubu/lite` and `createKotsubu()`.
 - **A `heavy` that fails at once leaves no error in the log of a Worker any more.** The answer was right, but with a `compatibility_date` before 2026-03-03, the log also had an unhandled rejection.
 
 ## 0.17.0
