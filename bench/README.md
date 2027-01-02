@@ -169,9 +169,9 @@ little about other animations.
    first conversion. Kotsubu calls `warmUp()` in its global scope, as the
    [API guide](../docs/api.md#warmup) recommends. That makes its start longer and
    the first conversion shorter, so look at both numbers.
-6. The memory is the linear memory of all modules together after one conversion
-   in a new process. It isn't the process with the times, because looking costs
-   time.
+6. The memory is the most linear memory that all modules have together for one
+   conversion in a new process, with every instance that the conversion makes.
+   It isn't the process with the times, because looking costs time.
 7. [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2) compares each still
    result with a careful reduction: libvips reduces all pixels of the source
    with a Lanczos filter. A drawing is drawn 8 times as large before that, because

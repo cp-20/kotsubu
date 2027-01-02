@@ -27,3 +27,21 @@ for (const [name, code] of Object.entries({
     assert(sizes.every(size => size > 0 && size % 65536 === 0));
     assert(sizes[1] > sizes[0], "a large picture needs more memory than a small one");
 });
+
+test("the benchmark counts an instance that a conversion lets go", async t => {
+    const folder = "bench/local/heap-again";
+    mkdirSync(folder, { recursive: true });
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    // A module with nothing but a memory of one page
+    writeFileSync(folder + "/memory.wasm", Buffer.from("0061736d010000000503010001070a01066d656d6f72790200", "hex"));
+    writeFileSync(folder + "/index.js", `import wasm from "./memory.wasm";
+        const make = pages => { new WebAssembly.Instance(wasm).exports.memory.grow(pages); };
+        make(9), make(0);
+        export default { async fetch() { make(3), make(1); return new Response("ok"); } };`);
+    const app = memoryWorker({ root: folder, modules: [{ type: "ESModule", path: folder + "/index.js" }, { type: "CompiledWasm", path: folder + "/memory.wasm" }] });
+    t.after(() => app.dispose());
+    const pages = [];
+    for (let i = 0; i < 2; i++) pages.push((await app.dispatchFetch("http://localhost/")).headers.get("x-linear-bytes") / 65536);
+    // The newest one from before, and the two of the conversion
+    assert.deepEqual(pages, [1 + 4 + 2, 2 + 4 + 2]);
+});
