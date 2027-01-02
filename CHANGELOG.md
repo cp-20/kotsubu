@@ -2,15 +2,6 @@
 
 ## 0.19.0
 
-### Large photos
-
-**Large JPEG files become small ones while they come.** Before, nothing began until the last byte was there, and the file had to fit into memory twice. Now they are never in memory as a whole.
-
-- **JPEG files can have 256 MiB, and not only 32,** with `convert` and `serve()`. That is so for files that aren't progressive, and for results with up to 4 megapixels.
-- **Files above 8 MiB don't wait for each other any more** with `kotsubu/cloudflare`, if they are such photos. Up to four come at the same time.
-- **`threads()` and the `convert` of `kotsubu/nodejs` begin early, too.** A photo that comes with 9 MB/s was ready 31 ms after its last byte, and not 65, for one of 50 megapixels with 1000 pixels as AVIF. With
-  eight photos at the same time, the process needed at most 221 MiB, and not 321. This is for an Intel Core i9-10980XE.
-
 ### `serve()`
 
 **Pictures that can't be converted don't tell any more where they were taken.** Visitors get them with the same pixels, but without what the camera has written, and without a film or a second photo behind the first one, as phones
@@ -19,32 +10,14 @@ add them. [What is gone](docs/serve.md#what-originals-dont-tell)
 - **TIFF files, and HEIC files of Samsung phones, get the answer 415 if they can't be converted.** Until now, visitors got them as they were. Most browsers can't show them anyway.
 - **`serve({ strip: false })` sends everything as before.**
 
-### Photos of iPhones in a third of the time
+### Large JPEG photos are converted while they come
 
-**With `import { convert } from "kotsubu/nodejs"`, a HEIC photo of an iPhone takes 39 ms and not 119,** and the thread that asks for it stays free. Up to four threads decode such a photo together.
-Results have the same bytes as before. [How long each number of threads takes, and how much memory](docs/api.md#threads)
+**Large JPEG files become small ones while they come.** Before, nothing began until the last byte was there, and the file had to fit into memory twice. Now they are never in memory as a whole.
 
-| Photos with 12 megapixels, as WebP files with 360 pixels | One photo | The first one in a new process | Other code waits for at most |
-| --- | ---: | ---: | ---: |
-| `kotsubu` | 119 ms | 313 ms | 280 ms |
-| `kotsubu/nodejs` | 39 ms | 212 ms | 5 ms |
-
-These are medians of 12 photos on an Intel Core i9-10980XE.
-
-- **`threads()` for `serve()` does that, too,** with the threads that have no work. A photo takes 53 to 56 ms and not 125 to 142 with four threads, and the process needs no more memory.
-- Cloudflare Workers have no threads, so nothing changes there.
-
-### Smaller photos before an upload
-
-**`kotsubu/browser` converts pictures in a web page, also HEIC photos of iPhones,** and the page stays usable meanwhile. It works with Vite and webpack, and without a bundler, in Chrome, Firefox and Safari 27. [How to set it up](docs/api.md#in-web-pages)
-
-### Also new
-
-- **Our modules work in Safari 27, too.** It doesn't know relaxed SIMD, so `kotsubu/browser` puts other instructions in their place while it loads them.
-  The files are the same. They take longer than with relaxed SIMD: WebP files up to 8 %, AVIF files of photos with 1000 pixels 5 to 8 %, and those of screenshots, charts and drawings 15 to 19 %.
-- **All functions take a `Blob`,** such as a file of a form. Before, this needed `blob.stream()`.
-- `threads()` also works if Node.js runs with `--input-type`, and its threads don't load what `--import` names any more.
-- HEIC files that mix cells with different settings could have a few wrong pixels where two cells meet. None of 330 public HEIC files has such a place.
+- **JPEG files can have 256 MiB, and not only 32,** with `convert` and `serve()`. It's still 32 MiB for progressive files, for `colors: "fine"`, for results above 4 megapixels, and for all other formats.
+- **Files above 8 MiB don't wait for each other any more** with `kotsubu/cloudflare`, if they are such photos. Up to four come at the same time.
+- **`threads()`, `kotsubu/nodejs` and `kotsubu/browser` begin early, too.** A photo that comes with 9 MB/s was ready 31 ms after its last byte, and not 65, for one of 50 megapixels with 1000 pixels as AVIF. With
+  eight photos at the same time, the process needed at most 221 MiB, and not 321. This is for an Intel Core i9-10980XE.
 
 ### HEIC photos are converted while they come
 
@@ -96,6 +69,25 @@ This is how long it took until the result was there, in workerd on a server of o
   together and took as long. A recording with 1920 × 1080 pixels has 33.9 MiB at 1000 pixels, and not 40.2.
 - Files below 1 MiB, files with one frame, `optimize`, `metadata` and `frame` work as before.
 
+### Photos of iPhones in a third of the time
+
+**With `import { convert } from "kotsubu/nodejs"`, a HEIC photo of an iPhone takes 39 ms and not 119,** and the thread that asks for it stays free. Up to four threads decode such a photo together.
+Results have the same bytes as before. [How long each number of threads takes, and how much memory](docs/api.md#threads)
+
+| Photos with 12 megapixels, as WebP files with 360 pixels | One photo | The first one in a new process | Other code waits for at most |
+| --- | ---: | ---: | ---: |
+| `kotsubu` | 119 ms | 313 ms | 280 ms |
+| `kotsubu/nodejs` | 39 ms | 212 ms | 5 ms |
+
+These are medians of 12 photos on an Intel Core i9-10980XE.
+
+- **`threads()` for `serve()` does that, too,** with the threads that have no work. A photo takes 53 to 56 ms and not 125 to 142 with four threads, and the process needs no more memory.
+- Cloudflare Workers have no threads, so nothing changes there.
+
+### Smaller photos before an upload
+
+**`kotsubu/browser` converts pictures in a web page, also HEIC photos of iPhones,** and the page stays usable meanwhile. It works with Vite and webpack, and without a bundler, in Chrome, Firefox and Safari 27. [How to set it up](docs/api.md#in-web-pages)
+
 ### Something to see before the picture is there
 
 **The new function `placeholder()` makes a tiny blurred picture that fits into the HTML.** So visitors see the colors and the rough shape at once, and nothing moves when the picture arrives:
@@ -109,6 +101,14 @@ const { dataURL, width, height, color } = await placeholder(input, { width: 800 
 - It took 1.4 ms in the median of 275 public pictures on an EPYC 9V74, and 8.4 ms for photos of phones with 12 megapixels.
 
 [How to use it](docs/api.md#placeholderinput-options)
+
+### Also new
+
+- **Our modules work in Safari 27, too.** It doesn't know relaxed SIMD, so `kotsubu/browser` puts other instructions in their place while it loads them.
+  The files are the same. They take longer than with relaxed SIMD: WebP files up to 8 %, AVIF files of photos with 1000 pixels 5 to 8 %, and those of screenshots, charts and drawings 15 to 19 %.
+- **All functions take a `Blob`,** such as a file of a form. Before, this needed `blob.stream()`.
+- `threads()` also works if Node.js runs with `--input-type`, and its threads don't load what `--import` names any more.
+- HEIC files that mix cells with different settings could have a few wrong pixels where two cells meet. None of 330 public HEIC files has such a place.
 
 ## 0.18.0
 

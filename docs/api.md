@@ -37,7 +37,7 @@ There is no URL fetch or base64 decoding.
 Views respect their byte offsets. Keep the input unchanged until the promise
 settles. Shared memory is unsupported.
 
-The input limit is `MAX_INPUT_BYTES` (33,554,432 bytes), and [268,435,456 for most JPEG files](#resource-bounds) in `convert`. It is 8,388,608 bytes for
+The input limit is `MAX_INPUT_BYTES` (33,554,432 bytes), and [268,435,456 for most JPEG files](#resource-bounds) with `convert`. It is 8,388,608 bytes for
 BMP files and animated PNG files, and 1,048,576 for SVG files. An empty image is an error.
 Streams are consumed once. A stream that exceeds its limit or emits an invalid
 chunk is cancelled and its reader is released. The lower limits are only checked when the whole stream is there.
@@ -52,18 +52,26 @@ longer.
 
 #### Large files that come slowly
 
-**HEIC photos of phones from 256 KiB on are converted while they come.** Each of their cells becomes pixels as soon as it's there, so only a few ms of work are left after the last byte.
+**`convert` begins before the last byte is there, with three kinds of files.** So only a few ms of work are left after it. For this, it needs the stream itself, and not its bytes. The result is the
+same file, byte for byte.
 
-**Animated GIF files above 1 MiB are converted while they come.** Each frame becomes a part of the result as soon as it is there. So after the last byte, only the last
-frames are left to do, and the result is there a few milliseconds later. For this, `convert` needs the stream itself, and not its bytes. The result is the same
-file, byte for byte.
+| | From | What is ready early |
+| --- | ---: | --- |
+| JPEG, not progressive | 1 MiB | Each row, at its small size. The file is never in memory as a whole. |
+| HEIC photos of phones | 256 KiB | Each of their cells, mostly 48 |
+| Animated GIF | 1 MiB | Each frame, as a part of the result |
+
+This also works with `serve()`, and in threads for JPEG and GIF files. There, [several threads share a HEIC photo](#threads) when all of it is there. `optimize` and `metadata` read the whole file first, and so does
+`convert` for an animation with `frame`, and for a JPEG file with `colors: "fine"` or a result above 4 megapixels.
+
+For GIF files, there is more to know:
 
 - Nobody waits less for the source. If a file with 250 frames comes in 2 s and takes 0.7 s to convert, the result is there after 2 s, and not after 2.7.
 - With `format: "auto"` and the usual `cpuMs`, all frames together decide between AVIF and WebP. A stream doesn't tell how long it is, so the work only begins early if its first frames are already
   too many for an AVIF file. Otherwise, everything happens behind the last byte, as for other files. `format: "webp"` and `"avif"` always begin early, and so does `cpuMs: Infinity`.
 - A late frame can show that another way is right, mostly if it's the first one with transparent pixels. Then the work begins again. That takes about twice as much CPU
   time, or up to four times in `kotsubu/cloudflare` with a `cpuMs` of your own.
-- `optimize` and `metadata`, and `convert` with `frame`, read the whole file first, and so do files with one frame.
+- Files with one frame are read as a whole first.
 
 ### Options
 
@@ -419,7 +427,7 @@ measurement, a new process of Node.js took 55 ms for that, and 147 ms with `warm
 
 ## Threads
 
-`kotsubu/nodejs` and `kotsubu/browser` have `convert`, `optimize`, `metadata` and `warmUp`, too. They take the same options and give the same files, but
+`kotsubu/nodejs` and `kotsubu/browser` have `convert`, `optimize`, `metadata`, `placeholder` and `warmUp`, too. They take the same options and give the same files, but
 all of the work happens in other threads:
 
 ```js
@@ -888,7 +896,8 @@ untrusted uploads.
 
 ### Resource bounds
 
-A file can have 32 MiB. With `convert`, a JPEG file can have 256 MiB, because it never has to be in memory as a whole. That is so if it isn't progressive, and if the result has at most 4 megapixels.
+A file can have 32 MiB. With `convert`, a JPEG file can have 256 MiB, because it never has to be in memory as a whole. That is so in all entries, and for `serve()` with `cloudflare()` or `threads()`, but not for progressive files,
+with [`colors: "fine"`](#options), or for results above 4 megapixels. These can have 32 MiB, too.
 Each side of a JPEG, HEIC, PNG, TIFF or AVIF picture can have 16384 pixels, and 16368 in a WebP file. In all other files and in
 animations it's 8192. Up to 8 MiB and 8192 pixels, the guarantees below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much
 memory. BMP files and animated PNG files can only have 8 MiB. The table is about the

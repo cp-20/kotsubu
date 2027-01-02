@@ -56,7 +56,7 @@ export interface ServeOptions {
      */
     strip?: boolean | ((original: Original) => ReadableStream<Uint8Array> | undefined | Promise<ReadableStream<Uint8Array> | undefined>);
     cache?: Results;
-    /** Sources with more bytes stay as they are, and onError doesn't hear about it. By default, and at most, that's 32 MiB with `heavy`, or else 8 MiB, and onError does. */
+    /** Sources with more bytes stay as they are, and onError doesn't hear about it. By default, and at most, that's 32 MiB with `heavy`, 256 MiB for most JPEG files with cloudflare() and threads(), and else 8 MiB, and onError does. */
     maxBytes?: number;
     /** Gets the work that goes on after the answer, such as waitUntil() of a Worker. It never fails. Where a process just goes on, nobody needs this. */
     after?(work: Promise<unknown>): void;

@@ -3,7 +3,7 @@
 [日本語](https://github.com/cp-20/kotsubu/blob/main/README.ja.md) · [API](https://github.com/cp-20/kotsubu/blob/main/docs/api.md) · [Benchmarks](https://cp-20.github.io/kotsubu/) · [Build from source](https://github.com/cp-20/kotsubu/blob/main/CONTRIBUTING.md)
 
 **Turn large pictures into small files with your own Worker, also on the free plan of Cloudflare.** Each browser gets the smallest file
-that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG and HEIC photos can have 200 megapixels and 32 MiB, and
+that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG and HEIC photos can have 200 megapixels, and
 [PNG, WebP, TIFF and AVIF files 50 megapixels](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). Kotsubu runs its codecs in
 WebAssembly, in Cloudflare Workers, Node.js, Bun, Deno and web pages. It needs no image service, and has no other npm packages.
 
@@ -41,7 +41,7 @@ Name the class in `wrangler.json`:
 
 Then `/photo.jpg?w=800` is `https://example.com/photo.jpg` with a width of 800 pixels. A Worker on the free plan only has 10 ms of CPU time for
 a request, which is too little for many pictures. So Kotsubu converts them in a Durable Object, which has 30 s. With a domain of your own, the
-result stays in Cloudflare's cache. A file that can't be converted comes back as it is. JPEG photos can have 256 MiB, and all others 32 MiB.
+result stays in Cloudflare's cache. A file that can't be converted comes back as it is. Most JPEG photos can have 256 MiB, and all other files 32 MiB.
 [All options, and files of R2](https://github.com/cp-20/kotsubu/blob/main/docs/serve.md) ·
 [What we measured on the free plan](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md#large-pictures-on-the-free-plan)
 
@@ -113,13 +113,10 @@ To show something before a picture is there, put a tiny blurred one into the HTM
 characters, the size and the average color. [How to use it](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#placeholderinput-options)
 
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
-adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
-Node.js `Buffer` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
-for SVG files. [JPEG photos that become smaller can have 256 MiB](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. In Node.js, those of `kotsubu/nodejs` work in [threads](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#threads),
 and take about a third of the time for photos of iPhones. All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer`, `Blob` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
-for SVG files. [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
+for SVG files. `convert` takes [most JPEG photos up to 256 MiB](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
 
 To install Kotsubu without a network later, download the compiled `.tgz` from
 [GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)

@@ -1,6 +1,7 @@
 // What runs in a thread of a browser, or in the page if it can't have threads
 import all from "../parts/node/all.mjs";
 import { creating, loading } from "./codec.mjs";
+import { opening, stepsOf } from "./steps.mjs";
 import { knows, withoutRelaxed } from "./relaxed.mjs";
 import { works } from "./works.mjs";
 
@@ -23,4 +24,4 @@ const codec = loading(async name => {
 });
 
 /** The function that takes what comes, see works.mjs. `alone` means that nobody can help. */
-export const take = (send, alone) => works(send, codec("heic"), share => creating(codec)(all, alone ? undefined : share));
+export const take = (send, alone) => works(send, codec("heic"), share => creating(codec)(all, alone ? undefined : share), opening(stepsOf(all)));

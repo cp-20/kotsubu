@@ -7,6 +7,7 @@ import { counted, readInput, several } from "../dist/engine/input.mjs";
 import { modules } from "../dist/engine/modules.mjs";
 import all from "../dist/parts/node/all.mjs";
 import { MAX_INPUT_BYTES, convert, optimize } from "kotsubu";
+import { convert as inThreads } from "kotsubu/nodejs";
 import sharp from "sharp";
 
 const { follow, open } = arrival(), file = Uint8Array.from({ length: 3 << 20 }, (_, i) => i * 7 % 251), opens = (_, size) => size >= 1 << 20 && open;
@@ -177,7 +178,9 @@ test("JPEG files can have more than 32 MiB, and others can't", async () => {
     const made = await convert(usual, options), refused = { code: "LIMIT_EXCEEDED" };
     assert.deepEqual([made.width, made.height, made.format], [200, 150, "avif"]);
     for (const input of [inParts(usual), new Uint8Array(usual).buffer, new Blob([usual]), new Response(usual).body]) assert(Buffer.from(made.data).equals((await convert(input, options)).data));
+    for (const input of [usual, inParts(usual), new Blob([usual])]) assert(Buffer.from(made.data).equals((await inThreads(input, options)).data));
     for (const file of [progressive, Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(33 << 20)]), behind(small, 40 << 20), behind(small, 257 << 20)]) for (const input of [file, inParts(file), new Blob([file])]) await assert.rejects(convert(input, options), refused);
+    for (const input of [progressive, inParts(progressive), new Blob([progressive])]) await assert.rejects(inThreads(input, options), refused);
     // A small result becomes a WebP file, whatever the browser can show.
     const [tiny, same] = await Promise.all([usual, inParts(usual)].map(input => convert(input, { width: 30, accept: ["avif", "webp"] })));
     assert.equal(tiny.format, "webp");

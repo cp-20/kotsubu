@@ -2,7 +2,7 @@
 
 [English](README.md) · [APIリファレンス](docs/api.md) · [ベンチマーク](https://cp-20.github.io/kotsubu/) · [ビルド手順](CONTRIBUTING.md)
 
-**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGとHEICの写真は2億画素・32 MiBまで、[PNG、WebP、TIFF、AVIFは5,000万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Deno、Webページで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
+**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGとHEICの写真は2億画素まで、[PNG、WebP、TIFF、AVIFは5,000万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Deno、Webページで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
 
 ```sh
 npm install kotsubu
@@ -36,7 +36,7 @@ export default {
 }
 ```
 
-これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにしたものになります。無料プランのWorkerが1リクエストに使えるCPU時間は10msで、足りない画像が多くあります。そこでKotsubuは、30秒使えるDurable Objectの中で変換します。独自ドメインなら、結果はCloudflareのキャッシュに残ります。変換できないファイルは、元のまま返します。JPEGの写真は256MiBまで、ほかは32MiBまで変換できます。[すべてのオプションと、R2のファイルの使い方](docs/serve.md) (英語) · [無料プランで測った結果](docs/limits.md#large-pictures-on-the-free-plan) (英語)
+これで `/photo.jpg?w=800` が、`https://example.com/photo.jpg` を幅800ピクセルにしたものになります。無料プランのWorkerが1リクエストに使えるCPU時間は10msで、足りない画像が多くあります。そこでKotsubuは、30秒使えるDurable Objectの中で変換します。独自ドメインなら、結果はCloudflareのキャッシュに残ります。変換できないファイルは、元のまま返します。ほとんどのJPEGの写真は256MiBまで、ほかは32MiBまで変換できます。[すべてのオプションと、R2のファイルの使い方](docs/serve.md) (英語) · [無料プランで測った結果](docs/limits.md#large-pictures-on-the-free-plan) (英語)
 
 ### Node.jsで
 
@@ -90,10 +90,9 @@ Webでは、ブラウザが表示できる中で一番小さい形式をKotsubu�
 
 横長のバナーや、同じ形を並べる一覧には、切り抜きが使えます: `{ width: 1200, height: 400, fit: "cover", position: { y: 0.3 } }`。人の写真は、上寄りの `y: 0.3` にすると顔が切れにくくなります。[位置の選び方](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#cut-to-a-shape)
 
-`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**32MiB**で、SVGは1MiB、BMPとアニメーションPNGは8MiBです。[小さくするJPEGの写真は256MiBまで](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語) 渡せます。[8MiBまでなら、メモリは必ず足ります](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語)。
 画像が届くまでの間に何かを見せたいときは、HTMLに直接書ける小さなぼかし画像を使えます。`await placeholder(input, { width: 800 })` は、260文字以内の `data:` URLと、画像の寸法、平均の色を返します。[使い方](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#placeholderinput-options) (英語)
 
-`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**32MiB**で、SVGは1MiB、BMPとアニメーションPNGは8MiBです。[8MiBまでなら、メモリは必ず足ります](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語)。
+`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、`Blob`、バイト列の `ReadableStream` に対応します。上限はどちらも**32MiB**で、SVGは1MiB、BMPとアニメーションPNGは8MiBです。[`convert` では、ほとんどのJPEGの写真を256MiBまで](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語) 渡せます。[8MiBまでなら、メモリは必ず足ります](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語)。
 
 オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
 

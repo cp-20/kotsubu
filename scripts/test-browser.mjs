@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { convert } from "kotsubu";
+import sharp from "sharp";
 import { phone, png } from "../test/inputs.mjs";
 
 /** Nothing newer than this gets installed, also not what these packages need. --newest takes whatever there is now. */
@@ -25,8 +26,11 @@ write("package.json", JSON.stringify({ private: true, type: "module", dependenci
 execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", ...newest ? [] : ["--before", day]], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 if (!process.env.CHANNEL && which !== "safari") run("playwright", "install", ...which === "chromium" ? ["--only-shell"] : [], which);
 
+// Only a JPEG file can have more than 32 MiB.
+const width = 6000, height = 4500, large = await sharp(Buffer.alloc(3 * width * height, Buffer.alloc(1_000_003).map((_, i) => i * i % 251)), { raw: { width, height, channels: 3 } }).jpeg({ quality: 99 }).toBuffer();
+assert(large.length > 33 << 20);
 const photo = phone(), options = { width: 300 }, drawing = png(300, 200, true), sum = bytes => createHash("sha256").update(bytes).digest("hex");
-const right = { photo: sum((await convert(photo, options)).data), drawing: sum((await convert(drawing, { format: "avif" })).data), error: await convert(new Uint8Array(20)).catch(error => error.code) };
+const right = { photo: sum((await convert(photo, options)).data), large: sum((await convert(large, options)).data), drawing: sum((await convert(drawing, { format: "avif" })).data), error: await convert(new Uint8Array(20)).catch(error => error.code) };
 const page = from => `import { convert, KotsubuError } from ${JSON.stringify(from)};
 const sum = async bytes => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(one => one.toString(16).padStart(2, "0")).join("");
 let threads = 0;
@@ -37,20 +41,20 @@ window.Worker = class extends Worker {
     }
 };
 window.results = async () => {
-    const [photo, drawing] = await Promise.all(["photo.heic", "drawing.png"].map(async name => (await fetch("/" + name)).blob()));
+    const [photo, drawing, large] = await Promise.all(["photo.heic", "drawing.png", "large.jpg"].map(async name => (await fetch("/" + name)).blob()));
     let longest = 0, last = performance.now();
     const clock = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 1);
-    const all = [await convert(photo, ${JSON.stringify(options)}), await convert(drawing, { format: "avif" })];
+    const all = [await convert(photo, ${JSON.stringify(options)}), await convert(drawing, { format: "avif" }), await convert(new File([large], "large.jpg"), ${JSON.stringify(options)})];
     clearInterval(clock);
-    return { photo: await sum(all[0].data), drawing: await sum(all[1].data), error: await convert(new Uint8Array(20)).catch(error => error instanceof KotsubuError && error.code), longest, threads };
+    return { photo: await sum(all[0].data), drawing: await sum(all[1].data), large: await sum(all[2].data), error: await convert(new Uint8Array(20)).catch(error => error instanceof KotsubuError && error.code), longest, threads };
 };`;
 const html = file => `<!doctype html><meta charset="utf-8"><title>Kotsubu</title><script type="module" src="${file}"></script>`;
 write("main.js", page("kotsubu/browser"));
 // Bundlers take the same one for this name.
 write("short.js", page("kotsubu"));
-for (const folder of ["public", "plain", "cdn", "esbuild", "webpack"]) { write(folder + "/photo.heic", photo); write(folder + "/drawing.png", drawing); }
+for (const folder of ["public", "plain", "cdn", "esbuild", "webpack"]) { write(folder + "/photo.heic", photo); write(folder + "/large.jpg", large); write(folder + "/drawing.png", drawing); }
 
-const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".heic": "image/heic", ".png": "image/png" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".heic": "image/heic", ".jpg": "image/jpeg", ".png": "image/png" };
 /** The files of a folder, as a website */
 const site = (folder, headers) => new Promise(done => {
     const server = createServer(({ url }, answer) => {
