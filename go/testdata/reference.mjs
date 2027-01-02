@@ -28,11 +28,12 @@ function write(bytes) {
     }
 }
 
+/** The options are those of wide.mjs, or with `plain`, those of callers. */
 async function add(name, file, operation, options) {
-    const bytes = new Uint8Array(file);
+    const bytes = new Uint8Array(file), { plain, ...asked } = options;
     let result;
     try {
-        const { data, ...rest } = await api[operation](bytes, operation === "metadata" ? options : own(options));
+        const { data, ...rest } = await api[operation](bytes, plain || operation === "metadata" ? asked : own(asked));
         result = { ...rest, ...data && { size: data.length, sha256: createHash("sha256").update(data).digest("hex") } };
     } catch (error) {
         if (!error.code) throw error;

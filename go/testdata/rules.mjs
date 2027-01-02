@@ -97,6 +97,9 @@ export const rules = [
     ...packed.flatMap(([name, file]) => [0.1, 5, 7.35, 9.96, 10, 12.4, 12.5, 50, Infinity].flatMap(cpuMs => [{ ...worst, cpuMs }, { ...exactly, cpuMs }, { ...worst, effort: "small", cpuMs }].map(options => [name, file, "optimize", options]))),
     ...stills.flatMap(([name, file]) => [0.1, 1, 3, 5, 7.5, 15, 20, 50, Infinity].flatMap(cpuMs => [{}, { effort: "small" }, { lossless: true }].map(more => [name, file, "convert", { accept: "image/avif,image/webp", cpuMs, ...more }]))),
     ...stills.slice(0, 4).flatMap(([name, file]) => [[40, 2], [33, 1.5], [5000, 2], [3000, 2.5], [undefined, 3], [20, 0.5]].flatMap(([width, dpr]) => [{}, { quality: 60 }, { format: "avif" }, { accept: "image/avif,image/webp" }].map(more => [name, file, "convert", { ...more, width, dpr }]))),
+    // What callers can say
+    ...stills.flatMap(([name, file]) => [undefined, "fast", "balanced", "small", "high"].flatMap(effort => [{ accept: "image/avif,image/webp" }, { lossless: true, width: 90 }].map(more => [name, file, "convert", { ...more, effort, plain: true }]))),
+    ...packed.flatMap(([name, file]) => [undefined, "fast", "balanced", "small"].flatMap(effort => [worst, exactly].map(options => [name, file, "optimize", { ...options, effort, plain: true }]))),
     ...[1e-5, 1e12].map(cpuMs => ["unusual times", wasteful, "convert", { width: 40, cpuMs }]),
     // How much smaller a new file has to be
     ...Array.from({ length: 20 }, (_, i) => ["a JPEG file with a long comment", filled(wasteful, 20_000), "optimize", { format: "jpeg", quality: 5 * i + 5, effort: "small" }]),

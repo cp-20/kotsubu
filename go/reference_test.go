@@ -42,6 +42,8 @@ type reference struct {
 		Fit      Fit
 		Position *struct{ X, Y *float64 }
 		Frame    *int
+		// These are for callers, and not for the module.
+		Plain bool
 	}
 	// What the file is, by its first bytes
 	Kind   Format
@@ -96,7 +98,9 @@ func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
 	if r.Options.Lossless != nil {
 		own.lossless = fmt.Sprint(r.Options.Lossless)
 	}
-	if own != (choices{}) {
+	if r.Options.Plain {
+		o.Effort, o.Lossless = Effort(own.effort), own.lossless == "true"
+	} else if own != (choices{}) {
 		o.own = &own
 	}
 	ctx := context.Background()
