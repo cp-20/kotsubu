@@ -12,8 +12,11 @@ const usable = objects => Boolean(objects?.idFromName) && objects.idFromName("a"
 const spread = text => { let n = 0; for (let i = 0; i < text.length; i++) n = Math.imul(n, 31) + text.charCodeAt(i) >>> 0; return n; };
 let isolate, said;
 const unwanted = new Error("Another object has made this picture.");
-/** Large sources begin to become pictures while they come. */
-export const comes = opening(stepsOf(all));
+/**
+ * Large sources begin to become pictures while they come, but not GIF files: these take seconds of CPU time. With 20 of them at once, pieces of the others
+ * waited so long for the thread that Cloudflare ended the object ("Requests queued for too long") for one in seven. It was also one in 120 if only the first one began early.
+ */
+export const comes = opening(stepsOf(all.filter(part => part.reads !== "gif")));
 /** Who has the turn for a file that needs most of the memory of this thread, for all of its objects */
 export const large = {};
 const here = inLine(convert, { opens: comes, large });

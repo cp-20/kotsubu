@@ -61,7 +61,7 @@ same file, byte for byte.
 | HEIC photos of phones | 256 KiB | Each of their cells, mostly 48 |
 | Animated GIF | 1 MiB | Each frame, as a part of the result |
 
-This also works with `serve()`, and in threads for JPEG and GIF files. There, [several threads share a HEIC photo](#threads) when all of it is there. `optimize` and `metadata` read the whole file first, and so does
+This also works with `serve()`, but GIF files for `kotsubu/cloudflare` [wait for their last byte](serve.md#cloudflare-workers). It works in threads for JPEG and GIF files, too. There, [several threads share a HEIC photo](#threads) when all of it is there. `optimize` and `metadata` read the whole file first, and so does
 `convert` for an animation with `frame`, and for a JPEG file with `colors: "fine"` or a result above 4 megapixels.
 
 For GIF files, there is more to know:

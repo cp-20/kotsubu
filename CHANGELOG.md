@@ -65,8 +65,8 @@ This is how long it took until the result was there, in workerd on a server of o
 | | 5 s | 5.34 s | 5.10 s |
 
 - **If the source comes at once, nothing changes.** What is saved is the time for the conversion, as far as the source takes longer than that.
-- **`kotsubu/cloudflare` begins early with all of them.** With its options, 28 public recordings above 1 MiB were ready 4 ms after their last byte, and not 226, in the median, if they came in 2 s.
-  This is for a computed arrival, with the real time for the work, in Node.js on an EPYC 9V74. All together took 4 % more CPU time.
+- **`kotsubu/cloudflare` still waits for the last byte of a GIF file.** Such a file can keep an object busy for seconds. When we asked Cloudflare for 20 large ones at once, it ended objects that
+  had begun early, because others waited too long for them. Then visitors got the GIF file as it was.
 - **Sometimes the work begins again,** if a late frame shows that another format or way is right. If the last frame of a file is the first one with a transparent pixel, the result comes as late as before,
   and takes twice as much CPU time. None of the 28 recordings did that, but one had so many pixels that it changed its effort on the way, and took twice as much CPU time, too. If you pay for CPU
   time and nobody waits, give `convert` all bytes at once.
