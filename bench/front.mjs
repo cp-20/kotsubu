@@ -11,15 +11,15 @@ const example = { id: "photos/097", from: "flower.jpg", to: "flower.avif", about
 const dense = { from: "pudding.avif", to: "pudding-2x.avif", about: "Caramel pudding on a wooden table" };
 // One's own picture goes through the package of this commit, also when its numbers are still those of the version before. So this page has to wait for npm.
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-/** For visitors without a picture at hand: a photo as an iPhone saves it. It comes from the repository of its author, through the server that also has the package. docs/iphone.avif is a small part of it. */
-const phone = { url: "https://cdn.jsdelivr.net/gh/NeverMendel/heif-convert@d46bd3f1a1a3706d940d47870da18a9ac55e6217/tests/image.heic", page: "https://github.com/NeverMendel/heif-convert", by: "NeverMendel, MIT", about: "A lake between mountains" };
-/** What a photo of a phone looks like on two pages with the same clock: one that converts it afterwards, and one that has a tiny picture in its HTML and converts it meanwhile. `w` comes from waiting.mjs.
+/** For visitors without a picture at hand: a large photo. It comes from Wikimedia Commons, which lets other websites read its files. docs/iceberg-part.avif is a small part of it. */
+const large = { url: "https://upload.wikimedia.org/wikipedia/commons/e/e6/Iceberg_in_North_Star_Bay%2C_Greenland.jpg", page: "https://commons.wikimedia.org/wiki/File:Iceberg_in_North_Star_Bay,_Greenland.jpg", by: "Jeremy Harbeck, NASA", about: "An iceberg below the stars" };
+/** What a large photo looks like on two pages with the same clock: one that converts it afterwards, and one that has a tiny picture in its HTML and converts it meanwhile. `w` comes from waiting.mjs.
     The first line is the way of the file, and the second one the conversion. Without the script, both are done. */
 const waits = w => {
     const line = (from, to) => `<i style="--from:${(from / w.afterwards).toFixed(4)};--long:${((to - from) / w.afterwards).toFixed(4)}" data-from="${from}" data-to="${to}"></i>`;
-    const side = (kind, end, from, before, has, about) => `<div class="side${kind} there" data-end="${end}"><div class="shot">${before}<img src="lake.avif" alt="${about}"><small>${has}</small></div><div class="bars" aria-hidden="true">${line(0, w.arrives)}${line(from, end)}</div><div class="n">${(end / 1000).toFixed(1)} s</div><p>${kind ? "Converted meanwhile" : "Converted afterwards"}</p></div>`;
-    return `<section class="waits"><div class="in"><h2>Ready on arrival.</h2><p class="what">This iPhone photo arrives in a second.</p><div class="sides">
-${side("", w.afterwards, w.arrives, "", "No placeholder", phone.about)}
+    const side = (kind, end, from, before, has, about) => `<div class="side${kind} there" data-end="${end}"><div class="shot">${before}<img src="iceberg.avif" alt="${about}"><small>${has}</small></div><div class="bars" aria-hidden="true">${line(0, w.arrives)}${line(from, end)}</div><div class="n">${(end / 1000).toFixed(2)} s</div><p>${kind ? "Converted meanwhile" : "Converted afterwards"}</p></div>`;
+    return `<section class="waits"><div class="in"><h2>Ready on arrival.</h2><p class="what">This photo arrives in a second.</p><div class="sides">
+${side("", w.afterwards, w.arrives, "", "No placeholder", large.about)}
 ${side(" ours", Math.max(w.arrives, w.meanwhile), 0, `<i style="background-image:url(${w.blur})"></i>`, "<code>placeholder()</code> in HTML", "")}
 </div></div></section>`;
 };
@@ -71,8 +71,8 @@ ${waits(waiting)}
 <section class="dense"><div class="in">${slide({ image: `src="${dense.from}" alt="${dense.about}" loading="lazy"`, size: size(files[2]), name: "For any screen" }, { image: `src="${dense.to}" alt="" loading="lazy"`, size: size(files[3]), name: "For a sharp one" })}
 <div><h2>Sharp screens need less.</h2><p>With <code>dpr: 2</code>, photos take about half the bytes.</p></div></div></section>
 <section class="try in" id="try"><h2>Try <span>yours.</span></h2>
-<div class="from"><label class="drop"><span><b>Drop a picture here</b><small>Nothing leaves your computer.</small></span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,image/svg+xml"></label>
-<div class="phone"><button type="button" data-from="${phone.url}"><img src="iphone.avif" alt="${phone.about}" loading="lazy"><b>Or this one,<br>straight from an iPhone.</b></button><a href="${phone.page}">${phone.by}</a></div></div>
+<div class="from"><label class="drop"><span><b>Drop a picture here</b><small>Nothing leaves your computer.</small></span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/svg+xml"></label>
+<div class="large"><button type="button" data-from="${large.url}"><img src="iceberg-part.avif" alt="${large.about}" loading="lazy"><b>Or this one,<br>with 12 megapixels.</b></button><a href="${large.page}">${large.by}</a></div></div>
 <div class="result">${slide({ image: `alt="Your picture"`, size: "", name: "Yours" }, { image: `alt=""`, size: "", name: "Kotsubu" })}<div class="facts"><div><div class="n" id="less"></div><small id="what">smaller</small></div><div><div class="n" id="took"></div><small>on this computer</small></div><a id="save" download>Download</a></div></div></section>
 <section class="four"><div class="in"><h2>Then we did it ${whole(all.length)} times.</h2><p class="what">The usual one, as a 360-pixel WebP:</p><div class="tiles">
 ${tile([usual.time.k, usual.time.o], `${times(usual.faster)}×`, "as fast", `${ms(usual.time.k)}, not ${ms(usual.time.o)}`)}

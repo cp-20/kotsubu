@@ -2,7 +2,7 @@ import type * as Full from "./index.mjs";
 
 export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
 export type { Accept, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode, ImageInput, Placeholder, PlaceholderOptions, ResizeOptions } from "./index.mjs";
-export type ImageFormat = Exclude<Full.ImageFormat, "avif" | "heic">;
+export type ImageFormat = Exclude<Full.ImageFormat, "avif">;
 export type OutputFormat = Exclude<Full.OutputFormat, "avif">;
 export type ConvertOptions<F extends OutputFormat = OutputFormat> = Full.ConvertOptions<F>;
 export interface OptimizeOptions extends Omit<ConvertOptions, "format"> {

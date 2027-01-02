@@ -9,7 +9,7 @@ import * as avif from "kotsubu/avif";
 import { createKotsubu, createPlaceholder } from "kotsubu/custom";
 import jpeg from "kotsubu/read/jpeg";
 import writeJpeg from "kotsubu/write/jpeg";
-import { heic, movie, png, svg } from "./inputs.mjs";
+import { movie, png, svg } from "./inputs.mjs";
 import { others, profileWith, withProfile } from "./properties/profiles.mjs";
 import { random } from "./screens.mjs";
 
@@ -81,7 +81,7 @@ test("noise and strange shapes fit, too", async () => {
 });
 
 test("every format", async () => {
-    for (const source of [png(), svg, heic]) {
+    for (const source of [png(), svg]) {
         const shown = await placeholder(source), { width, height } = await convert(source, {});
         assert.deepEqual([shown.width, shown.height], [width, height]);
         await open(shown);

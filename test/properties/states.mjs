@@ -191,10 +191,10 @@ async function refusedTest(mode, { maker }) {
 async function againTest(mode, tools, seed) {
     const dist = resolve(import.meta.dirname, "../../dist"), [{ createAPI }, { instantiate }, { early, factory }] = await Promise.all([...["api", "engine/instance"].map(name => pathToFileURL(join(dist, name + ".mjs"))), "../engine.mjs"].map(name => import(name)));
     const filled = mode === "filled", create = factory(filled ? new WebAssembly.Module(readFileSync(resolve(import.meta.dirname, "../../build/states/filled/raster.wasm"))) : undefined), numbers = { instances: 0, stopped: 0, filled: 0, lost: 0 };
-    // The modules for AVIF and HEIC stay between conversions, too.
-    const [write, read, heic] = ["avif-write", "avif-read", "heic"].map(name => new WebAssembly.Module(readFileSync(join(dist, `wasm/${name}.wasm`))));
+    // The modules for AVIF stay between conversions, too.
+    const [write, read] = ["avif-write", "avif-read"].map(name => new WebAssembly.Module(readFileSync(join(dist, `wasm/${name}.wasm`))));
     function fresh(byte) {
-        const api = createAPI({ avif: () => instantiate(write), avifRead: () => instantiate(read), heic: () => instantiate(heic), core() {
+        const api = createAPI({ avif: () => instantiate(write), avifRead: () => instantiate(read), core() {
             api.loads++, api.instance = create();
             if (filled) api.instance._fill_with(byte);
             return api.instance;
@@ -233,7 +233,7 @@ async function againTest(mode, tools, seed) {
         const random = ownChance(`long ${seed}`, i), { file } = inputs.fileFor(random, tools, ["large", "jpeg", "photo", "photo"][i % 4]);
         return { file, options: inputs.optionsFor(random), operation: "convert" };
     });
-    const others = [{ kind: "heic", name: "still", file: Buffer.from((await import("../inputs.mjs")).heic) }];
+    const others = [];
     for (let i = 0; i < 16; i++) {
         const random = ownChance(`others ${seed}`, i), { file } = inputs.fileFor(random, tools, ["png", "jpeg", "gif", "webp"][i % 4]), made = await run(fresh(0), { file, options: { format: "avif", quality: random.one([50, 90, 100]), width: random.between(1, 80) }, operation: "convert" });
         if (made.data) others.push({ kind: "avif", name: "own", file: made.data });

@@ -32,24 +32,19 @@ function readMovie(v, av, file, size, p, writer) {
     return writer ? resizeMovie(v, reader, p, writer) : animation(v, reader, p);
 }
 
-/** A file from the AvifStill whose words begin after the one at `at` */
-export function still(v, av, at, p) {
-    const [, , , , originalWidth, originalHeight, width, height, pixels, colors, length, , , , moves] = av.HEAPU32.subarray(at, at + 15);
-    const raw = { width, height, colors: av.HEAPU8.subarray(colors, colors + length) };
-    return { ...convert(v, av.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p.place ? { ...p, place: true } : p, raw), originalWidth, originalHeight, moves: !!moves };
-}
-
-// A still picture becomes smaller at the same time, and so does the first frame of an animation if somebody only wants that. The module for HEIC files works in the same way.
+// A still picture becomes smaller at the same time, and so does the first frame of an animation if somebody only wants that.
 export function readAvif(v, av, bytes, p, writer) {
     const ptr = av._malloc(bytes.length);
     if (!ptr) return { status: 413 };
     try {
         av.HEAPU8.set(bytes, ptr);
         const at = av._read_still(ptr, bytes.length, ...boundsOf(p), p.ways ?? 0, p.frame === 0 ? 1 : 0) >>> 2;
-        const status = av.HEAPU32[at], moves = av.HEAPU32[at + 14];
+        // The status, and then an AvifStill, see native/avif-reader.h
+        const [status, , , , originalWidth, originalHeight, width, height, pixels, colors, length, , , , moves] = av.HEAPU32.subarray(at, at + 15);
         if (status === 409) return { ...readMovie(v, av, ptr, bytes.length, p, writer), moves: p.frame !== undefined };
         if (status) return { status, moves: !!moves };
-        return still(v, av, at, p);
+        const raw = { width, height, colors: av.HEAPU8.subarray(colors, colors + length) };
+        return { ...convert(v, av.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p.place ? { ...p, place: true } : p, raw), originalWidth, originalHeight, moves: !!moves };
     } finally {
         av._read_free();
         av._free(ptr);

@@ -82,7 +82,7 @@ def Photo.rare (p : Photo) : Bool := p.scans > 128
 
 /-- The most pixels in a source that every program for this contract can read.
 
-    For TIFF, AVIF and HEIC, docs/api.md has limits which depend on how these files are made.
+    For TIFF and AVIF, docs/api.md has limits which depend on how these files are made.
     That isn't defined here, so nothing is sure about them, and only tests show that such files
     convert. An SVG file can need any amount of memory. -/
 def Movie.sure (m : Movie) : Nat :=
@@ -93,12 +93,12 @@ def Movie.sure (m : Movie) : Nat :=
   | .png => if moving || m.cover then 2097152 else 12000000
   | .webp | .gif => if moving then 2097152 else 12000000
   | .bmp => 4194304
-  | .tiff | .avif | .heic | .svg => 0
+  | .tiff | .avif | .svg => 0
 
 /-- The most pixels that any program may read. An SVG file has as many as its result. -/
 def Kind.most (k : Kind) (moving : Bool) : Nat :=
   match k with
-  | .jpeg | .heic => 209715200
+  | .jpeg => 209715200
   | .png => if moving then 2097152 else 52428800
   | .webp => if moving then 6000000 else 52428800
   | .gif => 12000000
@@ -114,7 +114,7 @@ def mostBytes (k : Option Kind) (moving : Bool := false) : Nat :=
 /-- The longest side of a picture, if it's an animation or not. A JPEG file with more than 8192 only becomes a picture of at most
     half the size. -/
 def Kind.side (k : Kind) (moving : Bool) : Nat :=
-  if k = .jpeg || k = .heic || (!moving && (k = .png || k = .webp || k = .tiff || k = .avif)) then 16384 else 8192
+  if k = .jpeg || (!moving && (k = .png || k = .webp || k = .tiff || k = .avif)) then 16384 else 8192
 
 /-- Up to here, every program has enough memory for a file. -/
 def sureBytes (k : Kind) : Nat := if k = .svg then 2 ^ 20 else 8 * 2 ^ 20

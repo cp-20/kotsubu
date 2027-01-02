@@ -57,7 +57,7 @@ test("small files, other bytes and those that nobody can begin with come as befo
 // Nothing else would notice if a part forgot one of these: its files would only wait for their last byte again, and become the same pictures.
 test("each format that becomes a picture while it comes says all that it has to", () => {
     const early = all.filter(part => part.arrives);
-    assert.deepEqual(early.map(part => part.reads).sort(), ["gif", "heic", "jpeg"]);
+    assert.deepEqual(early.map(part => part.reads).sort(), ["gif", "jpeg"]);
     for (const { reads, arrives: { alone = false, whole = () => {}, ...rest } } of early) {
         const { least, most = 1 << 25, ...others } = rest;
         assert(least >= 1 << 18 && least <= 1 << 20, reads);

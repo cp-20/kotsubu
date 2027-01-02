@@ -4,8 +4,7 @@ import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { convert, metadata } from "kotsubu";
 import sharp from "sharp";
-import { colors, depth, fromStream, grid, heif, size } from "../native/test/readers/writers/heif.mjs";
-import { chunk, flatJpeg, hevc } from "./inputs.mjs";
+import { chunk, flatJpeg } from "./inputs.mjs";
 
 const forms = { baseline: {}, "4:4:4": { sampling: [[1, 1], [1, 1], [1, 1]] }, gray: { sampling: [[1, 1]] }, progressive: { progressive: true }, alone: { alone: true }, "4:2:2": { sampling: [[2, 1], [1, 1], [1, 1]] }, upright: { sampling: [[1, 2], [1, 1], [1, 1]] } };
 const refused = { code: "LIMIT_EXCEEDED" }, half = { ...refused, message: /half of its width and height/ };
@@ -111,16 +110,4 @@ test("rows of a PNG file that are as long as possible, with each filter", async 
             assert.deepEqual(data, first, `${w} pixels with ${step} bytes, filter ${filter}, level ${level}`);
         }
     }
-});
-
-test("a long HEIC picture, also for results of more than half the size", async () => {
-    const { data, decoder } = fromStream(hevc, 1, 8), shared = [depth(3, 8), colors(1, 13, 6, false)], tiles = Array.from({ length: 256 }, (_, i) => i + 2);
-    const file = heif([{ type: "grid", data: grid(1, 256, 16384, 40), properties: [size(16384, 40), ...shared], uses: { dimg: tiles } },
-        ...tiles.map(() => ({ type: "hvc1", data, properties: [size(64, 40), ...shared, decoder], hidden: true }))], "heic");
-    for (const width of [300, 5000, 8192]) {
-        const result = await convert(file, { width, format: "png" }), { channels: [red, green, blue] } = await sharp(result.data).stats();
-        assert.equal(result.width, width);
-        assert(red.min > 250 && green.max < 5 && blue.max < 5, `${width}: it isn't red`);
-    }
-    await assert.rejects(convert(file), refused);
 });

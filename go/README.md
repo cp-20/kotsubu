@@ -38,7 +38,7 @@ it for them: [how to choose it](https://github.com/cp-20/kotsubu/blob/main/docs/
 | `Metadata` | Format, dimensions and number of frames |
 
 It reads JPEG, PNG, GIF, WebP, TIFF, BMP and SVG files up to 32 MiB (BMP and animated PNG: 8 MiB, SVG: 1 MiB), and writes WebP, AVIF, JPEG and PNG.
-**It can't read AVIF and HEIC.** The npm package can.
+**It can't read AVIF.** The npm package can. Nothing of Kotsubu [reads HEIC](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#heic-photos).
 
 ## Smaller files
 

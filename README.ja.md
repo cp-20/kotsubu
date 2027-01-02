@@ -2,7 +2,7 @@
 
 [English](README.md) · [APIリファレンス](docs/api.md) · [ベンチマーク](https://cp-20.github.io/kotsubu/) · [ビルド手順](CONTRIBUTING.md)
 
-**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGとHEICの写真は2億画素まで、[PNG、WebP、TIFF、AVIFは5,000万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Deno、Webページで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
+**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGの写真は2億画素まで、[PNG、WebP、TIFF、AVIFは5,000万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Deno、Webページで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
 
 ```sh
 npm install kotsubu
@@ -66,7 +66,7 @@ import { convert } from "kotsubu/browser";
 const { data, contentType } = await convert(input.files[0], { width: 2000, format: "jpeg" });
 ```
 
-アップロードする前に、写真をブラウザの中で小さくできます。iPhoneのHEICの写真も読めます。変換は別のスレッドで行うので、ページは固まりません。Viteとwebpackで動き、バンドラーなしでも使えます。[使い方](docs/api.md#in-web-pages) (英語)
+アップロードする前に、写真をブラウザの中で小さくできます。変換は別のスレッドで行うので、ページは固まりません。Viteとwebpackで動き、バンドラーなしでも使えます。[使い方](docs/api.md#in-web-pages) (英語)
 
 ### ファイルを1つ変換する
 
@@ -92,7 +92,7 @@ Webでは、ブラウザが表示できる中で一番小さい形式をKotsubu�
 
 画像が届くまでの間に何かを見せたいときは、HTMLに直接書ける小さなぼかし画像を使えます。`await placeholder(input, { width: 800 })` は、260文字以内の `data:` URLと、画像の寸法、平均の色を返します。[使い方](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#placeholderinput-options) (英語)
 
-`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、`Blob`、バイト列の `ReadableStream` に対応します。上限はどちらも**32MiB**で、SVGは1MiB、BMPとアニメーションPNGは8MiBです。[`convert` では、ほとんどのJPEGの写真を256MiBまで](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語) 渡せます。[8MiBまでなら、メモリは必ず足ります](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語)。
+`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、`Blob`、バイト列の `ReadableStream` に対応します。上限はどちらも**32MiB**で、SVGは1MiB、BMPとアニメーションPNGは8MiBです。[`convert` では、ほとんどのJPEGの写真を256MiBまで](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語) 渡せます。[8MiBまでなら、メモリは必ず足ります](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語)。
 
 オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
 
@@ -166,11 +166,11 @@ Workerには、使わない形式も含めて、インポートしたものが�
 
 | インポート | 読み込み | 書き出し | Workerの大きさ (gzip後) |
 | --- | --- | --- | ---: |
-| `kotsubu/webp` | JPEG、PNG、GIF、WebP | WebP | 371 KB |
+| `kotsubu/webp` | JPEG、PNG、GIF、WebP | WebP | 370 KB |
 | `kotsubu/avif` | JPEG、PNG、WebP | AVIF | 373 KB |
 | `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 596 KB |
-| `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF | 970 KB |
-| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 299 KB (JPEGとPNGからWebPの場合) |
+| `kotsubu` | liteの対応形式とAVIF | liteの対応形式とAVIF | 904 KB |
+| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 298 KB (JPEGとPNGからWebPの場合) |
 
 変換した結果は、どれを使っても同じファイルになります。BMPはどれでも読み込めます。GIF、PNG、WebPはアニメーションにも対応しています。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 
@@ -194,7 +194,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 - 規格どおりのファイルは、その変換で[保証している上限](docs/api.md#resource-bounds) (英語) までなら変換できることを目指しています。たとえばJPEGの写真なら、約5,000万画素からサムネイルを作れます。変換できないものがあれば、[お知らせください](https://github.com/cp-20/kotsubu/issues)。
 - 壊れたファイルは、エラーになるか、正しくない絵になることがあります。その場合も、KotsubuのCのコードがメモリの範囲の外を読み書きしないように作っています。
 
-これを、ランダムに作ったファイルと壊れたファイル、合わせて数百万個で試しています。Cのコードの大部分には、2つ目の点と、変換に必要なメモリ、ファイルを読む処理の多くの部分について、計算機で検査した証明もあります。この証明は、0.6.0のコードですべて通りました。そのあとに[変えた関数](docs/correctness.md#which-code-the-proofs-are-about) (英語) も多くあり、それらは証明し直していません。変換全体の証明はありません。AVIFとHEICの処理にも、証明はありません。何を証明し、何をテストだけで確かめたかは、[こちら](docs/correctness.md) (英語) にあります。
+これを、ランダムに作ったファイルと壊れたファイル、合わせて数百万個で試しています。Cのコードの大部分には、2つ目の点と、変換に必要なメモリ、ファイルを読む処理の多くの部分について、計算機で検査した証明もあります。この証明は、0.6.0のコードですべて通りました。そのあとに[変えた関数](docs/correctness.md#which-code-the-proofs-are-about) (英語) も多くあり、それらは証明し直していません。変換全体の証明はありません。AVIFの処理にも、証明はありません。何を証明し、何をテストだけで確かめたかは、[こちら](docs/correctness.md) (英語) にあります。
 
 ## 性能
 

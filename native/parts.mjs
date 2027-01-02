@@ -1,4 +1,4 @@
-// parts.mjs: make the modules of the package for all formats but AVIF and HEIC: core.wasm, and one for each format that it
+// parts.mjs: make the modules of the package for all formats but AVIF: core.wasm, and one for each format that it
 // reads or writes. An app only contains those that it imports. compact.sh makes one module of the same C code, for the Go
 // package and for tests.
 //

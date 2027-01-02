@@ -88,8 +88,10 @@ func check(src []byte, options *Options, op operation) (Format, settings, error)
 	switch {
 	case kind == "":
 		return "", s, &Error{Code: ErrUnsupportedFormat, Message: "Unrecognized image format."}
-	case kind == AVIF || kind == HEIC:
-		return "", s, &Error{Code: ErrUnsupportedFormat, Message: "This package can't read AVIF and HEIC files."}
+	case kind == AVIF:
+		return "", s, &Error{Code: ErrUnsupportedFormat, Message: "This package can't read AVIF files."}
+	case kind == HEIC:
+		return "", s, &Error{Code: ErrUnsupportedFormat, Message: "HEIC isn't supported. Make a JPEG file of the photo first."}
 	case s.format == SVG && kind != SVG:
 		return "", s, &Error{Code: ErrUnsupportedConversion, Message: "Only SVG input can produce SVG."}
 	}

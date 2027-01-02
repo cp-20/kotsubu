@@ -1,9 +1,9 @@
 {
     "date": "2027-01-02",
-    "cpu": "AMD EPYC 9V74 80-Core Processor",
-    "bytes": 3860718,
+    "cpu": "Intel(R) Core(TM) i9-10980XE CPU @ 3.00GHz",
+    "bytes": 6248844,
     "arrives": 1000,
-    "afterwards": 1263,
-    "meanwhile": 989,
-    "blur": "data:image/webp;base64,UklGRqgAAABXRUJQVlA4TJwAAAAvCUACAIVDAJLEVpdaERZhEAZhEQ7hEIrwCFX6JgQBpOH9KUYYYYQQRtghAAdiK+kRgnAGO4O9QRFa9CCk/xMw+e7N+//N837yf/7ygyu33K2nHlxYvBkMZmsrCIrFwSwsLi0T760DLhCLoaFlyiw+efKDwWgMDS1D+MnP5+fCEGz6+aGpoSVJQuPGlzeaqmo0Gja+qKhRo6KqogE="
+    "afterwards": 1063,
+    "meanwhile": 1036,
+    "blur": "data:image/webp;base64,UklGRqAAAABXRUJQVlA4TJQAAAAvCUACAAXTAGykStwBdaoqKiqqKqqq6hQKxRiMwcrHwzSQw6CCXlVVoVDsPx0q6lwIkiTI8T8cLRUFJQ01Xf9z2GijbX3P5lsAhIUN+0iEABAtWgQA97JUzEIYhrSrnitLpdKhQyfVuf/uZle9XpZvdaubT7d3uaObanlZ9epXP2q0UpZX/nlVnP5+ifgxnBeDASAM"
 }

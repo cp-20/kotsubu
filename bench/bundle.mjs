@@ -31,7 +31,7 @@ const workers = [
     ["kotsubu/custom", "JPEG, PNG → WebP", ["read/jpeg", "read/png", "write/webp"]],
     ["kotsubu/webp", "+ GIF and WebP"],
     ["kotsubu/avif", "JPEG, PNG, WebP → AVIF"],
-    ["kotsubu/lite", "All but AVIF, HEIC"],
+    ["kotsubu/lite", "All but AVIF"],
     ["kotsubu", "All formats"],
 ];
 const root = "bench/local/bundle";

@@ -314,7 +314,7 @@ function broken() {
     const image2 = (data = good, { x = 0, w = 2, ...rest } = {}) => image([x, 0, w, 1], data, rest), simple = (blocks, options) => gif(2, 1, blocks, { colors, ...options });
 
     // The kind of a file comes from its first bytes.
-    add("TIFF, AVIF, HEIC and SVG files", simple([image2()], { version: "GIF88a" }));
+    add("TIFF, AVIF and SVG files", simple([image2()], { version: "GIF88a" }));
     add("the logical screen has a width and a height", ...[[0, 0], [0, 1], [2, 0]].map(([w, h]) => gif(w, h, [image([0, 0, w, h], Buffer.alloc(0))], { colors })));
     add("each block is an image, an extension or the trailer", simple([image2(), Buffer.alloc(1)]), simple([Buffer.alloc(2), image2()]));
     add("a graphic control extension has one sub-block", simple([extension(0xf9), image2()]), simple([extension(0xf9, Buffer.alloc(4), Buffer.alloc(4)), image2()]));

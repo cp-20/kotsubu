@@ -18,9 +18,8 @@ The checks fail when a new function is in none of these groups.
 
 This is about the module of the npm package. The one of the Go package has [other
 instructions](../native/simd.h) in place of relaxed SIMD, which nothing on this page covers. The code for
-AVIF and HEIC isn't on it either: tests compare the pixels of [the encoder](../native/test/av1-encoder.c) and [the
-decoder](../native/test/av1-decoder.c) for AVIF with those of libaom, and the pixels of [HEIC files](../native/test/hevc.c)
-with the sums that x265 wrote into them. Nothing about them is proven.
+AVIF isn't on it either: tests compare the pixels of [the encoder](../native/test/av1-encoder.c) and [the
+decoder](../native/test/av1-decoder.c) with those of libaom. Nothing about them is proven.
 
 ## Proven for all samples
 

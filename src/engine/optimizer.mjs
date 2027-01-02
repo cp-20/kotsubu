@@ -1,6 +1,6 @@
 import { MAX_INPUT_BYTES, SURE_BYTES } from "../errors.mjs";
 import { CLEAN, DRAW, belowAvif, convert, convertSvg, repack } from "./core.mjs";
-import { readAvif, still, writeAvif } from "./render.mjs";
+import { readAvif, writeAvif } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { choices, optionIn, room } from "./options.mjs";
 import { qualityFor, staysWebp } from "./pick.mjs";
@@ -19,7 +19,7 @@ const moves = new Set(["gif", "webp", "png"]);
 const [, fast, small] = choices.effort.keys(), always = choices.lossless.indexOf(true);
 
 /** `steps` are those of steps.mjs. */
-export function createOptimizer(m, writes, { share, steps = {} } = {}) {
+export function createOptimizer(m, writes, { steps = {} } = {}) {
     // What measure() writes: the first of these takes the least time, and knows animations.
     const quickest = ["webp", "png", "jpeg", "avif"].find(format => writes.has(format));
 
@@ -38,14 +38,6 @@ export function createOptimizer(m, writes, { share, steps = {} } = {}) {
             output = await run(["core", "avifRead"], ({ core, avifRead }) => readAvif(core, avifRead, bytes, p));
             if (output.status === 409 && movie)
                 output = await run(["core", "avifRead", "avif"], ({ core, avifRead, avif }) => readAvif(core, avifRead, bytes, p, avif));
-        } else if (kind === "heic") {
-            // Other threads can help if this is one of several.
-            const shared = p.careful ? undefined : await share?.(bytes, p, (heic, at) => run(["core"], ({ core }) => still(core, heic, at, p)));
-            output = shared ?? await run(["core", "heic"], ({ core, heic }) => {
-                const got = inParts(kind, heic, bytes, p);
-                if (!got) return readAvif(core, heic, bytes, p);
-                try { return got.make(core, p); } finally { got.end(); }
-            });
         } else if (p.part && !p.part.still) {
             output = await run(["core"], ({ core }) => nativeFrame(core, bytes, kind, p, p.part.index));
         } else {
@@ -123,13 +115,8 @@ export function createOptimizer(m, writes, { share, steps = {} } = {}) {
     // A source that is still coming, or nothing if only all of its bytes together are enough
     async function arriving(source, kind, p) {
         const { needs, start, alone, follow } = steps[kind], { size } = source, other = { again: new Uint8Array(0) }, output = await m.hold(needs(p), async (found, moves) => {
-            const machine = start(found, p, source), got = machine ? await follow(source, machine, moves) : other;
-            if (!got.make) return got;
-            try {
-                return await attempt((use, p) => use(["core"], ({ core }) => got.make(core, p)), p);
-            } finally {
-                got.end();
-            }
+            const machine = start(found, p, source);
+            return machine ? await follow(source, machine, moves) : other;
         // A file that can't be here as a whole has no other way.
         }, { size, alone, others: several(), waits: size > (source.waits ? SURE_BYTES : MAX_INPUT_BYTES) }) ?? other;
         return output.again ? output : attempt((use, p) => written(use, output, p), p);

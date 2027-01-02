@@ -38,19 +38,6 @@ enum {
 	DESCRIPTION = 78,
 };
 
-/* The kind of items that have a picture */
-#ifdef HEIC
-enum {
-	CODED = NAME('h', 'v', 'c', '1'), HVCC = NAME('h', 'v', 'c', 'C'),
-	/* An item that only turns or cuts another one, and several of them on top of each other */
-	IDEN = NAME('i', 'd', 'e', 'n'), IOVL = NAME('i', 'o', 'v', 'l'),
-	/* So many of them can refer to each other. */
-	MOST_STEPS = 8,
-};
-#else
-enum { CODED = AV01 };
-#endif
-
 /* A number with up to 8 bytes */
 static uint64_t
 number(Cursor *c, int size)
@@ -275,7 +262,6 @@ finish_colors(AvifFile *f, AvifLook *l)
 	return l->colors.ended ? 422 : 0;
 }
 
-#ifndef HEIC
 static int
 finish_look(AvifFile *f, int w, int h, AvifLook *l)
 {
@@ -287,7 +273,6 @@ finish_look(AvifFile *f, int w, int h, AvifLook *l)
 	f->orientation = orientations[mirror][turn];
 	return finish_colors(f, l) || l->turn.ended || l->mirror.ended ? 422 : 0;
 }
-#endif
 
 static void
 take_property(AvifItem *item, const Box *b, int essential)
@@ -318,12 +303,6 @@ take_property(AvifItem *item, const Box *b, int essential)
 		for (int i = 0; i < 3; i++)
 			item->layer_sizes[i] = number(&c, bytes);
 		return;
-#ifdef HEIC
-	case HVCC:
-		if (!item->config.data)
-			item->config = c;
-		return;
-#endif
 	case COLR: case AV1C: case PASP: case CLAP: case IROT: case IMIR: case PIXI: case CLLI:
 		return;
 	default:
@@ -339,13 +318,6 @@ read_connections(AvifFile *f, Cursor c, AvifLook *look)
 	for (uint32_t i = 0; i < count && !c.ended; i++) {
 		AvifItem *const item = find_item(f, number(&c, head >> 24 ? 4 : 2));
 		uint32_t left = number(&c, 1);
-#ifdef HEIC
-		if (item && !item->listed) {
-			item->list = c.at;
-			item->listed = left;
-			item->wide = wide;
-		}
-#endif
 		for (; left; left--) {
 			const uint32_t v = number(&c, 1 + wide), essential = v >> (wide ? 15 : 7), index = v & (wide ? 0x7fff : 0x7f);
 			if (index > f->property_count)
@@ -386,12 +358,8 @@ read_properties(AvifFile *f, Cursor c)
 	}
 	if (c.ended)
 		return 422;
-#ifdef HEIC
-	return 0;
-#else
 	const AvifItem *const item = find_item(f, f->primary);
 	return item && item->w && item->h ? finish_look(f, item->w, item->h, &look) : 422;
-#endif
 }
 
 /* ---- What connects items ---- */
@@ -436,11 +404,7 @@ read_references(AvifFile *f, Cursor c)
 static int
 is_usable(const AvifItem *item)
 {
-#ifdef HEIC
-	if (item->type == IOVL && item->place && !item->unknown)
-		return 1;
-#endif
-	return (item->type == CODED || item->type == GRID) && item->place && !item->unknown;
+	return (item->type == AV01 || item->type == GRID) && item->place && !item->unknown;
 }
 
 /* The pieces of the data of an item, and where they start counting */
@@ -490,177 +454,6 @@ find_part(const AvifFile *f, const AvifItem *item, uint32_t i)
 	return i < item->cell_count ? find_item(f, number(&c, bytes)) : NULL;
 }
 
-#ifdef HEIC
-/* ---- What is shown ---- */
-
-/* What is done to a picture: it's turned to the left, and then mirrored from left to right. */
-typedef struct {
-	int turn, mirror;
-} Moves;
-
-/* Cut what was turned and mirrored already. */
-static void
-cut_moved(AvifFile *f, Moves m, Cursor c)
-{
-	const int x = f->x, y = f->y, w = f->w, h = f->h, all_w = m.turn & 1 ? h : w, all_h = m.turn & 1 ? w : h;
-	cut(f, all_w, all_h, c);
-	/* Is there anything to cut? */
-	if (f->w == w && f->h == h && f->x == x && f->y == y)
-		return;
-	const int part_w = f->w, part_h = f->h, left = m.mirror ? all_w - part_w - f->x : f->x, top = f->y;
-	f->x = x + (m.turn == 0 ? left : m.turn == 1 ? w - top - part_h : m.turn == 2 ? w - left - part_w : top);
-	f->y = y + (m.turn == 0 ? top : m.turn == 1 ? left : m.turn == 2 ? h - top - part_h : h - left - part_w);
-	f->w = m.turn & 1 ? part_h : part_w;
-	f->h = m.turn & 1 ? part_w : part_h;
-}
-
-/* Find the item with the pixels, and do what the properties of all items on the way say, in their order. */
-static int
-follow(AvifFile *f, AvifItem *item, AvifLook *look, Moves *m, int steps)
-{
-	Cursor list = { f->data, item->list, f->size, 0 };
-	for (int pass = 0; pass < 2; pass++) {
-		for (int i = 0; i < item->listed; i++) {
-			const uint32_t index = number(&list, 1 + item->wide) & (item->wide ? 0x7fff : 0x7f);
-			if (!index)
-				continue;
-			Box b = f->properties[index - 1];
-			if (!pass) {
-				take_look(look, &b);
-			} else if (b.name == CLAP) {
-				cut_moved(f, *m, b.in);
-			} else if (b.name == IROT) {
-				const int turn = number(&b.in, 1);
-				m->turn = (m->turn + (m->mirror ? -turn : turn)) & 3;
-			} else if (b.name == IMIR) {
-				/* From top to bottom is the same as from left to right after two turns. */
-				m->turn = (m->turn + (number(&b.in, 1) & 1 ? 0 : 2)) & 3;
-				m->mirror ^= 1;
-			}
-			if (b.in.ended)
-				return 422;
-		}
-		if (pass)
-			break;
-		list.at = item->list;
-		if (item->type != IDEN) {
-			if (!item->w || !item->h)
-				return 422;
-			f->shown = item;
-			f->w = item->w;
-			f->h = item->h;
-			continue;
-		}
-		AvifItem *const next = item->cell_count == 1 && steps < MOST_STEPS ? find_part(f, item, 0) : NULL;
-		const int status = next ? follow(f, next, look, m, steps + 1) : 422;
-		if (status)
-			return status;
-		/* It can also have the alpha, in the form that it has until here. */
-		if (item->alpha && !f->shown->alpha) {
-			if (m->turn || m->mirror || f->w != f->shown->w || f->h != f->shown->h)
-				return 415;
-			f->shown->alpha = item->alpha;
-			if (item->multiplied_by)
-				f->shown->multiplied_by = item->multiplied_by;
-		}
-	}
-	return 0;
-}
-
-static int
-show(AvifFile *f, AvifItem *item)
-{
-	AvifLook look = { 0 };
-	Moves m = { 0 };
-	f->x = f->y = f->colors_known = 0;
-	if (!item)
-		return 422;
-	const int status = follow(f, item, &look, &m, 0);
-	if (status)
-		return status;
-	f->orientation = orientations[2 * m.mirror][m.turn];
-	/* Sometimes, only the cells say what their colors mean. */
-	AvifItem *const cell = f->shown->type == GRID ? find_part(f, f->shown, 0) : NULL;
-	if (cell && (!look.colors.data || !look.profile.data)) {
-		const AvifFile now = *f;
-		const int status = follow(f, cell, &look, &m, MOST_STEPS);
-		*f = now;
-		if (status)
-			return status;
-	}
-	return finish_colors(f, &look);
-}
-
-int
-avif_is_pile(const AvifPicture *p)
-{
-	return p->item->type == IOVL;
-}
-
-/* A pile begins with a color and the size of the picture, and then it has the places of its parts. */
-static int
-open_pile(const AvifFile *f, const AvifPicture *p, Cursor *c, uint8_t **copy, int *bytes)
-{
-	const uint8_t *data;
-	uint32_t size;
-	const int status = avif_data(f, p->item, &data, &size, copy);
-	if (status)
-		return status;
-	*c = (Cursor) { data, 0, size, 0 };
-	const int version = number(c, 1);
-	*bytes = number(c, 1) & 1 ? 4 : 2;
-	return version ? 415 : 0;
-}
-
-int
-avif_behind(const AvifFile *f, const AvifPicture *p, uint8_t color[3])
-{
-	Cursor c = { 0 };
-	uint8_t *copy = NULL;
-	int bytes;
-	int status = open_pile(f, p, &c, &copy, &bytes);
-	if (!status) {
-		for (int i = 0; i < 3; i++)
-			color[i] = number(&c, 2) >> 8;
-		skip(&c, 2);
-		const uint32_t w = number(&c, bytes), h = number(&c, bytes);
-		status = w != (uint32_t) p->w || h != (uint32_t) p->h || c.ended ? 422 : 0;
-	}
-	free(copy);
-	return status;
-}
-
-/* A number that can be less than 0. Pictures aren't larger than this. */
-static int
-place(Cursor *c, int bytes)
-{
-	const uint32_t n = number(c, bytes);
-	const int32_t v = bytes == 2 ? (int16_t) n : (int32_t) n;
-	return v < -(1 << 16) ? -(1 << 16) : v > 1 << 16 ? 1 << 16 : v;
-}
-
-int
-avif_part(const AvifFile *f, const AvifPicture *p, uint32_t i, AvifFile *part, int *x, int *y)
-{
-	if (i >= p->item->cell_count)
-		return 404;
-	Cursor c = { 0 };
-	uint8_t *copy = NULL;
-	int bytes;
-	int status = open_pile(f, p, &c, &copy, &bytes);
-	if (!status) {
-		skip(&c, 8 + 2 * bytes + 2 * bytes * i);
-		*x = place(&c, bytes);
-		*y = place(&c, bytes);
-		*part = *f;
-		status = c.ended ? 422 : show(part, find_part(f, p->item, i));
-	}
-	if (!status && part->shown->type == IOVL)
-		status = 415;
-	free(copy);
-	return status;
-}
-#else
 /* ---- Tracks ---- */
 
 /* Three quarter turns and mirrors, as numbers of 16 or 30 bits behind the point: where a pixel to the right and one
@@ -899,7 +692,6 @@ read_movie(AvifFile *f, Cursor c)
 	return status;
 }
 
-#endif
 
 /* ---- The file ---- */
 
@@ -936,10 +728,6 @@ read_meta(AvifFile *f, Cursor c)
 		status = read_references(f, found[4]);
 	if (!status)
 		connect_alpha(f);
-#ifdef HEIC
-	if (!status)
-		status = show(f, find_item(f, f->primary));
-#endif
 	return status;
 }
 
@@ -951,15 +739,6 @@ avif_open(AvifFile *f, const uint8_t *data, uint32_t size)
 	Box b;
 	if (size > INT32_MAX || !next_box(&c, 1, &b) || b.name != FTYP)
 		return 415;
-#ifdef HEIC
-	/* identify() has seen that it's one of these. Their animations aren't supported. */
-	while (!meta.data && next_box(&c, 1, &b))
-		if (b.name == META)
-			meta = b.in;
-	(void) movie;
-	f->described = meta.data && c.at < size;
-	f->here = size;
-#else
 	const uint32_t brand = number(&b.in, 4);
 	int still = brand == AVIF, moving = brand == AVIS;
 	skip(&b.in, 4);
@@ -979,7 +758,6 @@ avif_open(AvifFile *f, const uint8_t *data, uint32_t size)
 	/* The first name decides what to show, if it's one of these two. */
 	if (brand == AVIS || (brand != AVIF && moving && movie.data))
 		return movie.data ? read_movie(f, movie) : 422;
-#endif
 	return meta.data ? read_meta(f, meta) : 422;
 }
 
@@ -1006,7 +784,6 @@ avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_
 	const uint8_t *const from = method ? f->data + f->stored.at : f->data;
 	const uint32_t room = method ? f->stored.end - f->stored.at : f->size;
 	uint32_t all = 0;
-	int later = 0;
 	*copy = NULL;
 	if (method > 1 || (method && !f->stored.data))
 		return 422;
@@ -1018,9 +795,6 @@ avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_
 			const uint64_t offset = number(&c, f->offset_bytes), length = number(&c, f->length_bytes);
 			if (base > room || offset > room - base || length > room - base - offset || length > INT32_MAX - done)
 				return 422;
-#ifdef HEIC
-			later |= !method && base + offset + length > f->here;
-#endif
 			if (!pass)
 				*data = from + base + offset;
 			else
@@ -1032,15 +806,13 @@ avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_
 			return 422;
 		if (count == 1 || pass)
 			break;
-		if (later)
-			return NOT_HERE;
 		*copy = malloc(all);
 		if (!*copy)
 			return 413;
 		*data = *copy;
 	}
 	*size = all;
-	return later ? NOT_HERE : 0;
+	return 0;
 }
 
 const AvifItem *
@@ -1051,7 +823,7 @@ avif_cell(const AvifFile *f, const AvifPicture *p, uint32_t i)
 		item = find_part(f, item, i);
 	if (item && p->alphas)
 		item = item->alpha ? f->items + item->alpha - 1 : NULL;
-	if (!item || item->type != CODED || !is_usable(item))
+	if (!item || item->type != AV01 || !is_usable(item))
 		return NULL;
 	/* All cells have the same size. Only that of alpha can be another one, or missing. */
 	const int other = item->w && p->cell_w && p->item->type == GRID && !p->alphas && (item->w != p->cell_w || item->h != p->cell_h);
@@ -1103,11 +875,6 @@ read_picture(const AvifFile *f, const AvifItem *item, AvifPicture *p)
 		return 422;
 	p->cell_w = first->w;
 	p->cell_h = first->h;
-#ifdef HEIC
-	/* Some programs write small cells, or some that show nothing. */
-	return p->cell_w > 0 && p->cell_h > 0 && p->cell_w <= 1 << 16 && p->cell_h <= 1 << 16 &&
-		p->cell_w * p->across >= p->w && p->cell_h * p->down >= p->h ? 0 : 422;
-#endif
 	/* All cells show something, and nothing is missing. */
 	return p->cell_w >= 64 && p->cell_h >= 64 && p->cell_w <= 1 << 16 && p->cell_h <= 1 << 16 &&
 		p->cell_w * (p->across - 1) < p->w && p->cell_h * (p->down - 1) < p->h &&
@@ -1121,14 +888,7 @@ avif_colors(const AvifFile *f, AvifPicture *p)
 		*p = (AvifPicture) { .w = f->track.w, .h = f->track.h, .cell_w = f->track.w, .cell_h = f->track.h, .across = 1, .down = 1 };
 		return 0;
 	}
-#ifdef HEIC
-	const AvifItem *const item = f->shown;
-	/* There are also pictures that were compressed in another way. */
-	if (item->unknown || (item->type != CODED && item->type != GRID && item->type != IOVL))
-		return 415;
-#else
 	const AvifItem *const item = find_item(f, f->primary);
-#endif
 	return item && is_usable(item) ? read_picture(f, item, p) : 422;
 }
 

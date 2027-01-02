@@ -1,6 +1,6 @@
 export const mime = {
     png: "image/png", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
-    avif: "image/avif", heic: "image/heic", bmp: "image/bmp", tiff: "image/tiff",
+    avif: "image/avif", bmp: "image/bmp", tiff: "image/tiff",
     svg: "image/svg+xml",
 };
 
@@ -62,8 +62,8 @@ export function jpegStart(bytes) {
     return i && bytes[i] === 0xd8 && bytes[i + 1] === 0xff ? i - 1 : -1;
 }
 
-// AVIF and HEIC files begin with a box that lists their brands: the major one, a version, and all
-// others (ISO/IEC 14496-12, 4.2 and 4.3). One of them says how the pictures are compressed.
+// AVIF files begin with a box that lists their brands: the major one, a version, and all
+// others (ISO/IEC 14496-12, 4.2 and 4.3). One of them says how the pictures are compressed. HEIC files have that box, too.
 function brand(view) {
     if (view.byteLength < 16 || view.getUint32(4) !== 0x66747970) return;
     // The size of a box can also have 64 bits behind its type. 0 means that it's the last one.
@@ -78,6 +78,7 @@ function brand(view) {
     return kind;
 }
 
+/** The format of a file by its first bytes. Nothing here reads HEIC files, but people should hear what it is: many phones make them. */
 export function identify(bytes) {
     if (bytes.length < 2) return;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

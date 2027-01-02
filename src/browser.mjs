@@ -17,7 +17,7 @@ function open() {
     return new Worker(file, options);
 }
 
-// Large sources go to a thread while they come, and a JPEG file can have more than 32 MiB then. With all bytes of a HEIC photo, several threads share the work.
+// Large sources go to a thread while they come, and a JPEG file can have more than 32 MiB then.
 const comes = opening(stepsOf([gif, jpeg]));
 
 // Some pages can't have threads, for example because of their Content-Security-Policy. Then they do it themselves.
@@ -30,7 +30,7 @@ function start({ message, gone }) {
         const { take } = await import("./engine/web.mjs");
         // Without a network, this fails, too, and the next thread may start.
         alone = true;
-        begin(take(message, true));
+        begin(take(message));
     }
     function begin(how) {
         send = how;

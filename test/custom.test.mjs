@@ -12,16 +12,16 @@ import { createKotsubu, KotsubuError } from "kotsubu/custom";
 import { checkBorrowed } from "../native/borrowed.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
 import { names, read as readModule } from "./engine.mjs";
-import { heic, movie, png, svg } from "./inputs.mjs";
+import { movie, png, svg } from "./inputs.mjs";
 
-const dist = fileURLToPath(new URL("../dist", import.meta.url)), readers = ["jpeg", "png", "gif", "webp", "tiff", "svg", "avif", "heic"], writers = ["webp", "jpeg", "png", "avif"];
+const dist = fileURLToPath(new URL("../dist", import.meta.url)), readers = ["jpeg", "png", "gif", "webp", "tiff", "svg", "avif"], writers = ["webp", "jpeg", "png", "avif"];
 const load = async (kind, names) => Object.fromEntries(await Promise.all(names.map(async name => [name, (await import(`kotsubu/${kind}/${name}`)).default])));
 const read = await load("read", readers), write = await load("write", writers);
 const image = png(160, 120, true), photo = sharp(image).flatten({ background: "#cab" });
 const to = async format => Buffer.from((await full.convert(image, { format })).data);
 const files = {
     jpeg: await to("jpeg"), png: image, gif: movie(), webp: await to("webp"), tiff: await photo.clone().tiff({ compression: "lzw" }).toBuffer(),
-    svg: Buffer.from(svg), avif: await to("avif"), heic,
+    svg: Buffer.from(svg), avif: await to("avif"),
 };
 const code = wanted => error => error instanceof KotsubuError && error.code === wanted;
 
@@ -80,8 +80,6 @@ const others = {
     },
     svg: { "ours": Buffer.from(svg) },
     avif: { "lossy": plain().avif({ effort: 2 }), "lossless": plain().avif({ lossless: true, effort: 2 }), "alpha": wide.clone().avif({ effort: 2 }), "a color for each pixel": plain().avif({ chromaSubsampling: "4:4:4", effort: 2 }) },
-    // sharp has no encoder for HEIC.
-    heic: { "ours": heic },
 };
 assert.deepEqual(Object.keys(others).sort(), readers.toSorted());
 for (const [reader, kinds] of Object.entries(others)) for (const writer of writers) test(`${reader} files of other encoders become ${writer} with only these two parts`, async () => {
@@ -189,9 +187,9 @@ export default { fetch: async request => new Response((await convert(request.bod
     const names = build.parts.map(({ name }) => name.match(/(core|read-\w+|write-\w+)\.wasm$/)?.[1]).filter(Boolean);
     assert.deepEqual(names.sort(), ["core", "read-jpeg", "read-png", "write-webp"]);
     assert.equal(build.parts.length, 5);
-    // The same for JavaScript: what begins early with GIF and HEIC files belongs to their readers, and placeholder() to those who import it.
+    // The same for JavaScript: what begins early with GIF files belongs to their reader, and placeholder() to those who import it.
     const script = readFileSync(build.modules[0].path, "utf8"), has = name => script.includes(name);
-    assert.deepEqual(["_coming_start", "_gif_arrives", "_share_open", "image/webp;base64"].map(has), [true, false, false, false]);
+    assert.deepEqual(["_coming_start", "_gif_arrives", "image/webp;base64"].map(has), [true, false, false]);
     t.diagnostic(`${build.gzip} bytes after gzip`);
     const app = worker(build);
     t.after(() => app.dispose());

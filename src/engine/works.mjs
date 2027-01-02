@@ -2,18 +2,10 @@
 import { createPlaceholder } from "./placeholder.mjs";
 import { counted } from "./input.mjs";
 import { receiving } from "./pieces.mjs";
-import { sharing } from "./share.mjs";
 
-/** `make` makes instances of the module for HEIC files, and `create` an API that can share its photos. `opens` makes
- * a Source, see opening() in steps.mjs. */
-export function works(send, make, create, opens) {
-    const waiting = new Map(), sources = new Map();
-    let last = 0, others = 0;
-    const { decode, share } = sharing(make, cell => new Promise(ready => {
-        waiting.set(++last, ready);
-        send({ id: last, cell }, [cell.file.buffer]);
-    }));
-    const kotsubu = create((...photo) => others ? share(...photo) : undefined), api = { ...kotsubu, placeholder: createPlaceholder(kotsubu) };
+/** `kotsubu` is what createAPI() gives. `opens` makes a Source, see opening() in steps.mjs. */
+export function works(send, kotsubu, opens) {
+    const sources = new Map(), api = { ...kotsubu, placeholder: createPlaceholder(kotsubu) };
     /** A picture whose source is still coming, next to all other work */
     async function arriving(source, { head, size, options }) {
         const from = receiving(() => send({ source }));
@@ -25,19 +17,9 @@ export function works(send, make, create, opens) {
             sources.delete(source);
         }
     }
-    return async ({ id, cell, made, operation = "convert", input, options, others: free, source, head, size, piece }) => {
+    return async ({ operation = "convert", input, options, source, head, size, piece }) => {
         // Without `head`, this is for a source that has begun before. Nobody may need it any more.
         if (source && !head) return sources.get(source)?.put(piece);
-        if (cell) {
-            try { made = await decode(cell); } catch { /* The thread with the photo does it in the usual way. */ }
-            return send({ id, made }, made ? [made.buffer] : []);
-        }
-        if (id) {
-            waiting.get(id)(made);
-            waiting.delete(id);
-            return;
-        }
-        if (!source) others = free;
         try {
             const result = await (source ? arriving(source, { head, size, options }) : api[operation](...operation === "warmUp" ? [options] : [input, options])), { data } = result ?? {};
             // Its memory may be larger than the file, and then others could use it.

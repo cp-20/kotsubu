@@ -168,7 +168,7 @@ def complete (b : Between) (found : List Found) (source target : Movie) : Betwee
 
 /-- Only files of the formats in Read.lean can be judged. -/
 def nobody : Trusted where
-  read _ := .error (.undefined "TIFF, AVIF, HEIC, SVG, or something else")
+  read _ := .error (.undefined "TIFF, AVIF, SVG, or something else")
   svg _ := false
   measure _ := .error (.undefined "SVG")
   strict _ := false

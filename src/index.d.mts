@@ -1,7 +1,7 @@
 /** Keep the input unchanged until the promise settles. Streams must be unlocked and bytes must not be shared memory. */
 export type ImageInput = Uint8Array | ArrayBuffer | ReadableStream<Uint8Array> | Blob;
 
-export type ImageFormat = "png" | "jpeg" | "webp" | "gif" | "tiff" | "svg" | "bmp" | "avif" | "heic";
+export type ImageFormat = "png" | "jpeg" | "webp" | "gif" | "tiff" | "svg" | "bmp" | "avif";
 export type OutputFormat = "webp" | "png" | "jpeg" | "baseline-jpeg" | "avif";
 export type ContentType<F extends ImageFormat> = F extends "svg" ? "image/svg+xml" : `image/${F}`;
 export interface ResizeOptions {

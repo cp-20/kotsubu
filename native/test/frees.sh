@@ -40,18 +40,7 @@ if (( ! $# )); then
     mapfile -t files < <(find . -name "*.c" -not -path "./test/*" -not -path "./proofs/*" -print0 | xargs -0 grep -lE "free\(" | xargs grep -L "This is only for the proofs" | sort)
     set -- "${files[@]}"
 fi
-# What reads AVIF files also reads HEIC files, with another Cell. Each kind has one file of its own.
-looks=()
-for file; do
-    case $file in
-    *avif-cell.c) looks+=("$file") ;;
-    *heic-cell.c) looks+=("$file -DHEIC") ;;
-    *)
-        looks+=("$file")
-        ! grep -qE '"(../)?avif-(cell|colors|file)\.h"' "$file" || looks+=("$file -DHEIC") ;;
-    esac
-done
-found=$(printf '%s\n' "${looks[@]}" | xargs -P "$jobs" -I{} bash -c 'look {}')
+found=$(printf '%s\n' "$@" | xargs -P "$jobs" -I{} bash -c 'look {}')
 if [[ $found ]]; then
     echo "$found"
     exit 1

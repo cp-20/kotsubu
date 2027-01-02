@@ -27,8 +27,7 @@ within that when they become a WebP of at most 360 × 360 pixels, and
 | Recordings of screens as GIF | 21 of 105 | 15 of 105 | How many pixels change in all frames together |
 | Small animations as GIF, WebP and PNG | 12 of 40 | 12 of 40 | The same |
 
-A picture that Kotsubu refuses counts as one that doesn't fit. Photos as HEIC take longer than
-10 ms, too. [Try one of yours](https://cp-20.github.io/kotsubu/#try) to see its time on your computer.
+A picture that Kotsubu refuses counts as one that doesn't fit. [Try one of yours](https://cp-20.github.io/kotsubu/#try) to see its time on your computer.
 
 **These counts are an estimate.** Nobody measured these pictures on Cloudflare. Local workerd
 converted them on a server with an AMD EPYC 9V74, a processor of many of Cloudflare's servers. We

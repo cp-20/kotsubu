@@ -9,4 +9,4 @@ if grep -aFl -e "$HOME/" -e "$BUILD_DIR/" -e "$here/" "$OUT_DIR"/*.wasm; then
     echo "Local paths in deployment modules" >&2
     exit 1
 fi
-wc -c "$OUT_DIR"/{core,{read,write}-*,avif-{write,read},heic}.wasm
+wc -c "$OUT_DIR"/{core,{read,write}-*,avif-{write,read}}.wasm

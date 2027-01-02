@@ -69,8 +69,8 @@ export function options(input = {}, operation, usual) {
 }
 
 // What these factories can do if the common module has all of its parts, as that of the Go package does
-const formatsOf = ({ avif, avifRead, heic }) => ({
-    reads: new Set(Object.keys(mime).filter(format => format === "avif" ? avifRead : format !== "heic" || heic)),
+const formatsOf = ({ avif, avifRead }) => ({
+    reads: new Set(Object.keys(mime).filter(format => format !== "avif" || avifRead)),
     writes: new Set(outputs.filter(format => format !== "avif" || avif)),
 });
 
@@ -78,11 +78,11 @@ const formatsOf = ({ avif, avifRead, heic }) => ({
 const behind = new WeakMap();
 export const runOf = ({ convert }) => behind.get(convert);
 
-/** The factories make instances of modules, and the sets have the formats that these modules read and write. `share` and `steps`: see share.mjs and steps.mjs. */
-export function createAPI(factories, { reads, writes, share, steps } = {}) {
+/** The factories make instances of modules, and the sets have the formats that these modules read and write. `steps`: see steps.mjs. */
+export function createAPI(factories, { reads, writes, steps } = {}) {
     if (!reads) ({ reads, writes } = formatsOf(factories));
     const pool = modules(factories);
-    const processImage = createOptimizer(pool, writes, { share, steps });
+    const processImage = createOptimizer(pool, writes, { steps });
     // The format of a result unless the call says another one
     const usual = ["webp", "avif", "jpeg", "png"].find(format => writes.has(format)) ?? "webp";
     const missing = (what, part) => new KotsubuError("UNSUPPORTED_FORMAT", `${what} needs ${part}, or the full kotsubu entry point.`);
@@ -100,6 +100,7 @@ export function createAPI(factories, { reads, writes, share, steps } = {}) {
         if (data.head && !opens(data.head, Math.max(data.size, data.head.length))) data = await data.all();
         const kind = identify(data.head ?? data);
         if (!kind) throw new KotsubuError("UNSUPPORTED_FORMAT", "Unrecognized image format.");
+        if (kind === "heic") throw new KotsubuError("UNSUPPORTED_FORMAT", "HEIC isn't supported. Make a JPEG file of the photo first.");
         if (!reads.has(kind)) throw missing("This input", "kotsubu/read/" + kind);
         if (p.format === "svg" && kind !== "svg")
             throw new KotsubuError("UNSUPPORTED_CONVERSION", "Only SVG input can produce SVG.");

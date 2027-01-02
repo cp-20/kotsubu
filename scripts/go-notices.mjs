@@ -1,4 +1,4 @@
-// The notices for go/raster.wasm and go/avif.wasm: those of build/wasm/THIRD_PARTY.txt, without HEIC
+// The notices for go/raster.wasm and go/avif.wasm: those of build/wasm/THIRD_PARTY.txt
 import { readFileSync, writeFileSync } from "node:fs";
 
 const inside = ["libwebp (tables of the VP8 format)", "libwebp patents", "libtiff (table of the colors in SGI LogLuv data)", "AV1 specification (tables of the AV1 format)", "AV1 patents", "Emscripten", "musl", "Abel Regular", "compiler-rt"];

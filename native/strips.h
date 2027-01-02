@@ -17,14 +17,6 @@
 #include "lines.h"
 #include "planned.h"
 
-/* In heic.wasm the resizer has only the ways which this reader needs, and no versions of loops for common numbers of weights.
- * That takes 30 KB less. Decoding takes much longer than resizing there. */
-#ifdef HEIC
-#define SLIM 1
-#else
-#define SLIM 0
-#endif
-
 /* Large reductions have two steps: first the average of blocks of the source, and then
  * Lanczos, which still reduces these to half their size or less. So the result is
  * almost the same, but it takes much less time. The first and the last block can have fewer

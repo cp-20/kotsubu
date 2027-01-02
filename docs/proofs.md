@@ -69,7 +69,7 @@ result keeps the contract. They have to pass
 it, too:
 
 - Files and results above the [guaranteed limits](api.md#resource-bounds).
-- All TIFF, AVIF, HEIC and SVG files. The limits for the first three depend on how a file
+- All TIFF, AVIF and SVG files. The limits for the first two depend on how a file
   is made, and the contract has no definition of that. For TIFF, there is still [a plan of
   the memory](correctness.md#memory). An SVG file can need any amount.
 - Animations whose file could have more than 12 MiB in the worst case. This counts each

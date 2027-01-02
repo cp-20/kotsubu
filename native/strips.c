@@ -587,7 +587,7 @@ PACKED_COLUMNS(packed, size, table, pairs, n, out, alpha)
 }
 
 /* The usual kernels are short enough to unroll. */
-#define BY_PAIRS(pairs, call) switch (SLIM ? 0 : pairs) { \
+#define BY_PAIRS(pairs, call) switch (pairs) { \
 	case 4: call(4); break; \
 	case 5: call(5); break; \
 	case 6: call(6); break; \
@@ -1273,7 +1273,7 @@ PROMISE(
 	const uint8_t *const packed = s->packed + 12 * between(0, span.first - first, span.first);
 	int16_t *const out = s->values + GROUP_NUMBERS(s->alpha) * next_group(s, i, begin);
 	inside(STRIP * i, EVEN(n), PADDED(s->out_w), s->column_pairs);
-	if (!SLIM && s->alpha)
+	if (s->alpha)
 		packed_clear_strip(packed, 24 * span.pairs, strip_table(s, i), span.first, s->column_pairs, n, out);
 	else
 		packed_strip(packed, 24 * span.pairs, strip_table(s, i), span.first, s->column_pairs, n, out);
@@ -1374,8 +1374,8 @@ PROMISE(
 		int packed = 1;
 		if (!s->alpha)
 			pack_opaque(rows, at, pairs, s->w - first, s->packed);
-		else if (SLIM || s->wait) {
-			s->wait -= !SLIM;
+		else if (s->wait) {
+			s->wait--;
 			packed = 0;
 		}
 		else {

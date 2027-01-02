@@ -51,10 +51,9 @@ def first : Kind → File
   | .webp => "RIFF    WEBP".toUTF8
   | .tiff => ⟨#[0x49, 0x49, 42, 0]⟩
   | .avif => ⟨#[0, 0, 0, 16]⟩ ++ "ftypavif    ".toUTF8
-  | .heic => ⟨#[0, 0, 0, 16]⟩ ++ "ftypheic    ".toUTF8
   | .svg => .empty
 
-#guard [Kind.png, .jpeg, .gif, .bmp, .webp, .tiff, .avif, .heic].all fun k => signature (first k) = some k
+#guard [Kind.png, .jpeg, .gif, .bmp, .webp, .tiff, .avif].all fun k => signature (first k) = some k
 
 /-- What a program should say about a file with this movie -/
 def stated (m : Movie) : Result :=
@@ -404,7 +403,7 @@ def white (job : Job) (change : Movie → Movie) (say : Result → Result := id)
 #guard white png id = []
 -- The file and the stated format have to be the right ones.
 #guard white png ({ · with kind := .gif }) = ["the format is the one that was asked for"]
-#guard white { png with format := .avif } ({ · with kind := .heic }) = ["the format is the one that was asked for"]
+#guard white { png with format := .avif } ({ · with kind := .tiff }) = ["the format is the one that was asked for"]
 #guard white png id ({ · with format := "gif" }) = ["the format is the one that was asked for"]
 #guard white png id ({ · with contentType := "image/jpeg" }) = ["the format is the one that was asked for"]
 #guard "the file has this size and number of frames" ∈ white png id ({ · with h := 9999 })

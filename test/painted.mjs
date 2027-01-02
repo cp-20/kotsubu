@@ -1,7 +1,7 @@
 // A file only depends on the input and the options, and not on what was in the memory before. Mistakes with variables that have no value yet
 // are hard to see: the memory of a new instance is zero, and later it often has values like those of the last picture. MemorySanitizer finds
 // them in other programs, but it doesn't exist for WebAssembly. So this writes a value to all memory that nobody uses, before a conversion.
-// A stack has at least this size, see -sSTACK_SIZE in native/. Only that of the library for HEIC isn't known here.
+// A stack has at least this size, see -sSTACK_SIZE in native/.
 const STACK = 512 << 10, HEAP = 6 << 20, instances = [], Instance = WebAssembly.Instance;
 
 // All instances from now on that have a memory of their own

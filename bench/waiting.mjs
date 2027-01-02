@@ -1,5 +1,5 @@
-// How long a visitor waits for a photo of an iPhone that takes a second to arrive: with a Worker that converts it afterwards, and with one that converts it meanwhile.
-// This is for the front page. node bench/waiting.mjs PHOTO [RUNS] writes bench/results/waiting.json, and docs/lake.avif, which is the result. The photo is the one of front.mjs.
+// How long a visitor waits for a large photo that takes a second to arrive: with a Worker that converts it afterwards, and with one that converts it meanwhile.
+// This is for the front page. node bench/waiting.mjs PHOTO [RUNS] writes bench/results/waiting.json, and docs/iceberg.avif, which is the result. The photo is the one of front.mjs.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -42,7 +42,7 @@ try {
         assert.equal(answer.status, 200, String(data).slice(0, 200));
         assert(last > arrives - 1 && last < arrives + 60, `The last piece came after ${last} ms.`);
         files.add(data.toString("base64"));
-        writeFileSync("docs/lake.avif", data);
+        writeFileSync("docs/iceberg.avif", data);
         // The first one of each also compiles code.
         if (i >= 0) times[way].push(performance.now() - began);
     }

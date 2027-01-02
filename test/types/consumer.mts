@@ -90,8 +90,8 @@ if (best.action === "encoded") {
 await lite.convert(bytes, { format: "avif" });
 // @ts-expect-error Lite cannot optimize to AVIF either.
 await lite.optimize(bytes, { format: "avif" });
-// @ts-expect-error Lite has no HEIC decoder.
-const heic: lite.ImageFormat = "heic";
+// @ts-expect-error Lite has no AVIF decoder.
+const avif: lite.ImageFormat = "avif";
 // @ts-expect-error A compact SVG is only an optimization candidate.
 await convert(bytes, { format: "svg" });
 await metadata(new Blob([bytes]));
@@ -141,7 +141,7 @@ const automatic: "avif" | "webp" | "jpeg" | "png" = (await convert(bytes, { form
 // @ts-expect-error It can also be another one than WebP.
 const onlyWebp: "webp" = (await convert(bytes, { format: "auto" })).format;
 const listed: "avif" | "webp" = (await convert(bytes, { format: "auto", accept: ["avif", "webp", "gif"] })).format;
-const unlisted: "webp" = (await convert(bytes, { format: "auto", accept: ["heic"] })).format;
+const unlisted: "webp" = (await convert(bytes, { format: "auto", accept: ["tiff"] })).format;
 const liteAutomatic: "webp" | "jpeg" | "png" = (await lite.convert(bytes, { format: "auto", accept: header })).format;
 const someAutomatic: "webp" | "jpeg" = (await some.convert(bytes, { format: "auto", accept: header })).format;
 const avifAutomatic: "avif" = (await avifOnly.convert(bytes, { format: "auto" })).format;

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const wasm = ["core.wasm", ...["read-jpeg", "read-png", "read-gif", "read-webp", "read-tiff", "read-svg", "write-webp", "write-jpeg", "write-png"].map(name => name + ".wasm"), "avif-write.wasm", "avif-read.wasm", "heic.wasm"];
+export const wasm = ["core.wasm", ...["read-jpeg", "read-png", "read-gif", "read-webp", "read-tiff", "read-svg", "write-webp", "write-jpeg", "write-png"].map(name => name + ".wasm"), "avif-write.wasm", "avif-read.wasm"];
 export const notices = ["THIRD_PARTY.txt"];
 
 export function files(dir, ignore = []) {

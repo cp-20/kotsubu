@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Window } from "happy-dom";
-import { heic } from "../test/inputs.mjs";
 import { prepare, start } from "./report.mjs";
 import { pictures } from "./pictures.mjs";
 
@@ -35,9 +34,8 @@ test("the front page has few words, and everything that it shows is there", () =
     // The README has the same code, and test:pack runs it there.
     const readme = readFileSync("README.md", "utf8"), lines = page.match(/<pre>([^]*?)<\/pre>/)[1].replace(/<[^>]+>/g, "").replaceAll("&quot;", '"').split("\n").filter(line => /^(import|export \{|const)/.test(line));
     assert.equal(lines.length, 4); for (const line of lines) assert(readme.includes(line), line);
-    // Only the package itself comes from another server. It's the one of this commit, because the page may offer what the version with the numbers can't do yet.
-    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), ["https://cdn.jsdelivr.net/", `https://cdn.jsdelivr.net/npm/kotsubu@${JSON.parse(readFileSync("package.json", "utf8")).version}/`]);
-    assert.match(page, /cdn\.jsdelivr\.net\/gh\/NeverMendel\/heif-convert@[0-9a-f]{40}\//, "the photo of the iPhone is always the same file");
+    // Only the package itself and a large photo come from other servers. It's the one of this commit, because the page may offer what the version with the numbers can't do yet.
+    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), ["https://upload.wikimedia.org/", "https://commons.wikimedia.org/", `https://cdn.jsdelivr.net/npm/kotsubu@${JSON.parse(readFileSync("package.json", "utf8")).version}/`]);
     assert.match(readFileSync("docs/third-party.md", "utf8"), new RegExp(`\\[${wall.length} others\\]`));
     // The list of authors has every picture of the wall.
     const known = new Set(data.pictures.map(p => p.id)), from = new Map(pictures.map(p => [p.id, p]));
@@ -59,18 +57,18 @@ test("after a second, each package has as many pictures as it can make in one", 
 test("without motion, all pictures are there at once", () => open(({ all }) => assert.deepEqual([all(".wall i:not(.on)").length, all(".side.there").length], [0, 2]), { calm: true }));
 
 test("two photos arrive at the same time, and each is there when its conversion is done", async () => {
-    const w = JSON.parse(readFileSync(new URL("results/waiting.json", import.meta.url), "utf8")), seconds = ms => `${(ms / 1000).toFixed(1)} s`, ours = Math.max(w.arrives, w.meanwhile);
+    const w = JSON.parse(readFileSync(new URL("results/waiting.json", import.meta.url), "utf8")), seconds = ms => `${(ms / 1000).toFixed(2)} s`, ours = Math.max(w.arrives, w.meanwhile);
     assert(w.afterwards > w.meanwhile && Math.abs(w.meanwhile / w.arrives - 1) < .1, "what the heading says");
     let sees;
     class IntersectionObserver { constructor(run) { sees = on => run([{ isIntersecting: on }], this); } observe() {} disconnect() {} }
     await open(({ all, at, document }) => {
         const now = () => all(".side").map(side => [side.classList.contains("there"), side.querySelector(".n").textContent]);
-        assert.deepEqual(now(), [[false, "0.0 s"], [false, "0.0 s"]]);
-        sees(false); at(9000); assert.deepEqual(now(), [[false, "0.0 s"], [false, "0.0 s"]]);
-        sees(true); at(9500); assert.deepEqual(now(), [[false, "0.5 s"], [false, "0.5 s"]]);
+        assert.deepEqual(now(), [[false, "0.00 s"], [false, "0.00 s"]]);
+        sees(false); at(9000); assert.deepEqual(now(), [[false, "0.00 s"], [false, "0.00 s"]]);
+        sees(true); at(9500); assert.deepEqual(now(), [[false, "0.50 s"], [false, "0.50 s"]]);
         at(9000 + ours); assert.deepEqual(now(), [[false, seconds(ours)], [true, seconds(ours)]]);
         at(20000); assert.deepEqual(now(), [[true, seconds(w.afterwards)], [true, seconds(ours)]]);
-        document.querySelector(".sides").click(); assert.deepEqual(now(), [[false, "0.0 s"], [false, "0.0 s"]]);
+        document.querySelector(".sides").click(); assert.deepEqual(now(), [[false, "0.00 s"], [false, "0.00 s"]]);
     }, { more: { IntersectionObserver } });
 });
 
@@ -95,9 +93,9 @@ test("a picture of a visitor goes through the package, and the result onto the p
         // A browser that can't show the source gets a picture of it without losses.
         document.querySelector(".result img").dispatchEvent(new window.Event("error")); await settled();
         assert.equal(asked.length, 3); assert.equal(asked[2][0], 200_000); assert.equal(asked[2][1].lossless, true); assert.equal(text("#less"), "89%");
-        // For a HEIC file, it does that at once.
-        await choose(3000, "phone.heic", "image/heic");
-        assert.equal(asked.length, 6); assert.equal(asked[5][0], 3000); assert.equal(asked[5][1].lossless, true); assert.equal(document.querySelector(".result img").getAttribute("src"), "blob:this");
+        // Who drops a photo of an iPhone hears from the package what to do.
+        answer = Object.assign(new Error("HEIC isn't supported. Make a JPEG file of the photo first."), { name: "KotsubuError" }); await choose(3000, "phone.heic", "image/heic");
+        assert.equal(text(".drop b"), "HEIC isn't supported. Make a JPEG file of the photo first"); assert(!done());
     }, { kotsubu: () => { if (offline) throw new TypeError("Failed to fetch"); return { convert, warmUp: async () => { warm++; } }; } });
 });
 
@@ -106,9 +104,9 @@ test("the page imports a file of this package, and what it asks for works with e
     const file = page.match(/const kotsubu = "https:\/\/cdn\.jsdelivr\.net\/npm\/kotsubu@[^/"]+\/([^"]+)"/)[1];
     assert.equal(file, JSON.parse(readFileSync("package.json", "utf8")).exports["./browser"].default.slice(2)); assert(existsSync(file));
     const { convert } = await import("../dist/node.mjs"), [usual, exact] = [/options = (\{[^}]+\})/, /convert\(now, (\{[^}]+\})/].map(part => runInNewContext(`(${page.match(part)[1]})`)), svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><circle cx="20" cy="15" r="9" fill="red"/></svg>');
-    const results = []; for (const bytes of [readFileSync("docs/flower.jpg"), readFileSync("docs/flower.avif"), svg, heic]) results.push(await convert(bytes, usual));
+    const results = []; for (const bytes of [readFileSync("docs/flower.jpg"), readFileSync("docs/flower.avif"), svg]) results.push(await convert(bytes, usual));
     assert.deepEqual(results.slice(0, 2).map(a => [a.width, a.height, a.contentType]), [[1024, 1024, "image/avif"], [1024, 1024, "image/avif"]]);
     assert.equal(results[0].data.length, readFileSync("docs/flower.avif").length, "docs/flower.avif is what the package makes now");
-    assert.match(results[2].contentType, /^image\//); assert.deepEqual([results[3].width, results[3].height], [40, 64]);
-    assert.equal(Buffer.from((await convert(heic, exact)).data).toString("latin1", 0, 4), "RIFF");
+    assert.match(results[2].contentType, /^image\//);
+    assert.equal(Buffer.from((await convert(readFileSync("docs/flower.avif"), exact)).data).toString("latin1", 0, 4), "RIFF");
 });

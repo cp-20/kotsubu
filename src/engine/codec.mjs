@@ -17,8 +17,8 @@ export const loading = compile => (names, create = instantiate) => {
     return () => wasm ? create(...wasm) : coming ??= load();
 };
 
-/** createKotsubu() for these modules. `share` is only for threads, see share.mjs. */
-export const creating = codec => (parts, share) => compose(parts, parts => {
+/** createKotsubu() for these modules */
+export const creating = codec => parts => compose(parts, parts => {
     let make;
     return codec(["core", ...parts.map(({ file }) => file)], (core, ...parts) => (make ??= joined(core, parts))());
-}, ({ file }) => codec(file), share);
+}, ({ file }) => codec(file));

@@ -1,7 +1,7 @@
 // The same file for each value that unused memory has, for all formats that we write and read, see painted.mjs
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { animated, heic } from "./inputs.mjs";
+import { animated } from "./inputs.mjs";
 import { picture } from "./mixed.mjs";
 import { paint, paintedResults, watch } from "./painted.mjs";
 import { gifOf, random, randomGif } from "./screens.mjs";
@@ -57,7 +57,7 @@ test("animations don't depend on unused memory", async () => {
 });
 
 test("what we read doesn't depend on unused memory", async () => {
-    const inputs = { "HEIC file": heic };
+    const inputs = {};
     const kinds = [{ format: "webp", quality: 80 }, { format: "webp", lossless: true }, { format: "jpeg", quality: 80 }, { format: "baseline-jpeg", quality: 80, colors: "fine" },
         { format: "avif", quality: 60 }, { format: "avif", quality: 85, colors: "simple", effort: "small" }, { format: "avif", quality: 100 }];
     for (const [name, file] of Object.entries(files)) for (const options of kinds) inputs[`${name} in a file with ${JSON.stringify(options)}`] = await written(file, options);

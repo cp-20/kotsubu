@@ -9,12 +9,12 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { convert } from "kotsubu";
-import { heic, movie, phone, png, svg } from "../test/inputs.mjs";
+import { movie, png, svg } from "../test/inputs.mjs";
 
 // WebKit 26.0 gets AVIF files wrong on Macs, and 26.4 most formats on other computers. Both don't know relaxed SIMD.
 const versions = process.argv.length > 2 ? process.argv.slice(2) : ["1.54.0", "1.59.0"];
 const types = { ".mjs": "text/javascript", ".wasm": "application/wasm", ".html": "text/html" }, read = path => readFileSync(new URL("../" + path, import.meta.url));
-const inputs = { drawing: png(300, 200, true), photo: png(300, 200), movie: movie(), svg, heic, phone: phone(), ...Object.fromEntries(["flower.jpg", "flower.avif", "wall.webp", "wall.avif"].map(name => [name, read("docs/" + name)])) };
+const inputs = { drawing: png(300, 200, true), photo: png(300, 200), movie: movie(), svg, ...Object.fromEntries(["flower.jpg", "flower.avif", "wall.webp", "wall.avif"].map(name => [name, read("docs/" + name)])) };
 const options = [{ width: 200 }, { width: 800 }, { width: 200, format: "avif" }, { width: 800, format: "avif" }, { width: 300, format: "png" }, { width: 333, format: "jpeg" }, { width: 64, lossless: true }, { width: 120, effort: "small" }, { width: 250, colors: "fine", quality: 95 }];
 const right = {};
 for (const [name, input] of Object.entries(inputs)) right[name] = await Promise.all(options.map(one => convert(input, one).then(({ data }) => createHash("sha256").update(data).digest("hex"), error => error.code)));

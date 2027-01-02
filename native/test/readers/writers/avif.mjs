@@ -1,4 +1,4 @@
-// Files of the High Efficiency Image File Format (ISO/IEC 23008-12) around pictures that x265 or libaom encoded
+// AVIF files around pictures that libaom encoded: https://aomediacodec.github.io/av1-avif/
 const bytes = (size, values) => Buffer.concat(values.map(v => {
     const all = Buffer.alloc(size);
     all.writeUIntBE(v, 0, size);
@@ -22,21 +22,7 @@ export const colors = (primaries, transfer, matrix, wide) => box("colr", Buffer.
 export const profile = data => box("colr", Buffer.from("prof"), data);
 export const alpha = full("auxC", 0, 0, Buffer.from("urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0"));
 
-// The first picture of a stream with start codes (H.265, Annex B): { data, decoder }, where the latter is the property that says how
-// to decode it.
-export function fromStream(stream, chroma, bits) {
-    const units = stream.toString("latin1").split(/\0\0\x01/).slice(1).map(unit => Buffer.from(unit.replace(/\0+$/, ""), "latin1")), kind = unit => unit[0] >> 1 & 63;
-    const sets = [32, 33, 34].map(k => units.filter(unit => kind(unit) === k).slice(0, 1)), slices = units.filter(unit => kind(unit) < 32);
-    // The profile, constraints and level in hvcC have no emulation prevention bytes.
-    const sps = sets[1][0], raw = sps.filter((v, i) => v !== 3 || sps[i - 1] !== 0 || sps[i - 2] !== 0);
-    return {
-        data: Buffer.concat(slices.flatMap(slice => [u32(slice.length), slice])),
-        decoder: box("hvcC", u8(1), raw.subarray(3, 15), u16(0xf000), u8(0xfc, 0xfc | chroma, 0xf8 | bits - 8, 0xf8 | bits - 8), u16(0), u8(0x0f, sets.length),
-            ...sets.flatMap(([set], i) => [u8(128 | 32 + i), u16(1, set.length), set])),
-    };
-}
-
-// The same for a file with a single picture: its data, and the box that says how to decode it
+// What a file with a single picture has: its data, and the box that says how to decode it
 export function fromAvif(file) {
     const at = file.indexOf("av1C") - 4, start = file.indexOf("mdat") + 4;
     return { data: file.subarray(start, start + file.readUInt32BE(start - 8) - 8), decoder: file.subarray(at, at + file.readUInt32BE(at)) };
@@ -72,8 +58,8 @@ export function orientTracks(source, orientation) {
 // A picture made of tiles, which are all items that it refers to
 export const grid = (rows, columns, w, h) => Buffer.concat([u8(0, 0, rows - 1, columns - 1), u16(w, h)]);
 
-// A file with these items: { type, data, properties, uses: { dimg: [2, 3] }, hidden }. The first one is the picture, and has the number 1.
-export function heif(items, brand) {
+// A file with these items: { type, data, properties, uses: { dimg: [2, 3] }, hidden }, whose type is AV1 if they have none. The first one is the picture, and has the number 1.
+export function avif(items) {
     const known = [], optional = ["ispe", "pixi", "colr", "auxC"];
     const chosen = items.map(({ properties = [] }) => properties.map(property => {
         let i = known.findIndex(other => other.equals(property));
@@ -87,12 +73,10 @@ export function heif(items, brand) {
             return Buffer.concat([u16(i + 1, 0, 1), u32(start, data.length)]);
         });
         return full("meta", 0, 0, full("hdlr", 0, 0, u32(0), Buffer.from("pict"), u32(0, 0, 0), u8(0)), full("pitm", 0, 0, u16(1)), full("iloc", 0, 0, u8(0x44, 0), u16(items.length), ...places),
-            full("iinf", 0, 0, u16(items.length), ...items.map(({ type, hidden }, i) => full("infe", 2, hidden ? 1 : 0, u16(i + 1, 0), Buffer.from(`${type}\0`)))),
+            full("iinf", 0, 0, u16(items.length), ...items.map(({ type = "av01", hidden }, i) => full("infe", 2, hidden ? 1 : 0, u16(i + 1, 0), Buffer.from(`${type}\0`)))),
             ...uses.length ? [full("iref", 0, 0, ...uses)] : [],
             box("iprp", box("ipco", ...known), full("ipma", 0, 1, u32(items.length), ...chosen.map((list, i) => Buffer.concat([u16(i + 1), u8(list.length), u16(...list)])))));
     };
-    // Main 10 and the range extensions need the heix brand.
-    if (known.some(p => p.toString("latin1", 4, 8) === "hvcC" && [2, 4].includes(p[9] & 31))) brand = "heix";
-    const head = box("ftyp", Buffer.from(`${brand}\0\0\0\0mif1${brand}${brand === "avif" ? "miaf" : ""}`));
+    const head = box("ftyp", Buffer.from("avif\0\0\0\0mif1avifmiaf"));
     return Buffer.concat([head, meta(head.length + meta(0).length + 8), box("mdat", ...items.map(({ data }) => data))]);
 }

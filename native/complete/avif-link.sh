@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Three modules: our writer and our reader for AVIF, and the same reader for HEIC. A Worker only contains those that it imports.
+# Two modules: our writer and our reader for AVIF. A Worker only contains those that it imports.
 # MODULES has the names of those to link. With RELAXED=0, they have no relaxed SIMD instructions, as in ../compact.sh.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,14 +31,12 @@ declare -A files=(
     [avif-read]='areas av1/coefficients av1/decoder av1/headers av1/later-modes av1/later-vectors av1/modes av1/motion av1/movie av1/noise
         av1/transforms av1/transforms-wide
         avif-cell avif-colors avif-file avif-fit avif-reader complete/avif-read lanczos marks resize shrink strips'
-    [heic]='areas hevc/decoder hevc/headers hevc/parse hevc/pixels-8 hevc/pixels-16 hevc/tables hevc/transforms
-        heic-cell avif-colors avif-file avif-fit avif-reader complete/avif-read lanczos marks resize shrink strips'
 )
 # The files where time is spent. The loops that need to be unrolled say so. All others would only make the modules larger.
 # The rest takes hardly any time: headers, boxes, and what only few pictures need, such as film grain.
 level() {
     case $1 in
-    av1/coefficients | av1/decoder | av1/later-* | av1/transforms | avif-colors | hevc/parse | hevc/pixels-8 | hevc/transforms) echo -O3 ;;
+    av1/coefficients | av1/decoder | av1/later-* | av1/transforms | avif-colors) echo -O3 ;;
     av1/encoder* | av1/modes | look) echo -Os ;;
     *) echo -Oz ;;
     esac
@@ -46,11 +44,10 @@ level() {
 relaxed=(-mrelaxed-simd)
 [[ ${RELAXED:-1} == 1 ]] || relaxed=()
 for name in ${MODULES:-"${!files[@]}"}; do
-    objects=() kind=()
-    [[ $name != heic ]] || kind=(-DHEIC)
+    objects=()
     for file in ${files[$name]}; do
         objects+=("$tmp/$(basename "$file").o")
-        emcc "$(level "$file")" -fno-unroll-loops -fno-vectorize -fno-slp-vectorize -DNDEBUG -msimd128 "${relaxed[@]}" "${kind[@]}" \
+        emcc "$(level "$file")" -fno-unroll-loops -fno-vectorize -fno-slp-vectorize -DNDEBUG -msimd128 "${relaxed[@]}" \
             -Werror=macro-redefined -c "$here/$file.c" -o "${objects[-1]}"
     done
     link "$name" "${objects[@]}" "${relaxed[@]}" -sINITIAL_MEMORY=4194304 -sSTACK_SIZE=524288

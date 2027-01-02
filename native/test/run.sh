@@ -34,15 +34,12 @@ declare -A sources=(
     [av1-decoder]='av1/coefficients av1/decoder av1/headers av1/later-modes av1/later-vectors av1/modes av1/motion av1/movie av1/noise av1/transforms av1/transforms-wide'
     [av1-movie]='av1/coefficients av1/decoder av1/headers av1/later-modes av1/later-vectors av1/modes av1/motion av1/movie av1/noise av1/transforms av1/transforms-wide'
     [avif-reader]='test/avif-wild avif-cell avif-colors avif-file avif-fit avif-reader av1/coefficients av1/decoder av1/headers av1/later-modes av1/later-vectors av1/modes av1/motion av1/movie av1/noise av1/transforms av1/transforms-wide areas lanczos marks resize shrink strips'
-    [hevc]='heic-cell avif-colors avif-file avif-fit avif-reader hevc/decoder hevc/headers hevc/parse hevc/pixels-8 hevc/pixels-16 hevc/tables hevc/transforms areas lanczos marks resize shrink strips'
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
 )
 declare -A libraries=([av1-encoder]=-laom [avif-writer]='-lavif -laom' [av1-decoder]=-laom [av1-movie]=-laom [avif-reader]='-lavif -laom')
-# The reader for AVIF files is the one for HEIC files, too.
-declare -A defined=([hevc]=-DHEIC)
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
 declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
-names=(exif format-choice profile bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-tries gif-planes jpeg wide tiff samples output jpeg-writer jpeg-repack lossless predict ways lossy unseen vp8 webp webp-near look choice vp8l-reader vp8l-transforms codes av1-encoder av1-tries avif-writer avif-look jpeg-look av1-decoder av1-movie avif-reader hevc)
+names=(exif format-choice profile bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-tries gif-planes jpeg wide tiff samples output jpeg-writer jpeg-repack lossless predict ways lossy unseen vp8 webp webp-near look choice vp8l-reader vp8l-transforms codes av1-encoder av1-tries avif-writer avif-look jpeg-look av1-decoder av1-movie avif-reader)
 if [[ $# == 0 ]]; then
     bash ../scripts/each.sh test/run.sh "${names[@]}"
     exit
@@ -56,7 +53,7 @@ done
 sanitizers='-O1 -g -ftrivial-auto-var-init=pattern -DWRITER_SAYS -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-sanitize=alignment'
 for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${optimized[$name]:+-O3}; do
     # shellcheck disable=SC2086
-    emcc -std=gnu11 $flags ${defined[$name]:-} -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \
+    emcc -std=gnu11 $flags -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \
         -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \
         -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H \
         "test/$name.c" "${files[@]}" ${libraries[$name]:-} -L"$BUILD_DIR/prefix/lib" -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \

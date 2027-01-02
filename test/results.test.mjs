@@ -3,6 +3,7 @@ import { test } from "node:test";
 import sharp from "sharp";
 import * as full from "kotsubu";
 import * as lite from "kotsubu/lite";
+import * as threaded from "kotsubu/nodejs";
 import { flat, heic, movie, png, svg } from "./inputs.mjs";
 import { source } from "./memory-cases.mjs";
 import { pngScreens } from "./screens.mjs";
@@ -59,10 +60,17 @@ test("the three functions agree on bounds, frames, media types and the shortest 
     }
 });
 
-test("the full entry reads the rotated primary HEIC image and lite refuses it", async () => {
-    await check(full, heic, "heic", 40, 64, 1);
-    for (const call of [lite.convert, lite.optimize, lite.metadata])
-        await assert.rejects(call(heic), { code: "UNSUPPORTED_FORMAT" });
+test("HEIC files get an error that says what to do", async () => {
+    const refused = { code: "UNSUPPORTED_FORMAT", message: "HEIC isn't supported. Make a JPEG file of the photo first." };
+    for (const api of [full, lite, threaded]) for (const name of ["convert", "optimize", "metadata", "placeholder"]) await assert.rejects(async () => api[name](heic), refused, name);
+    // As cameras name them, and from a stream
+    const named = (...brands) => Buffer.from(heic.toString("latin1").slice(0, 8) + brands.join("").slice(0, 4) + "\0\0\0\0" + brands.join("").slice(4), "latin1");
+    for (const brands of [["heix", "mif1", "heic"], ["mif1", "mif1", "heic"], ["hevc", "hevc", "mif1"], ["mif1", "mif1", "miaf"]]) await assert.rejects(full.convert(named(...brands)), refused, brands.join());
+    await assert.rejects(full.convert(new Blob([heic, new Uint8Array(3 << 20)]).stream()), refused);
+    // An AVIF file can have such a brand, too.
+    const avif = Buffer.from((await full.convert(png(), { format: "avif" })).data), head = Buffer.from("\0\0\0\x20ftypmif1\0\0\0\0mif1avifmiafMA1B", "latin1");
+    assert.equal(avif.readUInt32BE(0), head.length);
+    assert.equal((await full.metadata(Buffer.concat([head, avif.subarray(head.length)]))).format, "avif");
 });
 
 test("all actions return independent bytes that survive other calls", async () => {

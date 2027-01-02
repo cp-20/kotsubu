@@ -1,6 +1,5 @@
 // All bytes are generated here. Tests need no network or native codec.
 import { deflateSync, crc32 } from "node:zlib";
-import { colors, depth, fromStream, grid, heif, rotated, size } from "../native/test/readers/writers/heif.mjs";
 
 function u32(n) {
     const bytes = Buffer.alloc(4);
@@ -336,16 +335,5 @@ export function countFrames(w, h, W, H, frames) {
     }, [0, 0]);
 }
 
-// One solid red 64 × 40 frame that is rotated, encoded by x265 with ctu=32 and info=0.
-export const hevc = Buffer.from("AAAAAUABDAH//wFgAAADAJAAAAMAAAMAHpWYCQAAAAFCAQEBYAAAAwCQAAADAAADAB6gIIKWWVmuTK8BaAgAAAMACAAAAwAIQAAAAAFEAcFz0IkAAAEoAa8TgPUko//klR/9heeHrue/cVVuyskdcXA=", "base64");
-const { data, decoder } = fromStream(hevc, 1, 8);
-export const heic = heif([{ type: "hvc1", data, properties: [
-    size(64, 40), depth(3, 8), colors(1, 13, 6, false), decoder, rotated(1),
-] }], "heic");
-
-/** A photo like those of phones: 2.2 megapixels that consist of cells. Here, all of these are the same one. `more` are properties of the whole picture. */
-export function phone(...more) {
-    const shared = [depth(3, 8), colors(1, 13, 6, false)], [across, down] = [24, 36], [w, h] = [64 * across - 10, 40 * down - 6];
-    return heif([{ type: "grid", data: grid(down, across, w, h), properties: [size(w, h), ...shared, ...more], uses: { dimg: Array(across * down).fill(2) } },
-        { type: "hvc1", data, properties: [size(64, 40), ...shared, decoder], hidden: true }], "heic");
-}
+/** The start of a photo of an iPhone. Nothing here reads more of it. */
+export const heic = Buffer.from("\0\0\0\x18ftypheic\0\0\0\0mif1heic", "latin1");

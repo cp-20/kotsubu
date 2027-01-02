@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { bundle, worker } from "../scripts/workerd.mjs";
-import { flat, heic, png } from "./inputs.mjs";
+import { flat, png } from "./inputs.mjs";
 
 const source = entry => `import { convert } from "./dist/${entry}.mjs";
 // The modules with a memory of their own, and how often each part of the common module was there
@@ -49,5 +49,4 @@ for (const entry of ["lite-worker", "worker"]) test(`calls at the same time shar
     assert.equal(await run(12, small, "40,30,1"), 2, "after a large picture");
     if (entry !== "worker") return;
     assert.equal(await run(12, small, "40,30,1", { format: "avif" }), 3, "to AVIF");
-    assert.equal(await run(12, heic, "40,64,1"), 4, "from HEIC");
 });

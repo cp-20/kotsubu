@@ -186,7 +186,7 @@ def Light.fade (p : Light) (a : Rat) : Light := ⟨p.r * a / 255, p.g * a / 255,
 /- ---- All formats ---- -/
 
 inductive Kind where
-  | png | jpeg | gif | bmp | webp | tiff | avif | heic | svg
+  | png | jpeg | gif | bmp | webp | tiff | avif | svg
   deriving Repr, DecidableEq, Inhabited
 
 /-- What Kotsubu calls it -/
@@ -198,7 +198,6 @@ def Kind.name : Kind → String
   | .webp => "webp"
   | .tiff => "tiff"
   | .avif => "avif"
-  | .heic => "heic"
   | .svg => "svg"
 
 /-- Its media type -/

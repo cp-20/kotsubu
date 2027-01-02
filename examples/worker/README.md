@@ -35,8 +35,8 @@ or conversion fails. See [all error codes](../../docs/api.md#errors).
 
 ## Before deployment
 
-The example uses `kotsubu/lite`. Switch the import to `kotsubu` for AVIF or
-HEIC, or [choose the formats](../../docs/api.md#choose-the-formats) for a smaller
+The example uses `kotsubu/lite`. Switch the import to `kotsubu` for AVIF,
+or [choose the formats](../../docs/api.md#choose-the-formats) for a smaller
 Worker, and run the size check again. Add authentication, request limits and
 caching appropriate to your deployment. Large photos and long animations
 can exceed 10 ms of CPU even at thumbnail sizes, so test your actual images

@@ -52,16 +52,15 @@ longer.
 
 #### Large files that come slowly
 
-**`convert` begins before the last byte is there, with three kinds of files.** So only a few ms of work are left after it. For this, it needs the stream itself, and not its bytes. The result is the
+**`convert` begins before the last byte is there, with two kinds of files.** So only a few ms of work are left after it. For this, it needs the stream itself, and not its bytes. The result is the
 same file, byte for byte.
 
 | | From | What is ready early |
 | --- | ---: | --- |
 | JPEG, not progressive | 1 MiB | Each row, at its small size. The file is never in memory as a whole. |
-| HEIC photos of phones | 256 KiB | Each of their cells, mostly 48 |
 | Animated GIF | 1 MiB | Each frame, as a part of the result |
 
-This also works with `serve()`, but GIF files for `kotsubu/cloudflare` [wait for their last byte](serve.md#cloudflare-workers). It works in threads for JPEG and GIF files, too. There, [several threads share a HEIC photo](#threads) when all of it is there. `optimize` and `metadata` read the whole file first, and so does
+This also works with `serve()`, but GIF files for `kotsubu/cloudflare` [wait for their last byte](serve.md#cloudflare-workers). It works in [threads](#threads), too. `optimize` and `metadata` read the whole file first, and so does
 `convert` for an animation with `frame`, and for a JPEG file with `colors: "fine"` or a result above 4 megapixels.
 
 For GIF files, there is more to know:
@@ -130,7 +129,7 @@ keeps more of the picture. The worst of our random pictures, a smooth one, got 7
 - `accept` makes `"auto"` the usual format. With any other format, it's an error.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
   to vector representations.
-- The lite entry cannot read AVIF or HEIC, or write AVIF. Its TypeScript
+- The lite entry cannot read or write AVIF. Its TypeScript
   declarations narrow the choices accordingly.
 
 ### The smallest format
@@ -175,7 +174,7 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
   30 % off, so it only does that for a few pictures. If you have more time, such as on the paid plan or in Node.js, set
   `cpuMs`: with `Infinity`, Kotsubu makes both files where either could be the better one, and takes the one without losses if it's at most a fifth larger. [More about it](#how-long-a-conversion-should-take)
 - **`optimize`** only returns the original if its own format is accepted. From a header, this is so for JPEG, PNG, GIF, BMP and
-  SVG unless it refuses them, and for WebP, AVIF, HEIC and TIFF if it names them. An original that isn't accepted and is too
+  SVG unless it refuses them, and for WebP, AVIF and TIFF if it names them. An original that isn't accepted and is too
   large to convert is the error `LIMIT_EXCEEDED`.
 
 **Caches need to know** that the answer depends on the header. [`kotsubu/serve`](serve.md) does all of this for you. For browsers and other caches, send `Vary: Accept`. But there are many
@@ -414,7 +413,7 @@ The global scope runs before the first request. Its time counts towards the
 [startup limit](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time)
 of a Worker, not towards the CPU limit of a request. The startup limit is one
 second. The pictures cover JPEG, PNG, WebP, GIF and SVG input with WebP output,
-and JPEG and PNG output. The code for other formats, such as TIFF, AVIF and HEIC,
+and JPEG and PNG output. The code for other formats, such as TIFF and AVIF,
 still compiles on its first use.
 
 If you use `accept` or the format `"auto"` or `"avif"`, say so: `await warmUp({ format: "auto" });`. Then it also makes a few AVIF files. This adds
@@ -434,22 +433,11 @@ all of the work happens in other threads:
 import { convert } from "kotsubu/nodejs";
 ```
 
-- **Your own thread stays free.** In our measurement with photos of iPhones, it stood still for 5 ms at most, and with `kotsubu` for 280.
-- **Several threads decode one HEIC photo together.** Photos of phones consist of cells for that, mostly 48 of them.
-- Other pictures take as long as before, but several of them can be converted at the same time.
-
-This is how long a photo of an iPhone with 12 megapixels takes, as a WebP file with a width of 360 pixels: medians of 12 photos on an Intel Core i9-10980XE.
-
-| | One photo | CPU time | The first one in a new process |
-| --- | ---: | ---: | ---: |
-| `kotsubu` | 119 ms | 134 ms | 313 ms |
-| `kotsubu/nodejs` with 1 thread | 120 ms | 145 ms | 386 ms |
-| 2 threads | 66 ms | 141 ms | 273 ms |
-| 3 threads | 46 ms | 144 ms | 249 ms |
-| 4 threads | 39 ms | 146 ms | 212 ms |
+- **Your own thread stays free,** for example for other requests.
+- Each picture takes as long as before, but several of them can be converted at the same time.
 
 There are up to four threads, and one less than the computer has CPUs. They start when somebody needs them, and end after 10 seconds without work, or 30 in a browser. Each of them takes about
-14 MB in Node.js, and more while it works: our process had 82 MB with `kotsubu`, and 139 with four threads that wait for the next photo.
+14 MB in Node.js, and more while it works.
 If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. For a server, [`threads()`](serve.md#nodejs-bun-and-deno) has the same ones with a number that you choose.
 
 ### In web pages
@@ -507,7 +495,6 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
 | `kotsubu/read/svg` | 115 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
-| `kotsubu/read/heic` | 64 KB | |
 | `kotsubu/write/webp` | 125 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
@@ -533,7 +520,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | BMP | Yes | Yes | Decoded to an 8-bit pixel buffer. |
 | SVG | Yes | Yes | Static content only. [See what is drawn](#svg). |
 | AVIF | — | Yes | Still images and sequences within the decoder limits. |
-| HEIC | — | Yes | The main picture, also if it is made of cells or of several pictures on top of each other. Samples with up to 12 bits. No HEIC encoder. |
+| HEIC | — | — | [What to do with photos of iPhones](#heic-photos) |
 
 **Animations.** WebP is the default for them. PNG results are APNG files then, and
 AVIF results are image sequences. JPEG cannot hold an animation, so
@@ -833,7 +820,7 @@ mozjpeg, you can use a lower number. These get the same score as its Q80:
 | Screenshots | Q65 | Q40 or lower to Q73 |
 | Drawings | Q61 | Q40 or lower to Q73 |
 
-**Color profiles.** RGB profiles up to 256 KiB from JPEG, PNG, WebP, TIFF, AVIF and HEIC files stay
+**Color profiles.** RGB profiles up to 256 KiB from JPEG, PNG, WebP, TIFF and AVIF files stay
 attached to all results except for APNG. A profile with a broken header
 is left out. Kotsubu never applies a profile to the pixels.
 
@@ -843,7 +830,7 @@ are facts about the screen, and a long table for a simple curve. Texts such as t
 
 AVIF files have numbers for the colors of Display P3, which photos of phones often have, and of BT.2020. If a profile says the
 same, the file has such numbers in its place, which take no extra bytes. Only at Q100, it has the profile, because FFmpeg would
-show wrong colors otherwise. AVIF and HEIC sources can have such numbers, too. Those with a high dynamic range
+show wrong colors otherwise. AVIF sources can have such numbers, too. Those with a high dynamic range
 (PQ or HLG) are still ignored, so their colors look pale.
 
 A profile that says the same as sRGB is left out, too, because browsers show pictures without
@@ -871,7 +858,15 @@ These kinds of files are not supported, among others:
   markers doesn't fit the tiles or strips.
 - BMP from OS/2 2.x, from Windows CE with 2 bits per pixel, or with RLE24, JPEG
   or PNG data.
-- HEIF with other codecs than HEVC and AV1.
+- [HEIC](#heic-photos), and all other files of its kind but AVIF.
+
+### HEIC photos
+
+**Kotsubu doesn't read HEIC files,** because there are patents for HEVC, the codec in them. The error is `UNSUPPORTED_FORMAT`, and its message says so. iPhones save their photos like that. If people send you some,
+
+- **let the form ask for other formats:** `<input type="file" accept="image/jpeg,image/png,image/webp">`. Safari on iPhones then gives your page a JPEG file of the photo, says [WebKit](https://commits.webkit.org/275726@main).
+  With `image/*` or without `accept`, it's the HEIC file,
+- or make a JPEG file of the photo before you give it to Kotsubu.
 
 ### SVG
 
@@ -898,7 +893,7 @@ untrusted uploads.
 
 A file can have 32 MiB. With `convert`, a JPEG file can have 256 MiB, because it never has to be in memory as a whole. That is so in all entries, and for `serve()` with `cloudflare()` or `threads()`, but not for progressive files,
 with [`colors: "fine"`](#options), or for results above 4 megapixels. These can have 32 MiB, too.
-Each side of a JPEG, HEIC, PNG, TIFF or AVIF picture can have 16384 pixels, and 16368 in a WebP file. In all other files and in
+Each side of a JPEG, PNG, TIFF or AVIF picture can have 16384 pixels, and 16368 in a WebP file. In all other files and in
 animations it's 8192. Up to 8 MiB and 8192 pixels, the guarantees below hold. A larger file is tried, and `convert` reports `LIMIT_EXCEEDED` if it needs too much
 memory. BMP files and animated PNG files can only have 8 MiB. The table is about the
 number of pixels in the source. For an animation, that is the size of its canvas.
@@ -926,10 +921,9 @@ assume for that.
 | BMP | 4,194,304 | 4,194,304 |
 | AVIF | 4,194,304 (measured) | 52,428,800 |
 | Animated AVIF | 750,000 (measured) | 4,194,304 |
-| HEIC | 52,428,800 (measured) | 209,715,200 |
 | SVG | No guarantee | A result of 2,097,152 |
 
-For AVIF and HEIC, the first number comes from measurements and not from a proof. An APNG
+For AVIF, the first number comes from measurements and not from a proof. An APNG
 file with a single frame counts as a PNG file, unless it has another picture for
 programs that don't know APNG.
 
@@ -954,9 +948,6 @@ programs that don't know APNG.
   frames of an animation, and to compressed alpha in a lossy WebP file. TIFF files with
   WebP data have the same limit for all of their strips or tiles together.
 - The first number for AVIF is for sides up to 4096.
-- HEIC files with several pictures on top of each other can have 12,000,000 pixels. Above 6,000,000, they need a smaller result. If the
-  transparency of a picture made of cells has another size than its colors, 4,194,304 pixels always fit. Cells can share their data, but
-  their sizes together can't be more than 1 MiB plus four times the size of the file.
 - In an animated AVIF file, each frame can refer to eight others, and all of them stay in memory. The first number
   is for frames with 12 bits, colors in full size and transparency. The usual ones, with 8 bits
   and one color for 2 × 2 pixels, always fit up to 2,000,000 pixels.

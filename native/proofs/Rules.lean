@@ -196,7 +196,7 @@ def largestFrame (w h : α) : α := 4 * w * h + 128
 /-- The plans are about the common module. It can have this many bytes, in 1024 pages, see
     MAXIMUM_MEMORY in compact.sh. They have the data of the program and the stack with
     524,288 bytes, and then the heap with all blocks. Nothing else needs memory there. The
-    modules for AVIF and HEIC files have memories of their own, with other limits. -/
+    modules for AVIF files have memories of their own, with other limits. -/
 def memory := 64 * 2 ^ 20
 
 /-- An address behind the data and the stack. test/memory.test.mjs compares it with the
@@ -494,7 +494,7 @@ def readBmp (n w h cutW cutH outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩, ⟨1, Plan.pixels w h⟩] ++
     resizer cutW cutH outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
 
-/-- Pictures from the modules for AVIF and HEIC, see read_pixels(). A color profile comes behind the pixels, and
+/-- Pictures from the modules for AVIF, see read_pixels(). A color profile comes behind the pixels, and
     take_colors() copies it. -/
 def readPixels (w h cutW cutH outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, 4 * (w * h) + num mostProfile⟩, ⟨1, Plan.profile⟩] ++ -- convert() in core.mjs

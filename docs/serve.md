@@ -90,7 +90,7 @@ with `X-Kotsubu-Error: TOO_SLOW`. The conversion goes on, and its result goes to
 `patience: "auto"` waits about as long as the original takes at 10 Mbit/s, but at least 1 s and at most 8 s: 1 s for 1 MB, and 3.2 s for 4 MB. Of 54 requests that we had timed on Cloudflare before, one took longer, with 11 s. So it doesn't make a usual day faster.
 It's for objects that don't answer.
 
-- **Everybody waits as before** if the browser doesn't show the original, such as HEIC and TIFF files, and if the result may not stay in `cache`. With `"auto"`, that's also so for `fit: "cover"` and `frame`, because the original would be another picture.
+- **Everybody waits as before** if the browser doesn't show the original, such as TIFF files, and if the result may not stay in `cache`. With `"auto"`, that's also so for `fit: "cover"` and `frame`, because the original would be another picture.
 - `serve()` asks for the source a second time then. If that takes longer than the conversion, the visitor gets the smaller file after all.
 - This is only about `heavy`. With `convert` alone, nothing else can happen in the same thread meanwhile.
 - `onError` hears about it. In a Worker, `after` has to keep the conversion alive, as with `cloudflare()`. Cloudflare gives it 30 s after the answer.
@@ -103,7 +103,7 @@ place, the time, the device, names and comments are gone, and so are a film or a
 | | What happens |
 | --- | --- |
 | JPEG, PNG, WebP | Only known parts stay. Whatever else is in the file is gone. |
-| AVIF, HEIC | The data of the camera becomes zeros, so the file has as many bytes as before. If the list of what is where comes after the picture, as in HEIC files of Samsung phones, the answer is 415. |
+| AVIF, HEIC | The data of the camera becomes zeros, so the file has as many bytes as before. If the list of what is where comes after the picture, as in HEIC files of Samsung phones, the answer is 415. [Nothing converts HEIC files](api.md#heic-photos), and most browsers can't show them. |
 | TIFF | The answer is 415. Its data can be anywhere, and only Safari shows such files. |
 | GIF, SVG, BMP, ICO | They stay as they are, also with comments. Cameras don't write them. |
 
@@ -267,8 +267,7 @@ createServer(listener(site)).listen(3000);
 ```
 
 Bun and Deno take the function itself: `Bun.serve({ fetch: site })` and `Deno.serve(site)`. `threads(4)` starts up to four threads. By default, it's one
-less than the computer has CPUs. Threads that have no work help others with their HEIC photos: with four threads, one photo of an iPhone with 12 megapixels took 53 to 56 ms in our measurement, and 125 to 142 if
-only one thread does it. No thread starts for that, so it needs no more memory. Large JPEG files and animated GIF files go to a thread while they come, and it works on other pictures until the next bytes are there. Other files above 8 MiB wait for each other here, too, and the rest if they have more than 16 MiB for each thread together. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
+less than the computer has CPUs. Large JPEG files and animated GIF files go to a thread while they come, and it works on other pictures until the next bytes are there. Other files above 8 MiB wait for each other here, too, and the rest if they have more than 16 MiB for each thread together. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
 relaxed SIMD. 1.5.0 can.
 
 ## Somewhere else

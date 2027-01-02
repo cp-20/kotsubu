@@ -1,7 +1,7 @@
 import { KotsubuError } from "../errors.mjs";
 
 // All formats that a result can have, in the order in which accepted() names them
-const formats = ["avif", "webp", "jpeg", "png", "gif", "svg", "bmp", "heic", "tiff"];
+const formats = ["avif", "webp", "jpeg", "png", "gif", "svg", "bmp", "tiff"];
 // Every browser shows these, so they count unless a header refuses them.
 const common = new Set(["jpeg", "png", "gif", "svg", "bmp"]);
 const typeOf = format => format === "svg" ? "image/svg+xml" : "image/" + format;

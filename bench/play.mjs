@@ -47,7 +47,7 @@ const sides = find(".sides"), calm = matchMedia("(prefers-reduced-motion: reduce
 function waited(ms) {
     for (const { side, end, out, bars } of both) {
         side.classList.toggle("there", ms >= end);
-        out.textContent = `${(Math.min(ms, end) / 1000).toFixed(1)} s`;
+        out.textContent = `${(Math.min(ms, end) / 1000).toFixed(2)} s`;
         for (const [bar, from, to] of bars) bar.style.setProperty("--done", Math.max(0, Math.min(1, (ms - from) / (to - from))));
     }
 }
@@ -84,14 +84,14 @@ function show({ data, contentType, width, height, took, error }) {
     if (error) { say.textContent = error.replace(/\.$/, ""); result.classList.remove("on"); return; }
     for (const url of shown) URL.revokeObjectURL(url);
     const now = file, made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
-    // Most browsers can't show a HEIC file. Safari can, but below the other picture, it only shows a part of a large one. So this makes a picture without losses of it.
+    // Most browsers can't show a TIFF file. So this makes a picture without losses of it.
     async function other() {
         before.onerror = null;
         const { convert } = await import(kotsubu), { data } = await convert(now, { width: 1549, height: 1549, lossless: true });
         if (file === now) shown.push(before.src = URL.createObjectURL(new Blob([data], { type: "image/webp" })));
     }
-    shown = [file, made].map(blob => URL.createObjectURL(blob)); after.src = shown[1]; before.onerror = other; if (/hei[cf]$/.test(file.type)) { before.removeAttribute("src"); other(); } else before.src = shown[0];
-    from.textContent = size(file.size); find("b > small", result).textContent = file.name === "iphone.heic" ? "iPhone" : "Yours"; to.textContent = size(data.length);
+    shown = [file, made].map(blob => URL.createObjectURL(blob)); after.src = shown[1]; before.onerror = other; before.src = shown[0];
+    from.textContent = size(file.size); find("b > small", result).textContent = file.name === "iceberg.jpg" ? "Original JPEG" : "Yours"; to.textContent = size(data.length);
     find(".slide", result).style.setProperty("--ratio", width / height); find("#less").textContent = `${Math.max(0, Math.floor(100 * less))}%`; find("#what").textContent = `smaller, as ${contentType.split("/")[1].replace("+xml", "").toUpperCase().replace("WEBP", "WebP")} with ${width} × ${height} pixels`; find("#took").textContent = took < 1000 ? `${took.toFixed(took < 9.95 ? 1 : 0)} ms` : `${(took / 1000).toFixed(1)} s`;
     Object.assign(find("#save"), { href: shown[1], download: `${file.name.replace(/\.[^.]*$/, "")}.${contentType.split("/")[1].replace("jpeg", "jpg").replace("svg+xml", "svg")}` });
     say.textContent = "Drop another one"; result.classList.add("on"); drop.classList.add("small"); result.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -110,9 +110,9 @@ async function take(chosen) {
     if (file === chosen) show(answer);
 }
 find("input", drop).addEventListener("change", e => take(e.target.files[0]));
-find(".phone button").addEventListener("click", async e => {
+find(".large button").addEventListener("click", async e => {
     load(); say.textContent = "One moment"; drop.classList.add("busy");
-    try { const answer = await fetch(e.currentTarget.dataset.from); if (!answer.ok) throw 0; take(Object.assign(await answer.blob(), { name: "iphone.heic" })); }
+    try { const answer = await fetch(e.currentTarget.dataset.from); if (!answer.ok) throw 0; take(Object.assign(await answer.blob(), { name: "iceberg.jpg" })); }
     catch { file = {}; show({ error: "That photo didn't load" }); }
 });
 for (const name of ["dragover", "dragleave", "drop"]) drop.addEventListener(name, e => { e.preventDefault(); drop.classList.toggle("over", name === "dragover"); if (name === "drop") take(e.dataTransfer.files[0]); });

@@ -66,7 +66,7 @@ export function bundles({ rows, other }) {
     return { usual, other, number: ["bundle", "Bundle size", size(usual.gzip), `instead of ${size(other.gzip)}`], claim: n > 1.5 ? `${times(n)} times smaller` : `${size(usual.gzip)} instead of ${size(other.gzip)}`, rows: rows.map(r => ({ name: r.about, note: r.name, values: [r.gzip, other.gzip], gain: gain(r.gzip) })) };
 }
 
-export function first(data, { style, script, second, bundle, phones } = {}) {
+export function first(data, { style, script, second, bundle } = {}) {
     const all = timed(data), large = timed(data, "s1000"), other = data.other.name, { usual, memory, numbers: four } = summary(data), wide = facts(large), programs = ["Kotsubu", other], f = data.cloud.factor, start = data.start;
     const own = formats.map(x => ({ ...x, all: all.filter(p => p.format === x.id) })).map(x => ({ ...x, list: both(x.all) })).filter(x => x.list.length);
     const row = (of, gain) => own.map(x => ({ name: x.name, note: x.note, values: ["ours", "theirs"].map((who, i) => typical(x.list, p => of(p, who, i))), gain: gain(x.list) }));
@@ -111,7 +111,6 @@ export function first(data, { style, script, second, bundle, phones } = {}) {
     const weak = [
         ...own.map(x => ({ ...x, slow: typical(x.list, p => p.o / p.k) < 1.25, none: !x.all.some(p => p.k <= LIMIT) })).filter(x => x.slow || x.none).map(x => [`${x.name} files ${x.slow ? "are still slow" : "need more than the free 10 ms"}`, `The usual one takes ${ms(typical(x.list, p => p.k))}, and ${ms(typical(x.list, p => p.o))} with ${other}. ${x.none ? "None" : "Few"} of them fit into 10 ms.`]),
         ...camera.length && share(camera, "k", LIMIT) < .5 ? [["Large photos need more than the free 10 ms", `From 8 megapixels, a JPEG photo usually takes ${ms(typical(camera, p => p.k))}, and ${percent(share(camera, "k", LIMIT))} of them fit.`]] : [],
-        ...phones ? [["Photos of iPhones need more than the free 10 ms", `A HEIC photo with ${Math.round(phones.megapixels)} megapixels usually takes ${ms(phones.k * f)}. ${phones.others ? `${other} reads ${whole(phones.others)} of our ${whole(phones.count)}.` : `${other} can’t read any.`}`]] : [],
         ...refused ? [["Some files are refused", `Kotsubu refuses ${whole(refused)} of the pictures: ${kindsOf(all.filter(p => !p.ours))}. ${other} refuses ${whole(mine("theirs"))}.`]] : [],
         ...start && start.k > start.o ? [["The Worker takes longer to start", `${ms(start.k * f)} instead of ${ms(start.o * f)}, before its first request. Cloudflare doesn’t count this time as part of the 10 ms.`]] : [],
         ["No filters", "Kotsubu only makes pictures smaller, cuts, turns and converts them."],

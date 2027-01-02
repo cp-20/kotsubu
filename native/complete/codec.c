@@ -1,4 +1,4 @@
-/* Entry points of the module that both bundles share. The AVIF and HEIC codecs
+/* Entry points of the module that both bundles share. The codecs for AVIF
  * are modules of their own.
  *
  * JavaScript has nothing but blocks from malloc() and handles from here. Blocks have the

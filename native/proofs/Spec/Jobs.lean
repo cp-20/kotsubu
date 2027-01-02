@@ -30,8 +30,8 @@ structure Job extends Request where
 def Job.valid (job : Job) : Bool :=
   [job.width, job.height].all (fun side => side.all fun n => 1 ≤ n && n ≤ 8192) && 1 ≤ job.quality && job.quality ≤ 100
 
-/-- Can this entry read the kind of file? The lite one has no decoder for AV1 and HEVC. -/
-def Request.reads (r : Request) (k : Kind) : Bool := !r.lite || (k != .avif && k != .heic)
+/-- Can this entry read the kind of file? The lite one has no decoder for AV1. -/
+def Request.reads (r : Request) (k : Kind) : Bool := !r.lite || k != .avif
 
 /-- Can this entry write the format? -/
 def Job.writes (job : Job) : Bool := !job.lite || job.format != .avif
@@ -123,7 +123,7 @@ structure Drawing where
 /-- Not everything is defined here. What other programs say about the rest is taken as it
     is, and only tests show that it's right. -/
 structure Trusted where
-  /-- What is in a file that Read.lean leaves out: TIFF, AVIF, HEIC and SVG files, and rare
+  /-- What is in a file that Read.lean leaves out: TIFF, AVIF and SVG files, and rare
       kinds of the others. An SVG file is drawn in the size of the result. The frames of an AVIF
       file have exactly the times in the file, which can be fractions. -/
   read : Request → Read Movie
@@ -206,10 +206,10 @@ def Request.size (r : Request) (source : Movie) : Nat × Nat := fitted source.si
 
 /- ---- Color profiles ---- -/
 
-/-- Can a result have the color profile of such a source? Animated PNG files have none. AVIF and HEIC files can also have numbers for their colors
+/-- Can a result have the color profile of such a source? Animated PNG files have none. AVIF files can also have numbers for their colors
     (ITU-T H.273). Whoever reads them gives a profile that says the same. -/
 def carries (source : Kind) (result : Format) (moving : Bool) : Bool :=
-  [.jpeg, .png, .webp, .tiff, .avif, .heic].contains source && !(moving && result = .png)
+  [.jpeg, .png, .webp, .tiff, .avif].contains source && !(moving && result = .png)
 
 /-- The color profile that the result needs. One that says the same as sRGB isn't needed. -/
 def Job.profile (job : Job) (source : Movie) : Option File :=

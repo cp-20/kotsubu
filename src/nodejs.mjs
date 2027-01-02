@@ -20,8 +20,8 @@ const MOST_LATER = 64 << 20;
 /** How many bytes of sources may be in memory for each thread. That is enough for the next ones to be there when it's free. */
 const MOST_READ = 16 << 20;
 
-// Large sources begin to become pictures while they come. HEIC photos don't: with all of their bytes, several threads can share the work.
-const comes = opening(stepsOf(all.filter(part => part.reads !== "heic")));
+// Large sources begin to become pictures while they come.
+const comes = opening(stepsOf(all));
 
 // The threads don't keep the process alive when nobody waits for them. They need none of the options of the process: each of them would load what --import names, and
 // with --input-type they wouldn't start at all.
@@ -32,8 +32,7 @@ function start({ message, gone }) {
 }
 
 /**
- * `heavy` for serve(): each thread works on one picture at a time. What nobody waits for takes at most half of them, and only those that no visitor needs. Those without
- * work help with the photos of others, see share.mjs.
+ * `heavy` for serve(): each thread works on one picture at a time. What nobody waits for takes at most half of them, and only those that no visitor needs.
  */
 export function threads(count = Math.max(1, availableParallelism() - 1)) {
     let active = 0;
@@ -51,7 +50,7 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
     }, { most: MOST_COMING_BYTES });
 }
 
-/** The same functions as in the other entry points, but the thread that calls them stays free, and photos of iPhones take a third of the time. */
+/** The same functions as in the other entry points, but the thread that calls them stays free. */
 export const { convert, optimize, metadata, placeholder, warmUp } = functions(start, availableParallelism, 10_000, comes);
 
 /** A function for http.createServer() that answers as `handler` does, which gets a Request and gives a Response. */

@@ -18,7 +18,8 @@ import { usual } from "../dist/engine/patience.mjs";
 import { threads } from "../dist/nodejs.mjs";
 import { memory, serve } from "../dist/serve.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
-import { flatJpeg, heic } from "./inputs.mjs";
+import { flatJpeg } from "./inputs.mjs";
+import { avif, size } from "../native/test/readers/writers/avif.mjs";
 
 const here = name => fileURLToPath(new URL(name, import.meta.url)), folder = mkdtempSync(join(tmpdir(), "kotsubu-serve-"));
 cpSync(here("../dist"), join(folder, "dist"), { recursive: true });
@@ -33,6 +34,8 @@ const padded = count => Buffer.concat([photo.subarray(0, 2), ...Array(count).fil
 const huge = await sharp(Buffer.alloc(3 * 6000 * 4500, Buffer.alloc(1_000_003).map((_, i) => i * i % 251)), { raw: { width: 6000, height: 4500, channels: 3 } }).jpeg({ quality: 99 }).toBuffer();
 // With a place in front, and a second photo behind it
 const SECRET = "35.0116N-135.7681E", place = Buffer.concat([photo.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, 8 + SECRET.length]), Buffer.from("Exif\0\0" + SECRET), photo.subarray(2), photo, Buffer.from(SECRET)]);
+// As iPhones make them: the place is in a file with boxes.
+const heic = Buffer.from(avif([{ type: "hvc1", data: Buffer.alloc(900, 5), properties: [size(40, 40)] }, { type: "Exif", data: Buffer.from(SECRET), hidden: true }]).toString("latin1").replaceAll("avif", "heic"), "latin1");
 // Frames that take a while, in more than 1 MiB
 const wall = Buffer.alloc(3 * (480 * 360 + 90 * 4000), 0).map((_, i) => 128 + 90 * Math.sin(i / 991) + i * 7919 % 31);
 const long = await sharp(Buffer.concat(Array.from({ length: 90 }, (_, n) => wall.subarray(3 * 4000 * n, 3 * (4000 * n + 480 * 360)))), { raw: { width: 480, height: 360 * 90, channels: 3, pageHeight: 360 } }).gif({ delay: 100, dither: 0, effort: 1 }).toBuffer();
@@ -214,10 +217,12 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         }
         assert.equal(seen.size, 2);
     });
-    await t.test("HEIC files never stay here", async () => {
-        const before = await (await send("log")).json(), answer = await ask("both", "phone.heic", { width: 20 }), now = await (await send("log")).json();
-        assert.deepEqual([answer.headers.get("Content-Type").slice(0, 6), answer.headers.get("X-Kotsubu-Error"), now.light - before.light, now.heavy - before.heavy], ["image/", null, 0, 1]);
-        await bytes(answer);
+    await t.test("nothing converts HEIC files, and nobody gets to know their place", async () => {
+        assert(heic.includes(SECRET));
+        for (const server of ["both", "usual"]) {
+            const answer = await ask(server, "phone.heic", { width: 20 }), data = await bytes(answer);
+            assert.deepEqual([answer.status, answer.headers.get("Content-Type"), answer.headers.get("X-Kotsubu-Error"), data.length, data.includes(SECRET)], [200, "image/heic", "UNSUPPORTED_FORMAT", heic.length, false]);
+        }
     });
     await t.test("no second file if somebody has set the effort, or nobody needs it", async () => {
         const order = async () => (await (await send("log")).json()).order.length, before = (await settled()).length;
@@ -286,8 +291,8 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
     });
     // They take so long that others wait too long for the object, and then Cloudflare ends it. workerd never does that, and a busy computer makes its clock late. So this asks who begins early.
     if (name === "workerd") await t.test("an object doesn't begin with GIF files that are still on their way", async () => {
-        const begins = []; for (const file of [long, huge, heic]) begins.push(await (await send("begins", { method: "POST", body: file.subarray(0, 4096) })).json());
-        assert.deepEqual(begins, [false, true, true], "GIF, JPEG, HEIC");
+        const begins = []; for (const file of [long, huge]) begins.push(await (await send("begins", { method: "POST", body: file.subarray(0, 4096) })).json());
+        assert.deepEqual(begins, [false, true], "GIF, JPEG");
         assert(long.length > 1.2 * 2 ** 20, `${long.length}`);
         const answers = [];
         for (let i = 0; i < 4; i++) {

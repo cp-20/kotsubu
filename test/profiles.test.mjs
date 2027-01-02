@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
 import { convert } from "kotsubu";
-import { colors as numbers, depth, fromStream, heif, profile as kept, rotated, size } from "../native/test/readers/writers/heif.mjs";
-import { animated, apngOf, chunk, flat, hevc, png } from "./inputs.mjs";
+import { animated, apngOf, chunk, flat, png } from "./inputs.mjs";
 import { others, profileIn, profileWith, same, withProfile } from "./properties/profiles.mjs";
 
 const formats = ["webp", "png", "jpeg", "baseline-jpeg"];
@@ -83,18 +82,13 @@ test("a profile stays, or a shorter one says the same", async () => {
     assert.deepEqual(shorter, ["Rec. 2020", "sRGB with a red that is 2 % brighter", "a screen of a Mac"]);
 });
 
-test("AVIF and HEIC files keep the meaning of their colors", async () => {
+test("AVIF files keep the meaning of their colors", async () => {
     const adobe = profileWith(others["Adobe RGB"]), p3 = profileWith(others["Display P3"]);
-    const { data, decoder } = fromStream(hevc, 1, 8), heic = more => heif([{ type: "hvc1", data, properties: [size(64, 40), depth(3, 8), ...more, decoder, rotated(1)] }], "heic");
     const avif = Buffer.from(await result(png(), { format: "avif", quality: 100 })), at = avif.indexOf("nclx") + 5;
-    const wide = Buffer.from(avif);
-    wide[at] = 12;
+    const say = (primaries, transfer) => { const file = Buffer.from(avif); file[at] = primaries; file[at + 2] = transfer; return file; };
     const sources = {
-        "AVIF with numbers": [wide, 12], "HEIC with numbers": [heic([numbers(12, 13, 6, false)]), 12],
-        "HEIC with a profile": [heic([numbers(12, 13, 6, false), kept(adobe)]), adobe], "HEIC with P3": [heic([kept(p3)]), 12],
-        "HEIC with BT.2020": [heic([numbers(9, 1, 9, false)]), 9], "HEIC with sRGB": [heic([numbers(1, 13, 6, false), kept(profileWith())]), undefined],
-        "AVIF with a profile": [await sharp(withProfile(png(), adobe)).keepIccProfile().avif({ lossless: true }).toBuffer(), adobe],
-        "HEIC with a high dynamic range": [heic([numbers(9, 16, 9, false)]), undefined],
+        "numbers": [say(12, 13), 12], "BT.2020": [say(9, 1), 9], "a high dynamic range": [say(9, 16), undefined], "sRGB": [avif, undefined],
+        ...Object.fromEntries(await Promise.all([["a profile", adobe, adobe], ["P3 as a profile", p3, 12]].map(async ([name, profile, wanted]) => [name, [await sharp(withProfile(png(), profile)).keepIccProfile().avif({ lossless: true }).toBuffer(), wanted]]))),
     };
     for (const [name, [file, wanted]] of Object.entries(sources)) {
         for (const format of formats) {

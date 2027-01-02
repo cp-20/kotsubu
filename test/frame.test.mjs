@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { convert, metadata, optimize } from "kotsubu";
 import { partSide } from "../dist/engine/geometry.mjs";
 import { light } from "../dist/engine/light.mjs";
-import { animated, apngOf, chunk, flat as flatFiles, flatMovie, heic, movie, png, riff, svg } from "./inputs.mjs";
+import { animated, apngOf, chunk, flat as flatFiles, flatMovie, movie, png, riff, svg } from "./inputs.mjs";
 import { gifOf, gifScreens, pngScreens, random, randomGif } from "./screens.mjs";
 
 const pixels = async file => { const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return Object.assign(data, { w: info.width, h: info.height }); };
@@ -57,7 +57,7 @@ test("optimize() doesn't return an animation instead of its frame", async () => 
 
 test("still pictures don't change", async () => {
     const flat = [[9, 9, 9], [200, 30, 30], [20, 30, 200]], single = gifOf(8, 6, flat, [{ x: 0, y: 0, w: 8, h: 6, indices: Array(48).fill(1), delay: 1, gone: 1 }]);
-    for (const file of [png(), svg, heic, single, (await convert(png(), { format: "jpeg" })).data, (await convert(png())).data, (await convert(png(), { format: "avif" })).data])
+    for (const file of [png(), svg, single, (await convert(png(), { format: "jpeg" })).data, (await convert(png())).data, (await convert(png(), { format: "avif" })).data])
         for (const call of [convert, optimize]) assert.deepEqual(await call(file, { frame: 3 }), await call(file, {}));
 });
 

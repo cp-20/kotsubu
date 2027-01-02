@@ -6,7 +6,7 @@ import * as usual from "../dist/node.mjs";
 import { creating, loading } from "../dist/engine/codec.mjs";
 import { knows, withoutRelaxed } from "../dist/engine/relaxed.mjs";
 import all from "../dist/parts/node/all.mjs";
-import { heic, movie, phone, png, svg } from "./inputs.mjs";
+import { movie, png, svg } from "./inputs.mjs";
 
 const bytesOf = name => readFileSync(new URL(`../dist/wasm/${name}`, import.meta.url));
 // Each of these has two bytes for its number, which begin at 0x100.
@@ -26,7 +26,7 @@ test("every module compiles without them, and its own bytes stay as they are", a
 
 test("the same files from all of them", async () => {
     const other = creating(loading(async name => WebAssembly.compile(await withoutRelaxed(bytesOf(`${name}.wasm`)))))(all), flower = name => readFileSync(new URL(`../docs/flower.${name}`, import.meta.url));
-    for (const input of [flower("jpg"), flower("avif"), png(300, 200, true), movie(), svg, heic, phone()])
+    for (const input of [flower("jpg"), flower("avif"), png(300, 200, true), movie(), svg])
         for (const options of [{ width: 200 }, { width: 200, format: "avif" }, { format: "png" }, { width: 150, format: "jpeg" }, { width: 64, lossless: true }, { width: 90, format: "avif", effort: "small" }, { width: 333, colors: "fine", quality: 95 }]) {
             const [a, b] = await Promise.all([usual, other].map(api => api.convert(input, options).catch(error => error.code)));
             assert.deepEqual(b, a, JSON.stringify(options));

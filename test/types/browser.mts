@@ -8,4 +8,4 @@ export async function smaller(file: Blob) {
 }
 await warmUp({ format: "avif" });
 // @ts-expect-error A file is no address.
-await convert("photo.heic");
+await convert("photo.jpg");

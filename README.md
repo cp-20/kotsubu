@@ -3,7 +3,7 @@
 [日本語](https://github.com/cp-20/kotsubu/blob/main/README.ja.md) · [API](https://github.com/cp-20/kotsubu/blob/main/docs/api.md) · [Benchmarks](https://cp-20.github.io/kotsubu/) · [Build from source](https://github.com/cp-20/kotsubu/blob/main/CONTRIBUTING.md)
 
 **Turn large pictures into small files with your own Worker, also on the free plan of Cloudflare.** Each browser gets the smallest file
-that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG and HEIC photos can have 200 megapixels, and
+that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG photos can have 200 megapixels, and
 [PNG, WebP, TIFF and AVIF files 50 megapixels](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). Kotsubu runs its codecs in
 WebAssembly, in Cloudflare Workers, Node.js, Bun, Deno and web pages. It needs no image service, and has no other npm packages.
 
@@ -75,7 +75,7 @@ import { convert } from "kotsubu/browser";
 const { data, contentType } = await convert(input.files[0], { width: 2000, format: "jpeg" });
 ```
 
-This makes a photo smaller before somebody uploads it, also HEIC photos of iPhones. Threads do the work, so the page doesn't stop. It works with Vite and webpack, and without a bundler.
+This makes a photo smaller before somebody uploads it. Threads do the work, so the page doesn't stop. It works with Vite and webpack, and without a bundler.
 [How to set it up](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#in-web-pages)
 
 ### Convert one file
@@ -113,8 +113,7 @@ To show something before a picture is there, put a tiny blurred one into the HTM
 characters, the size and the average color. [How to use it](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#placeholderinput-options)
 
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
-adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. In Node.js, those of `kotsubu/nodejs` work in [threads](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#threads),
-and take about a third of the time for photos of iPhones. All accept a `Uint8Array`, `ArrayBuffer`,
+adds AVIF, and [smaller entries](#choose-an-entry-point) have fewer formats. In Node.js, those of `kotsubu/nodejs` work in [threads](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#threads). All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer`, `Blob` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
 for SVG files. `convert` takes [most JPEG photos up to 256 MiB](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
 
@@ -206,13 +205,13 @@ smallest entry that has your formats:
 
 | Import | Reads | Writes | Worker, after gzip |
 | --- | --- | --- | ---: |
-| `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP | 371 KB |
+| `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP | 370 KB |
 | `kotsubu/avif` | JPEG, PNG, WebP | AVIF | 373 KB |
 | `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller | 596 KB |
-| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF | 970 KB |
-| `kotsubu/custom` | The formats that you choose | The formats that you choose | 299 KB for JPEG and PNG to WebP |
+| `kotsubu` | Everything in lite plus AVIF | Everything in lite plus AVIF | 904 KB |
+| `kotsubu/custom` | The formats that you choose | The formats that you choose | 298 KB for JPEG and PNG to WebP |
 
-All of them make the same files, and also read BMP. GIF, PNG and WebP input can be animated. Format
+All of them make the same files, and also read BMP. None reads HEIC: [what to do with photos of iPhones](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#heic-photos). GIF, PNG and WebP input can be animated. Format
 support has limits. For example, a multi-frame image cannot be converted to a still JPEG.
 
 With `kotsubu/custom`, you put the formats together yourself:
@@ -248,7 +247,7 @@ We test this with millions of random and damaged files. Computers have also chec
 of most of the C code for the second point, for the memory that a conversion needs, and for
 many steps of our readers. All these proofs passed for version 0.6.0, and [many functions have
 changed since then](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md#which-code-the-proofs-are-about).
-No proof covers a whole conversion, and there is none for our code for AVIF and HEIC.
+No proof covers a whole conversion, and there is none for our code for AVIF.
 [Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 

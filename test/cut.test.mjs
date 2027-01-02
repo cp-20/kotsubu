@@ -4,10 +4,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
 import { convert, metadata, optimize } from "kotsubu";
-import { heic, hevc, png, svg } from "./inputs.mjs";
+import { png, svg } from "./inputs.mjs";
 import { cut, partOf, side, upright } from "./part.mjs";
 import { bmpFile, gifFile, many, movie, ownChance, pngFile, webpFile } from "../native/test/readers/sources.mjs";
-import { colors, depth, fromStream, grid, heif, rotated, size } from "../native/test/readers/writers/heif.mjs";
 
 function draw({ some, one }, w, h, few) {
     const kind = some(4), clear = !some(3), size = 3 + some(60), table = many(few ? 200 : 9, () => [some(256), some(256), some(256)]), pixels = Buffer.alloc(4 * w * h);
@@ -156,14 +155,12 @@ test("optimize() returns no other file of the source if it cuts something", asyn
     await assert.rejects(optimize(svg, { width: 20, height: 7, fit: "cover", format: "svg" }), { code: "INVALID_OPTIONS" });
 });
 
-test("a part of AVIF and HEIC files", async () => {
-    for (const [name, file] of [["AVIF", await sharp(png(90, 61)).avif({ effort: 0 }).toBuffer()], ["HEIC", heic]]) {
-        const { originalWidth: w, originalHeight: h } = await metadata(file), side = Math.min(w, h);
-        const whole = await frames((await convert(file, { format: "png" })).data);
-        for (const [x, y] of [[0, 1], [1, 0], [0.5, 0.5]]) {
-            const got = await frames((await convert(file, { width: side, height: side, fit: "cover", position: { x, y }, format: "png" })).data);
-            assert(got.all[0].equals(cut(whole.all[0], w, { x: Math.floor((w - side) * x + 0.5), y: Math.floor((h - side) * y + 0.5), w: side, h: side })), `${name} at ${x}, ${y}`);
-        }
+test("a part of an AVIF file", async () => {
+    const file = await sharp(png(90, 61)).avif({ effort: 0 }).toBuffer(), { originalWidth: w, originalHeight: h } = await metadata(file), side = Math.min(w, h);
+    const whole = await frames((await convert(file, { format: "png" })).data);
+    for (const [x, y] of [[0, 1], [1, 0], [0.5, 0.5]]) {
+        const got = await frames((await convert(file, { width: side, height: side, fit: "cover", position: { x, y }, format: "png" })).data);
+        assert(got.all[0].equals(cut(whole.all[0], w, { x: Math.floor((w - side) * x + 0.5), y: Math.floor((h - side) * y + 0.5), w: side, h: side })), `at ${x}, ${y}`);
     }
 });
 
@@ -188,21 +185,6 @@ test("a part of an AVIF animation", async () => {
         for (const format of ["avif", "webp"]) {
             const { width, height, frames: count } = await convert(source, { ...options, format, cpuMs: Infinity });
             assert.deepEqual([width, height, count], [a, b, 4], format);
-        }
-    }
-});
-
-// Longer sides than the resizer takes, so that the average of some pixels has to come first, wherever the part begins. Its cells are red.
-test("a part of a HEIC photo with more than 100 megapixels", async () => {
-    const { data, decoder } = fromStream(hevc, 1, 8), shared = [depth(3, 8), colors(1, 13, 6, false)], cell = { type: "hvc1", data, properties: [size(64, 40), ...shared, decoder], hidden: true };
-    const [columns, rows] = [200, 205], [w, h] = [64 * columns, 40 * rows];
-    for (const turn of [0, 1]) {
-        const file = heif([{ type: "grid", data: grid(rows, columns, w, h), properties: [size(w, h), ...shared, ...turn ? [rotated(1)] : []], uses: { dimg: many(rows * columns, () => 2) } }, cell], "heic"), [W, H] = turn ? [h, w] : [w, h];
-        assert.deepEqual((({ originalWidth, originalHeight }) => [originalWidth, originalHeight])(await metadata(file)), [W, H]);
-        for (const [width, height, x, y] of [[300, 100, 0.5, 0.333], [1203, 401, 0.1, 0.77], [101, 300, 0.777, 0], [64, 64, 1, 1]]) {
-            const got = await convert(file, { width, height, fit: "cover", position: { x, y }, format: "png" }), { channels } = await sharp(got.data).stats();
-            assert.deepEqual([got.width, got.height], [width, height]);
-            assert(channels[0].min > 240 && channels[1].max < 12 && channels[2].max < 12, `${width} × ${height}: ${JSON.stringify(channels.map(({ min, max }) => [min, max]))}`);
         }
     }
 });

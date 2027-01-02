@@ -29,14 +29,6 @@ void widen_samples(const uint8_t *row, int bits, int16_t *out, int n);
  * row on the other side of these pixels. In front of and behind each row, there
  * is a copy of its last sample. */
 void spread_samples(const uint8_t *near, const uint8_t *far, int bits, int16_t *out, int n);
-#ifdef HEIC
-/* The same for a color of 2 x 1 pixels in HEIC files. H.265 puts it where the left one of them is, and not between them (Figure 6-2). */
-void spread_pairs(const uint8_t *row, int bits, int16_t *out, int n);
-#endif
-
-/* The averages of squares of samples, or of parts of a column: each has 1 << across samples in a row, and 1 << down rows.
- * There are at most 12 bits, and at most 4 of both. */
-void average_samples(const uint8_t *row, int stride, int bits, int across, int down, int16_t *out, int n);
 
 /* RGBA pixels */
 void color_row(const Colors *c, const int16_t *y, const int16_t *u, const int16_t *v, uint8_t *out, int n);

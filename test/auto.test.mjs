@@ -12,7 +12,7 @@ import writeAvif from "kotsubu/write/avif";
 import writeJpeg from "kotsubu/write/jpeg";
 import writePng from "kotsubu/write/png";
 import writeWebp from "kotsubu/write/webp";
-import { heic, movie } from "./inputs.mjs";
+import { movie } from "./inputs.mjs";
 
 const { accepted, convert, optimize } = full;
 const chrome = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", oldSafari = "image/webp,image/png,image/svg+xml,image/*;q=0.8,video/*;q=0.8,*/*;q=0.5";
@@ -52,7 +52,7 @@ test("a header names AVIF and WebP, and refuses the common formats", () => {
     for (const [accept, wanted] of [
         [chrome, ["avif", "webp", ...common]], [oldSafari, ["webp", ...common]], ["*/*", common], ["image/*", common], ["", common], [",;=q", common],
         ["image/avif;q=0, image/webp;q=0.001", ["webp", ...common]], ["IMAGE/AVIF ; Q=0.5", ["avif", ...common]], ["image/avif;q=0.000", common],
-        ["image/jpeg;q=0,image/heic,image/tiff", ["png", "gif", "svg", "bmp", "heic", "tiff"]], ["ximage/avif,image/avifx", common],
+        ["image/jpeg;q=0,image/heic,image/tiff", ["png", "gif", "svg", "bmp", "tiff"]], ["ximage/avif,image/avifx", common],
         [undefined, ["webp", ...common]], [null, ["webp", ...common]], [["webp", "avif", "webp"], ["avif", "webp"]], [[], []],
     ]) assert.deepEqual(accepted(accept), wanted, String(accept));
     for (const accept of [5, {}, ["jpg"], ["image/webp"], [null], true]) assert.throws(() => accepted(accept), code("INVALID_OPTIONS"));
@@ -233,7 +233,6 @@ test("optimize only returns an original that was accepted", async () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="700" height="700"><circle cx="350" cy="350" r="300" fill="#c84"/></svg>`;
     assert.equal((await optimize(webp, { ...limits, format: "auto", accept: chrome })).action, "original");
     assert.equal((await optimize(webp, { ...limits, format: "auto", accept: "*/*" })).format, "png");
-    assert.equal((await optimize(heic, { format: "auto", accept: chrome })).action, "encoded");
     assert.equal((await optimize(Buffer.from(svg), { format: "auto", accept: chrome })).format, "svg");
     assert.notEqual((await optimize(Buffer.from(svg), { format: "auto", accept: ["avif", "webp"] })).format, "svg");
     // Too large to convert, so there is only the original, if somebody can show it.

@@ -373,7 +373,7 @@ structure Writes (outW outH bytes : Nat) (stage : Stage Nat) : Prop where
     of the first column of the table in docs/api.md. For files with more pixels, up to the
     second column, nothing is claimed: they can end with status 413. The same is true for
     all SVG files, whose layers can need any amount of memory, and for what the modules for
-    AVIF and HEIC files need themselves. -/
+    AVIF files need themselves. -/
 structure Memories : Prop where
   /- Still pictures. The result has any size that fits into a box, see `Request`. -/
   png : ∀ r : Request, r.Accepted Limit.png.accepted → Reads r.bytes r (readPng r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
@@ -401,7 +401,7 @@ structure Memories : Prop where
     Reads r.bytes r (readTiffWhole r.bytes r.w r.h r.cutW r.cutH r.outW r.outH partW depth decoder)
   /-- Strips of JPEG data that become a file -/
   tiffJpeg : ∀ r : Request, r.Accepted Limit.tiff.always → Reads r.bytes r (readTiffJpeg r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)
-  /-- Pixels from the modules for AVIF and HEIC files -/
+  /-- Pixels from the modules for AVIF files -/
   pixels : ∀ r : Request, r.Accepted mostWholePixels → Reads (4 * (r.w * r.h)) r (readPixels r.w r.h r.cutW r.cutH r.outW r.outH)
   /- Animations, which are written while they are read -/
   gifMovie : ∀ r : Request, r.Accepted Limit.gif.always → Reads r.bytes r (gifMovie r.bytes r.w r.h r.cutW r.cutH r.outW r.outH)

@@ -10,8 +10,7 @@ import { identify } from "./policy.mjs";
  * - `start(found, p, source)`: a machine for follow() in arriving.mjs, or nothing. `source.head` has the first bytes, and `source.size` what somebody has
  *   said about all of them.
  * - `whole(module, bytes, p)`: the same for a file that is all there, because that needs less memory. It gives nothing if this file needs the usual way.
- * The result has to be the same as from all bytes at once. So a machine that finds out later that it isn't gives all bytes back: { again: bytes }. If its result
- * only has pixels, `make(core, p)` writes the file, and then `end()` lets go of them.
+ * The result has to be the same as from all bytes at once. So a machine that finds out later that it isn't gives all bytes back: { again: bytes }.
  */
 export const stepsOf = parts => Object.fromEntries(parts.filter(part => part.arrives).map(part => [part.reads, part.arrives]));
 
