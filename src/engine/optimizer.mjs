@@ -7,6 +7,7 @@ import { qualityFor, staysWebp } from "./pick.mjs";
 import { bounded, fitHeight, fitWidth, partSide } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
+import { placeholder, smallBounds } from "./placeholder.mjs";
 import { measureMovie, nativeFrame, nativeMovie } from "./sequence.mjs";
 import { upTo } from "./frame.mjs";
 import { Arriving, LARGE, LEAST, follow } from "./arriving.mjs";
@@ -59,7 +60,7 @@ export function createOptimizer(m, writes, share) {
 
     // The module for AVIF files writes what the reader has made for it. Everything else is a file already.
     async function written(run, output, p) {
-        if (output.kind === "rgba") {
+        if (output.kind === "rgba" && !p.pixels) {
             const raw = output, quality = p.format === "auto" ? qualityFor("avif", p) : p.quality;
             output = { ...await run(["avif"], ({ avif }) => writeAvif(avif, raw, { ...p, quality })), vector: raw.vector, safe: raw.safe };
             const size = output.data?.length;
@@ -71,7 +72,14 @@ export function createOptimizer(m, writes, share) {
         return output;
     }
 
-    // The size of a result follows from that of the source. Convert a still picture to a tiny
+    // The size of a result follows from that of the source.
+    function sizeOf(w, h, p) {
+        if (p.place) return { width: bounded(partSide(w, h, p.width, p.height), p.width), height: bounded(partSide(h, w, p.height, p.width), p.height) };
+        const x = bounded(w, p.width), y = bounded(h, p.height);
+        return { width: fitWidth(w, h, x, y), height: fitHeight(w, h, x, y) };
+    }
+
+    // Convert a still picture to a tiny
     // one only to check the file.
     async function measure(run, bytes, kind, p) {
         if (kind === "svg") return run(["core"], ({ core }) => convertSvg(core, bytes, p, 0));
@@ -81,9 +89,7 @@ export function createOptimizer(m, writes, share) {
         if (result.status === 409) result = await run(["core"], ({ core }) => measureMovie(core, bytes, kind, tiny));
         if (result.status) return result;
         const { originalWidth: w, originalHeight: h } = result;
-        if (p.place) return { ...result, width: bounded(partSide(w, h, p.width, p.height), p.width), height: bounded(partSide(h, w, p.height, p.width), p.height) };
-        const x = bounded(w, p.width), y = bounded(h, p.height);
-        return { ...result, width: fitWidth(w, h, x, y), height: fitHeight(w, h, x, y) };
+        return { ...result, ...sizeOf(w, h, p) };
     }
 
     // `again.first` is the common module of the first attempt, if the careful one can still use it.
@@ -140,6 +146,14 @@ export function createOptimizer(m, writes, share) {
         // One frame of an animation is another picture than the source, so that is never the result.
         const part = p.frame === undefined ? undefined : upTo(bytes, kind, p.frame);
         if (part) ({ bytes } = part), p = { ...p, part };
+        if (operation === "placeholder") {
+            // With the quality 100, pixels have a whole profile instead of numbers for their colors.
+            const small = { ...p, ...smallBounds(p), format: "rgba", quality: 80, pixels: true };
+            const result = await attempt((use, p) => candidate(use, bytes, kind, p, DRAW), small);
+            return result.status ? result : attempt(async use => ({
+                ...await use(["core"], ({ core }) => placeholder(core, result, p)), ...sizeOf(result.originalWidth, result.originalHeight, p),
+            }), p);
+        }
         const minimize = operation === "optimize" && !part;
         const needed = !minimize ? DRAW : p.format === "svg" ? CLEAN : DRAW | CLEAN;
         // Without `formats`, all of them are fine.

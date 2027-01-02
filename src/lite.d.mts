@@ -1,7 +1,7 @@
 import type * as Full from "./index.mjs";
 
 export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
-export type { Accept, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode, ImageInput, ResizeOptions } from "./index.mjs";
+export type { Accept, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode, ImageInput, Placeholder, PlaceholderOptions, ResizeOptions } from "./index.mjs";
 export type ImageFormat = Exclude<Full.ImageFormat, "avif" | "heic">;
 export type OutputFormat = Exclude<Full.OutputFormat, "avif">;
 export type ConvertOptions<F extends OutputFormat = OutputFormat> = Full.ConvertOptions<F>;
@@ -32,6 +32,8 @@ export function convert(input: Full.ImageInput, options?: ConvertOptions): Promi
 export function optimize(input: Full.ImageInput, options?: OptimizeOptions | Full.AutoOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This can require a full decode and encode. */
 export function metadata(input: Full.ImageInput, options?: Full.ResizeOptions): Promise<ImageMetadata>;
+/** What a page can show until the picture is there: a tiny blurred picture that fits into the HTML, and the average color. */
+export function placeholder(input: Full.ImageInput, options?: Full.PlaceholderOptions): Promise<Full.Placeholder>;
 /**
  * Convert a few pictures so that later calls find compiled code.
  * Call it once in the global scope of a Worker, where the time does not

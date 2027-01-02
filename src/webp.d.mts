@@ -9,5 +9,7 @@ export const convert: typeof api.convert;
 export const optimize: typeof api.optimize;
 /** Inspect source and fitted dimensions. */
 export const metadata: typeof api.metadata;
+/** What a page can show until the picture is there: a tiny blurred picture that fits into the HTML, and the average color. */
+export const placeholder: typeof api.placeholder;
 /** Convert a few pictures so that later calls find compiled code. Call it once in the global scope of a Worker. */
 export const warmUp: typeof api.warmUp;

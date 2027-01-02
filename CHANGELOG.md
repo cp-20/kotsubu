@@ -94,6 +94,20 @@ This is how long it took until the result was there, in workerd on a server of o
   together and took as long. A recording with 1920 × 1080 pixels has 33.9 MiB at 1000 pixels, and not 40.2.
 - Files below 1 MiB, files with one frame, `optimize`, `metadata` and `frame` work as before.
 
+### Something to see before the picture is there
+
+**The new function `placeholder()` makes a tiny blurred picture that fits into the HTML.** So visitors see the colors and the rough shape at once, and nothing moves when the picture arrives:
+
+```js
+const { dataURL, width, height, color } = await placeholder(input, { width: 800 });
+```
+
+- **The `data:` URL has at most 260 characters.** Those of plaiceholder have 430 in the median of 118 public pictures, and their colors are further off.
+- It works for all formats, animations, transparent pictures and `fit: "cover"`, and as `blurDataURL` in Next.js.
+- It took 1.4 ms in the median of 275 public pictures on an EPYC 9V74, and 8.4 ms for photos of phones with 12 megapixels.
+
+[How to use it](docs/api.md#placeholderinput-options)
+
 ## 0.18.0
 
 ### Pictures in Astro and Next.js

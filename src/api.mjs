@@ -21,7 +21,7 @@ export function options(input = {}, operation, usual) {
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
         const size = key === "width" || key === "height" || key === "dpr" || key === "fit" || key === "position", known = size || key === "format" || key === "quality" || key === "accept" || key === "cpuMs" || key === "frame" || Object.hasOwn(choices, key);
-        if (operation === "metadata" ? !size : operation === "warmUp" ? key !== "format" : !known)
+        if (operation === "metadata" ? !size : operation === "placeholder" ? !size && key !== "frame" : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
     const { width, height, dpr = 1, fit = "inside", position, cpuMs, frame, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
@@ -85,6 +85,8 @@ export function createAPI(factories, { reads, writes, share } = formatsOf(factor
     async function run(input, settings, operation) {
         let p = options(settings, operation, usual);
         if (p.formats) p = pick(p, { writes, usual });
+        // What a placeholder is written with. Without the option `frame`, it shows the first one.
+        if (operation === "placeholder") p = { ...options({ format: "webp", lossless: true }), width: p.width, height: p.height, place: p.place, frame: p.frame ?? 0 };
         if (p.lossless === true && p.format === "jpeg") invalid("JPEG files can't have exact pixels, and accept leaves no other format.");
         // The metadata comes from a small picture in any format.
         if (operation === "metadata" ? !writes.size : p.format !== "svg" && !(p.formats && writes.size) && !writes.has(p.format))
@@ -102,6 +104,7 @@ export function createAPI(factories, { reads, writes, share } = formatsOf(factor
         const result = await processImage(data, kind, p, operation);
         if (result.status) throw codecError(result);
         const { width, height, frames } = result;
+        if (operation === "placeholder") return { dataURL: result.dataURL, width, height, color: result.color };
         if (operation === "metadata") {
             if (!width || !height || !frames) throw codecError({ status: 422 });
             return {
@@ -132,6 +135,7 @@ export function createAPI(factories, { reads, writes, share } = formatsOf(factor
         convert,
         optimize: (input, options) => start(input, options, "optimize"),
         metadata: (input, options) => start(input, options, "metadata"),
+        placeholder: (input, options) => start(input, options, "placeholder"),
         warmUp: prepare,
     };
 }

@@ -109,6 +109,9 @@ width of 400. Photos then take about half the bytes. [When to use it](https://gi
 For a banner, or for tiles of one shape, cut off what is too much: `{ width: 1200, height: 400, fit: "cover", position: { y: 0.3 } }`. People's heads are rarely in the
 middle, so `y: 0.3` keeps a bit more of the upper part. [How to choose the place](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#cut-to-a-shape)
 
+To show something before a picture is there, put a tiny blurred one into the HTML: `await placeholder(input, { width: 800 })` gives a `data:` URL with at most 260
+characters, the size and the average color. [How to use it](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#placeholderinput-options)
+
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
@@ -132,6 +135,7 @@ without cgo: `go get github.com/cp-20/kotsubu/go`.
 | `convert(input, options)` | You need a specific format and bounds. | A new file in this format, even if it is larger than the source, or an error. |
 | `optimize(input, options)` | You want to minimize transferred bytes. | The smallest of the original, a new encoding, a JPEG source with the same pixels in fewer bytes and, for SVG, a compact vector. The original wins ties. An SVG with scripts never comes back as it is. |
 | `metadata(input, bounds)` | You need source and fitted dimensions. | Dimensions and frame count. This takes as long as a conversion to a tiny picture. |
+| `placeholder(input, options)` | You want to show something before the picture is there. | A tiny blurred picture for the HTML, the dimensions and the average color. |
 
 ```js
 import { readFile } from "node:fs/promises";

@@ -125,6 +125,20 @@ export interface ImageMetadata<F extends ImageFormat = ImageFormat> extends Dime
     originalHeight: number;
 }
 
+export interface PlaceholderOptions extends ResizeOptions {
+    /** Show this frame of an animation instead of the first one, which is 0. */
+    frame?: number;
+}
+export interface Placeholder {
+    /** A tiny WebP file as a `data:` URL with at most 260 characters. A browser draws it blurred if it makes it larger. */
+    dataURL: string;
+    /** The size that convert() gives the picture with the same options */
+    width: number;
+    height: number;
+    /** The average color, such as "#385d2c" */
+    color: string;
+}
+
 export type ErrorCode =
     | "INVALID_INPUT" | "INVALID_OPTIONS" | "LIMIT_EXCEEDED" | "UNSUPPORTED_FORMAT"
     | "UNSUPPORTED_CONVERSION" | "DECODE_FAILED" | "CODEC_ERROR";
@@ -159,6 +173,11 @@ export function convert(input: ImageInput, options?: ConvertOptions): Promise<En
 export function optimize(input: ImageInput, options?: OptimizeOptions | AutoOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This reads the whole file. */
 export function metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
+/**
+ * What a page can show until the picture is there: a tiny blurred picture that fits into the HTML, and the average color.
+ * `width` and `height` are those of the picture itself.
+ */
+export function placeholder(input: ImageInput, options?: PlaceholderOptions): Promise<Placeholder>;
 /**
  * Convert a few pictures so that later calls find compiled code.
  * Call it once in the global scope of a Worker, where the time does not

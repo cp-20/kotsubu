@@ -3,7 +3,7 @@
 [Quick start](../README.md) · [Worker example](../examples/worker) · [Performance](../bench/README.md)
 
 Both `kotsubu` and `kotsubu/lite` export `convert`, `optimize`, `metadata`,
-`warmUp`, `accepted`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same codecs.
+`placeholder`, `warmUp`, `accepted`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same codecs.
 So do `kotsubu/webp` and `kotsubu/avif`, which have fewer formats, and `kotsubu/custom` makes
 these functions for [the formats that you choose](#choose-the-formats).
 Each entry manages its own instances, so import just one in a Worker.
@@ -350,6 +350,42 @@ at most 32 × 32 pixels. Of an animation, it only reads the headers of the frame
 An SVG file is measured, and not drawn. So `metadata` also works if a raster result
 with these bounds would be too large. If you plan to convert, use the dimensions
 that `convert` already returns.
+
+## placeholder(input, options?)
+
+Something to see before the picture is there: a tiny picture that fits into the HTML, and that the browser draws large and blurred.
+
+```js
+import { placeholder } from "kotsubu";
+
+const { dataURL, width, height, color } = await placeholder(input, { width: 800 });
+const html = `<img src="/photo.jpg?w=800" width="${width}" height="${height}" style="background: ${color} url(${dataURL}) center / cover" alt="A bird">`;
+```
+
+- **`dataURL`** is a WebP file with up to 16 × 12 pixels, as a text with at most 260 characters. Long pictures have more pixels on one side.
+- **`width` and `height`** are those of the picture that `convert` makes with the same options. With them, nothing on the page moves when the picture arrives.
+- **`color`** is the average color, such as `#385d2c`. It's all that you need if 260 characters are too many.
+
+The options are `width`, `height`, `dpr`, [`fit` and `position`](#cut-to-a-shape) and [`frame`](#one-frame-of-an-animation). Without `frame`, an animation gets its first frame.
+
+Call it once for each picture, for example when somebody uploads it, and keep the result next to the address of the picture. It took 1.4 ms in the median of 275 public pictures of all
+kinds, and 8.4 ms for photos of phones with 12 megapixels, both in Node.js on an AMD EPYC 9V74. These are measurements. On Cloudflare, we expect about [twice as much](limits.md), but didn't measure it: then
+four of five pictures fit into the 10 ms of a free Worker, and photos with 12 megapixels don't.
+
+- **Transparent pictures don't hide what is behind them.** So remove the background when they are there: `onload="this.style.background = 'none'"`.
+- **No CSS filter is necessary.** Browsers draw smooth colors between the few pixels, and `filter: blur()` makes the edges pale.
+- **In Next.js,** use `<Image placeholder="blur" blurDataURL={dataURL}>`. It makes the picture even softer.
+- It needs [the writer for WebP](#choose-the-formats), so `kotsubu/avif` doesn't have it.
+- The colors of Display P3, as in photos of phones, become those of sRGB.
+
+Next to [plaiceholder](https://plaiceholder.co), which makes a PNG file with at most 10 × 10 pixels, this takes fewer characters and keeps the colors better. These are medians of 118 public pictures of all kinds.
+Differences are in Oklab, times 100, next to the picture with 180 pixels:
+
+| | Characters | Difference | Difference of the colors alone |
+| --- | ---: | ---: | ---: |
+| `placeholder()` | 249 | 9.9 | 0.60 |
+| plaiceholder | 430 | 10.8 | 0.81 |
+| The `data:` URL of ThumbHash | 4,218 | 12.8 | 1.63 |
 
 ## warmUp()
 

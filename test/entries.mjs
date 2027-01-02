@@ -56,6 +56,8 @@ export default {
             api.metadata(bytes, { quality: 99 }),
             api.metadata(view, bounds),
             api.optimize(chunks(view), bounds),
+            api.placeholder(bytes, { width: 90, height: 30, fit: "cover" }),
+            api.placeholder(chunks(view)),
             disconnected(api, bytes),
         ]);
         return Response.json(await Promise.all(calls.map(result)));

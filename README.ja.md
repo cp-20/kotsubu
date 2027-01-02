@@ -91,6 +91,9 @@ Webでは、ブラウザが表示できる中で一番小さい形式をKotsubu�
 横長のバナーや、同じ形を並べる一覧には、切り抜きが使えます: `{ width: 1200, height: 400, fit: "cover", position: { y: 0.3 } }`。人の写真は、上寄りの `y: 0.3` にすると顔が切れにくくなります。[位置の選び方](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#cut-to-a-shape)
 
 `kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**32MiB**で、SVGは1MiB、BMPとアニメーションPNGは8MiBです。[小さくするJPEGの写真は256MiBまで](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語) 渡せます。[8MiBまでなら、メモリは必ず足ります](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語)。
+画像が届くまでの間に何かを見せたいときは、HTMLに直接書ける小さなぼかし画像を使えます。`await placeholder(input, { width: 800 })` は、260文字以内の `data:` URLと、画像の寸法、平均の色を返します。[使い方](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#placeholderinput-options) (英語)
+
+`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。[形式を絞った小さいもの](#読み込む機能を選ぶ)もあります。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**32MiB**で、SVGは1MiB、BMPとアニメーションPNGは8MiBです。[8MiBまでなら、メモリは必ず足ります](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds) (英語)。
 
 オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
 
@@ -103,6 +106,7 @@ Goから使う場合は、[Go版のREADME](go/README.md)をご覧ください（
 | 形式や寸法の上限を指定する | `convert(input, options)` | 元より大きくなっても指定形式に変換。変換できない場合はエラー |
 | 転送量を抑える | `optimize(input, options)` | 原本、変換したもの、画素を変えずに詰め直したJPEG (JPEGの場合)、軽量化したSVG (SVGの場合) から最小のものを選択。同じサイズなら原本を優先。スクリプトを含むSVGは原本のままでは返さない |
 | 変換前後の寸法を調べる | `metadata(input, bounds)` | 寸法とフレーム数。ごく小さい画像への変換と同じくらいの時間がかかる |
+| 画像が届くまでの間に見せるものを作る | `placeholder(input, options)` | HTMLに書ける小さなぼかし画像、寸法、平均の色 |
 
 ```js
 import { readFile } from "node:fs/promises";

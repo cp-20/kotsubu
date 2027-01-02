@@ -1,8 +1,10 @@
-import { accepted, convert, optimize, metadata, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
+import { accepted, convert, optimize, metadata, placeholder, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { createKotsubu, type Kotsubu } from "kotsubu/custom";
 import { convert as toAvif } from "kotsubu/avif";
-import { convert as toWebp } from "kotsubu/webp";
+import { convert as toWebp, placeholder as toPlaceholder } from "kotsubu/webp";
+// @ts-expect-error A placeholder is a WebP file.
+import { placeholder as none } from "kotsubu/avif";
 import readJpeg from "kotsubu/read/jpeg";
 import writeAvif from "kotsubu/write/avif";
 import writeJpeg from "kotsubu/write/jpeg";
@@ -48,6 +50,10 @@ await convert(new Uint8Array(), { cpuMs: "50ms" });
 const bytes = new Uint8Array();
 const dimensions = await metadata(bytes, { height: 32 });
 const fits: number = dimensions.width;
+const { dataURL, color, width: shownWidth }: lite.Placeholder = await placeholder(bytes, { width: 800, height: 300, fit: "cover", position: { y: 0.3 }, frame: 2 });
+await lite.placeholder(await toPlaceholder(bytes).then(() => bytes));
+// @ts-expect-error It always looks the same.
+await placeholder(bytes, { quality: 50 });
 const encoded = await lite.convert(bytes);
 const kind: "webp" = encoded.format;
 const options: lite.ConvertOptions<"png"> = {};

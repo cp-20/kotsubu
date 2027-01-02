@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { convert, MAX_INPUT_BYTES, metadata } from "kotsubu";
+import { convert, MAX_INPUT_BYTES, metadata, placeholder } from "kotsubu";
 import { files } from "./assets.mjs";
 import { bundle, worker } from "./workerd.mjs";
 import { movie, png, svg } from "../test/inputs.mjs";
@@ -51,7 +51,8 @@ try {
         const { convert, metadata } = full;
         const names = ["KotsubuError", "MAX_INPUT_BYTES", "accepted", "convert", "metadata", "optimize", "warmUp"];
         for (const entry of [full, lite, webpOnly, avifOnly]) {
-            assert.deepEqual(Object.keys(entry).sort(), names);
+            // A placeholder is a WebP file.
+            assert.deepEqual(Object.keys(entry).sort(), entry === avifOnly ? names : [...names, "placeholder"].sort());
             assert.equal(entry.MAX_INPUT_BYTES, 33554432);
             assert.equal(entry.KotsubuError, KotsubuError);
         }
@@ -125,6 +126,9 @@ try {
         assert(code, `${file} has no example in ${language} below "${heading}"`);
         return code.replaceAll("https://example.com", from);
     };
+    const html = await new (async () => {}).constructor("placeholder", "input", block("docs/api.md", "## placeholder(input, options?)", "js").replace(/^import .*\n/, "") + "return html;")(placeholder, png(900, 600));
+    assert.match(html, /^<img src="[^"]+" width="800" height="533" style="background: #[\da-f]{6} url\(data:image\/webp;base64,[\w+/=]+\) center \/ cover" alt="A bird">$/);
+
     // Each picture is new, so these are the files for the first visitor.
     const check = async ask => {
         for (const [query, width] of [["?w=400", 400], ["?w=401", 800], ["", 900]]) {

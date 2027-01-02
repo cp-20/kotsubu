@@ -1,8 +1,8 @@
-import type { Accept, AcceptedFormat, AutoOptions, ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions, WarmUpOptions } from "./index.mjs";
+import type { Accept, AcceptedFormat, AutoOptions, ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, Placeholder, PlaceholderOptions, ResizeOptions, WarmUpOptions } from "./index.mjs";
 
 export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
 export type { Accept, AcceptedFormat, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode } from "./index.mjs";
-export type { ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, ResizeOptions, WarmUpOptions };
+export type { ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, Placeholder, PlaceholderOptions, ResizeOptions, WarmUpOptions };
 
 /** The default export of kotsubu/read/jpeg and so on */
 export interface Reader<F extends ImageFormat = ImageFormat> {
@@ -28,6 +28,8 @@ export interface Kotsubu<O extends OutputFormat = OutputFormat> {
     optimize(input: ImageInput, options?: Omit<OptimizeOptions, "format"> & { format?: O | "svg" } | AutoOptions): Promise<OptimizedImage>;
     /** Inspect source and fitted dimensions. This needs a writer, too: the one for WebP, for an animation. */
     metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
+    /** What a page can show until the picture is there: a tiny blurred picture that fits into the HTML, and the average color. This needs the writer for WebP. */
+    placeholder(input: ImageInput, options?: PlaceholderOptions): Promise<Placeholder>;
     /** Convert a few pictures so that later calls find compiled code. Call it once in the global scope of a Worker. */
     warmUp(options?: WarmUpOptions<O>): Promise<void>;
 }
