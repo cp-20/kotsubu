@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.22.0
+
+### More pictures at the same time in Node.js, Bun and Deno
+
+- **`convert()` of `new Kotsubu(node())` uses all CPUs but one.** Until now, there were never more than four threads. With 8 CPUs of an Intel Core i9-10980XE, it made
+  1,145 WebP files with 360 pixels in a second, and 757 before. With 17, it was 2,390 and 935. If a container has little memory, there are fewer threads.
+- **Threads need about half the memory,** because they let go of each source as soon as its picture is ready: with three of them on an EPYC 7763, a process that makes WebP files with 360 pixels takes 192 MB in place of 382. The pixels for an AVIF file go at once, too, also without threads.
+- **The first page is ready sooner with many CPUs.** Only four threads start at once, and more of them if the work doesn't end.
+- **A server in a small container isn't ended any more.** With 1 GB for 12 CPUs of an Intel Core i9-10980XE, Node.js 24, and 24 new pictures with 400 pixels at any time, `fetch()` of version 0.21.0 needed more
+  than that, and the process was ended in both tries. Now it needs up to 728 MB.
+- **In Deno, threads are more than ten times as fast.** With 8 CPUs of the same computer, Deno 2.7.14 made 1,204 WebP files with 360 pixels in a second, and 81 before, with 608 MB in place of 1,877. Deno takes very long to
+  pass on a `Uint8Array`, so threads get the same bytes in another form.
+- [How many threads there are, and how much memory they need](docs/api.md#threads).
+
+### Cards and SVG files
+
+- **SVG files inside of SVG files are drawn.** Until now, a logo, an icon or an emoji that was embedded as `data:image/svg+xml` was missing in the result, without an error. Programs such as
+  draw.io and Satori write such files. They are as sharp as the rest of the drawing, count towards the same limits, and stay in the SVG that `optimize` returns. This changes no other SVG file.
+- [Cards for social networks](docs/cards.md): how to make them with Satori, in a Worker and in Node.js.
+- **Text in HTML inside of an SVG file no longer vanishes without an error.** Mermaid wrote the labels of its diagrams like that up to version 12, and only a browser can draw them. Now `convert` fails with
+  `UNSUPPORTED_FORMAT` and says what helps, `optimize` returns the original, and `images.fetch()` sends it. If the file also loads something from elsewhere, as some of Mermaid do, `optimize` fails, too. Nothing changes for files that have another text for other programs, such as those of draw.io.
+- **Variables of CSS in SVG files:** `fill="var(--fill, blue)"` was always black, and now has the color of the variable, or the one behind the comma.
+- A Worker with `kotsubu` has 910 KB after gzip, and not 905. With `kotsubu/lite`, it's 600 and not 596. The Go package draws the same things.
+
 ## 0.21.0
 
 ### One class for everything that answers requests

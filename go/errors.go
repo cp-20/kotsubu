@@ -57,6 +57,8 @@ const (
 	statusDecode     = 422
 	statusCodec      = 500
 	statusSuccess    = 0
+	// An SVG file with text in HTML. The module has the number for a format, and says this in another place.
+	statusHTML = 1
 )
 
 func statusError(status uint32, cause error) error {
@@ -69,6 +71,8 @@ func statusError(status uint32, cause error) error {
 		return &Error{ErrLimitExceeded, "The image exceeds a codec limit. Try a smaller input or output size.", cause}
 	case statusFormat:
 		return &Error{ErrUnsupportedFormat, "No supported representation of this image is available.", cause}
+	case statusHTML:
+		return &Error{ErrUnsupportedFormat, "Kotsubu can't draw the HTML text in this SVG file (foreignObject). Save it with plain SVG text instead. For Mermaid, that is the option htmlLabels: false.", cause}
 	case statusDecode:
 		return &Error{ErrDecodeFailed, "The decoder could not read this image.", cause}
 	}

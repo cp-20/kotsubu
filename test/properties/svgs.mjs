@@ -95,6 +95,7 @@ export function drawing(random, w, h, own = false, count = random.between(1, 6))
         return [`<text x="${x()}" y="${y()}" font-size="${size}" fill="${color()}"${how()}${maybe(40, () => `text-anchor="${one(["middle", "end"])}"`)}${maybe(20, () => `textLength="${between(10, w)}"`)}${maybe(30, () => `transform="${turn()}"`)}>${some_()}${often(40) ? `<tspan${maybe(50, () => `dx="${at(-4, 8)}" dy="${at(-4, 8)}"`)}${maybe(30, () => `fill="${color()}"`)}${how()}>${some_()}</tspan>` : ""}</text>`, ""];
     }
     function image() {
+        if (often(20)) { const [a, b] = [between(4, 60), between(4, 60)], inside = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${a} ${b}">${drawing(random, a, b, often(50), between(1, 2)).join("")}</svg>`); return [`<image x="${x()}" y="${y()}" width="${length(0.9)}" height="${length(0.9)}" href="data:image/svg+xml;base64,${inside.toString("base64")}"${maybe(30, () => `transform="${turn()}"`)}/>`, ""]; }
         const { w: a, h: b, pixels } = picture(random, { size: [between(1, 30), between(1, 30)] }), data = pngFile({ w: a, h: b, frames: [{ x: 0, y: 0, w: a, h: b, pixels }] }, [6, 8]);
         return [`<image x="${x()}" y="${y()}" width="${length(0.9)}" height="${length(0.9)}" href="data:image/png;base64,${data.toString("base64")}"${maybe(40, () => `preserveAspectRatio="${one(["none", "xMinYMin slice", "xMaxYMax meet"])}"`)}${maybe(20, () => 'image-rendering="pixelated"')}${maybe(30, () => `transform="${turn()}"`)}/>`, ""];
     }

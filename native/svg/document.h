@@ -24,6 +24,9 @@ enum {
 
 enum { MOST_OPEN = 512 };
 
+/* What the URL of an SVG file inside of an SVG file begins with */
+#define DRAWING_TYPE "data:image/svg+xml"
+
 typedef struct {
 	uint32_t at, length;        /* in the text of the document */
 } Range;
@@ -34,6 +37,7 @@ typedef struct {
 	uint32_t parent, next, child;
 	uint32_t first, count;      /* its attributes, or its range in the text */
 	uint8_t kind;
+	uint8_t html;               /* whether it has text in HTML, which can't be drawn */
 } Node;
 
 typedef struct {
@@ -50,6 +54,10 @@ typedef struct {
 	uint32_t length, count, given;              /* how many there are, */
 	uint32_t most_text, most_nodes, most_given; /* and how many fit */
 	uint32_t slots;             /* of the table, a power of two */
+	uint32_t expanded;          /* how long it is with all entities */
+	uint32_t made;              /* where the values begin that variables are in, or 0. See sheet.c. */
+	uint8_t html;               /* whether any node has text in HTML */
+	uint8_t harmful;            /* whether the file had something that could run, or load another file */
 } Document;
 
 /* What a proof has to know about a document while it is read: Its arrays stay
@@ -213,6 +221,10 @@ PROMISE(
 /* The first node with this id, or 0 */
 uint32_t node_named(const Document *d, Range id)
 PROMISE(needs(DOCUMENT(d)) writes());
+/* Whether this word of small letters is anywhere in the text of the document.
+ * This one is in draw.c. */
+int is_mentioned(const Document *d, const char *word, size_t n)
+PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(returned == 0 || returned == 1));
 /* The position after a CSS animation rule, or zero for any other rule. This
  * one is in sheet.c. */
 uint32_t after_keyframes(Text t)

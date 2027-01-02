@@ -919,6 +919,20 @@ draw_content(const char *content)
 	return draw_file(EDGE, EDGE, DRAW_PIXELS | DRAW_VECTOR);
 }
 
+/* Put the file in the text into another one, as a picture that fills it. */
+static void
+put_inside(const char *more)
+{
+	static char inner[sizeof(text)];
+	const size_t n = length;
+	memcpy(inner, text, n);
+	length = 0;
+	add("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'><g fill='lime' stroke='red' id='x'><image width='36' height='36' %s href='data:image/svg+xml,", more);
+	for (size_t i = 0; i < n; i++)
+		add((inner[i] && strchr("%#<>&'\"", inner[i])) || inner[i] < ' ' || inner[i] > '~' ? "%%%02X" : "%c", (uint8_t) inner[i]);
+	add("'/></g></svg>");
+}
+
 /* Random shapes: first each of them on its own, and then all on top of each
  * other */
 static void
@@ -969,6 +983,20 @@ icons(void)
 					fail("icon %.*s: %d has the color %d instead of %d", (int) length, text, at, found[2 - k], s->color[k]);
 		}
 	}
+	/* The same file inside of another one. Places are rounded in another way then. */
+	put_inside(PICK("", "opacity='.999'", "style='isolation:isolate'"));
+	Drawing inside = draw_file(edge, edge, DRAW_PIXELS | DRAW_VECTOR);
+	for (int at = 0; at < edge * edge && !failures; at++) {
+		const uint8_t *a = inside.pixels ? (const uint8_t *) &inside.pixels[at] : NULL, *b = (const uint8_t *) &drawn[n].pixels[at];
+		if (!a || abs(a[3] - b[3]) > 34)
+			fail("icon %.*s: %d has the opacity %d in another file instead of %d", (int) length, text, at, a ? a[3] : -1, b[3]);
+	}
+	close_drawing(&inside);
+	/* Damaged ones are read without a mistake, too. */
+	for (int i = some(4); i > 0; i--)
+		text[some((int) length)] = some(3) ? PICK("<", ">", "'", "%", "&", "#", "/", "=")[0] : 32 + some(95);
+	inside = draw_file(edge, edge, DRAW_PIXELS | DRAW_VECTOR);
+	close_drawing(&inside);
 	for (int at = 0; at < edge * edge && !failures; at++) {
 		double c[4] = { 0, 0, 0, 0 };
 		for (int i = 0; i < n; i++) {
@@ -1577,7 +1605,7 @@ names(void)
 		const size_t k = i - sizeof(elements) / sizeof(elements[0]);
 		length = 0;
 		if (i < sizeof(elements) / sizeof(elements[0]))
-			add("<svg xmlns='http://www.w3.org/2000/svg'><g><%s/></g></svg>", elements[i]);
+			add("<svg xmlns='http://www.w3.org/2000/svg'><g><%s>%s</%s></g></svg>", elements[i], strcmp(elements[i], "foreignObject") ? "" : "a", elements[i]);
 		else
 			add("<svg xmlns='http://www.w3.org/2000/svg'><g><g %s='%s'/></g></svg>", attributes[k], strcmp(attributes[k], "href") ? "x" : "#x");
 		Document d;
@@ -2160,7 +2188,7 @@ damages(void)
 	static char before[sizeof(text)];
 	static const char *const pieces[] = { "url(#a)", "<", ">", "/>", "</g>", "'", "\"", "&", "&lt;", "&#99999999;", "-", "1e9", "1e-9", ".", "%", "/*", "*/", "{", "}", ";",
 		"<g>", "<use href='#a'/>", " id='a'", " transform='scale(-1 2)'", "<!--", "-->", "<![CDATA[", "]]>", "0", "99999", "\xc3\xa9", "\xff", "inherit", "none", "@media",
-		"<text>", "<tspan>", "<svg>", "</svg>", " filter='url(#a)'", " mask='url(#a)'", " opacity='.5'", " style='fill:red'", "em", "rotate(", "z", "a1 1 0 0 1 2 3" };
+		"<text>", "<tspan>", "<svg>", "</svg>", " filter='url(#a)'", " mask='url(#a)'", " opacity='.5'", " style='fill:red'", " style='--a:var(--b, red);fill:var(--a)'", "var(--a", "--a:1;", "<foreignObject>", "</foreignObject>", "a", "em", "rotate(", "z", "a1 1 0 0 1 2 3" };
 	const int all = sizeof(known) / sizeof(known[0]), pairs = sizeof(same) / sizeof(same[0]), others = sizeof(strange) / sizeof(strange[0]);
 	length = 0;
 	add("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>");
@@ -2182,7 +2210,7 @@ damages(void)
 	const int edge = 1 + some(64);
 	const Text from = copied();
 	Drawing g = draw_file(edge, edge, DRAW_PIXELS | DRAW_VECTOR);
-	if (!g.vector != (g.status == 422) || (g.status && g.status != 415 && g.status != 413 && g.status != 422))
+	if (!g.vector != (g.status == 422 || g.html) || (g.status && g.status != 415 && g.status != 413 && g.status != 422))
 		fail("damaged: %d %.*s", g.status, (int) length, text);
 	if (g.vector)
 		check_vector(&from, &g, edge);

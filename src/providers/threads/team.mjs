@@ -4,12 +4,13 @@ import { KotsubuError } from "../../errors.mjs";
 import { Source, readInput } from "../../engine/input.mjs";
 import { sending } from "./pieces.mjs";
 
-/** Each thread needs about 14 MB in Node.js. */
-const MOST = 4;
 /** If there is only one thread, a late job begins after so many ms without a visitor. Somebody who scrolls comes back sooner, and would wait for it. */
 const ALONE = 2000;
 /** Late jobs keep their sources in memory. After so many ms, there was no time for them. */
 const PATIENCE = 60_000;
+// A new thread needs about 120 ms of a CPU more for its first pictures than a warm one. So up to 32 pictures at once were ready later with 16 threads than with FEW. Each time
+// that there has been more work than threads for STEP ms, there can be one more.
+const FEW = 4, STEP = 200;
 
 /**
  * Each of up to `count` threads works on one job at a time, and starts when somebody needs it. `late` jobs are those that nobody waits for: they take at most half of the
@@ -17,7 +18,11 @@ const PATIENCE = 60_000;
  */
 export function team(start, count, { visitors = () => 0, rest } = {}) {
     const all = [], waiting = [], late = [], most = Math.max(1, count >> 1);
-    let resting = 0, last = 0, left = -Infinity, timer, soon;
+    let resting = 0, last = 0, left = -Infinity, timer, soon, since;
+    // No picture waits behind a late job, which can take more than a second.
+    const load = own => own.job?.late ? Infinity : own.sources.size + (own.job ? 1 : 0);
+    /** Whether one more thread may start for somebody who waits. Those with late jobs don't count. */
+    const more = () => all.length < count && all.length - resting < FEW + (since === undefined ? 0 : Math.floor((performance.now() - since) / STEP));
     function add() {
         // `job` is what it works on, and `sources` are its pictures that are still coming.
         const own = { job: undefined, sources: new Map() };
@@ -58,13 +63,15 @@ export function team(start, count, { visitors = () => 0, rest } = {}) {
     function next() {
         while (late[0]?.since < Date.now() - PATIENCE) late.shift().resolve();
         while (waiting.length || calm()) {
-            const own = all.find(own => !own.job && !own.sources.size) ?? (all.length < count ? add() : all.find(own => !own.job));
+            // A late job gets one of its own, and not one whose pictures are still coming.
+            const own = all.find(own => !own.job && !own.sources.size) ?? ((waiting.length ? more() : all.length < count) ? add() : all.find(own => !own.job));
             if (!own) break;
             const { work, moved, ...job } = (waiting.length ? waiting : late).shift();
             own.job = job;
             if (job.late) resting++;
             try { own.thread.send(work, moved); } catch (cause) { finish(own, job => job.reject(new KotsubuError("INVALID_OPTIONS", "Threads can't get these options.", { cause }))); }
         }
+        since = waiting.length || all.some(own => !own.job?.late && load(own) > 1) ? since ?? performance.now() : undefined;
         for (const own of all) own.thread.hold(own.sources.size > 0 || !!own.job && !own.job.late);
         clearTimeout(timer);
         if (rest && all.length && all.every(own => !own.job && !own.sources.size)) {
@@ -76,9 +83,9 @@ export function team(start, count, { visitors = () => 0, rest } = {}) {
     const run = (work, { moved = [], late: later = false } = {}) => new Promise((resolve, reject) => { (later ? late : waiting).push({ work, moved, late: later, since: Date.now(), resolve, reject }); next(); });
     /** The same for a Source. It can take long to come, so its thread also works on other pictures meanwhile, but not behind a late job, which can take more than a second. */
     async function arriving(work, source) {
-        const head = new Uint8Array(await source.next()), load = own => own.job?.late ? Infinity : own.sources.size + (own.job ? 1 : 0);
+        const head = new Uint8Array(await source.next());
         let own = all.reduce((a, b) => a && load(a) <= load(b) ? a : b, undefined);
-        if (!own || load(own) && all.length < count) own = add();
+        if (!own || load(own) && more()) own = add();
         const id = ++last, { promise, resolve, reject } = Promise.withResolvers();
         const send = ({ piece }, moved) => own.thread.send({ source: id, piece }, moved);
         async function end({ result, error }) {
@@ -96,10 +103,10 @@ export function team(start, count, { visitors = () => 0, rest } = {}) {
     return Object.assign(run, { arriving, /** There is one visitor less. */ next() { left = Date.now(); next(); } });
 }
 
-/** The functions of the package, which work in threads here. `cpus()` is how many the computer has. `opens` says which sources begin while they come, see readInput(). */
-export function functions(start, cpus, rest, opens) {
+/** The functions of the package, which work in at most `most()` threads here. `opens` says which sources begin while they come, see readInput(). */
+export function functions(start, most, rest, opens) {
     let own;
-    const all = () => own ??= team(start, Math.max(1, Math.min(MOST, cpus() - 1)), { rest });
+    const all = () => own ??= team(start, most(), { rest });
     const run = operation => async (input, options, formats) => {
         const bytes = await readInput(input, { opens: operation === "convert" ? opens : undefined });
         if (bytes instanceof Source) return all().arriving({ options, formats }, bytes);

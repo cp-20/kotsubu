@@ -314,6 +314,130 @@ PROMISE(
 	return count;
 }
 
+static int
+is_drawing(Text url)
+PROMISE(needs(TEXT(&url)) writes())
+{
+	const size_t n = sizeof(DRAWING_TYPE) - 1;
+	return REST(&url) > n && same_letters(url.data + url.at, DRAWING_TYPE, n);
+}
+
+/* Leave out the link of a node. */
+static void
+drop_link(Document *d, uint32_t number)
+PROMISE(needs(TREE(d) && number < d->count) writes(whole(d->attributes), whole(d->nodes)))
+{
+	Node *const n = &d->nodes[number];
+	uint32_t kept = 0;
+	for (uint32_t i = 0; i < n->count; i++)
+	COUNTS(i, n->count, kept, whole(d->attributes))
+	{
+		const Attribute a = *attribute_at(d, n, i);
+		if (a.name != A_HREF)
+			d->attributes[n->first + kept++] = a;
+	}
+	n->count = kept;
+}
+
+/* Put a file behind the other texts, as a URL for this node. Returns whether there is enough memory. */
+static int
+replace_drawing(Document *d, uint32_t number, const uint8_t *file, size_t length)
+PROMISE(
+	needs(TREE(d) && number < d->count && length <= MOST_TEXT && object(file, length))
+	writes(d->text, d->length, d->most_text, whole(d->attributes), heap)
+	frees(d->text)
+)
+{
+	static const char start[] = DRAWING_TYPE ";base64,", letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	const size_t size = sizeof(start) - 1 + (length + 2) / 3 * 4;
+	if (size > MOST_TEXT - d->length)
+		return 0;
+	if (size > d->most_text - d->length) {
+		/* Many of them don't copy everything each time. */
+		const size_t room = d->length + size + d->length / 2, most = room < MOST_TEXT ? room : MOST_TEXT;
+		char *const more = realloc(d->text, most);
+		if (!more)
+			return 0;
+		d->text = more;
+		d->most_text = (uint32_t) most;
+	}
+	const uint32_t at = d->length;
+	char *to = d->text + at;
+	memcpy(to, start, sizeof(start) - 1);
+	to += sizeof(start) - 1;
+	for (size_t i = 0; i < length; i += 3)
+	LOOP(writes(i, to, whole(d->text)) keeps(i <= length + 2) lessens(length + 2 - i))
+	{
+		const size_t n = length - i;
+		const uint32_t bits = (uint32_t) file[i] << 16 | (n > 1 ? (uint32_t) file[i + 1] << 8 : 0) | (n > 2 ? file[i + 2] : 0);
+		for (size_t k = 0; k < 4; k++)
+		COUNTS(k, 4, to, whole(d->text))
+			*to++ = k <= n ? letters[bits >> (18 - 6 * k) & 63] : '=';
+	}
+	d->length += (uint32_t) size;
+	const Node *const n = &d->nodes[number];
+	for (uint32_t i = 0; i < n->count; i++)
+	COUNTS(i, n->count, whole(d->attributes))
+		if (d->attributes[n->first + i].name == A_HREF)
+			d->attributes[n->first + i].value = (Range) { at, (uint32_t) size };
+	return 1;
+}
+
+/* Clean the file in one node. `file` has room for all of its URL. */
+static int
+clean_drawing(Document *d, uint32_t number, uint8_t *file, Work *left)
+{
+	size_t length, n;
+	if (!read_data(text_of(d, url_of(d, number)), file, &length)) {
+		drop_link(d, number);
+		return 0;
+	}
+	char *const text = malloc(length ? length : 1);
+	Document inner = { 0 };
+	if (!text || !spend(left, PRICE_DRAWING + length * PRICE_CHARACTER)) {
+		free(text);
+		return 413;
+	}
+	memcpy(text, file, length);
+	const int status = open_document(&inner, text, length);
+	if (status) {
+		drop_link(d, number);
+		return status == 413 ? status : 0;
+	}
+	for (uint32_t i = 0; i < inner.count; i++)
+	COUNTS(i, inner.count, whole(inner.attributes), whole(inner.nodes))
+		if (is_drawing(text_of(&inner, url_of(&inner, i))))
+			drop_link(&inner, i);
+	const int html = inner.html ? shows_html(&inner, left) : 0;
+	if (html)
+		d->nodes[number].html = d->html = 1;
+	int done = html >= 0 && spend(left, (uint64_t) inner.expanded * PRICE_CHARACTER);
+	char *const clean = done ? write_document(&inner, &n) : NULL;
+	done = clean && ((n == length && !memcmp(clean, file, n)) || replace_drawing(d, number, (const uint8_t *) clean, n));
+	free(clean);
+	close_document(&inner);
+	return done ? 0 : 413;
+}
+
+int
+clean_drawings(Document *d, Work *left)
+{
+	uint8_t *file = NULL;
+	int status = 0;
+	for (uint32_t i = 0; i < d->count && !status; i++)
+	LOOP(writes(i, file, status, *d, *left, whole(d->attributes), whole(d->nodes), heap) keeps(i <= d->count) lessens(d->count - i))
+	{
+		const Text url = text_of(d, url_of(d, i));
+		if (!is_drawing(url))
+			continue;
+		if (!file)
+			file = malloc(d->length);
+		status = file ? clean_drawing(d, i, file, left) : 413;
+	}
+	free(file);
+	return status;
+}
+
 int
 open_pictures(Pictures *p, const Document *d, Work *left)
 {
@@ -334,8 +458,16 @@ open_pictures(Pictures *p, const Document *d, Work *left)
 		const Text url = text_of(d, url_of(d, i));
 		Embedded e = { .node = i, .at = used };
 		size_t size;
-		if (url.length - url.at > length - used || !read_data(url, p->files + used, &size) || !find_size(p->files + used, size, &e.width, &e.height))
+		if (url.length - url.at > length - used || !read_data(url, p->files + used, &size))
 			continue;
+		e.drawing = is_drawing(url);
+		if (e.drawing) {
+			if (!drawing_size(p->files + used, size, &e.wide, &e.high, left))
+				continue;
+			e.width = e.height = 1;
+		} else if (!find_size(p->files + used, size, &e.width, &e.height)) {
+			continue;
+		}
 		e.length = (uint32_t) size;
 		e.scans = count_scans(p->files + used, size);
 		used += e.length;
@@ -460,18 +592,17 @@ PROMISE(
 /* Fit a picture into a box: `fit` leads from its places to those of the box,
  * and it covers the area `shown`. */
 static void
-fit_picture(const Scene *s, const Node *n, const Embedded *p, const Box *view, Transform *fit, Box *shown)
+fit_picture(const Scene *s, const Node *n, const Box *all, const Box *view, Transform *fit, Box *shown)
 PROMISE(
-	needs(GIVEN(s, n) && object(p, sizeof(Embedded)) && object(view, sizeof(Box)) && object(fit, sizeof(Transform)) && object(shown, sizeof(Box)))
+	needs(GIVEN(s, n) && object(all, sizeof(Box)) && object(view, sizeof(Box)) && object(fit, sizeof(Transform)) && object(shown, sizeof(Box)))
 	writes(*fit, *shown)
 )
 {
-	const Box all = { 0, 0, p->width, p->height };
-	*fit = fit_view_box(s, n, &all, view->right - view->left, view->bottom - view->top);
+	*fit = fit_view_box(s, n, all, view->right - view->left, view->bottom - view->top);
 	fit->e += view->left;
 	fit->f += view->top;
 	/* The box is only filled as far as the picture gets, and never overfilled. */
-	const Box moved = move_box(fit, &all);
+	const Box moved = move_box(fit, all);
 	shown->left = fmax(moved.left, view->left);
 	shown->top = fmax(moved.top, view->top);
 	shown->right = fmin(moved.right, view->right);
@@ -539,13 +670,17 @@ draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box 
 		return;
 	Transform fit;
 	Box shown;
-	fit_picture(s, node_at(s->document, number), &p, view, &fit, &shown);
+	const Box all = { 0, 0, p.drawing ? (p.wide > 0 ? p.wide : width) : p.width, p.drawing ? (p.high > 0 ? p.high : height) : p.height };
+	fit_picture(s, node_at(s->document, number), &all, view, &fit, &shown);
 	const Box moved = move_box(&here->matrix, &shown);
 	if (!t->canvas) {
 		add_box(&t->object, &moved);
 		add_box(&t->drawn, &moved);
 	} else if (here->style->all.visible && !no_area(common_area(area_of(&moved), t->canvas->open))) {
-		paint_picture(s, t->canvas, p, here, &fit, &shown);
+		if (p.drawing)
+			draw_drawing(s, t, &p, here, &fit, &all, &shown);
+		else
+			paint_picture(s, t->canvas, p, here, &fit, &shown);
 	}
 }
 
@@ -556,14 +691,16 @@ draw_image(Scene *s, Target *t, uint32_t number, const Place *here)
 	const Embedded p = find_picture(&s->pictures, number);
 	if (!p.width)
 		return;
-	double x = 0, y = 0, w = p.width, h = p.height;
+	/* An SVG file without a size gets the one that browsers give it. */
+	const double own_w = p.drawing ? (p.wide > 0 ? p.wide : 300) : p.width, own_h = p.drawing ? (p.high > 0 ? p.high : 150) : p.height;
+	double x = 0, y = 0, w = own_w, h = own_h;
 	find_length(s, here, n, A_X, ACROSS, &x);
 	find_length(s, here, n, A_Y, DOWN, &y);
 	const int wide = find_length(s, here, n, A_WIDTH, ACROSS, &w), high = find_length(s, here, n, A_HEIGHT, DOWN, &h);
 	/* The other side follows from the proportions. */
 	if (wide && !high)
-		h = w * p.height / p.width;
+		h = w * own_h / own_w;
 	if (high && !wide)
-		w = h * p.width / p.height;
+		w = h * own_w / own_h;
 	draw_picture(s, t, number, here, &(Box) { x, y, x + w, y + h });
 }

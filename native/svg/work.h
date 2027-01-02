@@ -21,6 +21,7 @@ enum {
 	PRICE_CHARACTER = 20,       /* to read a value each time that a style is found */
 	PRICE_ATTRIBUTE = 100,
 	PRICE_DECLARATION = 100,    /* in a style, on top of its characters */
+	PRICE_PLACE = 3,            /* to look for a value there */
 	PRICE_RULE = 5,             /* of a style sheet, for each element */
 	PRICE_CONDITION = 30,       /* to check a part of a selector */
 	PRICE_LETTER = 500,         /* of a text, without its shape */
@@ -47,6 +48,7 @@ enum {
 	PRICE_LOADED = 20,          /* a pixel, */
 	SCANS_LOADED = 5,           /* and 1 more for so many scans of a JPEG file */
 	PRICE_CODES = 36000,        /* to read a group of codes in a WebP file again */
+	PRICE_DRAWING = 10000,      /* to begin with an SVG file, besides its characters */
 	/* Pixels in filters */
 	PRICE_FUNCTION = 10000,     /* to make a table for a component */
 	PRICE_FILTER = 10,          /* for most filters, */

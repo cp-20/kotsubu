@@ -84,7 +84,8 @@ export function repack(v, bytes, ways) {
 export const DRAW = 1, CLEAN = 2;
 
 // The result has a `vector` too for CLEAN, even if drawing fails. It is `safe`
-// to use the source instead if both are the same.
+// to use the source instead if both are the same. If people see text in HTML,
+// neither of them has it, and only the source is left, if that is harmless.
 export function convertSvg(v, bytes, p, needed) {
     const target = targetOf(p) ?? 0;
     const ptr = v._malloc(bytes.length);
@@ -95,11 +96,8 @@ export function convertSvg(v, bytes, p, needed) {
     const [vector, length, safe] = v.HEAPU32.subarray(at / 4 + 10, at / 4 + 13);
     const clean = vector ? v.HEAPU8.slice(vector, vector + length) : undefined;
     const output = result(v, at);
-    if (clean) {
-        output.vector = clean;
-        output.safe = !!safe;
-    }
-    return output;
+    if (clean) output.vector = clean;
+    return { ...output, safe: !!(safe & 1), html: !!(safe & 2) };
 }
 
 export function animation(v, reader, p) {

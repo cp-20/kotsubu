@@ -173,7 +173,7 @@ listen(3000, request => images.fetch(request, { origin: "https://example.com", w
 
 Bun and Deno take the function itself: `Bun.serve({ fetch: request => images.fetch(request, …) })` and `Deno.serve(request => images.fetch(request, …))`. `listen` doesn't pass on what somebody sends in a request, so only give it the addresses of your pictures.
 
-There is one thread less than the computer has CPUs. Large JPEG files and animated GIF files go to a thread while they come, and it works on other pictures until the next bytes are there. Other files above 8 MiB wait for each other, and the rest if they have more than 16 MiB for each
+There is at most one thread less than the computer has CPUs, and [if there is little memory, there are fewer](api.md#threads). Large JPEG files and animated GIF files go to a thread while they come, and it works on other pictures until the next bytes are there. Other files above 8 MiB wait for each other, and the rest if they have more than 16 MiB for each
 thread together. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know relaxed SIMD. 1.5.0 can.
 
 ## Keep what is made

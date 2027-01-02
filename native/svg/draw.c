@@ -188,6 +188,17 @@ applies(Scene *s, const Node *n)
 	return 0;
 }
 
+uint32_t
+choose_child(Scene *s, const Node *n)
+{
+	const Document *d = s->document;
+	uint32_t i = n->child;
+	while (i && (node_at(d, i)->kind == E_WORDS || node_at(d, i)->kind == E_FOREIGN_OBJECT || !applies(s, node_at(d, i))))
+	LOOP(writes(i, s->work, s->status) keeps(1) lessens(NODES_LEFT(i)))
+		i = next_node(d, i);
+	return i;
+}
+
 /* ---- The walk ---- */
 
 void
@@ -300,10 +311,8 @@ PROMISE(
 	return 1;
 }
 
-/* Whether this word of small letters is anywhere in the text of the document */
-static int
+int
 is_mentioned(const Document *d, const char *word, size_t n)
-PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(returned == 0 || returned == 1))
 {
 	const char *const text = d->text;
 	const size_t length = d->length;
@@ -333,14 +342,8 @@ PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(re
 	return 0;
 }
 
-/* The first search leaves a yes or no. All other calls give the same answer. */
-#define WORD_FOUND(place) (returned == (place) && (before(place) < 0 ? ((place) == 0 || (place) == 1) : (place) == before(place)))
-
-/* Whether something can be mixed with what is behind it. Only style sheets and
- * style attributes can say that. */
-static int
+int
 has_blends(Scene *s)
-PROMISE(needs(SOURCE(s)) writes(s->blends) gives(WORD_FOUND(s->blends)))
 {
 	static const char name[] = "mix-blend-mode";
 	if (s->blends < 0)
@@ -998,10 +1001,7 @@ PROMISE(
 	} else if (n->kind == E_USE) {
 		draw_use(s, t, number, here);
 	} else if (n->kind == E_SWITCH) {
-		uint32_t i = n->child;
-		while (i && (node_at(d, i)->kind == E_WORDS || !applies(s, node_at(d, i))))
-		LOOP(writes(i, s->work, s->status) keeps(1) lessens(NODES_LEFT(i)))
-			i = next_node(d, i);
+		const uint32_t i = choose_child(s, n);
 		if (i)
 			draw_element(s, t, i, here);
 	} else if (n->kind == E_TEXT) {
@@ -1015,9 +1015,9 @@ PROMISE(
 
 /* Whether an element is drawn with only one fill or line, or as a picture */
 static int
-is_single(const Style *style, const Node *n)
+is_single(const Scene *s, uint32_t number, const Style *style, const Node *n)
 {
-	return n->kind == E_IMAGE ||
+	return (n->kind == E_IMAGE && !find_picture(&s->pictures, number).drawing) ||
 		(is_shape(n->kind) && !has_markers(style, n) && (style->all.fill.kind == PAINT_NONE) != (style->all.stroke.kind == PAINT_NONE));
 }
 
@@ -1147,7 +1147,7 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	double opacity = t->clip ? 1 : style->opacity;
 	if (t->canvas && opacity == 0)
 		return;
-	if (opacity < 1 && t->canvas && !style->mask && !filtered && !style->blend && is_single(style, n)) {
+	if (opacity < 1 && t->canvas && !style->mask && !filtered && !style->blend && is_single(s, number, style, n)) {
 		place.opacity = opacity;
 		opacity = 1;
 	}
@@ -1230,6 +1230,12 @@ draw_element(Scene *s, Target *t, uint32_t number, const Place *outside)
 		return;
 	Style style;
 	style_inside(s, number, outside->style, &style);
+	Scope scope;
+	if (kind == E_USE && s->sheet->variables) {
+		/* What is in there takes over the variables of this element. */
+		scope = (Scope) { number, find_link(s, n), style.all.scope };
+		style.all.scope = &scope;
+	}
 	if (!style.hidden && !style.flat && applies(s, n)) {
 		Place here = *outside;
 		here.style = &style;

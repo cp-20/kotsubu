@@ -165,10 +165,18 @@ PROMISE(
 	writes(DRAWS(s, t))
 	gives(s->depth == before(s->depth))
 );
+/* The first search leaves a yes or no. All other calls give the same answer. */
+#define WORD_FOUND(place) (returned == (place) && (before(place) < 0 ? ((place) == 0 || (place) == 1) : (place) == before(place)))
+/* Whether something can be mixed with what is behind it. Only style sheets and
+ * style attributes can say that. */
+int has_blends(Scene *s)
+PROMISE(needs(SOURCE(s)) writes(s->blends) gives(WORD_FOUND(s->blends)));
 /* Apply the transform of a style. */
 void move_place(Place *p)
 PROMISE(needs(object(p, sizeof(Place)) && object(p->style, sizeof(Style))) writes(p->matrix));
 /* Whether everything is available that an element requires */
+uint32_t choose_child(Scene *s, const Node *n)
+PROMISE(needs(GIVEN(s, n)) writes(s->work, s->status));
 int applies(Scene *s, const Node *n)
 PROMISE(needs(SOURCE(s) && NODE(s->document, n)) writes(s->work, s->status));
 /* The style of an element inside of one with the style `parent` */
@@ -382,6 +390,15 @@ PROMISE(
 void draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box *view)
 PROMISE(
 	needs(SCENE(s) && PLACE(here) && object(view, sizeof(Box)))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+);
+
+/* Draw an SVG file that is a part of this one: `fit` leads from the box `all` around it to the place `here`, where it covers `shown`. This is in svg.c. */
+void draw_drawing(Scene *s, Target *t, const Embedded *e, const Place *here, const Transform *fit, const Box *all, const Box *shown)
+PROMISE(
+	needs(SCENE(s) && object(e, sizeof(Embedded)) && PLACE(here) && object(fit, sizeof(Transform)) && object(all, sizeof(Box)) && object(shown, sizeof(Box)))
 	needs_target(s, t)
 	writes(DRAWS(s, t))
 	gives(s->depth == before(s->depth))

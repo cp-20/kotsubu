@@ -147,6 +147,19 @@ PROMISE(
 
 /* ---- Rules ---- */
 
+/* Whether this text is somewhere in a value */
+static int
+contains(const Document *d, Range value, const char *asked, size_t n)
+PROMISE(needs(TREE(d) && n <= MOST_TEXT && object(asked, n)) writes())
+{
+	Text v = text_of(d, value);
+	for (; n && v.length - v.at >= n; v.at++)
+	LOOP(writes(v.at) keeps(READING(&v)) lessens(REST(&v)))
+		if (!memcmp(v.data + v.at, asked, n))
+			return 1;
+	return 0;
+}
+
 /* One of 32 bits for a class or an id */
 static uint32_t
 bit_of_name(const Document *d, Range r)
@@ -368,6 +381,7 @@ PROMISE(
 		Rule r = { .first = s->used, .declarations = declarations };
 		r.weight = read_selector(s, d, &selectors, &r.hint);
 		r.count = s->used - r.first;
+		r.sets = s->variables && contains(d, declarations, "--", 2);
 		if (!r.weight) {
 			s->count = count;
 			return;
@@ -442,6 +456,7 @@ int
 open_sheet(Sheet *s, const Document *d)
 {
 	*s = (Sheet) { 0 };
+	s->variables = is_mentioned(d, "var(", 4);
 	/* The first pass only counts. */
 	read_sheets(s, d);
 	if (!s->count)
@@ -520,22 +535,7 @@ PROMISE(needs(TREE(d) && object(left, sizeof(Work))) writes(*left))
 	return 0;
 }
 
-/* Whether this text is somewhere in a value, */
-static int
-contains(const Document *d, Range value, Range asked)
-PROMISE(needs(TREE(d)) writes())
-{
-	const Text a = text_of(d, asked);
-	Text v = text_of(d, value);
-	const size_t n = a.length - a.at;
-	for (; n && v.length - v.at >= n; v.at++)
-	LOOP(writes(v.at) keeps(READING(&v)) lessens(REST(&v)))
-		if (!memcmp(v.data + v.at, a.data + a.at, n))
-			return 1;
-	return 0;
-}
-
-/* or is one of its words */
+/* Whether this is one of the words in a value */
 static int
 has_term(const Document *d, Range value, Range asked)
 PROMISE(needs(TREE(d)) writes())
@@ -572,7 +572,7 @@ PROMISE(needs(TREE(d) && object(left, sizeof(Work))) writes(*left))
 	case ENDS:
 		return n && length >= n && same_range(d, (Range) { v.length - n, n }, asked);
 	case CONTAINS:
-		return contains(d, value, asked);
+		return contains(d, value, a.data + a.at, n);
 	default:
 		return 0;
 	}
@@ -659,6 +659,172 @@ PROMISE(needs(SHEET(s) && TREE(d) && rule < s->most_rules && object(left, sizeof
 		}
 	}
 	return 1;
+}
+
+/* ---- Variables ---- */
+
+/* An element, and what its variables depend on */
+typedef struct {
+	const Sheet *sheet;
+	uint32_t number;
+	const Scope *scope;
+	Work *left;
+} Where;
+
+/* Variables can have others in them. */
+enum { MOST_INSIDE = 16 };
+
+/* Find what declarations say about a variable. Returns whether they do. The
+ * last one wins, or the last important one. */
+static int
+find_declared(const Document *d, Range declarations, Range name, uint32_t weight, Range *value, uint32_t *best, Work *left)
+{
+	Text t = text_of(d, declarations);
+	Range other, v;
+	int important, found = 0;
+	while (spend(left, PRICE_DECLARATION) && read_declaration(&t, &other, &v, &important))
+	LOOP(writes(t.at, other, v, important, found, *value, *best, *left) keeps(READING(&t)) lessens(REST(&t)))
+	{
+		const uint32_t w = weight | (important ? IMPORTANT : 0);
+		if (w < *best || !same_range(d, other, name))
+			continue;
+		*value = v;
+		*best = w;
+		found = 1;
+	}
+	return found;
+}
+
+/* The same for everything that counts for one element, but not for those
+ * around it */
+static int
+find_own(const Where *p, const Document *d, Range name, Range *value)
+{
+	const Sheet *const s = p->sheet;
+	const Node *const n = node_at(d, p->number);
+	const Attribute *const style = find_attribute(d, n, A_STYLE);
+	uint32_t best = 0;
+	int found = 0;
+	spend(p->left, PRICE_NODE + (uint64_t) PRICE_RULE * s->count);
+	for (uint32_t i = 0; i < s->count && i < s->most_rules && *p->left; i++)
+	LOOP(writes(i, found, best, *value, *p->left) keeps(i <= s->most_rules) lessens(s->most_rules - i))
+	{
+		const Rule *const r = &s->rules[i];
+		if (r->sets && rule_matches(s, d, i, p->number, p->left) && spend(p->left, (uint64_t) PRICE_CHARACTER * r->declarations.length))
+			found |= find_declared(d, r->declarations, name, r->weight, value, &best, p->left);
+	}
+	if (style && spend(p->left, (uint64_t) PRICE_CHARACTER * style->value.length))
+		found |= find_declared(d, style->value, name, OF_ELEMENT, value, &best, p->left);
+	return found;
+}
+
+/* Find a variable, and the closest element around this one that sets it. */
+static int
+find_variable(Where *p, const Document *d, Range name, Range *value)
+{
+	while (p->number && *p->left)
+	LOOP(writes(*p, *value, *p->left) keeps(1) lessens(*p->left))
+	{
+		if (find_own(p, d, name, value)) {
+			if (keyword_is(d, *value, "initial"))
+				return 0;
+			if (!(keyword_is(d, *value, "inherit") || keyword_is(d, *value, "unset") || keyword_is(d, *value, "revert")))
+				return 1;
+		}
+		if (p->scope && p->scope->link == p->number) {
+			p->number = p->scope->use;
+			p->scope = p->scope->outside;
+		} else {
+			p->number = outer_node(d, p->number);
+		}
+	}
+	return 0;
+}
+
+/* Put a text behind the others. Without room for it, no work is left. */
+static void
+add_value(Document *d, const char *text, size_t n, Work *left)
+{
+	if (n > d->most_text - d->length || !spend(left, n)) {
+		*left = 0;
+		return;
+	}
+	memcpy(d->text + d->length, text, n);
+	d->length += (uint32_t) n;
+}
+
+/* Put a value behind the others, with what its variables stand for. Returns 0
+ * if one of them has no value. */
+static int
+add_replaced(const Where *p, Document *d, Range value, int inside)
+{
+	Text t = text_of(d, value);
+	int last = 0;
+	if (inside > MOST_INSIDE)
+		return 0;
+	while (next_of(&t) >= 0 && *p->left)
+	LOOP(writes(t.at, last, d->length, whole(d->text), *p->left) keeps(READING(&t)) lessens(REST(&t)))
+	{
+		const size_t at = t.at;
+		const int c = next_of(&t), whole_name = !(is_letter(last) || is_digit(last) || last == '-' || last == '_');
+		last = c;
+		if (!whole_name || !SKIP_WORD(&t, "var(")) {
+			if (c == '"' || c == '\'')
+				skip_token(&t);
+			else
+				t.at++;
+			add_value(d, t.data + at, t.at - at, p->left);
+			continue;
+		}
+		skip_spaces(&t);
+		const Range name = read_word(&t);
+		skip_spaces(&t);
+		const int other = skip(&t, ',');
+		const size_t from = t.at;
+		while (next_of(&t) >= 0 && next_of(&t) != ')')
+		LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
+			skip_token(&t);
+		const Range instead = rest_of((Text) { t.data, from, t.at });
+		skip(&t, ')');
+		const uint32_t length = d->length;
+		Where place = *p;
+		Range found;
+		if (find_variable(&place, d, name, &found) && add_replaced(&place, d, found, inside + 1))
+			continue;
+		d->length = length;
+		if (!other || !add_replaced(p, d, instead, inside + 1))
+			return 0;
+	}
+	return *p->left > 0;
+}
+
+/* A value without variables. If there is none, the property isn't set at all,
+ * and no other value takes its place. */
+static Range
+without_variables(const Where *p, const Document *document, int name, Range value)
+{
+	if (!p->sheet->variables || !contains(document, value, "var(", 4))
+		return value;
+	/* Nothing changes but the text behind everything else. */
+	Document *const d = (Document *) document;
+	const uint32_t at = d->length;
+	d->made = d->made ? d->made : at;
+	const int found = add_replaced(p, d, value, 0);
+	Range made = rest_of(text_of(d, (Range) { at, d->length - at }));
+	if (!found || !made.length || !spend(p->left, (uint64_t) PRICE_CHARACTER * made.length) || !is_valid(d, name, made)) {
+		d->length = at;
+		add_value(d, "unset", 5, p->left);
+		made = (Range) { at, d->length - at };
+	}
+	/* Most elements have the same values as others. */
+	const char *const text = d->text + made.at;
+	for (uint32_t i = d->made; i + made.length <= at && spend(p->left, PRICE_PLACE); i++)
+	LOOP(writes(i, *p->left) keeps(i >= d->made) lessens(at - i))
+		if (!memcmp(d->text + i, text, made.length)) {
+			d->length = at;
+			return (Range) { i, made.length };
+		}
+	return made;
 }
 
 /* ---- Properties ---- */
@@ -785,7 +951,7 @@ PROMISE(needs(TREE(d)) writes())
 }
 
 static void
-give_declarations(const Document *d, Properties *p, Range declarations, uint32_t weight, Work *left)
+give_declarations(const Document *d, Properties *p, const Where *place, Range declarations, uint32_t weight, Work *left)
 PROMISE(
 	needs(DOCUMENT(d) && object(p, sizeof(Properties)) && PROPERTIES(p) && object(left, sizeof(Work)))
 	writes(*p, *left)
@@ -804,15 +970,16 @@ PROMISE(
 	{
 		const int known = property_named(d, name);
 		const uint32_t w = weight | (important ? IMPORTANT : 0);
-		if (!value.length)
+		if (!value.length || !(attribute_holds(known) & PROPERTY))
 			continue;
+		value = without_variables(place, d, known, value);
 		if (known == A_MARKER) {
 			give(d, p, A_MARKER_START, value, w);
 			give(d, p, A_MARKER_MID, value, w);
 			give(d, p, A_MARKER_END, value, w);
 		} else if (known == A_FONT) {
 			give_font(d, p, value, w);
-		} else if (attribute_holds(known) & PROPERTY) {
+		} else {
 			give(d, p, known, value, w);
 		}
 	}
@@ -821,7 +988,7 @@ PROMISE(
 /* Take the attributes of an element. Returns the bits of its id and classes,
  * and its own declarations. */
 static uint32_t
-give_attributes(const Document *d, Properties *p, const Node *n, Range *style, Work *left)
+give_attributes(const Document *d, Properties *p, const Where *place, const Node *n, Range *style, Work *left)
 PROMISE(
 	needs(DOCUMENT(d) && object(p, sizeof(Properties)) && PROPERTIES(p) && NODE(d, n) && object(style, sizeof(Range)))
 	needs(object(left, sizeof(Work)))
@@ -844,27 +1011,28 @@ PROMISE(
 		else if (a->name == A_CLASS)
 			bits |= bits_of_names(d, a->value);
 		else if (holds & PROPERTY && !(holds & SHEET) && a->value.length)
-			give(d, p, a->name, a->value, 0);
+			give(d, p, a->name, without_variables(place, d, a->name, a->value), 0);
 	}
 	return bits;
 }
 
 void
-find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *p, Work *left)
+find_properties(const Sheet *s, const Document *d, uint32_t number, const Scope *scope, Properties *p, Work *left)
 {
+	const Where place = { s, number, scope, left };
 	const Node *n = node_at(d, number);
 	p->count = 0;
 	if (n->kind <= E_WORDS)
 		return;
 	Range style = { 0 };
-	const uint32_t bits = give_attributes(d, p, n, &style, left);
+	const uint32_t bits = give_attributes(d, p, &place, n, &style, left);
 	spend(left, (uint64_t) PRICE_RULE * s->count);
 	for (uint32_t i = 0; i < s->count && i < s->most_rules && *left; i++)
 	LOOP(writes(i, *p, *left) keeps(i <= s->most_rules && PROPERTIES(p)) lessens(s->most_rules - i))
 	{
 		const Rule *r = &s->rules[i];
 		if (!(r->hint & ~bits) && rule_matches(s, d, i, number, left) && spend(left, PRICE_ATTRIBUTE + (uint64_t) PRICE_CHARACTER * r->declarations.length))
-			give_declarations(d, p, r->declarations, r->weight, left);
+			give_declarations(d, p, &place, r->declarations, r->weight, left);
 	}
-	give_declarations(d, p, style, OF_ELEMENT, left);
+	give_declarations(d, p, &place, style, OF_ELEMENT, left);
 }

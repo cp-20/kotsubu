@@ -17,6 +17,7 @@ typedef struct {
 	Range declarations;
 	uint32_t weight;            /* A larger one wins. */
 	uint32_t hint;              /* The element has to have these bits. */
+	int sets;                   /* whether it can set variables */
 } Rule;
 
 typedef struct {
@@ -24,7 +25,15 @@ typedef struct {
 	Part *parts;
 	uint32_t count, used;           /* how many rules and parts there are, */
 	uint32_t most_rules, most_used; /* and how many fit */
+	int variables;                  /* whether any value has a variable */
 } Sheet;
+
+/* A use element, and the one that it stands for. Variables in there come from
+ * around the use element. */
+typedef struct Scope {
+	uint32_t use, link;
+	const struct Scope *outside;
+} Scope;
 
 /* What a proof has to know about it. Rules can say anything about their parts,
  * so rule_matches() checks that. */
@@ -70,11 +79,12 @@ PROMISE(
 	writes(*s, heap)
 	frees(s->rules, s->parts)
 );
-/* This takes some of the work that is `left`. */
-void find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *p, Work *left)
+/* This takes some of the work that is `left`. Values with variables are added
+ * to the text of the document. */
+void find_properties(const Sheet *s, const Document *d, uint32_t number, const Scope *scope, Properties *p, Work *left)
 PROMISE(
 	needs(SHEET(s) && DOCUMENT(d) && object(p, sizeof(Properties)) && object(left, sizeof(Work)))
-	writes(*p, *left)
+	writes(*p, *left, d->length, d->made, whole(d->text))
 	gives(PROPERTIES(p))
 );
 /* Whether a property can have such a value. This one is in style.c. */

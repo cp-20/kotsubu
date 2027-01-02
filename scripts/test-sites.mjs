@@ -1,5 +1,5 @@
-// Websites of Astro, vinext and OpenNext with the packed Kotsubu. They need a few hundred packages of others, so this isn't a part of `npm test`.
-// node scripts/test-sites.mjs [--newest] [astro-oldest|astro|vinext|opennext]...
+// Websites of Astro, vinext and OpenNext, and the cards of docs/cards.md, with the packed Kotsubu. They need a few hundred packages of others, so this isn't a part of `npm test`.
+// node scripts/test-sites.mjs [--newest] [astro-oldest|astro|vinext|opennext|cards]...
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { metadata } from "kotsubu";
+import sharp from "sharp";
 
 /** Nothing newer than this gets installed, also not what these packages need. So only changes in this repository can break these tests. --newest takes whatever there is now. */
 const day = "2027-01-02", next = { next: "16.5.3", react: "19.3.1", "react-dom": "19.3.1" };
@@ -17,6 +18,7 @@ const packages = {
     astro: { astro: "7.5.8", "@astrojs/cloudflare": "15.0.1", "@astrojs/node": "11.2.3", cf: "1.4.0" },
     vinext: { ...next, vinext: "1.4.9", "react-server-dom-webpack": "19.3.1", "@vitejs/plugin-react": "6.4.0", "@vitejs/plugin-rsc": "0.5.41", vite: "8.4.6", "@cloudflare/vite-plugin": "2.2.3", cf: "1.4.0" },
     opennext: { ...next, "@opennextjs/cloudflare": "1.21.2", wrangler: "4.177.0" },
+    cards: { satori: "0.67.2", "@fontsource/inter": "5.3.2", "@twemoji/svg": "15.0.0", wrangler: "4.177.0" },
 };
 // Some of these programs work in another way if they see that an agent has started them.
 const env = Object.fromEntries(Object.entries({ ...process.env, CI: "1", ASTRO_TELEMETRY_DISABLED: "1", NEXT_TELEMETRY_DISABLED: "1", WRANGLER_SEND_METRICS: "false" }).filter(([name]) => !/^(?:AI_AGENT|CLAUDE)/.test(name)));
@@ -118,6 +120,26 @@ const checks = {
             assert.equal((await ask("/_next/image?url=%2Fphoto.jpg&w=384&q=75")).status, 401);
         }, "/photo.jpg");
     },
+    async cards(cwd) {
+        for (const command of [["node", "server.js"], ["npx", "wrangler", "dev", "--port", "PORT", "--inspector-port", String(await free())]])
+            await running(cwd, {}, command, async ask => {
+                const [hello, smaller] = [await ask("/cards/hello.png"), await ask("/cards/smaller.png")];
+                for (const one of [hello, smaller]) {
+                    assert(one.status === 200 && !one.failed, `${one.status} ${one.failed}`);
+                    const { format, width, height } = await metadata(one.data);
+                    assert.deepEqual([one.type, format, width, height], ["image/png", "png", 1200, 630]);
+                    // There is a title on it: without one, both would be the same.
+                    assert(one.data.length > 9000, `${one.data.length} bytes`);
+                }
+                assert(!hello.data.equals(smaller.data));
+                // The hand of server.js is an SVG file inside of that of Satori, and nothing else on the card has its color.
+                if (command[0] === "node") {
+                    const pixels = await sharp(hello.data).removeAlpha().raw().toBuffer();
+                    assert(Array.from({ length: pixels.length / 3 }, (_, i) => pixels.readUIntBE(3 * i, 3)).filter(color => color === 0xffdc5d).length > 500, "The emoji is missing.");
+                }
+                assert.equal((await ask("/cards/nobody.png")).status, 404);
+            }, "/cards/nobody.png");
+    },
     async opennext(cwd) {
         build(cwd, {}, "opennextjs-cloudflare", "build");
         const server = join(cwd, ".open-next/server-functions/default/handler.mjs");
@@ -130,7 +152,7 @@ const newest = process.argv.includes("--newest"), names = process.argv.slice(2).
 for (const name of names.length ? names : Object.keys(packages)) {
     assert(packages[name], `${name} is none of ${Object.keys(packages).join(", ")}.`);
     const kind = name.split("-")[0], cwd = join(root, name), start = Date.now();
-    cpSync(`test/sites/${kind}`, cwd, { recursive: true });
+    cpSync(kind === "cards" ? "examples/cards" : `test/sites/${kind}`, cwd, { recursive: true });
     if (existsSync(join(cwd, "app"))) for (const to of ["app/photo.jpg", "public/photo.jpg"]) cpSync(photo, join(cwd, to));
     writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "my-site", private: true, type: "module", scripts: { build: "next build" }, dependencies: { ...newest ? Object.fromEntries(Object.keys(packages[name]).map(one => [one, "latest"])) : packages[name], kotsubu: "file:../" + pack } }));
     execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", ...newest ? [] : ["--before", day]], { cwd, env, stdio: ["ignore", "ignore", "inherit"] });

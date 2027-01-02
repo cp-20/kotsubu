@@ -9,7 +9,7 @@ import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { measureMovie, nativeFrame, nativeMovie } from "./sequence.mjs";
 import { upTo } from "./frame.mjs";
-import { Source, several } from "./input.mjs";
+import { Source, gone, several } from "./input.mjs";
 
 // With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
 // `quickly` takes 1.5 ms and at most 2.6, and up to `alone`, where nothing else happens, at most 5.
@@ -60,6 +60,8 @@ export function createOptimizer(m, writes, { steps = {} } = {}) {
                 const { data, kind } = await run(["core"], ({ core }) => belowAvif(core, raw, p, size));
                 if (data?.length) output = { ...output, data, kind };
             }
+            // Another attempt could still need them, but only without a file.
+            if (output.data?.length) gone(raw.data);
         }
         return output;
     }

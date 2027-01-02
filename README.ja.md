@@ -82,6 +82,10 @@ Astroは、`integrations: [kotsubu()]` の1行で、`<Image>` と `<Picture>` �
 
 `next/image` は、vinextなら2行、OpenNextなら小さなファイル1つで使えます。ほかの環境では、数行のRouteを足します。[Next.jsでの使い方](docs/next.md) (英語)
 
+### SNS用のカード
+
+[Satori](https://github.com/vercel/satori)と組み合わせると、題とレイアウトから1200 × 630ピクセルのPNGを作れます。[Workerの全部のコードと、Node.jsの例](https://github.com/cp-20/kotsubu/blob/main/docs/cards.md)
+
 ### Webページの中で
 
 ```js
@@ -189,8 +193,8 @@ export default {
 
 | インポート | 読み込み | 書き出し | Workerの大きさ (gzip後) |
 | --- | --- | --- | ---: |
-| `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 596 KB |
-| `kotsubu` | liteの対応形式とAVIF | liteの対応形式とAVIF | 905 KB |
+| `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 600 KB |
+| `kotsubu` | liteの対応形式とAVIF | liteの対応形式とAVIF | 910 KB |
 | `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 313 KB (JPEGとPNGからWebPの場合) |
 
 変換した結果は、どれを使っても同じファイルになります。BMPはどれでも読み込めます。GIF、PNG、WebPはアニメーションにも対応しています。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。

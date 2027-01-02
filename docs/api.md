@@ -430,9 +430,17 @@ const { convert } = new Kotsubu(node());
 - **Your own thread stays free,** for example for other requests.
 - Each picture takes as long as before, but several of them can be converted at the same time.
 
-There are up to four threads, and one less than the computer has CPUs. They start when somebody needs them, and end after 10 seconds without work, or 30 in a browser. Each of them takes about
-14 MB in Node.js, and more while it works.
-If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. [For requests, there are more threads](serve.md#nodejs-bun-and-deno).
+They start when somebody needs them, and end after 10 seconds without work, or 30 in a browser:
+
+- **In Node.js, Bun and Deno, there is at most one less than the computer has CPUs.** If there is little memory, or a container may only use a part of it, there
+  are fewer: one for each 128 MB, after 256 MB for everything else, but up to four in any case. The first four start at once. A further one starts each time that there has been more work than threads for 200 ms, because for a
+  few pictures, more threads would take longer.
+- **In a browser, there are up to four.**
+- **Each thread takes 30 to 60 MB once it has made some pictures,** and up to 100 MB with large photos that become large AVIF files. The bytes that you pass stay with you. The thread has a copy,
+  and lets go of it as soon as the picture is ready.
+
+If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. [Requests have threads of their own](serve.md#nodejs-bun-and-deno), because
+visitors would have to wait for long conversions otherwise.
 
 ### In web pages
 
@@ -476,13 +484,13 @@ With a provider, that's `new Kotsubu(cloudflare(), { formats: [jpeg, png, webp] 
 
 | Part | After gzip | Also needs |
 | --- | ---: | --- |
-| `kotsubu/custom`, always there, reads BMP files | 105 KB | |
+| `kotsubu/custom`, always there, reads BMP files | 106 KB | |
 | `kotsubu/read/jpeg` | 55 KB | |
 | `kotsubu/read/png`, with animated PNG files | 25 KB | |
 | `kotsubu/read/gif` | 25 KB | |
 | `kotsubu/read/webp` | 45 KB | |
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
-| `kotsubu/read/svg` | 115 KB | The readers for pictures inside of a drawing |
+| `kotsubu/read/svg` | 119 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
 | `kotsubu/write/webp` | 125 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |
@@ -827,14 +835,24 @@ These kinds of files are not supported, among others:
 
 Kotsubu draws the static parts of SVG 1.1 and some of SVG 2: shapes, text,
 gradients, patterns, clips, masks, markers, filters, style sheets, and PNG, JPEG,
-GIF and WebP files that are embedded as data URLs.
+GIF, WebP and other SVG files that are embedded as data URLs.
 
 - All text gets the same built-in font, Abel. If a visible text has a letter
   that this font doesn't have, `convert` fails with `UNSUPPORTED_FORMAT`, and
   `optimize` can only return a vector.
-- Nothing is loaded from other files. Scripts, animations of the drawing,
-  `foreignObject` and SVG files inside of SVG files are left out, also in an
-  optimized SVG.
+- Nothing is loaded from other files. Scripts and animations of the drawing are
+  left out, also in an optimized SVG.
+- Text in HTML (`foreignObject`) can't be drawn. If it's visible and no other text is
+  in its place, `convert` fails with `UNSUPPORTED_FORMAT`. `optimize` then returns the
+  original, or fails in the same way if that has scripts or loads other files.
+  `images.fetch()` sends the original. Mermaid writes such text up to version 12.
+  With the option `htmlLabels: false`, it's plain text. In Mermaid 10, it is
+  `flowchart: { htmlLabels: false }`.
+- Also not drawn: `@media` and `@supports`, `vector-effect`, sizes and places in a
+  style sheet, such as `width`, `calc(1px + 1em)`, and new ways to write a color, such as `oklch(0.7 0.1 200)`.
+- An SVG file that is embedded, such as a logo, is drawn as sharp as the rest. In an
+  optimized SVG, it is cleaned in the same way. Another SVG file inside of that one
+  is left out.
 - An animated GIF, PNG or WebP file that is embedded stays an animation in an
   optimized SVG, so it can still move in a browser. Pixels show its first frame.
   `optimize()` may choose pixels, which don't move, unless you ask for

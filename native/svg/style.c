@@ -731,11 +731,11 @@ void
 find_style(const Sheet *sheet, const Document *d, uint32_t number, const Style *parent, Style *s, Work *left)
 {
 	Properties p;
-	find_properties(sheet, d, number, &p, left);
+	find_properties(sheet, d, number, parent->all.scope, &p, left);
 	*s = initial_style;
 	s->all = parent->all;
 	const Node *n = node_at(d, number);
-	s->overflows = !(n->kind == E_SYMBOL || n->kind == E_MARKER || n->kind == E_PATTERN || n->kind == E_IMAGE ||
+	s->overflows = !(n->kind == E_SYMBOL || n->kind == E_MARKER || n->kind == E_PATTERN || n->kind == E_IMAGE || n->kind == E_FOREIGN_OBJECT ||
 		(n->kind == E_SVG && n->parent));
 	/* Others depend on the color and the size of the font. */
 	set_given(d, &p, 1, parent, s);

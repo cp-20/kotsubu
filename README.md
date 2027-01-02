@@ -88,6 +88,10 @@ One line gives the files of `<Image>` and `<Picture>` in Astro to Kotsubu, while
 `next/image` needs two lines with vinext, and a small file with OpenNext. Other servers need a route of a few lines.
 [Next.js](https://github.com/cp-20/kotsubu/blob/main/docs/next.md)
 
+### Cards for social networks
+
+With [Satori](https://github.com/vercel/satori), a title and a layout become a PNG file of 1200 × 630 pixels: [the whole Worker, and the same in Node.js](https://github.com/cp-20/kotsubu/blob/main/docs/cards.md).
+
 ### In a web page
 
 ```js
@@ -224,8 +228,8 @@ there, and runs on the request thread. Large images and long animations can exce
 
 | Import | Reads | Writes | Worker, after gzip |
 | --- | --- | --- | ---: |
-| `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller | 596 KB |
-| `kotsubu` | Everything in lite plus AVIF | Everything in lite plus AVIF | 905 KB |
+| `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller | 600 KB |
+| `kotsubu` | Everything in lite plus AVIF | Everything in lite plus AVIF | 910 KB |
 | `kotsubu/custom` | The formats that you choose | The formats that you choose | 313 KB for JPEG and PNG to WebP |
 
 All of them make the same files, and also read BMP. None reads HEIC: [what to do with photos of iPhones](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#heic-photos). GIF, PNG and WebP input can be animated. Format

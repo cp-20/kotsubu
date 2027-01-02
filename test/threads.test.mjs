@@ -14,12 +14,14 @@ import { opening, stepsOf } from "../dist/engine/steps.mjs";
 import all from "../dist/parts/node/all.mjs";
 import { nameOf } from "../dist/serve/formats.mjs";
 import { node } from "../dist/nodejs.mjs";
-import { visitors } from "../dist/providers/node/provider.mjs";
+import { packed, unpacked } from "../dist/providers/node/bytes.mjs";
+import { threads, visitors } from "../dist/providers/node/provider.mjs";
 import { png } from "./inputs.mjs";
 
 const noise = await sharp({ create: { width: 300, height: 200, channels: 3, background: "#456", noise: { type: "gaussian", mean: 100, sigma: 40 } } }).png().toBuffer();
 // Photos with 2.2 megapixels
 const camera = sharp({ create: { width: 1526, height: 1434, channels: 3, background: "#9ab", noise: { type: "gaussian", mean: 120, sigma: 9 } } }), photo = await camera.clone().jpeg().toBuffer(), turned = await camera.clone().withMetadata({ orientation: 6 }).jpeg().toBuffer();
+const bytes = n => Uint8Array.from({ length: n }, (_, i) => i * 7 >> 2);
 const threaded = new plain.Kotsubu(node());
 const outcome = async (api, operation, input, options) => { try { return await api[operation](input, options); } catch (error) { return [error.name, error.code, error.message]; } };
 
@@ -158,9 +160,9 @@ test("threads that end", async () => {
         let here = true, left = random(2) ? Infinity : random(30);
         const answer = (...all) => setImmediate(() => { if (here) message(structuredClone(all[0])); }), take = works(answer, create, all);
         return {
-            send: value => setImmediate(() => {
+            send: (value, moved) => setImmediate(() => {
                 if (!here) return;
-                if (left-- > 0) return take(value);
+                if (left-- > 0) return take(value, moved);
                 here = false;
                 ended++;
                 gone(new Error("an end"));
@@ -176,4 +178,160 @@ test("threads that end", async () => {
         }
     }
     assert(ended > 3 && made > 5 && lost > 0, `${ended} ends, ${made} results, ${lost} lost`);
+});
+
+test("how many threads there can be", () => {
+    const GB = 2 ** 30;
+    for (const [cpus, memory, right] of [[1, 64 * GB, 1], [2, 64 * GB, 1], [4, 64 * GB, 3], [8, 64 * GB, 7], [64, 64 * GB, 63], [64, 2 * GB, 14], [64, GB, 6], [64, GB / 4, 4], [4, GB / 4, 3], [64, 2 ** 64, 63], [64, Infinity, 63], [64, null, 4], [3, null, 2]])
+        assert.equal(threads(cpus, memory), right, `${cpus} CPUs, ${memory} bytes`);
+    const { constrainedMemory } = process, most = limit => { process.constrainedMemory = limit && (() => limit()); try { return threads(1e6); } finally { process.constrainedMemory = constrainedMemory; } };
+    assert.equal(most(() => 2 ** 30), 6);
+    // Without a limit, all of the computer counts.
+    for (const none of [0, 2 ** 64]) assert(most(() => none) >= 8 && most(() => none) < 999_999);
+    assert.equal(most(), 4);
+});
+
+// Threads that answer when somebody says so, and a clock that only moves here
+function slow(t, count) {
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    const busy = [], made = [], run = team(({ message }) => { const own = { sent: [], send: work => { if (work.head || !work.source) own.sent.push(work.input); busy.push({ work, done: () => message({ source: work.source, result: work.input }) }); }, hold() {}, end() {} }; made.push(own); return own; }, count);
+    return { run, busy, made, wait: ms => { now += ms; }, done: async n => { for (const one of busy.splice(0, n)) one.done(); await new Promise(setImmediate); } };
+}
+
+test("more than four threads only start if there is more work than threads for some time", async t => {
+    const { run, busy, made, wait, done } = slow(t, 9), jobs = n => Array.from({ length: n }, (_, i) => run({ input: i }));
+    const first = jobs(30);
+    assert.equal(made.length, 4);
+    wait(190); await done(1);
+    assert.equal(made.length, 4);
+    wait(20); await done(1);
+    assert.equal(made.length, 5);
+    wait(600); await done(2);
+    assert.deepEqual([made.length, busy.length], [8, 8]);
+    wait(10_000); await done(3);
+    assert.deepEqual([made.length, busy.length], [9, 9]);
+    while (busy.length) await done(5);
+    assert.deepEqual(await Promise.all(first), first.map((_, i) => i));
+});
+
+test("a visitor always finds a thread without a late job", async t => {
+    for (const count of [2, 3, 5, 8, 9, 16, 63]) {
+        const { run, busy, made, wait } = slow(t, count), names = () => busy.map(({ work }) => work.input);
+        for (let i = 0; i < 100; i++) run({ input: "late" }, { late: true });
+        assert.equal(busy.length, count >> 1);
+        // However long these take, they don't say that there is too much work for visitors.
+        wait(60_000);
+        run({ input: "visitor" });
+        assert(names().includes("visitor"), `${count} threads, ${made.length} of them started`);
+        // And so do three more at the same time, if there can be as many.
+        for (let i = 0; i < 3; i++) run({ input: "visitor" });
+        for (let i = 0; i < 6; i++) run({ input: "visitor" });
+        assert.equal(names().filter(name => name === "visitor").length, Math.min(4, count - (count >> 1)));
+        assert(made.length <= count);
+    }
+});
+
+test("a late job doesn't go to a thread whose picture is still coming, also if only four have started", async t => {
+    const { run, busy, made } = slow(t, 16), come = async () => { run.arriving({ input: "picture" }, await readInput(inParts(jpeg, 1000), { size: jpeg.length, opens })).catch(() => {}); await new Promise(go => setTimeout(go, 5)); };
+    for (let i = 0; i < 6; i++) await come();
+    assert.equal(made.length, 4);
+    for (let i = 0; i < 20; i++) run({ input: "late" }, { late: true });
+    const late = () => busy.filter(({ work }) => work.input === "late").length;
+    assert.deepEqual([made.length, late()], [12, 8]);
+    // Nobody gets one of those now, and there is room for a whole picture.
+    for (let i = 0; i < 6; i++) await come();
+    run({ input: "whole" });
+    assert.equal(busy.at(-1).work.input, "whole");
+    for (const own of made.slice(4, 12)) assert.deepEqual(own.sent, ["late"]);
+});
+
+test("the time begins again when no work waits", async t => {
+    const { run, busy, made, wait, done } = slow(t, 9), jobs = n => Array.from({ length: n }, (_, i) => run({ input: i }));
+    jobs(5); await done(1);
+    wait(5000);
+    jobs(4); await done(1);
+    assert.deepEqual([made.length, busy.length], [4, 4]);
+    wait(210); await done(1);
+    assert.equal(made.length, 5);
+});
+
+test("sources that are still coming also need more threads after a while", async t => {
+    const { run, made, wait } = slow(t, 9), come = async () => { run.arriving({}, await readInput(inParts(jpeg, 1000), { size: jpeg.length, opens })).catch(() => {}); await new Promise(go => setTimeout(go, 5)); };
+    for (let i = 0; i < 6; i++) await come();
+    assert.equal(made.length, 4);
+    wait(450); await come();
+    assert.equal(made.length, 5);
+});
+
+test("a thread lets go of a source as soon as there is a result", async () => {
+    const picture = new Uint8Array(png(40, 64)), bad = new Uint8Array(5000);
+    // A file that can't get smaller
+    let least = picture, next;
+    while ((next = new Uint8Array((await plain.optimize(least)).data)).length < least.length) least = next;
+    async function one(operation, source, { moved, ...options } = {}) {
+        const input = source.slice();
+        let result, error;
+        // A thread that gets the result has it, and a page that does the work itself as well.
+        const take = works((answer, gone) => { ({ result, code: error } = moved ? answer : structuredClone(answer, { transfer: gone })); }, create, all);
+        await take({ operation, input, options }, moved?.(input));
+        return { left: input.buffer.byteLength, data: result?.data, error, input };
+    }
+    for (const operation of ["convert", "optimize", "metadata", "placeholder"]) assert.equal((await one(operation, picture)).left, 0, operation);
+    const broken = await one("convert", bad);
+    assert.deepEqual([broken.left, broken.error], [0, "UNSUPPORTED_FORMAT"]);
+    const same = await one("optimize", least);
+    assert.deepEqual([same.left, same.data], [0, least]);
+    // Without a thread, only what nobody else has may go.
+    for (const operation of ["convert", "optimize", "metadata"]) for (const source of [picture, least]) {
+        const theirs = await one(operation, source, { moved: () => [] }), ours = await one(operation, source, { moved: input => [input.buffer] });
+        assert.deepEqual(theirs.input, source);
+        assert.deepEqual(ours.data, theirs.data);
+        assert.equal(ours.left, 0, operation);
+    }
+});
+
+test("a thread lets go of a source that came in pieces, if it needed all of it", async t => {
+    // No row of a progressive file is ready before its end.
+    const file = new Uint8Array(await camera.clone().jpeg({ progressive: true, quality: 100 }).toBuffer()), { transfer } = ArrayBuffer.prototype;
+    assert(file.length > 1 << 20, `${file.length} bytes don't come in pieces`);
+    let gone = 0, sent = 0;
+    t.mock.method(ArrayBuffer.prototype, "transfer", function (...length) { if (length[0] === 0) gone += this.byteLength; return transfer.apply(this, length); });
+    const { promise, resolve } = Promise.withResolvers(), take = works(answer => { if (answer.result || answer.code) resolve(answer); }, create, all), step = 100_000;
+    take({ source: 1, head: file.slice(0, step), size: file.length, options: { width: 100 } });
+    for (let at = sent = step; at < file.length; at = sent += step) take({ source: 1, piece: file.slice(at, at + step) });
+    take({ source: 1, piece: new Uint8Array(0) });
+    assert.deepEqual((await promise).result?.data, (await plain.convert(file, { width: 100 })).data);
+    assert(gone >= file.length, `${gone} of ${file.length} bytes`);
+});
+
+test("a result that is the source itself stays", async () => {
+    // Nothing in Kotsubu gives one now. A part of it gets a buffer of its own, as every part does.
+    for (const from of [0, 10]) for (const moved of [undefined, true]) {
+        const input = bytes(50);
+        let result;
+        await works(answer => { ({ result } = answer); }, () => ({ convert: async data => ({ data: data.subarray(from) }) }), all)({ input }, moved && [input.buffer]);
+        assert.deepEqual(result.data, bytes(50).subarray(from));
+        assert.equal(input.buffer.byteLength, from ? 0 : 50);
+    }
+});
+
+test("messages between threads have buffers, and no more than somebody needs", () => {
+    const pool = Buffer.from("0123456789"), large = new Uint8Array([1, 2, 3, 4]), mine = large.slice();
+    for (const [bytes, moved, size] of [[pool, [], 10], [large.subarray(1, 3), [], 2], [large, [], 4], [mine.subarray(1, 3), [mine.buffer], 4], [new Uint8Array(0), [], 0]])
+        for (const make of [data => ({ input: data }), data => ({ head: data, size: 3 }), data => ({ source: 1, piece: data }), data => ({ result: { data, width: 7 } })]) {
+            const message = make(bytes), sent = packed(message, moved), { buffer } = sent.input ?? sent.head ?? sent.piece ?? sent.result.data;
+            assert.equal(buffer.byteLength, size);
+            assert.deepEqual(unpacked(structuredClone(sent)), make(new Uint8Array(bytes)));
+            assert.deepEqual(message, make(bytes));
+        }
+    for (const message of [{ source: 3 }, { source: 3, piece: undefined }, { code: "LIMIT_EXCEEDED", message: "" }, { result: undefined }]) assert.deepEqual(unpacked(packed(message)), message);
+});
+
+test("nothing stays of the pixels for an AVIF file", async t => {
+    const { transfer } = ArrayBuffer.prototype;
+    let gone = 0;
+    t.mock.method(ArrayBuffer.prototype, "transfer", function (...length) { if (length[0] === 0) gone += this.byteLength; return transfer.apply(this, length); });
+    const { width, height } = await plain.convert(photo, { width: 900, format: "avif" });
+    assert(gone >= 1.5 * width * height, `${gone} bytes`);
 });

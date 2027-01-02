@@ -1,4 +1,4 @@
-/* PNG, JPEG, GIF and WebP files inside of an SVG file */
+/* PNG, JPEG, GIF, WebP and SVG files inside of an SVG file */
 #pragma once
 #include "document.h"
 #include "work.h"
@@ -8,6 +8,8 @@ typedef struct {
 	uint32_t at, length;        /* where its file is */
 	int width, height;          /* as it is shown */
 	uint32_t scans;             /* of a JPEG file, or 0 */
+	int drawing;                /* whether it is an SVG file, */
+	double wide, high;          /* and its size then, or 0 if it takes that of its place */
 } Embedded;
 
 /* All of them. They stay the same while something is drawn, apart from the
@@ -28,6 +30,25 @@ enum { MOST_USEFUL = 1 << 21 };
 #define PICTURES(p) ((p)->count <= MOST_TEXT && (p)->length <= MOST_TEXT && (p)->room >= 0 && (p)->room <= MOST_USEFUL && \
 	object((p)->all, sizeof(Embedded) * (p)->count) && object((p)->files, (p)->length) && \
 	object((p)->last, sizeof(uint32_t) * (p)->room))
+
+/* Clean the SVG files inside of a document in the same way as the document itself. Those inside of them are left out, like damaged ones. Returns an HTTP
+ * status, or 0. */
+int clean_drawings(Document *d, Work *left)
+PROMISE(
+	needs(DOCUMENT(d) && object(left, sizeof(Work)))
+	writes(*d, *left, whole(d->attributes), whole(d->nodes), heap)
+	frees(d->text)
+	gives(DOCUMENT(d))
+);
+/* Whether somebody would see text in HTML that can't be drawn. Returns -1 if that takes too much work or memory. This is in svg.c. */
+int shows_html(const Document *d, Work *left)
+PROMISE(needs(DOCUMENT(d) && object(left, sizeof(Work))) writes(*left, heap));
+/* The size of an SVG file, see Embedded. This is in svg.c. Returns whether it can be drawn. */
+int drawing_size(const uint8_t *file, size_t length, double *wide, double *high, Work *left)
+PROMISE(
+	needs(length <= MOST_TEXT && object(file, length) && object(wide, sizeof(double)) && object(high, sizeof(double)) && object(left, sizeof(Work)))
+	writes(*wide, *high, *left, heap)
+);
 
 /* Find the pictures of a document. document.c only leaves URLs that start with
  * "data:image/" or with "#". Returns whether there is enough memory. Call

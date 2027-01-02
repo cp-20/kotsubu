@@ -1,0 +1,8 @@
+{
+    "name": "cards",
+    "main": "worker.js",
+    "compatibility_date": "2026-12-01",
+    "rules": [{ "type": "Data", "globs": ["**/*.woff"] }],
+    "durable_objects": { "bindings": [{ "name": "CARDS", "class_name": "Cards" }] },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Images", "Cards"] }]
+}

@@ -47,6 +47,7 @@ typedef struct {
 		Length letter_spacing, word_spacing;
 		uint8_t anchor, baseline, vertical, kerning;
 		uint8_t decorated;      /* the lines along a text that this element or those around it have */
+		const Scope *scope;     /* the closest use element, or NULL */
 	} all;
 	/* Only for the element itself */
 	double opacity;

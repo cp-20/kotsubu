@@ -47,4 +47,6 @@ function start({ message, gone }) {
     return { send: (...all) => send ? send(...all) : waiting.push(all), hold() {}, end: () => worker?.terminate() };
 }
 
-export const { convert, optimize, metadata, placeholder, warmUp } = functions(start, () => navigator.hardwareConcurrency || 2, 30_000, comes);
+// Nobody can ask how much memory there is, and it's the computer of a visitor.
+const most = () => Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+export const { convert, optimize, metadata, placeholder, warmUp } = functions(start, most, 30_000, comes);
