@@ -2,8 +2,9 @@
 // frames are left to do. The result has the same bytes as if everything had been there from the start. What only the whole file tells is a guess until
 // then, see GifArrival in gif.c, and a wrong one makes the work begin again.
 import { MAX_INPUT_BYTES } from "../errors.mjs";
-import { LARGE } from "./arriving.mjs";
+import { arrival } from "./arriving.mjs";
 import { join } from "./core.mjs";
+import { LARGE } from "./input.mjs";
 import { boundsOf, qualityOf, room } from "./options.mjs";
 import { fewPixels, movieWays, staysWebp } from "./pick.mjs";
 import { movieWriter } from "./sequence.mjs";
@@ -18,15 +19,14 @@ const START = 1 / 4;
 const moving = p => p.moving ?? p;
 
 /** See steps.mjs. */
-export const gif = {
+export const gif = arrival({
+    least: LARGE,
     fits: p => p.frame === undefined && moving(p).format in ids,
     needs: p => moving(p).format === "avif" ? ["core", "avif"] : ["core"],
-    // Nobody waits long for a smaller file.
-    least: LARGE,
     // The module has the whole file, and a canvas of the same size as in the file.
     alone: true,
     start: ({ core, avif }, p, { size }) => arrivingGif(core, avif, moving(p), size),
-};
+});
 
 // `v` and `av` are instances of the common module and the one for AVIF. `size` is how long the file is, if somebody has said it.
 function arrivingGif(v, av, p, size) {

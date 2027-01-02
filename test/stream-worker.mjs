@@ -1,8 +1,9 @@
 // The Worker of streams.test.mjs: makes a stream of the kind in the path from the body, and reads it.
 import { optimize } from "./dist/lite-worker.mjs";
-import { follow } from "./dist/engine/arriving.mjs";
+import { arrival } from "./dist/engine/arriving.mjs";
 import { readInput } from "./dist/engine/input.mjs";
 
+const { follow, open } = arrival();
 const type = "bytes", PART = 7000, pause = ms => new Promise(f => setTimeout(f, ms));
 let reads = 0, arrives = false;
 const { readAtLeast } = ReadableStreamBYOBReader.prototype;
@@ -100,7 +101,7 @@ async function several(order, request) {
 // Take a stream piece by piece. `until`: after so many bytes, somebody needs all of them at once.
 async function collected(stream, { size, until = Infinity }) {
     let heads = 0;
-    const input = await readInput(stream, { size, opens: (head, sure) => sure >= 1 << 20 && (heads++, head.length && 32 << 20) });
+    const input = await readInput(stream, { size, opens: (head, sure) => sure >= 1 << 20 && (heads++, head.length > 0) && open });
     if (input instanceof Uint8Array) return { data: input, pieces: 0 };
     const pieces = [], all = () => { const data = new Uint8Array(pieces.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of pieces) { data.set(p, at); at += p.length; } return data; };
     let ends = 0;

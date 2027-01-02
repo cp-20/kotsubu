@@ -12,7 +12,7 @@ const LONGEST = 30_000;
  * `work` with the bytes of a body. Conversions come one after another, but bodies come all at once, and 30 photos of phones have 120 MB. So files that are read or
  * converted have at most `most` bytes together, by what they say, and the others wait before anybody reads them. Who doesn't say a size counts as 8 MiB.
  * One file above 8 MiB can need most of the 128 MB that Cloudflare gives, so only one of them is there at a time, next to the others. So is one that is
- * larger than it says. All with the same `large` wait for each other. With `opens`, `work` can also get an Arriving, see readInput(), and those don't wait here.
+ * larger than it says. All with the same `large` wait for each other. With `opens`, `work` can also get a Source, see readInput(), and those don't wait here.
  */
 export function inLine(work, { most = 2 * SURE_BYTES, opens, large = {} } = {}) {
     const waiting = [], line = [];

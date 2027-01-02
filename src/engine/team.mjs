@@ -92,5 +92,5 @@ export function functions(start, cpus, rest) {
         const own = mine || whole ? bytes : new Uint8Array(bytes);
         return all()({ operation, input: own, options }, { moved: mine || !whole ? [own.buffer] : [] });
     };
-    return { convert: run("convert"), optimize: run("optimize"), metadata: run("metadata"), warmUp: async options => { await all()({ operation: "warmUp", options }); } };
+    return { convert: run("convert"), optimize: run("optimize"), metadata: run("metadata"), placeholder: run("placeholder"), warmUp: async options => { await all()({ operation: "warmUp", options }); } };
 }

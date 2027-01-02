@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 const [file, count = 400, seed = 1] = process.argv.slice(2);
 process.env.SEED = seed;
-const { convert, convertComing } = await import("../../src/engine/core.mjs"), { choices } = await import("../../src/engine/options.mjs");
+const { convert } = await import("../../src/engine/core.mjs"), { jpeg } = await import("../../src/engine/arriving-jpeg.mjs"), { choices } = await import("../../src/engine/options.mjs");
 const { bytes, changed, exif, fixedFile, fixedPicture, random, randomFile, segment } = await import("./readers/writers/jpeg.mjs");
 
 const { default: create } = await import(pathToFileURL(file));
@@ -42,7 +42,7 @@ const same = (a, b) => { assert.equal(a.status ?? 0, b.status ?? 0); if (!a.stat
 
 /** Everything comes, unless it breaks off in the middle. */
 function comes(data, p, told, small) {
-    const list = pieces(data, small), machine = convertComing(v, { size: told ? data.length : 0, head: list[0] ?? data }, p);
+    const list = pieces(data, small), machine = jpeg.start({ core: v }, p, { size: told ? data.length : 0, head: list[0] ?? data });
     if (!machine) return { again: new Uint8Array(0) };
     let given = 0;
     try {

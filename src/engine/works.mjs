@@ -1,4 +1,5 @@
 // What the threads of team.mjs do. `send` answers, and the function that this returns takes what comes.
+import { createPlaceholder } from "./placeholder.mjs";
 import { sharing } from "./share.mjs";
 
 /** `make` makes instances of the module for HEIC files, and `create` an API that can share its photos. */
@@ -9,7 +10,7 @@ export function works(send, make, create) {
         waiting.set(++last, ready);
         send({ id: last, cell }, [cell.file.buffer]);
     }));
-    const api = create((...photo) => others ? share(...photo) : undefined);
+    const kotsubu = create((...photo) => others ? share(...photo) : undefined), api = { ...kotsubu, placeholder: createPlaceholder(kotsubu) };
     return async ({ id, cell, made, operation = "convert", input, options, others: free }) => {
         if (cell) {
             try { made = await decode(cell); } catch { /* The thread with the photo does it in the usual way. */ }

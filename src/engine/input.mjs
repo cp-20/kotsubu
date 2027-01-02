@@ -1,5 +1,12 @@
 import { MAX_INPUT_BYTES, SURE_BYTES, KotsubuError } from "../errors.mjs";
-import { Arriving, LARGE, LEAST, PIECE } from "./arriving.mjs";
+
+/** From this size on, it can pay to begin before everything is here. That depends on the format, and from LARGE on, nobody is asked again. */
+export const LEAST = 256 << 10, LARGE = 1 << 20;
+/** So many bytes come at once from a reader that fills a buffer. */
+export const PIECE = 64 << 10;
+
+/** What readInput() gives if not all bytes are here: an Arriving of arriving.mjs. Only parts that can begin early bring that file along. */
+export class Source {}
 
 // A different realm has its own constructors. The built-in getters still
 // recognize its bytes, and distinguish ArrayBuffer from shared memory.
@@ -33,7 +40,7 @@ function unknown() {
     throw new KotsubuError("INVALID_INPUT", "Expected a Uint8Array, ArrayBuffer, or readable byte stream.");
 }
 
-function checkLength(n, most = MAX_INPUT_BYTES) {
+export function checkLength(n, most = MAX_INPUT_BYTES) {
     if (n > most) throw new KotsubuError("LIMIT_EXCEEDED", `Input exceeds ${most % 2 ** 20 ? most + " bytes" : most / 2 ** 20 + " MiB"}.`);
     if (!n) throw new KotsubuError("INVALID_INPUT", "The input image is empty.");
 }
@@ -62,7 +69,7 @@ export function open(stream) {
 }
 
 /** The next bytes of a stream, or nothing at its end. `own` is a buffer for a reader that fills one. Its place in there says how many bytes it has already. */
-async function more(reader, own, used) {
+export async function more(reader, own, used) {
     if (own) {
         const { value, done } = await reader.readAtLeast(own.length - used, own.subarray(used));
         // The buffer has moved into the answer.
@@ -94,8 +101,8 @@ export function several() {
 }
 
 /** All bytes of a stream, of which the first `used` are in `bytes` already. If it's a large one, `opens` gets its start and how many bytes are
-    sure or promised, and says how many may come if somebody can begin with that, and otherwise nothing. */
-async function collect(reader, direct, bytes, used, { size = 0, turn, most, opens }) {
+ * sure or promised. If somebody can begin with that, it gives the function that makes a Source. */
+export async function collect(reader, direct, bytes, used, { size = 0, turn, most, opens }) {
     // More than somebody has said, or more than is sure
     const limit = size > 0 && size < SURE_BYTES ? size + 1 : SURE_BYTES;
     let goes = false;
@@ -123,10 +130,10 @@ async function collect(reader, direct, bytes, used, { size = 0, turn, most, open
         for (;;) {
             const sure = Math.max(used, size);
             if (opens && used && sure >= LEAST) {
-                const all = opens(bytes.subarray(0, used), sure);
-                if (all) {
+                const begin = opens(bytes.subarray(0, used), sure);
+                if (begin) {
                     goes = true;
-                    return new Arriving(reader, direct, bytes.subarray(0, used), { size, turn, most: all }, { more, collect, checkLength });
+                    return begin(reader, direct, bytes.subarray(0, used), { size, turn });
                 }
                 if (sure >= LARGE) opens = undefined;
                 if (size > SURE_BYTES) await large();
@@ -175,12 +182,12 @@ async function collect(reader, direct, bytes, used, { size = 0, turn, most, open
 }
 
 // `size` is what somebody has said about a stream. It doesn't have to be true. `turn` is called once before more than that or
-// more than SURE_BYTES are in memory, and the rest stays where it is until its promise is fulfilled. With `opens`, the result can be an
-// Arriving. Without it, a stream with more than `most` bytes is an error.
+// more than SURE_BYTES are in memory, and the rest stays where it is until its promise is fulfilled. With `opens`, the result can be a
+// Source. Without it, a stream with more than `most` bytes is an error.
 export function readInput(input, told) {
-    if (input instanceof Arriving) return input;
+    if (input instanceof Source) return input;
     if (isBytes(input)) {
-        checkLength(input.byteLength, input.byteLength > MAX_INPUT_BYTES && told?.opens?.(input, input.byteLength) || undefined);
+        checkLength(input.byteLength, input.byteLength > MAX_INPUT_BYTES ? told?.opens?.(input, input.byteLength)?.most : undefined);
         return input;
     }
     // Streams can come from another realm or from another implementation.

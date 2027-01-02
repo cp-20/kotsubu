@@ -1,5 +1,6 @@
 import { createAPI } from "../api.mjs";
 import { KotsubuError } from "../errors.mjs";
+import { stepsOf } from "./steps.mjs";
 
 /**
  * An API for some formats. Each part says what it `reads` or `writes`. If it has the name of a `module` for the pool, this is one
@@ -12,5 +13,5 @@ export function compose(parts, common, own, share) {
     return createAPI({
         core: common(all.filter(part => !part.module)),
         ...Object.fromEntries(all.filter(part => part.module).map(part => [part.module, own(part)])),
-    }, { reads: of("reads").add("bmp"), writes: of("writes"), share });
+    }, { reads: of("reads").add("bmp"), writes: of("writes"), share, steps: stepsOf(all) });
 }

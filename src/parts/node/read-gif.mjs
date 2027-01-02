@@ -1,1 +1,3 @@
-export default { reads: "gif", file: "read-gif" };
+import { gif } from "../../engine/arriving-gif.mjs";
+
+export default { reads: "gif", arrives: gif, file: "read-gif" };

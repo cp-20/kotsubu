@@ -1,5 +1,5 @@
 import { MAX_INPUT_BYTES, SURE_BYTES } from "../errors.mjs";
-import { CLEAN, DRAW, belowAvif, convert, convertLarge, convertSvg, repack } from "./core.mjs";
+import { CLEAN, DRAW, belowAvif, convert, convertSvg, repack } from "./core.mjs";
 import { readAvif, still, writeAvif } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { choices, optionIn, room } from "./options.mjs";
@@ -7,13 +7,9 @@ import { qualityFor, staysWebp } from "./pick.mjs";
 import { bounded, fitHeight, fitWidth, partSide } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
-import { placeholder, smallBounds } from "./placeholder.mjs";
 import { measureMovie, nativeFrame, nativeMovie } from "./sequence.mjs";
 import { upTo } from "./frame.mjs";
-import { Arriving, LARGE, LEAST, follow } from "./arriving.mjs";
-import { several } from "./input.mjs";
-import { inParts } from "./share.mjs";
-import { steps } from "./steps.mjs";
+import { Source, several } from "./input.mjs";
 
 // With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
 // `quickly` takes 1.5 ms and at most 2.6, and up to `alone`, where nothing else happens, at most 5.
@@ -22,9 +18,13 @@ const quickly = 70_000, alone = 90_000;
 const moves = new Set(["gif", "webp", "png"]);
 const [, fast, small] = choices.effort.keys(), always = choices.lossless.indexOf(true);
 
-export function createOptimizer(m, writes, share) {
+/** `steps` are those of steps.mjs. */
+export function createOptimizer(m, writes, { share, steps = {} } = {}) {
     // What measure() writes: the first of these takes the least time, and knows animations.
     const quickest = ["webp", "png", "jpeg", "avif"].find(format => writes.has(format));
+
+    // A file that only needs memory for a part of it at a time, or nothing if it needs the usual way
+    const inParts = (kind, module, bytes, p) => bytes.length >= steps[kind]?.least && !p.careful ? steps[kind].whole(module, bytes, p) : undefined;
 
     // `needed` says what an SVG file becomes.
     async function candidate(run, bytes, kind, p, needed) {
@@ -42,7 +42,7 @@ export function createOptimizer(m, writes, share) {
             // Other threads can help if this is one of several.
             const shared = p.careful ? undefined : await share?.(bytes, p, (heic, at) => run(["core"], ({ core }) => still(core, heic, at, p)));
             output = shared ?? await run(["core", "heic"], ({ core, heic }) => {
-                const got = bytes.length >= LEAST && !p.careful && inParts(heic, bytes, p);
+                const got = inParts(kind, heic, bytes, p);
                 if (!got) return readAvif(core, heic, bytes, p);
                 try { return got.make(core, p); } finally { got.end(); }
             });
@@ -51,7 +51,7 @@ export function createOptimizer(m, writes, share) {
         } else {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
-            output = await run(["core"], ({ core }) => (kind === "jpeg" && file.length >= LARGE && !p.careful && convertLarge(core, file, p)) || convert(core, file, kind, p));
+            output = await run(["core"], ({ core }) => (kind === "jpeg" && inParts(kind, core, file, p)) || convert(core, file, kind, p));
             if (output.status === 409 && movie)
                 output = await run(["core", "avif"], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
@@ -122,7 +122,7 @@ export function createOptimizer(m, writes, share) {
 
     // A source that is still coming, or nothing if only all of its bytes together are enough
     async function arriving(source, kind, p) {
-        const { needs, start, alone } = steps[kind], { size } = source, other = { again: new Uint8Array(0) }, output = await m.hold(needs(p), async (found, moves) => {
+        const { needs, start, alone, follow } = steps[kind], { size } = source, other = { again: new Uint8Array(0) }, output = await m.hold(needs(p), async (found, moves) => {
             const machine = start(found, p, source), got = machine ? await follow(source, machine, moves) : other;
             if (!got.make) return got;
             try {
@@ -135,8 +135,9 @@ export function createOptimizer(m, writes, share) {
         return output.again ? output : attempt((use, p) => written(use, output, p), p);
     }
 
-    async function run(bytes, kind, p, operation) {
-        if (bytes instanceof Arriving) {
+    /** `draws` is what placeholder.mjs does with a small picture. */
+    async function run(bytes, kind, p, operation, draws) {
+        if (bytes instanceof Source) {
             const result = await arriving(bytes, kind, p);
             if (!result.again) return result;
             bytes = await bytes.all(result.again);
@@ -146,14 +147,7 @@ export function createOptimizer(m, writes, share) {
         // One frame of an animation is another picture than the source, so that is never the result.
         const part = p.frame === undefined ? undefined : upTo(bytes, kind, p.frame);
         if (part) ({ bytes } = part), p = { ...p, part };
-        if (operation === "placeholder") {
-            // With the quality 100, pixels have a whole profile instead of numbers for their colors.
-            const small = { ...p, ...smallBounds(p), format: "rgba", quality: 80, pixels: true };
-            const result = await attempt((use, p) => candidate(use, bytes, kind, p, DRAW), small);
-            return result.status ? result : attempt(async use => ({
-                ...await use(["core"], ({ core }) => placeholder(core, result, p)), ...sizeOf(result.originalWidth, result.originalHeight, p),
-            }), p);
-        }
+        if (draws) return draws.make(small => attempt((use, p) => candidate(use, bytes, kind, p, DRAW), small), work => attempt(use => use(["core"], work), p), sizeOf, p);
         const minimize = operation === "optimize" && !part;
         const needed = !minimize ? DRAW : p.format === "svg" ? CLEAN : DRAW | CLEAN;
         // Without `formats`, all of them are fine.
@@ -194,7 +188,7 @@ export function createOptimizer(m, writes, share) {
         if (result.safe && shown("svg")) files.unshift(original);
         return files.length ? files.reduce(choose) : result;
     }
-    /** How many bytes such a file can have if its start is enough to begin with it, and otherwise nothing. Everything else compares the result with the source, which has to be there then. */
-    run.begins = (kind, p, operation, size) => operation === "convert" && size >= steps[kind]?.least && steps[kind].fits(p) ? steps[kind].most ?? MAX_INPUT_BYTES : undefined;
+    /** What opens such a file if its start is enough to begin with it. Everything else compares the result with the source, which has to be there then. */
+    run.opens = (kind, p, operation, size) => operation === "convert" && size >= steps[kind]?.least && steps[kind].fits(p) ? steps[kind].open : undefined;
     return run;
 }

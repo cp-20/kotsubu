@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convert } from "kotsubu";
-import { steps } from "../dist/engine/steps.mjs";
+import readGif from "../dist/parts/node/read-gif.mjs";
 
 const word = n => [n & 255, n >> 8];
 /** The indices as LZW data that never repeats anything: nine bits for each one */
@@ -75,8 +75,8 @@ const outcome = work => work.then(({ data, ...rest }) => ({ ...rest, data: Buffe
 
 // What somebody says about the size, and how each one ended: with a result, or with the usual way
 let told = 0;
-const ends = [], { start } = steps.gif;
-steps.gif.start = (found, p) => {
+const ends = [], step = readGif.arrives, { start } = step;
+step.start = (found, p) => {
     const machine = start(found, p, { size: told }), take = machine.take;
     return { ...machine, take: (...bytes) => { const result = take(...bytes); if (result) ends.push(result.again ? "again" : "done"); return result; } };
 };

@@ -45,7 +45,7 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
 }
 
 /** The same functions as in the other entry points, but the thread that calls them stays free, and photos of iPhones take a third of the time. */
-export const { convert, optimize, metadata, warmUp } = functions(start, availableParallelism, 10_000);
+export const { convert, optimize, metadata, placeholder, warmUp } = functions(start, availableParallelism, 10_000);
 
 /** A function for http.createServer() that answers as `handler` does, which gets a Request and gives a Response. */
 export const listener = handler => async (incoming, outgoing) => {

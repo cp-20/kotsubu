@@ -189,7 +189,7 @@ async function refusedTest(mode, { maker }) {
 /* ---- again ---- */
 
 async function againTest(mode, tools, seed) {
-    const dist = resolve(import.meta.dirname, "../../dist"), [{ createAPI }, { instantiate }, { factory }] = await Promise.all([...["api", "engine/instance"].map(name => pathToFileURL(join(dist, name + ".mjs"))), "../engine.mjs"].map(name => import(name)));
+    const dist = resolve(import.meta.dirname, "../../dist"), [{ createAPI }, { instantiate }, { early, factory }] = await Promise.all([...["api", "engine/instance"].map(name => pathToFileURL(join(dist, name + ".mjs"))), "../engine.mjs"].map(name => import(name)));
     const filled = mode === "filled", create = factory(filled ? new WebAssembly.Module(readFileSync(resolve(import.meta.dirname, "../../build/states/filled/raster.wasm"))) : undefined), numbers = { instances: 0, stopped: 0, filled: 0, lost: 0 };
     // The modules for AVIF and HEIC stay between conversions, too.
     const [write, read, heic] = ["avif-write", "avif-read", "heic"].map(name => new WebAssembly.Module(readFileSync(join(dist, `wasm/${name}.wasm`))));
@@ -198,7 +198,7 @@ async function againTest(mode, tools, seed) {
             api.loads++, api.instance = create();
             if (filled) api.instance._fill_with(byte);
             return api.instance;
-        } });
+        } }, early);
         return Object.assign(api, { loads: 0 });
     }
     const once = (api, { operation, options, file }) => api[operation](file, operation === "metadata" ? { ...options.width && { width: options.width }, ...options.height && { height: options.height } } : options).then(({ data, ...rest }) => ({ data: data && Buffer.from(data), rest: JSON.stringify(rest) }), ({ code, message }) => ({ rest: code ?? message }));

@@ -375,7 +375,8 @@ four of five pictures fit into the 10 ms of a free Worker, and photos with 12 me
 - **Transparent pictures don't hide what is behind them.** So remove the background when they are there: `onload="this.style.background = 'none'"`.
 - **No CSS filter is necessary.** Browsers draw smooth colors between the few pixels, and `filter: blur()` makes the edges pale.
 - **In Next.js,** use `<Image placeholder="blur" blurDataURL={dataURL}>`. It makes the picture even softer.
-- It needs [the writer for WebP](#choose-the-formats), so `kotsubu/avif` doesn't have it.
+- It needs [the writer for WebP](#choose-the-formats), so `kotsubu/avif` doesn't have it. With `kotsubu/custom`, `createPlaceholder(kotsubu)` makes this function from what `createKotsubu` returns.
+- Workers that don't import it don't contain it.
 - The colors of Display P3, as in photos of phones, become those of sRGB.
 
 Next to [plaiceholder](https://plaiceholder.co), which makes a PNG file with at most 10 × 10 pixels, this takes fewer characters and keeps the colors better. These are medians of 118 public pictures of all kinds.

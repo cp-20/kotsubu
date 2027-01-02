@@ -189,6 +189,9 @@ export default { fetch: async request => new Response((await convert(request.bod
     const names = build.parts.map(({ name }) => name.match(/(core|read-\w+|write-\w+)\.wasm$/)?.[1]).filter(Boolean);
     assert.deepEqual(names.sort(), ["core", "read-jpeg", "read-png", "write-webp"]);
     assert.equal(build.parts.length, 5);
+    // The same for JavaScript: what begins early with GIF and HEIC files belongs to their readers, and placeholder() to those who import it.
+    const script = readFileSync(build.modules[0].path, "utf8"), has = name => script.includes(name);
+    assert.deepEqual(["_coming_start", "_gif_arrives", "_share_open", "image/webp;base64"].map(has), [true, false, false, false]);
     t.diagnostic(`${build.gzip} bytes after gzip`);
     const app = worker(build);
     t.after(() => app.dispose());

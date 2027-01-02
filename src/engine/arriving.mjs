@@ -1,20 +1,15 @@
 // A large source that is still on its way. Whoever can read it from the start begins with the bytes that are there, and is done shortly after the last
 // one has come. Then nobody needs to have all of the file in memory, either.
 import { KotsubuError } from "../errors.mjs";
+import { PIECE, Source, checkLength, collect, more } from "./input.mjs";
 
-/** From this size on, it can pay to begin before everything is here. That depends on the format, and from LARGE on, nobody is asked again. */
-export const LEAST = 256 << 10, LARGE = 1 << 20;
-/** So many bytes come at once from a reader that fills a buffer. */
-export const PIECE = 64 << 10;
-
-export class Arriving {
-    #reader; #own; #input; #first; #turn; #most; #keeps = false; #kept; #used = 0; #ended = false;
-    /** Only for input.mjs. `head`: the first bytes. `size`: how many there are, or 0 if nobody has said it. It doesn't have to be true. `turn`: see readInput(). `most`: so many
-        bytes may come. */
-    constructor(reader, direct, head, { size, turn, most }, input) {
+class Arriving extends Source {
+    #reader; #own; #first; #turn; #most; #keeps = false; #kept; #used = 0; #ended = false;
+    /** Only for input.mjs. `head`: the first bytes. `size`: how many there are, or 0 if nobody has said it. It doesn't have to be true. `turn`: see readInput(). `most`: so many bytes may come. */
+    constructor(reader, direct, head, { size, turn }, most) {
+        super();
         this.#reader = reader;
         this.#own = direct ? new Uint8Array(PIECE) : undefined;
-        this.#input = input;
         this.#turn = turn;
         this.#most = most;
         this.#first = this.head = head;
@@ -30,7 +25,7 @@ export class Arriving {
             let bytes = this.#first;
             this.#first = this.head = undefined;
             while (!bytes?.length && !this.#ended) {
-                const { own, value, done } = await this.#input.more(this.#reader, this.#own, 0);
+                const { own, value, done } = await more(this.#reader, this.#own, 0);
                 this.#own = own;
                 this.#ended = done;
                 bytes = value;
@@ -40,7 +35,7 @@ export class Arriving {
                 return;
             }
             const at = this.#used;
-            this.#input.checkLength(this.#used += bytes.length, this.#most);
+            checkLength(this.#used += bytes.length, this.#most);
             if (this.#keeps) {
                 this.#kept ??= new Uint8Array(Math.max(this.size, this.#used));
                 if (this.#kept.length < this.#used) this.#kept = new Uint8Array(this.#kept.buffer.transfer(Math.max(this.#used, 2 * at)));
@@ -76,7 +71,7 @@ export class Arriving {
         if (this.#ended) this.#reader.releaseLock();
         else {
             // It grows from here on. Nobody else sees this buffer, neither the first one of collect() nor a copy.
-            bytes = await this.#input.collect(this.#reader, !!this.#own, new Uint8Array(bytes.buffer), used, { size: this.size, turn: this.#turn });
+            bytes = await collect(this.#reader, !!this.#own, new Uint8Array(bytes.buffer), used, { size: this.size, turn: this.#turn });
         }
         this.#kept = bytes;
         this.#used = bytes.length;
@@ -117,3 +112,6 @@ export async function follow(source, { take, end }, moves) {
         end?.();
     }
 }
+
+/** For the formats whose files become a picture while they come, as `arrives` of the part that reads them. See steps.mjs for what `all` has. */
+export const arrival = all => ({ ...all, follow, open: Object.assign((...start) => new Arriving(...start, all?.most), { most: all?.most }) });

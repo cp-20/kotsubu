@@ -4,7 +4,6 @@
 // - Every result is free again before the next one.
 // - Nobody uses an instance after an exception (modules.mjs lets go of it).
 // Everything else is checked there: numbers, files, and calls in another order.
-import { PIECE } from "./arriving.mjs";
 import { boundsOf, qualityOf } from "./options.mjs";
 
 // The last two leave it open, see pick.mjs.
@@ -12,7 +11,7 @@ const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, rgba: 4, avif: 5, au
 // The module for AVIF files gets pixels or planes, and writes the file.
 const names = ["webp", "png", "jpeg", "jpeg", "rgba", "rgba"];
 // Exact pixels can't come from planes.
-const targetOf = p => ids[p.format === "avif" && p.quality === 100 ? "rgba" : p.format];
+export const targetOf = p => ids[p.format === "avif" && p.quality === 100 ? "rgba" : p.format];
 
 // Join the pieces of an Output, whose words start at i. See output.h.
 export function join(v, i) {
@@ -60,45 +59,6 @@ export function convert(v, bytes, kind, p, raw) {
     return result(v, v._proxy_convert(ptr, size, ...boundsOf(p), qualityOf(p), target | p.ways,
          raw?.width ?? 0, raw?.height ?? 0, raw?.orientation ?? 1,
         raw?.frames > 1 ? 1 : 0, p.careful), p, bytes[0] === 0xff && bytes[1] === 0xd8);
-}
-
-/** The same for a JPEG file that is still coming, as a machine for follow() in arriving.mjs */
-export function convertComing(v, source, p) {
-    const target = targetOf(p);
-    if (target === undefined || !v._coming_start(source.size, source.head.length, ...boundsOf(p), qualityOf(p), target | p.ways)) return;
-    // Each piece costs a bit. So there are fewer if nobody waits for them.
-    const size = source.whole ? 4 * PIECE : PIECE;
-    return {
-        take(bytes, ended) {
-            for (let i = 0; i < bytes.length || ended; i += size) {
-                const part = bytes.subarray(i, i + size), last = ended && i + size >= bytes.length, at = v._coming_room(part.length);
-                if (at) v.HEAPU8.set(part, at);
-                const state = at ? v._coming_step(part.length, last) : 2;
-                if (state === 1) return result(v, v._coming_result(), p, true);
-                if (state === 2 && source.whole) return { again: source.whole };
-                if (state === 2) {
-                    const start = v._coming_bytes(), length = v._coming_length(), rest = at ? bytes.subarray(i + size) : bytes.subarray(i), all = new Uint8Array(length + rest.length);
-                    all.set(v.HEAPU8.subarray(start, start + length));
-                    all.set(rest, length);
-                    return { again: all };
-                }
-            }
-        },
-        end: () => v._coming_end(),
-    };
-}
-
-/** A large JPEG file that is all there. So the module only needs memory for a part of it at a time. Returns nothing if this file needs the usual way. */
-export function convertLarge(v, bytes, p) {
-    const machine = convertComing(v, { size: bytes.length, head: bytes, whole: bytes }, p);
-    if (!machine) return;
-    try {
-        const result = machine.take(bytes, false) ?? machine.take(new Uint8Array(0), true);
-        // The usual way says what is wrong.
-        return result.again || result.status ? undefined : result;
-    } finally {
-        machine.end();
-    }
 }
 
 // The size of an AVIF file is known now. A WebP file without losses is the result if it's shorter, or only a

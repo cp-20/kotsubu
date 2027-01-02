@@ -1,13 +1,15 @@
 // Sources that are read while they come: what src/engine/arriving.mjs promises to those who read them, and how instances are lent for that time
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { follow } from "../dist/engine/arriving.mjs";
+import { arrival } from "../dist/engine/arriving.mjs";
 import { counted, readInput, several } from "../dist/engine/input.mjs";
 import { modules } from "../dist/engine/modules.mjs";
+import all from "../dist/parts/node/all.mjs";
 import { MAX_INPUT_BYTES, convert, optimize } from "kotsubu";
 import sharp from "sharp";
 
-const file = Uint8Array.from({ length: 3 << 20 }, (_, i) => i * 7 % 251), opens = (_, size) => size >= 1 << 20 ? 32 << 20 : undefined;
+const { follow, open } = arrival(), file = Uint8Array.from({ length: 3 << 20 }, (_, i) => i * 7 % 251), opens = (_, size) => size >= 1 << 20 && open;
 /** A stream with pieces of this size, and what happened to it */
 function stream(size, { breaks = Infinity } = {}) {
     const seen = { given: 0, cancelled: undefined };
@@ -46,9 +48,25 @@ test("small files, other bytes and those that nobody can begin with come as befo
     assert(await readInput(small, { opens }) instanceof Uint8Array);
     assert.equal(await readInput(file, { opens }), file);
     let asked = 0;
-    const data = await readInput(stream(1 << 16)[0], { opens: (start, size) => { asked++; assert.equal(start.length, size); } });
+    const data = await readInput(stream(1 << 16)[0], { opens: (start, size) => { asked++; assert.equal(start.length, size); return false; } });
     // From 256 KiB on, and not any more after 1 MiB
     assert.deepEqual([Buffer.from(data).equals(file), asked], [true, 13]);
+});
+
+// Nothing else would notice if a part forgot one of these: its files would only wait for their last byte again, and become the same pictures.
+test("each format that becomes a picture while it comes says all that it has to", () => {
+    const early = all.filter(part => part.arrives);
+    assert.deepEqual(early.map(part => part.reads).sort(), ["gif", "heic", "jpeg"]);
+    for (const { reads, arrives: { alone = false, whole = () => {}, ...rest } } of early) {
+        const { least, most = 1 << 25, ...others } = rest;
+        assert(least >= 1 << 18 && least <= 1 << 20, reads);
+        assert(most >= 1 << 25, reads);
+        assert.equal(typeof alone, "boolean");
+        assert.deepEqual(Object.entries({ whole, ...others }).map(([name, value]) => [name, typeof value]).sort(), ["fits", "follow", "needs", "open", "start", "whole"].map(name => [name, "function"]), reads);
+    }
+    // The parts for Workers import WebAssembly, so Node.js can't look into them.
+    for (const { reads, arrives } of all.filter(part => typeof part.reads === "string"))
+        assert.equal(new RegExp(`arrives: ${reads}, `).test(readFileSync(new URL(`../dist/parts/read-${reads}.mjs`, import.meta.url), "utf8")), !!arrives, reads);
 });
 
 test("everybody sees whether somebody else converts something, but not for ever", async t => {
@@ -168,17 +186,24 @@ test("JPEG files can have more than 32 MiB, and others can't", async () => {
     for (const input of [usual, inParts(usual)]) await assert.rejects(optimize(input), refused);
 });
 
-test("a large JPEG file is the same picture, whatever the pieces are, and also if it has to wait for all of its bytes", async () => {
+test("a large JPEG file is the same picture, whatever the pieces are, and also if it has to wait for all of its bytes", async t => {
     const w = 1400, h = 1000, noise = Buffer.alloc(3 * w * h).map((_, i) => 128 + 90 * Math.sin(i / 997) + i * 7919 % 61), raw = sharp(noise, { raw: { width: w, height: h, channels: 3 } });
     const [usual, progressive] = await Promise.all([{}, { progressive: true }].map(more => raw.clone().jpeg({ quality: 96, ...more }).toBuffer())), damaged = Buffer.from(usual);
     assert(usual.length > 1 << 20 && progressive.length > 1 << 20);
     damaged.fill(0xff, 700000, 700100);
     // Something else behind the picture, as some phones have it, and a file that ends too early
     const files = { usual, progressive, damaged, longer: Buffer.concat([usual, noise.subarray(0, 300000)]), shorter: usual.subarray(0, 1200000) };
+    const { arrives } = all.find(part => part.reads === "jpeg"), { start } = arrives;
+    let begun;
+    t.after(() => { arrives.start = start; });
+    arrives.start = (...given) => { const machine = start(...given); if (machine) begun++; return machine; };
     for (const [name, data] of Object.entries(files)) for (const options of [{ width: 300, format: "webp" }, { width: 200, height: 300, fit: "cover", format: "jpeg" }, { format: "webp", quality: 50 }, { width: 120, accept: ["avif", "webp"] }]) {
+        begun = 0;
         const [right, ...found] = (await Promise.allSettled([convert(new Uint8Array(data), options), ...[1000, 65536, 333333, 5 << 20].map(size => convert(new ReadableStream({ start(c) { for (let i = 0; i < data.length; i += size) c.enqueue(new Uint8Array(data.subarray(i, i + size))); c.close(); } }), options))]))
             .map(({ value, reason }) => value ? { ...value, data: Buffer.from(value.data).toString("base64") } : reason.code);
         for (const one of found) assert.deepEqual(one, right, name);
+        // Of these, one at a time begins with its first bytes. Nobody can tell that from the results.
+        assert(begun > 0, name);
         assert.equal(typeof right, ["damaged", "shorter"].includes(name) ? "string" : "object", name);
     }
 });

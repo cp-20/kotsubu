@@ -1,4 +1,5 @@
 // A tiny WebP file that a browser draws large, so that it looks blurred. It stands in the HTML while the picture itself is on its way.
+import { options, runOf } from "../api.mjs";
 import { convert } from "./core.mjs";
 
 // The address may have this many characters in base64, which are three quarters of it in bytes. Whoever looks at 118 pictures next to those of
@@ -8,8 +9,8 @@ const start = "data:image/webp;base64,", most = Math.floor((260 - start.length) 
 // Files of lossy WebP with so few bytes lose the colors and have stripes. So these have no losses but few values, with one of these steps between two. What is
 // left are smooth colors. A picture gets more pixels, up to the first number, if the steps stay fine.
 const steps = [1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 64, 96, 128], fine = steps.indexOf(8), areas = [192, 140, 108];
-/** No side is longer. The reader makes a picture of this size, and the rest happens here. */
-export const longest = 64;
+// No side is longer. The reader makes a picture of this size, and the rest happens here.
+const longest = 64;
 
 const clamp = v => Math.max(0, Math.min(255, v));
 
@@ -62,15 +63,15 @@ function average(pixels) {
     return "#" + sum.slice(0, 3).map(v => Math.round(v / (sum[3] || 1)).toString(16).padStart(2, "0")).join("");
 }
 
-/** The bounds for the small picture that becomes the placeholder, in the shape of the result */
-export function smallBounds({ width, height, place }) {
+// The bounds for the small picture that becomes the placeholder, in the shape of the result
+function bounds({ width, height, place }) {
     if (!place) return { width: longest, height: longest };
     const share = longest / Math.max(width, height);
     return { width: Math.max(1, Math.round(width * share)), height: Math.max(1, Math.round(height * share)), place };
 }
 
-/** `small` has the pixels, and `p` the options for WebP files without losses. */
-export function placeholder(core, small, p) {
+// `small` has the pixels, and `p` the options for WebP files without losses.
+function draw(core, small, p) {
     const { width, height } = small, write = (w, h, step) => {
         const file = convert(core, rounded(pixels, step), "rgba", { ...p, width: 0, height: 0, place: undefined }, { width: w, height: h });
         if (file.status) throw new Error("No placeholder: " + file.status);
@@ -94,3 +95,19 @@ export function placeholder(core, small, p) {
     }
     return { dataURL: start + btoa(String.fromCharCode(...file)), color: average(pixels) };
 }
+
+// It's written as a WebP file, and without the option `frame`, it shows the first one.
+const settings = ({ width, height, place, frame = 0 }) => ({ ...options({ format: "webp", lossless: true }), width, height, place, frame });
+
+// `read` makes a picture with these options, `write` calls a function with the common module, and `sizeOf` tells the size of the whole result.
+async function make(read, write, sizeOf, p) {
+    // With the quality 100, pixels have a whole profile instead of numbers for their colors.
+    const small = await read({ ...p, ...bounds(p), format: "rgba", quality: 80, pixels: true });
+    return small.status ? small : { ...await write(({ core }) => draw(core, small, p)), ...sizeOf(small.originalWidth, small.originalHeight, p) };
+}
+
+/** The function placeholder() for what createKotsubu() gives. It isn't one of its methods, so that Workers without it don't have all of this. */
+export const createPlaceholder = kotsubu => {
+    const run = runOf(kotsubu);
+    return (input, options) => run(input, options, "placeholder", { settings, make });
+};

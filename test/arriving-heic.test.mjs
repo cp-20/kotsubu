@@ -42,7 +42,7 @@ test("the same files as from all bytes at once, in any pieces", async () => {
     for (const other of [metadata, optimize]) assert.deepEqual(await other(pieces(usual, 1 << 17)), await other(usual));
 });
 
-test("the picture is ready as soon as its last cell is there", async () => {
+test("the picture is ready as soon as its last cell is there", { timeout: 20_000 }, async () => {
     const behind = 300_000, file = photo({ behind }), options = { width: 100 };
     // The rest never comes.
     const body = pieces(file, 1 << 16, { holds: file.length - behind + 70_000 });

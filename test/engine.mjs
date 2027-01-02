@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { joined } from "../dist/engine/links.mjs";
 import { codec } from "../dist/engine/node.mjs";
+import { stepsOf } from "../dist/engine/steps.mjs";
+import all from "../dist/parts/node/all.mjs";
 import lite from "../dist/parts/node/lite.mjs";
 
+/** For createAPI(): what becomes a picture while it comes */
+export const early = { steps: stepsOf(all) };
 export const names = ["core", ...lite.map(({ file }) => file)];
 export const read = name => readFileSync(new URL(`../dist/wasm/${name}.wasm`, import.meta.url));
 const [first, ...parts] = names.map(name => new WebAssembly.Module(read(name)));

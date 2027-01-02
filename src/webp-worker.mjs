@@ -5,7 +5,11 @@ import png from "./parts/read-png.mjs";
 import gif from "./parts/read-gif.mjs";
 import webp from "./parts/read-webp.mjs";
 import writer from "./parts/write-webp.mjs";
+import { createPlaceholder } from "./engine/placeholder.mjs";
 
 export { accepted } from "./engine/accept.mjs";
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
-export const { convert, optimize, metadata, placeholder, warmUp } = createKotsubu([jpeg, png, gif, webp, writer]);
+const kotsubu = createKotsubu([jpeg, png, gif, webp, writer]);
+export const { convert, optimize, metadata, warmUp } = kotsubu;
+// Without this note, bundlers would keep it in every Worker.
+export const placeholder = /* @__PURE__ */ createPlaceholder(kotsubu);

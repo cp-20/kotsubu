@@ -4,13 +4,16 @@ import { MOST_COMING_BYTES, SURE_BYTES } from "../errors.mjs";
 import { convert, KotsubuError } from "../worker.mjs";
 import { clean } from "./clean.mjs";
 import { inLine } from "./line.mjs";
-import { comes } from "./steps.mjs";
+import all from "../parts/all.mjs";
+import { opening, stepsOf } from "./steps.mjs";
 
 /** If a class can really start. Without the migration, it's only a class that the main module exports. */
 const usable = objects => Boolean(objects?.idFromName) && objects.idFromName("a") instanceof Object;
 const spread = text => { let n = 0; for (let i = 0; i < text.length; i++) n = Math.imul(n, 31) + text.charCodeAt(i) >>> 0; return n; };
 let isolate, said;
 const unwanted = new Error("Another object has made this picture.");
+/** Large sources begin to become pictures while they come. */
+export const comes = opening(stepsOf(all));
 /** Who has the turn for a file that needs most of the memory of this thread, for all of its objects */
 export const large = {};
 const here = inLine(convert, { opens: comes, large });

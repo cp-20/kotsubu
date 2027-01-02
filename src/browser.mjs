@@ -41,4 +41,4 @@ function start({ message, gone }) {
     return { send: (...all) => send ? send(...all) : waiting.push(all), hold() {}, end: () => worker?.terminate() };
 }
 
-export const { convert, optimize, metadata, warmUp } = functions(start, () => navigator.hardwareConcurrency || 2, 30_000);
+export const { convert, optimize, metadata, placeholder, warmUp } = functions(start, () => navigator.hardwareConcurrency || 2, 30_000);

@@ -1,6 +1,5 @@
 import { KotsubuError, codecError } from "./errors.mjs";
-import { Arriving } from "./engine/arriving.mjs";
-import { counted, readInput } from "./engine/input.mjs";
+import { Source, counted, readInput } from "./engine/input.mjs";
 import { modules } from "./engine/modules.mjs";
 import { createOptimizer } from "./engine/optimizer.mjs";
 import { accepted } from "./engine/accept.mjs";
@@ -75,36 +74,40 @@ const formatsOf = ({ avif, avifRead, heic }) => ({
     writes: new Set(outputs.filter(format => format !== "avif" || avif)),
 });
 
-/** The factories make instances of modules, and the sets have the formats that these modules read and write. */
-export function createAPI(factories, { reads, writes, share } = formatsOf(factories)) {
+// For those that few Workers need, such as placeholder.mjs: what runs behind convert(). So they are only in the Workers that import them.
+const behind = new WeakMap();
+export const runOf = ({ convert }) => behind.get(convert);
+
+/** The factories make instances of modules, and the sets have the formats that these modules read and write. `share` and `steps`: see share.mjs and steps.mjs. */
+export function createAPI(factories, { reads, writes, share, steps } = {}) {
+    if (!reads) ({ reads, writes } = formatsOf(factories));
     const pool = modules(factories);
-    const processImage = createOptimizer(pool, writes, share);
+    const processImage = createOptimizer(pool, writes, { share, steps });
     // The format of a result unless the call says another one
     const usual = ["webp", "avif", "jpeg", "png"].find(format => writes.has(format)) ?? "webp";
     const missing = (what, part) => new KotsubuError("UNSUPPORTED_FORMAT", `${what} needs ${part}, or the full kotsubu entry point.`);
-    async function run(input, settings, operation) {
+    async function run(input, settings, operation, draws) {
         let p = options(settings, operation, usual);
         if (p.formats) p = pick(p, { writes, usual });
-        // What a placeholder is written with. Without the option `frame`, it shows the first one.
-        if (operation === "placeholder") p = { ...options({ format: "webp", lossless: true }), width: p.width, height: p.height, place: p.place, frame: p.frame ?? 0 };
+        if (draws) p = draws.settings(p);
         if (p.lossless === true && p.format === "jpeg") invalid("JPEG files can't have exact pixels, and accept leaves no other format.");
         // The metadata comes from a small picture in any format.
         if (operation === "metadata" ? !writes.size : p.format !== "svg" && !(p.formats && writes.size) && !writes.has(p.format))
             throw missing("This output", "kotsubu/write/" + p.format.replace("baseline-", ""));
         // A large source can become a picture while it comes. Then only its start is here.
-        const begins = (start, size) => reads.has(identify(start)) && processImage.begins(identify(start), p, operation, size);
-        let data = await readInput(input, { opens: begins });
-        if (data.head && !begins(data.head, Math.max(data.size, data.head.length))) data = await data.all();
+        const opens = (start, size) => reads.has(identify(start)) ? processImage.opens(identify(start), p, operation, size) : undefined;
+        let data = await readInput(input, { opens });
+        if (data.head && !opens(data.head, Math.max(data.size, data.head.length))) data = await data.all();
         const kind = identify(data.head ?? data);
         if (!kind) throw new KotsubuError("UNSUPPORTED_FORMAT", "Unrecognized image format.");
         if (!reads.has(kind)) throw missing("This input", "kotsubu/read/" + kind);
         if (p.format === "svg" && kind !== "svg")
             throw new KotsubuError("UNSUPPORTED_CONVERSION", "Only SVG input can produce SVG.");
 
-        const result = await processImage(data, kind, p, operation);
+        const result = await processImage(data, kind, p, operation, draws);
         if (result.status) throw codecError(result);
         const { width, height, frames } = result;
-        if (operation === "placeholder") return { dataURL: result.dataURL, width, height, color: result.color };
+        if (draws) return { dataURL: result.dataURL, width, height, color: result.color };
         if (operation === "metadata") {
             if (!width || !height || !frames) throw codecError({ status: 422 });
             return {
@@ -124,18 +127,18 @@ export function createAPI(factories, { reads, writes, share } = formatsOf(factor
             return { action: "repacked", data: result.data, format, contentType, width, height, frames };
         return { action: "encoded", data: result.data, format, contentType, width, height, frames };
     }
-    // Whoever has an Arriving counts already.
-    const start = (input, options, operation) => input instanceof Arriving ? run(input, options, operation) : counted(() => run(input, options, operation)), convert = (input, options) => start(input, options, "convert");
+    // Whoever has a Source counts already.
+    const start = (input, options, operation, draws) => input instanceof Source ? run(input, options, operation, draws) : counted(() => run(input, options, operation, draws)), convert = (input, options) => start(input, options, "convert");
     async function prepare(settings) {
         const { format } = options(settings, "warmUp", usual);
         if (format !== "auto" && format !== usual && !writes.has(format)) throw missing("This output", "kotsubu/write/" + format.replace("baseline-", ""));
         await warmUp(convert, { reads, writes, usual, format });
     }
+    behind.set(convert, start);
     return {
         convert,
         optimize: (input, options) => start(input, options, "optimize"),
         metadata: (input, options) => start(input, options, "metadata"),
-        placeholder: (input, options) => start(input, options, "placeholder"),
         warmUp: prepare,
     };
 }

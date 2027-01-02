@@ -5,8 +5,7 @@ import { kept } from "./engine/kept.mjs";
 import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
 import { clean } from "./engine/clean.mjs";
-import { anywhere, large, LATE } from "./engine/objects.mjs";
-import { comes } from "./engine/steps.mjs";
+import { anywhere, comes, large, LATE } from "./engine/objects.mjs";
 import { digest, serve } from "./serve.mjs";
 import { convert, metadata } from "./worker.mjs";
 
