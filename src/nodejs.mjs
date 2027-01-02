@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
 import { kept } from "./engine/kept.mjs";
-import { later } from "./engine/later.mjs";
+import { later, smallest } from "./engine/later.mjs";
 import { Source } from "./engine/input.mjs";
 import { inLine } from "./engine/line.mjs";
 import { opening, stepsOf } from "./engine/steps.mjs";
@@ -38,7 +38,9 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
     let active = 0;
     const work = team(start, count, { visitors: () => active }), first = (input, options) => input instanceof Source ? work.arriving({ options }, input) : work({ input, options });
     const { make, find, improve: better } = later({ first, second: (input, options) => work({ input, options }, { late: true }), most: MOST_LATER }), once = kept(inLine(make, { most: count * MOST_READ, opens: comes }));
-    return Object.assign(async ({ key, body, size, options, improve }) => {
+    const alone = inLine((input, options) => work({ input, options: smallest(options) }, { late: true }));
+    return Object.assign(async ({ key, body, size, options, improve, late }) => {
+        if (late) return await alone(body, options, size);
         active++;
         try {
             const made = await once(key, body, { key, options, improve }, size), one = find(key);

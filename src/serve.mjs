@@ -12,6 +12,8 @@ const lasting = new Set(["LIMIT_EXCEEDED", "DECODE_FAILED", "UNSUPPORTED_FORMAT"
 // Somebody else made these files, and an SVG file can have scripts, which would run with the rights of this website.
 const harmless = { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" };
 const text = new TextEncoder();
+// There was no time or no room to look for a smaller file than this one. From this time on, in milliseconds, somebody may try it again. Behind it are the bytes that it has.
+const retry = "X-Kotsubu-Again", BRIEF = 600;
 
 /** A short name for these bytes */
 export const digest = async data => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)).subarray(0, 12), n => n.toString(16).padStart(2, "0")).join("");
@@ -70,7 +72,7 @@ export function serve({ convert, heavy, strip = true, cache, after, maxBytes, on
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
     // With `await` for each one: before the compatibility date 2026-03-03, a Worker reports each failed promise that nobody waits for yet, even if somebody does right after that.
-    async function make(file, options, key, request, improve, open) {
+    async function make(file, options, key, request, improve, open, late) {
         if (!heavy) return await convert(file.body, options);
         const big = { cpuMs: Infinity, ...options };
         let body = file.body;
@@ -84,8 +86,9 @@ export function serve({ convert, heavy, strip = true, cache, after, maxBytes, on
             if (file.ok && file.body) return file.body;
             file.body?.cancel().catch(() => {});
         };
-        return await heavy({ key, body, size: file.size, options: big, request, improve, again });
+        return await heavy({ key, body, size: file.size, options: big, request, improve, again, ...late && { late: true } });
     }
+    const renewing = new Set();
 
     /**
      * The answer for a picture. `source` is an address, or a function that gives a Response. All other options are those of convert().
@@ -113,15 +116,19 @@ export function serve({ convert, heavy, strip = true, cache, after, maxBytes, on
         const place = new URL(`/.kotsubu/${name}`, request.url).href, head = request.method === "HEAD";
 
         function answer(response) {
+            if (response.headers.has(retry)) { response = new Response(response.body, response); response.headers.delete(retry); }
             const tag = response.headers.get("ETag"), known = request.headers.get("If-None-Match");
             if (tag && known?.split(",").some(one => one.trim().replace(/^W\//, "") === tag)) { response.body?.cancel(); return new Response(null, { status: 304, headers: response.headers }); }
             return head ? new Response(null, response) : response;
         }
         // Errors of the network are no answers that somebody should keep.
         const open = async () => { const file = await (own ? source() : fetch(source)); return file ?? new Response(null, { status: 404 }); };
-        /** A new answer. `before` is the problem that the cache has noted. Nobody needs it any more if `gone`. */
+        /**
+         * A new answer. `before` is the problem that the cache has noted. Nobody needs it any more if `gone`. With `late`, nobody waits for it, and the cache has a
+         * file with so many bytes, which a smaller one should replace.
+         */
         let gone = false, early;
-        const create = async before => {
+        const create = async (before, late) => {
             const refuse = (status, file) => { file.body?.cancel().catch(() => {}); return new Response(null, { status, headers: { "Cache-Control": "no-store" } }); };
             const file = await open(), length = Number(file.headers.get("Content-Length")) || 0;
             if (!file.ok || !file.body) return refuse(file.ok ? 404 : file.status, file);
@@ -135,7 +142,7 @@ export function serve({ convert, heavy, strip = true, cache, after, maxBytes, on
             if (!before && length > most && !wish) onError(new KotsubuError(problem, `The source has more than ${most >> 20} MiB.`), request);
             // Somewhere else, a call can fail for reasons that are gone right after that. So it gets a second chance.
             async function convertIt() {
-                for (let left = before || length > most ? 0 : heavy ? 2 : 1; left && original.ok && original.body; left--) try {
+                for (let left = before || length > most ? 0 : heavy && !late ? 2 : 1; left && original.ok && original.body; left--) try {
                     const own = original;
                     let file = { body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() };
                     // Nobody knows how long these are before they end: the header is about the compressed bytes.
@@ -144,7 +151,7 @@ export function serve({ convert, heavy, strip = true, cache, after, maxBytes, on
                         if (!bytes) { problem = "LIMIT_EXCEEDED"; original = await open(); return; }
                         file = { body: bytes, size: bytes.length, arrayBuffer: () => bytes.buffer };
                     }
-                    return await make(file, settings, name, request, stays, open);
+                    return await make(file, settings, name, request, stays, open, late);
                 } catch (error) {
                     problem = error?.code ?? "CODEC_ERROR";
                     if (problem === "INVALID_OPTIONS") throw error;
@@ -154,14 +161,21 @@ export function serve({ convert, heavy, strip = true, cache, after, maxBytes, on
                     original = await open();
                 }
             }
-            const answerWith = async ({ data, contentType, tag }) => new Response(data, { headers: { ...headers, "Content-Type": contentType, ETag: `"${tag ?? await digest(data)}"` } });
+            const answerWith = async ({ data, contentType, tag, unfinished }) => new Response(data, { headers: { ...headers, "Content-Type": contentType, ETag: `"${tag ?? await digest(data)}"`, ...unfinished && { [retry]: `${Date.now() + 1000 * BRIEF} ${data.length}` } } });
             /** All who come later get the smaller file. If anything fails, they get this one. */
             async function keep(made, first, last = made.improve || !made.held) {
                 await first;
                 const better = await made.improve?.().catch(() => {}), best = better ?? made;
                 if (better || made.held && made.improve) await cache.put(place, await answerWith(best));
                 // Whoever gets it from somewhere else would never hear of a better one. If somebody else waits for that, this isn't the last one.
-                if (last) await cache.share?.(place, await answerWith(best), !!best.unfinished);
+                if (last) await cache.share?.(place, await answerWith(best));
+            }
+            if (late) {
+                const made = stays ? await convertIt() : undefined;
+                original.body?.cancel().catch(() => {});
+                if (made?.data.length < late) await keep(made, cache.put(place, await answerWith(made)));
+                else if (made) await cache.put(noted, new Response(null, { headers: { "Cache-Control": lifetime } }));
+                return;
             }
             // A problem that can be gone in a minute is no reason for more than that.
             const during = problem => ({ "Cache-Control": lasting.has(problem) ? lifetime : "public, max-age=60", [failed]: problem });
@@ -220,12 +234,24 @@ export function serve({ convert, heavy, strip = true, cache, after, maxBytes, on
             if (!original.ok || !/^image\//.test(kind)) return refuse(original.ok ? 415 : original.status, original);
             return answer(await asIs(original, kind, problem));
         };
+        /** A smaller file for those who come later. The note keeps others from doing the same, and from trying it all the time if it fails. */
+        const noted = place + "/again", renew = async size => {
+            if (renewing.has(place)) return;
+            renewing.add(place);
+            try {
+                if (await cache.match(noted)) return;
+                await cache.put(noted, new Response(null, { headers: { "Cache-Control": `public, max-age=${BRIEF}` } }));
+                await create(undefined, size);
+            } finally { renewing.delete(place); }
+        };
         // A cache that has to look somewhere else can call this meanwhile. Whoever is first has won.
         const begin = () => early ??= create();
         const found = await cache?.match(place, begin), before = found?.headers.get(failed);
         if (!found || before) return await (early ?? create(before));
         gone = true;
         early?.catch(() => {});
+        const [since, size] = found.headers.get(retry)?.split(" ").map(Number) ?? [];
+        if (since < Date.now()) { const rest = renew(size).catch(() => {}); after?.(rest); }
         return answer(found);
     };
 }

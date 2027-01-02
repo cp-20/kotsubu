@@ -6,6 +6,7 @@ export class Images extends DurableObject {
     convert(key: string, body: Job["body"], options: Job["options"], size?: number, improve?: boolean): Promise<Omit<Made, "improve"> & { improve?: boolean } | { code: string; message: string }>;
     /** A smaller file for the same key, or nothing. It only comes when no visitor waits for this object. */
     improve(key: string): Promise<Made | null | undefined>;
+    renew(body: Job["body"], options: Job["options"], size?: number): Promise<Omit<Made, "improve"> | { code: string; message: string } | undefined>;
     /** The picture in the body of the request without what the camera has written, or 415 if that isn't possible */
     fetch(request: Request): Promise<Response>;
     /** Keeps a result for some seconds, until Workers Cache has asked for it. */

@@ -11,6 +11,9 @@ const MOST_MS = 2000;
 // So long a source stays at most. Whoever asks for the second file does it right after the first one, and doesn't wait longer, as Cloudflare ends a Worker 30 s after its answer.
 const KEEP_MS = 30_000;
 
+/** The options for the smallest file, when nobody waits */
+export const smallest = options => ({ ...options, effort: "small", cpuMs: Math.min(options.cpuMs ?? MOST_MS, MOST_MS) });
+
 /**
  * `first` and `second` convert bytes, the second one when there is time. The sources stay here in between, up to `most` bytes altogether, so that nobody has to
  * get them again. Others just keep their first file. Those with the same `stock` share these bytes. None of them has to take its sources out again: one that has
@@ -71,7 +74,7 @@ export function later({ first, second, most, stock = new Set() }) {
             if (!one || one.asked) return null;
             one.asked = true;
             try {
-                const made = await second(one.bytes, { ...one.options, effort: "small", cpuMs: Math.min(one.options.cpuMs ?? MOST_MS, MOST_MS) });
+                const made = await second(one.bytes, smallest(one.options));
                 if (!made) return null;
                 if (made.data.length >= one.made.data.length) return;
                 // Somebody can come before the cache has it.

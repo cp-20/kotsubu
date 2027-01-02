@@ -583,6 +583,39 @@ test("a second file only where it helps, and never in the way", async () => {
     await all();
 });
 
+test("ten minutes later, a smaller file takes the place of one that wasn't finished, and nobody waits for it", { timeout: 20_000 }, async t => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    const minutes = n => t.mock.timers.tick(n * 60_000), made = (text, more) => ({ data: new TextEncoder().encode(text), contentType: "image/avif", tag: text, ...more });
+    for (const [what, right, most] of [["new", "new", 1], ["larger than that", "older", 1], [undefined, "older", 2], [new Error("no memory left"), "older", 2]]) {
+        const late = [], work = [], said = [], shared = [], cache = memory(), share = (key, one) => { shared.push([one.headers.get("ETag"), one.headers.has("X-Kotsubu-Again")]); };
+        const server = serve({ cache: { ...cache, share }, after: one => { work.push(one); }, onError: error => said.push(error), heavy: job => job.late ? new Promise((resolve, reject) => late.push(() => what instanceof Error ? reject(what) : resolve(what && made(what)))) : made("older", { unfinished: true }) });
+        const ask = async () => { const found = await server(new Request("https://example.com/a"), { source: () => new Response(small, { headers: { "Content-Length": small.length, "Content-Type": "image/jpeg" } }) }); assert.deepEqual([found.headers.has("X-Kotsubu-Again"), found.headers.get("Cache-Control")], [false, "public, max-age=86400"]); return new TextDecoder().decode(await found.arrayBuffer()); };
+        const settled = async () => { await new Promise(setImmediate); for (const one of late.splice(0)) one(); for (let one; one = work.shift();) await one; };
+        assert.equal(await ask(), "older");
+        await settled();
+        minutes(9);
+        assert.equal(await ask(), "older");
+        assert.equal(work.length, 0);
+        minutes(2);
+        // Three at once, and the smaller file isn't there yet.
+        assert.deepEqual(await Promise.all([ask(), ask(), ask()]), ["older", "older", "older"]);
+        await new Promise(setImmediate);
+        assert.equal(late.length, 1, "only once");
+        await settled();
+        assert.equal(await ask(), right);
+        let more = 1;
+        for (const wait of [9, 2, 11, 60]) { minutes(wait); await ask(); await new Promise(setImmediate); more += late.length; await settled(); }
+        assert(most === 1 ? more === 1 : more === 4, `${what}: ${more} times`);
+        assert.deepEqual(shared, [['"older"', true], ...right === "new" ? [['"new"', false]] : []]);
+        assert.deepEqual(said, [], "nobody gets a picture as it is");
+    }
+});
+
+test("threads make the smallest file at once if nobody waits for it", async () => {
+    const options = { width: 100, format: "avif" }, job = { key: "late", body: new Uint8Array(small), size: small.length, options, late: true }, made = await threads(1)(job);
+    assert.deepEqual(Buffer.from(made.data), Buffer.from((await convert(small, { ...options, effort: "small", cpuMs: 2000 })).data));
+});
+
 test("sources stay for a second file, but only few", async () => {
     const calls = [], make = kind => async (bytes, { effort, cpuMs }) => { calls.push(`${kind} ${effort} ${cpuMs}`); return { kind, data: new Uint8Array(kind === "first" ? 50 : bytes.length) }; };
     const { make: first, find, improve } = later({ first: make("first"), second: make("second"), most: 100 }), ask = async (key, size, options = { format: "avif", cpuMs: Infinity }, want = true) => { await first(size.length ? size : new Uint8Array(size), { key, options, improve: want }); return find(key)?.mine; };

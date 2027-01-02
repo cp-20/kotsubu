@@ -2,7 +2,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { binding } from "./engine/binding.mjs";
 import { kept } from "./engine/kept.mjs";
-import { later } from "./engine/later.mjs";
+import { later, smallest } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
 import { clean } from "./engine/clean.mjs";
 import { anywhere, comes, large, LATE } from "./engine/objects.mjs";
@@ -32,6 +32,7 @@ export class Images extends DurableObject {
     #results = new Map();
     #later = later({ first: convert, most: MOST_LATER, stock, second: (...picture) => spare(() => convert(...picture)) });
     #convert = inLine(this.#later.make, { opens: comes, large });
+    #alone = inLine((source, options) => convert(source, smallest(options)), { opens: comes, large });
     // Errors lose their properties on the way, so the code is a part of the result.
     #make = kept(async (...picture) => {
         try {
@@ -67,6 +68,16 @@ export class Images extends DurableObject {
     async improve(key) {
         const made = await this.#later.improve(key);
         return made && tagged(made);
+    }
+    /** The smallest file, for a cache that only has the first one. Nobody reads the source before there is time for it, and without time, there is nothing. */
+    async renew(body, options, size) {
+        let begun;
+        try {
+            const made = await spare(() => { begun = true; return this.#alone(body, options, size); });
+            return made && await tagged(made);
+        } catch (error) {
+            return { code: error.code ?? "CODEC_ERROR", message: error.message };
+        } finally { if (!begun) body.cancel?.().catch(() => {}); }
     }
 }
 

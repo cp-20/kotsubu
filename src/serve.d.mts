@@ -17,6 +17,8 @@ export interface Job {
     request: Request;
     /** Whether the result goes to a cache, where a smaller one could take its place: then the answer can have `improve`. */
     improve: boolean;
+    /** Nobody waits for this one. So it should be as small as possible, and nobody else should wait for it. Without time for that, the answer is nothing. */
+    late?: boolean;
     /** The source once more, for somebody who wants to ask two others at the same time. Nothing if it's gone. This function is the only part that can't be sent. */
     again(): Promise<ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer> | undefined>;
 }
@@ -29,17 +31,20 @@ export interface Made {
     improve?(): Promise<Made | null | undefined>;
     /** All others get this file, too, until improve() has ended. Then the cache only gets one file, the better one. */
     held?: boolean;
-    /** There was no time or no room to look for a smaller file, so there may be one. */
+    /** There was no time or no room to look for a smaller file. After ten minutes, serve() gives the next visitor this one, and asks again for a smaller one, with `late`. */
     unfinished?: boolean;
 }
 /** Where the results stay. A Cache of the standard API fits, and so does a small object of your own. */
 export interface Results {
     /** If the answer takes a while, for example because it's somewhere else, `begin()` already makes the picture. It gives a promise, which ends when that is ready. */
     match(key: string, begin?: any): Response | undefined | Promise<Response | undefined>;
-    /** The header Cache-Control says how long the result may stay. A smaller file can come for the same key later. Without `after`, the answer waits for this. */
+    /** The header Cache-Control says how long the result may stay. A smaller file can come for the same key later. Some responses are only notes, without a body. Without `after`, the answer waits for this. */
     put(key: string, response: Response): unknown;
-    /** The last file for this key, once, for caches somewhere else that can't get a better one later. If it's `unfinished`, it shouldn't stay there for long. */
-    share?(key: string, response: Response, unfinished: boolean): unknown;
+    /**
+     * The last file for this key, for caches somewhere else that can't get a better one later. If a smaller one is still possible, the header X-Kotsubu-Again begins with
+     * the time in milliseconds from which somebody looks for it.
+     */
+    share?(key: string, response: Response): unknown;
 }
 /** A picture that a visitor gets without a conversion */
 export interface Original {
@@ -54,7 +59,7 @@ export interface ServeOptions {
     /** convert() of kotsubu or of any smaller entry. Without `heavy`, it makes all pictures whose files have up to 8 MiB. */
     convert?(input: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>, options: any): Promise<Made>;
     /** Makes the pictures that would take too long here, or all of them without `convert`. An error should have the `code` of a KotsubuError. */
-    heavy?(job: Job): Promise<Made>;
+    heavy?(job: Job): Promise<Made | undefined>;
     /**
      * If a visitor gets a picture as it is, it doesn't have what the camera has written, such as the place. With `false`, everything stays in. `cloudflare()` has a function
      * here, which lets an object do this work. Without a result, the answer is 415.

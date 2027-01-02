@@ -40,7 +40,7 @@ export function cloudflare({ objects, each = 4 } = {}) {
     // This Worker stays in one data center.
     let colo;
     const platform = {
-        async heavy({ key, body, size, options, request, improve, again }) {
+        async heavy({ key, body, size, options, request, improve, again, late }) {
             const all = objects ?? exports.Images;
             if (!usable(all)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
             // An object stays where somebody has asked for it first. Without a request, nobody knows where that is, so each isolate has its own ones.
@@ -49,6 +49,11 @@ export function cloudflare({ objects, each = 4 } = {}) {
             const lasts = improve && (near.ready() || !new URL(request.url).hostname.endsWith(".workers.dev"));
             const next = from => { for (let i = from; i < from + each; i++) if (!(Date.now() - failed[`${place} ${i % each}`] < BROKEN)) return i % each; return from % each; };
             const usual = next(spread(key)), two = again && !(size > SURE_BYTES) && each > 1 && !(Date.now() - heard[`${place} ${usual}`] < AWAKE);
+            if (late) {
+                const made = await all.getByName(`${place} ${usual}`).renew(body, options, size);
+                if (made?.code) throw new KotsubuError(made.code, made.message);
+                return made;
+            }
             let chosen;
             async function ask(number, body) {
                 const name = `${place} ${number}`, object = all.getByName(name), started = () => (chosen ??= name) === name;

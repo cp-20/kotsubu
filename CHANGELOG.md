@@ -11,6 +11,15 @@ at once. Export `Pictures` from `kotsubu/cloudflare`, and add one line to the co
 - The first visitor of a region waits for about 0.04 s more.
 - With a cache of your own, `match()` of `serve()` gets a second argument, a function that begins to make the picture, and `share()` gets the last file for each key. You can leave out both.
 
+### Smaller files for busy pages, too
+
+**If there was no time for [the smaller file](docs/serve.md#smaller-files-when-nobody-waits), it now comes ten minutes later.** Until now, the cache kept the larger one as long as `Cache-Control` says, which is a day if nobody has said anything. That happened with many
+large photos on a page: with one thread for all objects, 24 of 30 kept their first file. Now the next visitor after ten minutes still gets that one at once, and then, when nobody waits, all 24 became smaller within 15 s. The page then had 3.4 % fewer bytes with 1000 pixels, and 5.4 % with 360. On Cloudflare, where more of them
+find time at once, 11 and 9 of the 30 became smaller later, for 1.6 % and 2.5 %.
+
+- This is for `kotsubu/cloudflare` and `kotsubu/nodejs`, with each cache. The source is read once more for it.
+- With a `heavy` of your own, a result with `unfinished: true` gets the same. Then `heavy` is called again with `late: true`.
+
 ## 0.20.0
 
 **Kotsubu doesn't read HEIC files any more.** HEVC, the codec in them, has patents. Nothing else changes: all other files become the same results, byte for byte.

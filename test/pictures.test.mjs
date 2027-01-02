@@ -68,19 +68,34 @@ test("the larger first file is never shared for long", async () => {
     assert(!(await log()).includes("convert"));
     // If there was no time for a smaller one, others get the first one, but only for ten minutes. Here, it stays.
     await set({ mode: "busy" });
+    await log();
     const busy = "open/photo.jpg?w=331", first = await ask(busy), life = answer => Number(/max-age=(\d+)/.exec(answer.headers.get("Cache-Control"))[1]);
     await pause(300);
     assert.deepEqual([(await ask(busy)).tag, life(await ask(busy))], [first.tag, 86400]);
+    // Nobody could replace it there before that.
+    const [kept] = (await log()).filter(what => what.startsWith("kept")), seconds = Number(kept.split(" ").at(-1));
+    assert(seconds > 590 && seconds <= 600, kept);
     await set({ elsewhere: "yes" });
     await log();
     const other = await ask(busy);
     assert.equal(other.tag, first.tag);
     assert(!(await log()).includes("convert"));
-    assert(life(other) > 500 && life(other) <= 600, `${life(other)} s`);
-    // After that, somebody else makes it again.
+    assert(life(other) > 86000, `${life(other)} s`);
+    // After that, nobody else gets it from there.
     await set({ elsewhere: "yes", mode: "old" });
-    assert.equal(life(await ask(busy)), 86400);
+    await ask(busy);
     assert((await log()).includes("convert"));
+    // Whoever has it here gets it at once, and the smaller one comes for the next ones.
+    await set({ mode: "on", aged: "yes" });
+    await log();
+    assert.equal((await ask(busy)).tag, first.tag);
+    let now;
+    for (let i = 0; i < 100 && (now = await ask(busy)).tag === first.tag; i++) await pause(50);
+    assert(now.data.length < first.data.length);
+    assert.equal(now.headers.get("X-Kotsubu-Again"), null);
+    const events = await log();
+    assert.deepEqual([events.filter(what => what === "renew").length, events.includes("convert")], [1, false]);
+    assert(now.data.equals((await ask(busy + "&effort=small")).data));
     await set({ mode: "on" });
 });
 

@@ -73,12 +73,19 @@ With `threads(3)` in Node.js, the 30 take 0.24 s, and the smaller files were the
   half came within 0.16 s, 31 took more than 0.5 s, and the slowest one 1.3 s. Each object had a thread of its own. Where all objects share one, as with `wrangler dev`, half of them came within 0.6 s with 2 s in between.
 - **All other files are small at once,** because that takes about 2 ms more at most on average: WebP, JPEG and PNG files, and all animations from GIF files. One `frame` of them is a still picture, so it can get a smaller AVIF file later.
 - **Set `effort` if you want only one file.** Then nothing comes later, and the visitor waits as long as it takes: with `"balanced"` for the usual one, and with `"small"` for the smaller one.
-- **The source isn't read again for this.** It stays in memory until then, up to 24 MiB for all objects that share one thread, and 64 MiB for `threads()`. If there is no room, if the source has more than 8 MiB, or if
-  anything fails, the first file stays. Of a page with 30 photos of phones, 3.9 MB each, 7 got a smaller file with one thread for all objects. With 24 MiB for each of the four objects, it was 24. We expect that on
+- **The source isn't read again for this.** It stays in memory until then, up to 24 MiB for all objects that share one thread, and 64 MiB for `threads()`. If there is no room, the first file stays
+  [for ten minutes](#ten-minutes-later). If the source has more than 8 MiB, it stays for good. Of a page with 30 photos of phones, 3.9 MB each, 7 got a smaller file with one thread for all objects. With 24 MiB for each of the four objects, it was 24. We expect that on
   Cloudflare where each object has a thread of its own, but haven't checked it.
 - **Each of the two files has its own `ETag`.** A browser with the first one gets the second one when it asks again, and not the status 304.
 - Pictures with more than about 1.5 megapixels get a shorter search, which saves less.
 - Nothing comes later if the result may not stay in a cache: with `private`, `no-cache` or `no-store` in `Cache-Control`, without `cache`, and on `workers.dev`.
+
+### Ten minutes later
+
+**If there was no time or no room for a smaller file, somebody tries it again ten minutes later.** The next visitor after that still gets the first file at once. When nobody else needs the thread, the source is read again, and a smaller
+file takes its place. We tried this with a page of 30 large photos, 3.6 MB each, and one thread for all objects. 6 of them got a smaller file at once, and the other 24 within 15 s of the first visit after that time. Then the page had 3.4 % fewer bytes with
+1000 pixels, and 5.4 % with 360. If there is no time again, it takes ten more minutes.
+On Cloudflare, where the four objects had more room, 19 of the 30 got a smaller file at once with 1000 pixels, and the other 11 later, which was 1.6 % of the bytes. With 360, it was 21 and 9, and 2.5 %. For both, we made the ten minutes shorter.
 
 ## If nobody should wait long
 
@@ -173,7 +180,7 @@ The configuration only needs the name of the class, and no binding for it:
 - **If an object can't start, or hasn't after 0.7 s, the next one gets the same picture,** and the first one that starts makes it. The source is opened again for that. This helps
   [in the first half minute of a new Worker](limits.md#the-first-half-minute-of-a-new-worker). Files above 8 MiB wait for their object, because they would come twice, and so does everybody whose object has started.
 - **An object has time, so files with `effort: "small"` [come later](#smaller-files-when-nobody-waits).** Each picture needs two calls of its object for that. The cache only gets one file, the
-  better one, because that takes about half of the time of the Worker. Until then, the object gives the first file to everybody. If the second one hasn't started after 20 s, the cache gets the first one. On a slower
+  better one, because that takes about half of the time of the Worker. Until then, the object gives the first file to everybody. If the second one hasn't started after 20 s, the cache gets the first one [for ten minutes](#ten-minutes-later). On a slower
   computer, that happened to up to 6 of the 30 pictures above.
 - **With more time, some pictures become another kind of file.** Within 10 ms, 63 of these pictures with 360 pixels, and 202 with 1000, become WebP files, and most of them keep all or nearly all
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
@@ -223,7 +230,7 @@ Then turn [Workers Cache](https://developers.cloudflare.com/workers/cache/) on f
 - **Your own code runs first, for every request.** So if it decides who may see a picture, it still does. Nothing with `private`, `no-cache` or `no-store` in `Cache-Control` is shared.
 - **The first visitor of a region waits for about 0.04 s more.** That's how long this looks for somebody nearby before it also begins to make the picture. North America, Europe and Asia each made their own file.
 - **Others get [the smaller file](#smaller-files-when-nobody-waits) at once.** It's shared when it's ready, which takes at least half a second, and up to about 20 s while new pictures are made all the time. Who comes sooner makes the picture again.
-- **If there was no time or no room for a smaller file, the first one is shared, but only for ten minutes.** Such a file is about 11 % larger. After that, the next data center makes the picture again, and may find the time. Your `Cache-Control` still counts where it was made.
+- **If there was no time or no room for a smaller file, the first one is shared, but only for ten minutes.** After that, each data center that has it [makes a smaller one](#ten-minutes-later), and shares that.
 - **Nobody gets half a picture.** Only whole files are shared. If one doesn't arrive as a whole, the picture is made again.
 - **It can cost more.** Every new picture of a data center needs one or two requests more, and one more of an object. And Cloudflare says that [with Workers Cache, requests for static files count, too](https://developers.cloudflare.com/workers/cache/#pricing), which are free
   otherwise. We couldn't find out if that is also so if it's only on for `Pictures`. A page has many such files, and the free plan has 100,000 requests a day. So this is off unless you turn it on.
