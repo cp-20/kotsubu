@@ -661,10 +661,10 @@ PROMISE(
 }
 
 /* What a picture in a link can begin with */
-enum { TYPES = 5 };
+enum { TYPES = 6, LONGEST_TYPE = 20 };
 static const Name types[TYPES] = {
 #define X(text) { text, sizeof(text) - 1, 0 }
-	X("data:image/png"), X("data:image/jpeg"), X("data:image/jpg"), X("data:image/gif"), X("data:image/webp"),
+	X("data:image/png"), X("data:image/jpeg"), X("data:image/jpg"), X("data:image/gif"), X("data:image/webp"), X(DRAWING_TYPE),
 #undef X
 };
 
@@ -678,9 +678,9 @@ PROMISE(needs(TREE(d)) writes())
 		return 1;
 	if (kind != E_IMAGE && kind != E_FE_IMAGE)
 		return 0;
-	char start[16] = { 0 };
-	for (int i = 0; i < 16 && t.at < t.length; i++)
-	COUNTS(i, 16, t.at, whole(start))
+	char start[LONGEST_TYPE] = { 0 };
+	for (int i = 0; i < LONGEST_TYPE && t.at < t.length; i++)
+	COUNTS(i, LONGEST_TYPE, t.at, whole(start))
 	{
 		const int c = next_of(&t);
 		start[i] = is_letter(c) ? c | 32 : c;
@@ -1382,6 +1382,7 @@ PROMISE(
 	if (read_content(d, s, (Range) { start, d->length - start }, 0) && !s->seen)
 		fail(s, DAMAGED);
 	const int status = s->status;
+	d->expanded = s->work;
 	free(s);
 	return status ? status : find_names(d) ? 0 : TOO_LARGE;
 }

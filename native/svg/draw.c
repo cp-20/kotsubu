@@ -333,14 +333,8 @@ PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(re
 	return 0;
 }
 
-/* The first search leaves a yes or no. All other calls give the same answer. */
-#define WORD_FOUND(place) (returned == (place) && (before(place) < 0 ? ((place) == 0 || (place) == 1) : (place) == before(place)))
-
-/* Whether something can be mixed with what is behind it. Only style sheets and
- * style attributes can say that. */
-static int
+int
 has_blends(Scene *s)
-PROMISE(needs(SOURCE(s)) writes(s->blends) gives(WORD_FOUND(s->blends)))
 {
 	static const char name[] = "mix-blend-mode";
 	if (s->blends < 0)
@@ -1015,9 +1009,9 @@ PROMISE(
 
 /* Whether an element is drawn with only one fill or line, or as a picture */
 static int
-is_single(const Style *style, const Node *n)
+is_single(const Scene *s, uint32_t number, const Style *style, const Node *n)
 {
-	return n->kind == E_IMAGE ||
+	return (n->kind == E_IMAGE && !find_picture(&s->pictures, number).drawing) ||
 		(is_shape(n->kind) && !has_markers(style, n) && (style->all.fill.kind == PAINT_NONE) != (style->all.stroke.kind == PAINT_NONE));
 }
 
@@ -1147,7 +1141,7 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	double opacity = t->clip ? 1 : style->opacity;
 	if (t->canvas && opacity == 0)
 		return;
-	if (opacity < 1 && t->canvas && !style->mask && !filtered && !style->blend && is_single(style, n)) {
+	if (opacity < 1 && t->canvas && !style->mask && !filtered && !style->blend && is_single(s, number, style, n)) {
 		place.opacity = opacity;
 		opacity = 1;
 	}

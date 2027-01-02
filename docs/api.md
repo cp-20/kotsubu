@@ -835,14 +835,16 @@ These kinds of files are not supported, among others:
 
 Kotsubu draws the static parts of SVG 1.1 and some of SVG 2: shapes, text,
 gradients, patterns, clips, masks, markers, filters, style sheets, and PNG, JPEG,
-GIF and WebP files that are embedded as data URLs.
+GIF, WebP and other SVG files that are embedded as data URLs.
 
 - All text gets the same built-in font, Abel. If a visible text has a letter
   that this font doesn't have, `convert` fails with `UNSUPPORTED_FORMAT`, and
   `optimize` can only return a vector.
-- Nothing is loaded from other files. Scripts, animations of the drawing,
-  `foreignObject` and SVG files inside of SVG files are left out, also in an
-  optimized SVG.
+- Nothing is loaded from other files. Scripts, animations of the drawing and
+  `foreignObject` are left out, also in an optimized SVG.
+- An SVG file that is embedded, such as a logo, is drawn as sharp as the rest. In an
+  optimized SVG, it is cleaned in the same way. Another SVG file inside of that one
+  is left out.
 - An animated GIF, PNG or WebP file that is embedded stays an animation in an
   optimized SVG, so it can still move in a browser. Pixels show its first frame.
   `optimize()` may choose pixels, which don't move, unless you ask for

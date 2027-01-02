@@ -638,6 +638,25 @@ export const properties = {
             insist(apartBy(seen(a), seen(b), wanted.w, wanted.h).most < 6, "the size that is asked for gives another drawing than a file with this size");
         },
     },
+    /** An SVG file inside of another one looks like an svg element with the same content, and nothing outside of its view box is seen. Both have the same ids, but different things behind them. */
+    inner: {
+        weight: 1,
+        make(random) {
+            const { between, often, one } = random, [w, h, across, down] = [0, 1, 2, 3].map(() => between(8, 72)), own = often(25);
+            const place = `x="${between(-9, w >> 1)}" y="${between(-9, h >> 1) + one([0, 0.5])}" width="${between(4, w)}" height="${between(4, h)}"${one(["", ' preserveAspectRatio="none"', ' preserveAspectRatio="xMinYMax slice"', ' preserveAspectRatio="xMaxYMid meet"'])}${one(["", "", ' transform="rotate(20)"', ' transform="matrix(.9 .2 -.3 1.1 4 -2)"'])}`;
+            return { w, h, frames: [], source: { kind: "svg", ...own && { own }, across, down, place, around: drawing(random, w, h, own, between(1, 2)), parts: drawing(random, across, down, own, between(1, 3)) }, options: { format: "png", ...often(30) && { width: one([2 * w, between(4, 120)]) } } };
+        },
+        holds(example, engine) {
+            const { source: { across = 20, down = 20, place, around, parts }, options } = example, view = `viewBox="0 0 ${across} ${down}"`, content = parts.join("\n").replace(/<image[^>]*svg\+xml[^>]*>/g, ""), draw = text => engine.convert(svgOf({ ...example, source: { parts: [...around, text] } }), { ...options, drawn: true });
+            const image = draw(`<image ${place} href="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" ${view}>${content}</svg>`).toString("base64")}"/>`);
+            // Only one of both edges cuts, or the pixels on it get fainter twice.
+            const cut = [' overflow="visible"', ""]; if (place.includes("slice")) cut.reverse();
+            const element = draw(`<g style="isolation:isolate"><svg ${place} ${view}${cut[0]}><svg width="${across}" height="${down}"${cut[1]}>${content.replace(/(\bid="|url\(#|href="#|<style>\.|class=")/g, "$1inner")}</svg></svg></g>`), [a, b] = [image, element].map(({ data }) => readPng(data).frames[0].pixels);
+            // A filter moves things by whole pixels, and half of one can become either.
+            insist(a.length === b.length && (/feOffset|feDropShadow/.test(content) || apartBy(a, b, image.width, image.height, 1).most < 25), "an SVG file in a drawing differs from an svg element");
+            if (image.vector) same(readPng(engine.convert(Buffer.from(image.vector), { ...options, drawn: true }).data).frames[0].pixels, a, image.width, "the cleaned file");
+        },
+    },
     /** Recordings in the size of a screen. From 2^19 pixels on, each lossy frame of a WebP file is written on its own. */
     recorded: {
         weight: 0.05,

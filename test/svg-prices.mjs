@@ -203,6 +203,7 @@ function still(movie) {
     return Buffer.concat([head, chunk]);
 }
 
+const inner = content => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1400">${content}</svg>`);
 const pictures = {
     "webp groups": () => still(worst.framesWithLargeCodes(1, 0)),
     "webp kept groups": () => still(worst.framesWithGroups(1)),
@@ -228,6 +229,15 @@ const pictures = {
     "png deep": () => black(1000, 1000).toColourspace("rgb16").png({ progressive: true }).toBuffer(),
     "png line": () => black(8000, 1).png().toBuffer(),
     "png column": () => black(1, 8000).png().toBuffer(),
+    "svg+xml dot": () => inner(dot),
+    "svg+xml shape": () => inner(big),
+    "svg+xml rules": () => inner(`<style>${"*{x:y}".repeat(9000)}</style>${"<g/>".repeat(60)}`),
+    "svg+xml declarations": () => inner(`<style>g{${"fill:red;".repeat(9000)}}</style><g/>`),
+    "svg+xml ids": () => inner(many(3000, i => `<g id="n${i}"/>`)),
+    "svg+xml words": () => inner(`<desc>${"a ".repeat(40000)}</desc>`),
+    "svg+xml attributes": () => inner(`<g ${many(200, i => `data-${i}=""`)}/>`.repeat(20)),
+    "svg+xml references": () => inner(`<desc>${"&lt;".repeat(20000)}</desc>`),
+    "svg+xml layers": () => inner(`<g opacity=".5">${big}${big}</g>`),
     "webp damaged groups": () => still(worst.framesWithLargeCodes(1, 0)).subarray(0, 32500),
 };
 
@@ -238,6 +248,8 @@ for (const [name, make] of Object.entries(pictures)) {
     contents[`picture, ${name}, large`] = twice(1400);
 }
 const two = () => Promise.all([300, 301].map(h => black(300, h).png().toBuffer()));
+// All of these are cleaned once. Entities can make them long.
+contents["long SVG files"] = () => image("svg+xml", Buffer.from(`<!DOCTYPE svg [<!ENTITY a "${"a".repeat(900)}"><!ENTITY b "${"&a;".repeat(40)}">]><svg xmlns="http://www.w3.org/2000/svg"><title>&b;</title></svg>`), 9).repeat(200);
 contents["pictures in patterns"] = async () => {
     const uses = (await two()).map((data, i) => [`<pattern id="p${i}" width="9" height="9">${image("png", data)}</pattern>`, `<rect width="9" height="9" fill="url(#p${i})"/>`]);
     return [0, 1].map(k => uses.map(use => use[k]).join("")).join("|");

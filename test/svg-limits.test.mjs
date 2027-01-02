@@ -80,12 +80,17 @@ test("the stack is large enough for everything that can be inside of each other"
         used[name] = Math.max(stackFor(nested(70, () => level, shape)), stackFor(nested(30, () => level, shape)));
     for (const [name, level] of Object.entries(clips)) used[name] = stackFor(nested(70, () => level, shape));
     for (const [name, level] of Object.entries(spans)) used[name] = stackFor(`<text y="20">${nested(70, () => level, "abc")}</text>`);
+    // SVG files in the middle
+    const inside = content => `<image ${area} href="data:image/svg+xml;base64,${Buffer.from(file(content, area)).toString("base64")}"/>`;
+    for (const [name, level] of Object.entries(levels)) for (const around of [0, 10, 35, 70])
+        used[`${name} in an SVG file, ${around} around it`] = stackFor(nested(around, () => level, inside(nested(69 - around, () => level, shape))));
     // All of them mixed, in an order that is always the same
     let seed = 1;
     const some = n => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0, (seed >>> 8) % n), all = Object.values(levels);
     for (let round = 0; round < 100; round++) {
         const inner = round & 1 ? shape : `<text y="20" fill="none" stroke="red">${nested(9, () => spans.span, "abc")}</text>`;
         used["mixed " + round] = stackFor(nested(20 + some(50), () => all[some(all.length)], inner));
+        used["mixed around an SVG file " + round] = stackFor(nested(some(50), () => all[some(all.length)], inside(nested(some(60), () => all[some(all.length)], inner))));
     }
     const [name, most] = Object.entries(used).sort((a, b) => b[1] - a[1])[0];
     t.diagnostic(`${name} takes ${most} of ${size} bytes`);

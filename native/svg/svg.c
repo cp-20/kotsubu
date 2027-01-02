@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <string.h>
 #include "../options.h"
 #include "scene.h"
 #define DRAWING_VARIABLES , CURVES
@@ -122,6 +123,143 @@ PROMISE(
 	close_brush(&s->brush);
 }
 
+/* Where the content of the root element is, in an area with this size */
+static Place
+place_root(Scene *s, const Node *n, Style *style, const Box *view, double w, double h)
+PROMISE(needs(GIVEN(s, n) && object(style, sizeof(Style)) && object(view, sizeof(Box))) writes(*style))
+{
+	Place place = { .style = style, .width = w, .height = h, .opacity = 1, .matrix = unchanged };
+	/* The root element turns around its middle. */
+	if (!style->has_origin) {
+		style->origin[0] = style->origin[1] = (Length) { 0.5, 1 };
+		style->has_origin = 1;
+	}
+	move_place(&place);
+	const Transform fit = fit_view_box(s, n, view, w, h);
+	place.matrix = combine(&place.matrix, &fit);
+	place.width = view->right - view->left;
+	place.height = view->bottom - view->top;
+	return place;
+}
+
+/* ---- SVG files inside of this one ---- */
+
+/* One that is open. Nothing in it knows the document around it: neither ids nor styles. */
+typedef struct {
+	Document document;
+	Sheet sheet;
+	Scene scene;
+	Style style;                /* of its root element */
+} Inner;
+
+static void
+close_inner(Inner *in)
+{
+	if (!in)
+		return;
+	close_pictures(&in->scene.pictures);
+	free(in->scene.busy);
+	close_sheet(&in->sheet);
+	close_document(&in->document);
+	free(in);
+}
+
+/* Returns NULL if it can't be drawn. `status` says why. Close it with close_inner(). */
+static Inner *
+open_inner(const uint8_t *file, size_t length, Work *left, int *status)
+{
+	*status = 413;
+	Inner *const in = spend(left, PRICE_DRAWING + length * PRICE_CHARACTER) ? calloc(1, sizeof(*in)) : NULL;
+	char *const text = in ? malloc(length ? length : 1) : NULL;
+	if (!text) {
+		free(in);
+		return NULL;
+	}
+	memcpy(text, file, length);
+	*status = open_document(&in->document, text, length);
+	if (*status) {
+		free(in);
+		return NULL;
+	}
+	in->scene = (Scene) { .document = &in->document, .sheet = &in->sheet, .busy = calloc(in->document.count, 1), .work = *left, .contexts = -1, .blends = -1 };
+	if (open_sheet(&in->sheet, &in->document) && in->scene.busy)
+		style_inside(&in->scene, node_at(&in->document, 0)->child, &initial_style, &in->style);
+	else
+		in->scene.status = 413;
+	*left = in->scene.work;
+	*status = in->scene.status;
+	if (*status) {
+		close_inner(in);
+		return NULL;
+	}
+	return in;
+}
+
+int
+drawing_size(const uint8_t *file, size_t length, double *wide, double *high, Work *left)
+{
+	int status, across, down;
+	Inner *const in = open_inner(file, length, left, &status);
+	if (!in)
+		return 0;
+	const Node *const n = node_at(&in->document, node_at(&in->document, 0)->child);
+	Box view;
+	const int has_view = find_view_box(&in->scene, n, &view) > 0;
+	double w = size_of(&in->scene, n, &in->style, A_WIDTH, 0, &across), h = size_of(&in->scene, n, &in->style, A_HEIGHT, 0, &down);
+	/* A percentage is the same as no size. The other side then follows from the shape. */
+	const double ratio = has_view ? (view.right - view.left) / (view.bottom - view.top) : 0;
+	w = across == 1 ? w : 0;
+	h = down == 1 ? h : 0;
+	if (has_view && across != 1)
+		w = down == 1 ? h * ratio : view.right - view.left;
+	if (has_view && down != 1)
+		h = w / ratio;
+	close_inner(in);
+	*wide = w;
+	*high = h;
+	return (across != 1 || w > 0) && (down != 1 || h > 0) && w < 1e30 && h < 1e30;
+}
+
+APART void
+draw_drawing(Scene *s, Target *t, const Embedded *e, const Place *here, const Transform *fit, const Box *all, const Box *shown)
+{
+	int status = 413;
+	Inner *const in = e->at <= s->pictures.length && e->length <= s->pictures.length - e->at ? open_inner(s->pictures.files + e->at, e->length, &s->work, &status) : NULL;
+	charge(s, 0);
+	if (!in) {
+		if (status == 413)
+			fail(s, 413);
+		return;
+	}
+	Scene *const inner = &in->scene;
+	const uint32_t root = node_at(&in->document, 0)->child;
+	const Node *const n = node_at(&in->document, root);
+	Box view;
+	const int found = find_view_box(inner, n, &view);
+	if (!found)
+		view = *all;
+	if (found >= 0 && !in->style.hidden && !in->style.flat && applies(inner, n) && open_pictures(&inner->pictures, &in->document, &inner->work)) {
+		Place place = place_root(inner, n, &in->style, &view, all->right, all->bottom);
+		const Transform around = combine(&here->matrix, fit);
+		place.matrix = combine(&around, &place.matrix);
+		/* It can't be mixed with what is behind it. */
+		in->style.isolated |= has_blends(inner);
+		inner->depth = s->depth;
+		inner->brush = s->brush;
+		if (enter(inner, root)) {
+			draw_inside(inner, t, &here->matrix, shown, root, &place);
+			leave(inner, root);
+		}
+		s->brush = inner->brush;
+	}
+	s->work = inner->work;
+	if (inner->status)
+		fail(s, inner->status);
+	close_inner(in);
+}
+
+/* ---- The whole file ---- */
+
 static void
 draw_root(Scene *s, Drawing *g, int x, int y, int needed)
 PROMISE(
@@ -151,17 +289,7 @@ PROMISE(
 	if (!has_view)
 		view = (Box) { 0, 0, w, h };
 	const int visible = found >= 0 && !style.hidden && !style.flat && applies(s, n);
-	Place place = { .style = &style, .width = w, .height = h, .opacity = 1, .matrix = unchanged };
-	/* The root element turns around its middle. */
-	if (!style.has_origin) {
-		style.origin[0] = style.origin[1] = (Length) { 0.5, 1 };
-		style.has_origin = 1;
-	}
-	move_place(&place);
-	const Transform fit = fit_view_box(s, n, &view, w, h);
-	place.matrix = combine(&place.matrix, &fit);
-	place.width = view.right - view.left;
-	place.height = view.bottom - view.top;
+	Place place = place_root(s, n, &style, &view, w, h);
 	/* The size can be the one of the content. */
 	const int measured = !has_view && (wide != 1 || high != 1) && visible;
 	const int opened = !(measured || needed & DRAW_PIXELS) || open_pictures(&s->pictures, d, &s->work);
@@ -207,6 +335,12 @@ open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed)
 		memcpy(source, text, length);
 	Document d;
 	int status = open_document(&d, text, length);
+	Work work = MOST_WORK;
+	if (!status) {
+		status = clean_drawings(&d, &work);
+		if (status)
+			close_document(&d);
+	}
 	if (!status && needed & DRAW_VECTOR) {
 		g->vector = source ? write_document(&d, &g->length) : NULL;
 		if (g->vector)
@@ -217,7 +351,7 @@ open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed)
 	free(source);
 	if (!status && needed != DRAW_VECTOR) {
 		Sheet sheet = { 0 };
-		Scene s = { .document = &d, .sheet = &sheet, .busy = calloc(d.count, 1), .work = MOST_WORK, .contexts = -1, .blends = -1 };
+		Scene s = { .document = &d, .sheet = &sheet, .busy = calloc(d.count, 1), .work = work, .contexts = -1, .blends = -1 };
 		g->status = 413;
 		if (open_sheet(&sheet, &d) && s.busy)
 			draw_root(&s, g, x, y, needed);

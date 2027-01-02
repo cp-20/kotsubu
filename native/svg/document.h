@@ -24,6 +24,9 @@ enum {
 
 enum { MOST_OPEN = 512 };
 
+/* What the URL of an SVG file inside of an SVG file begins with */
+#define DRAWING_TYPE "data:image/svg+xml"
+
 typedef struct {
 	uint32_t at, length;        /* in the text of the document */
 } Range;
@@ -50,6 +53,7 @@ typedef struct {
 	uint32_t length, count, given;              /* how many there are, */
 	uint32_t most_text, most_nodes, most_given; /* and how many fit */
 	uint32_t slots;             /* of the table, a power of two */
+	uint32_t expanded;          /* how long it is with all entities */
 } Document;
 
 /* What a proof has to know about a document while it is read: Its arrays stay

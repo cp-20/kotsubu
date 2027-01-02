@@ -283,6 +283,75 @@ test("pictures inside of SVG files are drawn", async () => {
     assert.deepEqual(await convert(inside("image/png", png().subarray(0, 60))), await convert(file("")));
 });
 
+test("SVG files inside of SVG files are drawn like svg elements, and know nothing of the document around them", async () => {
+    const own = '<defs><linearGradient id="a"><stop stop-color="#2040c0"/><stop offset="1" stop-color="#20c060"/></linearGradient></defs><style>.b{stroke:#111;stroke-width:3}</style><rect class="b" x="3" y="3" width="24" height="14" fill="url(#a)"/><circle cx="24" cy="14" r="5"/>';
+    const escaped = (inner, more) => encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" ${more}>${inner}</svg>`).replaceAll("'", "%27"), base64 = (inner, more) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" ${more}>${inner}</svg>`).toString("base64");
+    const pixels = async content => (await sharp(Buffer.from((await convert(file(content), { format: "png" })).data)).ensureAlpha().raw().toBuffer());
+    const same = async (a, b, what, most = 2) => { const [x, y] = [await pixels(a), await pixels(b)]; assert.equal(x.length, y.length, what); let far = 0; for (let i = 0; i < x.length; i++) far = Math.max(far, Math.abs(x[i] - y[i])); assert(far <= most, `${what}: ${far}`); };
+    const blank = await pixels(""), view = 'viewBox="0 0 30 20"';
+    // The document around it has the same id and the same class, and other usual values.
+    const around = content => `<defs><linearGradient id="a"><stop stop-color="red"/></linearGradient></defs><style>.b{stroke:#f0f}image{fill:red}</style><g fill="red" stroke="lime" stroke-width="5" font-size="40">${content}</g>`;
+    for (const [what, place, shown = `x="20" y="5" width="30" height="20" ${view}`, more = ""] of [
+        ["its own size", 'x="20" y="5"', undefined, 'width="30" height="20"'],
+        ["larger", 'x="5" y="1" width="45" height="30"', `x="5" y="1" width="45" height="30" ${view}`],
+        ["another shape", 'x="5" y="1" width="60" height="30"', `x="5" y="1" width="60" height="30" ${view}`],
+        ["cut off", 'x="5" y="1" width="60" height="20" preserveAspectRatio="xMinYMax slice"', `x="5" y="1" width="60" height="20" preserveAspectRatio="xMinYMax slice" ${view}`],
+        ["stretched", 'x="5" y="1" width="60" height="20" preserveAspectRatio="none"', `x="5" y="1" width="60" height="20" preserveAspectRatio="none" ${view}`],
+        ["turned", 'x="20" y="5" width="30" height="20" transform="rotate(20 35 15)"', `x="20" y="5" width="30" height="20" ${view} transform="rotate(20 35 15)"`],
+    ]) {
+        const wanted = `<svg ${shown}>${own}</svg>`;
+        for (const [way, url] of [["escaped", "image/svg+xml;utf8," + escaped(own, more ? `${view} ${more}` : view)], ["base64", "image/svg+xml;base64," + base64(own, more ? `${view} ${more}` : view)], ["capitals", "image/SVG+XML;charset=utf-8;base64," + base64(own, more ? `${view} ${more}` : view)]]) {
+            const found = around(`<image ${place} href="data:${url}"/>`);
+            await same(found, wanted, `${what}, ${way}`);
+            assert.equal((await vector(file(found))).action, "original");
+        }
+        assert(!(await pixels(wanted)).equals(blank));
+    }
+    const link = more => `data:image/svg+xml;base64,${base64(own, view)}"${more}`, image = more => `<image x="20" y="5" width="30" height="20" href="${link(more)}/>`, nested = more => `<g${more}><svg x="20" y="5" width="30" height="20" ${view}>${own}</svg></g>`;
+    for (const more of [' opacity=".4"', ' clip-path="url(#c)"', ' mask="url(#m)"', ' filter="url(#f)"', ' style="mix-blend-mode:multiply"', ' visibility="hidden"']) {
+        const defs = '<defs><clipPath id="c"><circle cx="35" cy="15" r="9"/></clipPath><mask id="m" maskUnits="userSpaceOnUse" width="80" height="32"><rect width="40" height="32" fill="#888"/></mask><filter id="f" filterUnits="userSpaceOnUse" width="80" height="32"><feGaussianBlur stdDeviation="2"/></filter></defs><rect width="40" height="32" fill="#fc8"/>';
+        await same(defs + image(more), defs + nested(more.replace("visibility", 'display="none" visibility')), more);
+    }
+    // Used several times, as a pattern, and as a picture in a filter
+    await same(`<defs><g id="i">${image("")}</g></defs><use href="#i" x="-18"/><use href="#i" x="20" y="3"/>`, `<g transform="translate(-18)">${nested("")}</g><g transform="translate(20 3)">${nested("")}</g>`, "used");
+    await same(`<pattern id="p" patternUnits="userSpaceOnUse" width="30" height="20"><image width="30" height="20" href="${link("")}/></pattern><rect width="80" height="32" fill="url(#p)"/>`, [0, 30, 60].flatMap(x => [0, 20].map(y => `<svg x="${x}" y="${y}" width="30" height="20" ${view}>${own}</svg>`)).join(""), "a pattern", 40);
+    // What is mixed with something in it isn't mixed with what is behind it.
+    const mixed = '<rect width="30" height="20" fill="#08f" style="mix-blend-mode:multiply"/>';
+    await same(`<rect width="80" height="32" fill="#fc8"/><image x="20" y="5" width="30" height="20" href="data:image/svg+xml;base64,${base64(mixed, view)}"/>`, '<rect width="80" height="32" fill="#fc8"/><rect x="20" y="5" width="30" height="20" fill="#08f"/>', "mixed");
+    // Without any size, it takes that of its place. Other pictures in it are drawn, but no third SVG file.
+    await same(`<image x="20" y="5" width="30" height="20" href="data:image/svg+xml;base64,${base64('<rect width="50%" height="100%"/>', "")}"/>`, '<rect x="20" y="5" width="15" height="20"/>', "no size");
+    const gray = `<image width="30" height="20" href="data:image/png;base64,${Buffer.from(flat.gray(30, 20)).toString("base64")}"/>`;
+    await same(`<image x="20" y="5" width="30" height="20" href="data:image/svg+xml;base64,${base64(gray, view)}"/>`, `<g transform="translate(20 5)">${gray}</g>`, "a PNG file in it");
+    const third = `<image width="30" height="20" href="data:image/svg+xml;base64,${base64(own, view)}"/>`;
+    assert.deepEqual(await pixels(`<image width="30" height="20" href="data:image/svg+xml;base64,${base64(third, view)}"/>`), blank);
+    for (const damaged of ["", "<svg", "<g/>", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0 9"/>']) assert.deepEqual(await pixels(`<image width="30" height="20" href="data:image/svg+xml;base64,${Buffer.from(damaged).toString("base64")}"/>`), blank, damaged);
+});
+
+test("SVG files inside of SVG files are cleaned, too", async () => {
+    const shape = '<path d="M1 2 9 9V2Z"/>', inside = inner => file(`<image width="9" height="9" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${inner}</svg>`).replaceAll("'", "%27")}"/>`);
+    for (const inner of ["<script>noop()</script>", '<g onclick="noop()"/>', '<image href="https://example.invalid/noop"/>', "<style>@import 'noop.css';</style>", `<image href="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><script>noop()</script></svg>')}"/>`]) {
+        const result = await vector(inside(inner + shape)), found = Buffer.from(/base64,([^"]*)"/.exec(text(result))[1], "base64").toString();
+        assert.equal(result.action, "svg", inner);
+        assert.match(found, /<path d="M1 2 9 9V2Z"\/>/);
+        assert.doesNotMatch(found, /noop/, inner);
+        assert.equal((await vector(result.data)).action, "original", inner);
+        assert.deepEqual(await convert(result.data, { format: "png" }), await convert(inside(shape), { format: "png" }), inner);
+    }
+});
+
+test("many SVG files inside of one, and those that take long, stop at the same limit as everything else", async () => {
+    const url = inner => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${inner}</svg>`).replaceAll("'", "%27")}`, small = url('<circle cx="4" cy="4" r="4"/>');
+    const drawn = await convert(file(Array.from({ length: 800 }, (_, i) => `<image x="${i % 40 * 2}" y="${Math.floor(i / 40)}" width="3" height="3" href="${small}"/>`).join("")), { format: "png" });
+    assert.notDeepEqual(drawn, await convert(file(""), { format: "png" }));
+    for (const [what, content] of Object.entries({
+        "many uses": `<defs><image id="a" width="80" height="32" href="${url(`<filter id="f"><feTurbulence baseFrequency=".1" numOctaves="9"/></filter>${'<rect width="9" height="9" filter="url(#f)"/>'.repeat(20)}`)}"/>${["b", "c", "d", "e"].map((id, i) => `<g id="${id}">${`<use href="#${"abcd"[i]}"/>`.repeat(9)}</g>`).join("")}</defs><use href="#e"/>`,
+    })) {
+        const start = performance.now();
+        await assert.rejects(convert(file(content), { format: "png", width: 300 }), code("LIMIT_EXCEEDED"), what);
+        assert(performance.now() - start < 30000, `${what}: ${performance.now() - start}`);
+    }
+});
+
 test("an animated picture inside of an SVG file keeps its frames, and pixels show the first one", async () => {
     const colors = [[200, 20, 30], [10, 90, 220], [20, 180, 60]], frames = colors.map(color => Buffer.concat(Array(8 * 6).fill(Buffer.from(color))));
     const film = () => sharp(Buffer.concat(frames), { raw: { width: 8, height: 18, channels: 3, pageHeight: 6 } }), delay = [50, 50, 50];
