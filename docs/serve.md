@@ -65,7 +65,7 @@ A small AVIF file of a still picture takes about ten times as long as a usual on
 
 These are medians of 90 pictures, and of three pages, with version 0.19.0 of `kotsubu/cloudflare` in `workerd` on two servers with an EPYC 9V74. All objects share one thread there. 87 of the 90 pictures got a smaller file. With 360 pixels, the
 30 files have 297 KB instead of 332. On Cloudflare, each of the four objects had a thread of its own on 2027-01-02. There, we asked for the same three pages, and all smaller files were there 12 s after the first visitor, or sooner.
-With `threads(3)` in Node.js, the 30 take 0.28 s, and the smaller files were there after 10 s. Of 1,498 public still pictures, files with `"small"` are 10 % smaller on average with 360 pixels, and 11 % with 1000.
+With `threads(3)` in Node.js, the 30 take 0.24 s, and the smaller files were there after 10 s, medians of the same three pages. Of 1,498 public still pictures, files with `"small"` are 10 % smaller on average with 360 pixels, and 11 % with 1000.
 
 - **Visitors come first.** With `kotsubu/cloudflare`, the second search of a picture only starts when nobody has needed a new picture from the same thread for half a second, and with `threads()` when a thread has
   nothing else to do. Once it runs, it can't stop, so somebody may have to wait for it, for up to about 1.2 s on an EPYC 9V74. An object never makes two of them without looking for visitors in between.
