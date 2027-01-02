@@ -176,14 +176,14 @@ test("JPEG files can have more than 32 MiB, and others can't", async () => {
     const inParts = file => new ReadableStream({ start(c) { for (let i = 0; i < file.length; i += 1 << 20) c.enqueue(new Uint8Array(file.subarray(i, i + (1 << 20)))); c.close(); } });
     const made = await convert(usual, options), refused = { code: "LIMIT_EXCEEDED" };
     assert.deepEqual([made.width, made.height, made.format], [200, 150, "avif"]);
-    for (const input of [inParts(usual), new Uint8Array(usual).buffer]) assert(Buffer.from(made.data).equals((await convert(input, options)).data));
-    for (const file of [progressive, Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(33 << 20)]), behind(small, 40 << 20), behind(small, 257 << 20)]) for (const input of [file, inParts(file)]) await assert.rejects(convert(input, options), refused);
+    for (const input of [inParts(usual), new Uint8Array(usual).buffer, new Blob([usual]), new Response(usual).body]) assert(Buffer.from(made.data).equals((await convert(input, options)).data));
+    for (const file of [progressive, Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(33 << 20)]), behind(small, 40 << 20), behind(small, 257 << 20)]) for (const input of [file, inParts(file), new Blob([file])]) await assert.rejects(convert(input, options), refused);
     // A small result becomes a WebP file, whatever the browser can show.
     const [tiny, same] = await Promise.all([usual, inParts(usual)].map(input => convert(input, { width: 30, accept: ["avif", "webp"] })));
     assert.equal(tiny.format, "webp");
     assert(Buffer.from(tiny.data).equals(same.data));
     // Everything else needs all bytes at once.
-    for (const input of [usual, inParts(usual)]) await assert.rejects(optimize(input), refused);
+    for (const input of [usual, inParts(usual), new Blob([usual])]) await assert.rejects(optimize(input), refused);
 });
 
 test("a large JPEG file is the same picture, whatever the pieces are, and also if it has to wait for all of its bytes", async t => {

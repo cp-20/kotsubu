@@ -158,7 +158,8 @@ export async function collect(reader, direct, bytes, used, { size = 0, turn, mos
                 if (done) break;
                 if (!value.length) continue;
                 const needed = used + value.length;
-                checkLength(needed, most);
+                // Some streams give everything at once, such as that of a Blob in Node.js.
+                checkLength(needed, (needed > MAX_INPUT_BYTES && opens?.(used ? bytes.subarray(0, used) : value, Math.max(needed, size))?.most) || most);
                 if (needed > bytes.length) grow(needed);
                 bytes.set(value, used);
                 used = needed;
