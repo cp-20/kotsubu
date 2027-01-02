@@ -117,6 +117,7 @@ const { dataURL, width, height, color } = await placeholder(input, { width: 800 
 - **All functions take a `Blob`,** such as a file of a form. Before, this needed `blob.stream()`.
 - `threads()` also works if Node.js runs with `--input-type`, and its threads don't load what `--import` names any more.
 - HEIC files that mix cells with different settings could have a few wrong pixels where two cells meet. None of 330 public HEIC files has such a place.
+- Workers are 4 to 8 KB larger after gzip, mostly because of the code that converts files while they come. One with everything has 970 KB, and not 962.
 
 ## 0.18.0
 

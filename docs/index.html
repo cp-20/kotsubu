@@ -83,7 +83,7 @@ footer { padding: 72px 0; } footer .in { display: flex; justify-content: space-b
 <section class="four"><div class="in"><h2>Then we did it 1,649 times.</h2><p class="what">The usual one, as a 360-pixel WebP:</p><div class="tiles">
 <div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.312"></i></div><div class="n">9.7×</div><p><b>as fast</b>7.1 ms, not 73 ms</p></div>
 <div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.490"></i></div><div class="n">¼</div><p><b>of the memory</b>6.4 MB, not 26 MB</p></div>
-<div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.355"></i></div><div class="n">⅛</div><p><b>of the code</b>294 KB, not 2.3 MB</p></div>
+<div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.358"></i></div><div class="n">⅛</div><p><b>of the code</b>298 KB, not 2.3 MB</p></div>
 <div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.907"></i></div><div class="n">−18%</div><p><b>file size</b>at the same look, or −26% with AVIF</p></div>
 </div><a class="all" href="numbers.html">All pictures and numbers</a></div></section>
 <section class="use"><div class="in"><div><h2>Even on the free plan.</h2><p>The smallest file for each browser, in Workers, Node.js, Bun and Deno.</p><a class="all" href="https://github.com/cp-20/kotsubu/blob/main/docs/serve.md">How to serve pictures</a></div>
@@ -175,7 +175,7 @@ for (const slide of each(".slide")) find("input", slide).addEventListener("input
 
 /* ---- One's own picture ---- */
 /** The package as npm has it, which works in threads of its own */
-const kotsubu = "https://cdn.jsdelivr.net/npm/kotsubu@0.18.0/dist/browser.mjs";
+const kotsubu = "https://cdn.jsdelivr.net/npm/kotsubu@0.19.0/dist/browser.mjs";
 const drop = find(".drop"), say = find("b", drop), result = find(".result"), size = n => n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)} KB` : `${(n / 1e6).toFixed(1)} MB`;
 let file, near, shown = [];
 // It starts to load when somebody gets close. If that fails, the picture tells.

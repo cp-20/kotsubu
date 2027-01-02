@@ -499,15 +499,15 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 
 | Part | After gzip | Also needs |
 | --- | ---: | --- |
-| `kotsubu/custom`, always there, reads BMP files | 89 KB | |
-| `kotsubu/read/jpeg` | 54 KB | |
+| `kotsubu/custom`, always there, reads BMP files | 92 KB | |
+| `kotsubu/read/jpeg` | 55 KB | |
 | `kotsubu/read/png`, with animated PNG files | 25 KB | |
 | `kotsubu/read/gif` | 25 KB | |
 | `kotsubu/read/webp` | 45 KB | |
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
-| `kotsubu/read/svg` | 114 KB | The readers for pictures inside of a drawing |
+| `kotsubu/read/svg` | 115 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
-| `kotsubu/read/heic` | 63 KB | |
+| `kotsubu/read/heic` | 64 KB | |
 | `kotsubu/write/webp` | 125 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
