@@ -120,7 +120,7 @@ Webでは、ブラウザが表示できる中で一番小さい形式をKotsubu�
 
 オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
 
-Goから使う場合は、[Go版のREADME](go/README.md)をご覧ください（`go get github.com/cp-20/kotsubu/go`、cgo不要）。
+Goから使う場合は、[Go版のREADME](go/README.md)をご覧ください (`go get github.com/cp-20/kotsubu/go`、cgo不要)。
 
 ## 目的に合う関数を選ぶ
 

@@ -66,7 +66,7 @@ The configuration only needs the name of the class, and no binding for it. If yo
   32 MiB together, with the sources that wait for a second file. 60 recordings and 60 photos of 7 MB each, all at once for 20 objects in one thread, needed up to 112 MB in three tries, of the 128 that Cloudflare gives. A source
   without a `Content-Length` counts as 8 MiB. So send this header, above all for a page with many pictures. If nothing moves for 10 s, for example because a connection hangs, the next one comes anyway.
 - **The cache needs a domain of your own.** Cloudflare doesn't promise it for `workers.dev`. The first files stayed there when we tried it on 2027-01-02, but second files don't come there. [Shared results](#visitors-from-many-cities) work on both.
-- **The Worker stays small in time, not in bytes.** It starts in 2 to 3 ms, because it compiles no codec before a picture needs it. It only
+- **The Worker stays small in time, not in bytes.** It starts in about 20 ms on Cloudflare, because it compiles no codec before a picture needs it. It only
   runs its own code once, so that the first visitor doesn't pay for that. Its codecs are those of the entry that you take `Kotsubu` from, so with `kotsubu/lite` it's [about a third smaller](../README.md#choose-an-entry-point).
 
 ## Visitors from many cities

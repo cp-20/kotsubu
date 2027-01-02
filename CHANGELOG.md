@@ -102,7 +102,7 @@ Right after an upload of the Worker, it was 55 ms instead of 115. The source ans
 ### Visitors who scroll
 
 **No new picture waits for the smaller file of another one any more.** [Such a file](docs/serve.md#smaller-files-when-nobody-waits) can take more than a second, and until now, an object made it whenever nobody had come for half a second. So somebody who scrolled often came right after that. We asked Cloudflare for 42 new
-pictures, always six and then a second without any, eight times with each version:
+pictures, always six and then a second without any, eight times each. Both have everything else of 0.21.0:
 
 | | Before | Now |
 | --- | ---: | ---: |
