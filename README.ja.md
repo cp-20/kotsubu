@@ -185,13 +185,13 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 | | 全体 | JPEG | PNG | WebP | AVIF | GIF | SVG |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 速度 | **9.8×** | 13× | 7.9× | 7.1× | 6.7× | 116× | 9.2× |
-| メモリ | **−76%** | −80% | −76% | −76% | −60% | −93% | −76% |
+| 速度 | **9.7×** | 13× | 7.9× | 7.0× | 6.8× | 114× | 9.3× |
+| メモリ | **−76%** | −80% | −76% | −76% | −60% | −92% | −76% |
 | 同じ見た目でのファイルサイズ | **−18%** | −14% | −21% | −19% | – | −16% | −44% |
 
-Kotsubu 0.16.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で6.9ms (wasm-image-optimizationは71ms)、1000×1000ピクセル以内で12ms (同305ms) です。
+Kotsubu 0.17.0とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内のWebPです。Kotsubuの画質は指定せず、ファイルサイズは同じ見た目 (SSIMULACRA2の点が同じ) になるファイルどうしで比べました。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で7.1ms (wasm-image-optimizationは73ms)、1000×1000ピクセル以内で12ms (同320ms) です。
 
-AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで67%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと56%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう26%小さくなります。wasm-image-optimizationでAVIFを作ると381msかかります。どんな画像が収まるかは、[こちら](docs/limits.md) (英語) にまとめています。[`kotsubu/serve`](#cloudflare-workersで)なら、無料枠でも時間に余裕のあるDurable Objectで変換するので、収まる必要はありません。
+AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで66%、wasm-image-optimizationでは7%です。`accept`でAVIFも使うと54%が収まり、静止画のファイルは、同じ見た目になるwasm-image-optimizationのWebPより、ふつう26%小さくなります。wasm-image-optimizationでAVIFを作ると394msかかります。どんな画像が収まるかは、[こちら](docs/limits.md) (英語) にまとめています。[`kotsubu/serve`](#cloudflare-workersで)なら、無料枠でも時間に余裕のあるDurable Objectで変換するので、収まる必要はありません。
 
 [サーバーでは、sharpやFFmpegの5.5倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 

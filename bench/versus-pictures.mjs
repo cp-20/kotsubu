@@ -2,7 +2,7 @@
 //
 // pairs: what the scores mean. A rule chooses them, not somebody who likes them: for each kind below, the still picture whose
 // file as a part of the other one with the same points is the closest to the median of its kind, among those with a result of at least
-// 160 × 120 pixels, and without a person that somebody could recognize. Only for that, somebody looks at them. All show the same 160 × 120 pixels of the careful reduction and of both results: those with the most detail,
+// 160 × 120 pixels, and without a person that somebody could recognize or an opinion that one can read. Only for that, somebody looks at them. All show the same 160 × 120 pixels of the careful reduction and of both results: those with the most detail,
 // which is the largest sum of differences between neighbours in brightness, looked for in steps of 8 pixels.
 // examples: one picture for each row of the page. --sheet shows the candidates: files that may be changed without conditions
 // but the name of the author, with times close to the median of their row. Somebody chooses from them, and writes the ids below.
@@ -20,6 +20,8 @@ import { rows } from "./stats.mjs";
 const run = promisify(execFile), pairs = ["screens", "scans", "photos"], cut = { width: 160, height: 120 }, side = 88;
 // They show people. Look at new ones of the list that this script prints, and add them here.
 const people = ["photos/044", "photos/045", "photos/069", "photos/080", "photos/095", "photos/117"];
+// A page of a book that takes one side of a war. One can read it, and it has nothing to do with this package.
+const others = ["scans/024"];
 const chosen = {
     photos: "photos/019", camera: "large/050", "photos-webp": "photos-webp/040", "photos-avif": "photos-avif/116", papers: "comics/008", screens: "screens/084",
     "screens-webp": "screens-webp/034", graphics: "charts/013", drawings: "drawings/046", recordings: "recordings/022", small: "small/002",
@@ -61,7 +63,7 @@ async function pair(kind) {
     if (!list.length) return;
     const middle = list.sort((a, b) => a[0] - b[0])[list.length - 1 >> 1][0];
     list.sort((a, b) => Math.abs(a[0] - middle) - Math.abs(b[0] - middle) || (a[1].id < b[1].id ? -1 : 1));
-    const p = list.find(([, p]) => !people.includes(p.id))[1], flat = await sharp(await small(source.get(p.id))).flatten({ background: "white" }).png().toBuffer();
+    const p = list.find(([, p]) => ![...people, ...others].includes(p.id))[1], flat = await sharp(await small(source.get(p.id))).flatten({ background: "white" }).png().toBuffer();
     const tools = await programs(), temp = mkdtempSync(join(tmpdir(), "kotsubu-pair-")), right = join(temp, "right.png"), result = join(temp, "result.png");
     await save(sharp(flat), right);
     const score = async file => { await save(sharp(file), result); return Number((await run(join(tools, "ssimulacra2"), [right, result])).stdout); };
