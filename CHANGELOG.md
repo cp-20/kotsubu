@@ -90,6 +90,8 @@ This is how long it took until the result was there, in workerd on a server of o
   time and nobody waits, give `convert` all bytes at once.
 - **`convert` doesn't know how long a stream is.** So with `format: "auto"` and the usual `cpuMs`, it only begins early with files that have too many frames for AVIF. `format: "webp"` and `"avif"` always do.
 - The file is only once in memory, and not twice. That saves as many bytes as the file has.
+- **The memory of a module grows by at most 1 MiB more than it needs.** Before, it was a fifth more. This is for all formats: 170 conversions of public files, each in a new instance, had 4 % less memory
+  together and took as long. A recording with 1920 × 1080 pixels has 33.9 MiB at 1000 pixels, and not 40.2.
 - Files below 1 MiB, files with one frame, `optimize`, `metadata` and `frame` work as before.
 
 ## 0.18.0
