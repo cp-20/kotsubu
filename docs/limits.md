@@ -132,9 +132,11 @@ picture, and no Worker or object that we have a log of took too long. These are 
 | Screenshot as PNG, 3834 × 1882, 1,600 pixels | 2 ms | 95 ms | 0.7 s |
 | Drawing as SVG, 800 pixels | 2 ms | 85 ms | 0.6 s |
 | Recording as GIF, 7.8 MB, 250 frames, 800 pixels | 2 ms | 732 ms | 2.6 s |
-| Photo of the sky, 39.7 MB: above the limit of 32 MiB, so it came back as it was | 2 ms | none | 0.8 s |
+| Photo of the sky, 39.7 MB: above the limit of 32 MiB that this version had, so it came back as it was | 2 ms | none | 0.8 s |
 
 - **All 11 pictures are right:** they have exactly the same bytes as from Node.js. The file that was too large left one message in the log of the Worker.
+- **Since version 0.19.0, most JPEG photos can have 256 MiB.** On the same day, we sent it a photo of 78 megapixels with 47.4 MB, and one of 200 megapixels with 58.2 MB, for 800 pixels. Each took 2 s to arrive.
+  The visitors waited for 2.0 to 2.6 s, also if they asked for four at once. The Worker took at most 3 ms of CPU time, and the object 0.2 to 0.4 s for each. Both are public photos that we have made larger.
 - **Large files take most of their time on the way.** The object worked for 0.3 to 0.5 s on a photo with 48 megapixels or more. The rest of up to 2.5 s is for starting an object and for
   bringing the file there. We didn't measure these two apart.
 - **These are single requests,** so they say nothing about many visitors at once, or about rare delays like those below.
