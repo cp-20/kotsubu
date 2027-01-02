@@ -25,9 +25,10 @@ cpSync(here("serve"), folder, { recursive: true });
 const [W, H] = [1200, 900], noise = Buffer.alloc(3 * W * H, 0).map((_, i) => 128 + 100 * Math.sin(i / 997) + i * 7919 % 31);
 const photo = await sharp(noise, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 92 }).toBuffer(), small = await sharp(photo).resize(300).jpeg().toBuffer();
 const film = await sharp(Buffer.concat(Array.from({ length: 6 }, (_, n) => Buffer.alloc(3 * 200 * 150, 0).map((_, i) => (i + 9000 * n) % 251))), { raw: { width: 200, height: 900, channels: 3, pageHeight: 150 } }).gif({ delay: 100 }).toBuffer();
-// The same photo with 9 MB of segments that nobody needs
-const heavy = Buffer.concat([photo.subarray(0, 2), ...Array(144).fill(Buffer.concat([Buffer.from([0xff, 0xef, 0xff, 0xff]), Buffer.alloc(65533, 7)])), photo.subarray(2)]);
+// The same photo with segments that nobody needs, 9 MB of them and fewer
+const padded = count => Buffer.concat([photo.subarray(0, 2), ...Array(count).fill(Buffer.concat([Buffer.from([0xff, 0xef, 0xff, 0xff]), Buffer.alloc(65533, 7)])), photo.subarray(2)]), heavy = padded(144);
 const files = {
+    "full.jpg": ["image/jpeg", padded(Math.round(((6.5 * 2 ** 20) - photo.length) / 65537))],
     "panorama.jpg": ["image/jpeg", flatJpeg(10000, 400, {})], "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
     "phone.heic": ["image/heic", heic], "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
@@ -59,7 +60,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: () => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Tired"].map(className => ({ className, useSQLite: true })) });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired"].map(className => ({ className, useSQLite: true })) });
         ends.push(() => app.dispose());
         return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
     },
@@ -256,6 +257,14 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
     });
 });
 
+test("all objects of a thread on Cloudflare together have at most 24 MiB of sources for second files", async () => {
+    // Another program, where no sources of other tests are left
+    const send = platforms.workerd(), answers = await Promise.all(Array.from({ length: 8 }, (_, i) => send(`Idle/full.jpg?w=${100 + i}`, { headers: { Accept: all } })));
+    for (const answer of answers) { assert.equal(answer.headers.get("X-Kotsubu-Error"), null); await bytes(answer); }
+    await new Promise(done => setTimeout(done, 300));
+    assert.equal(await (await send("held")).json(), 3, "three of 6.5 MiB fit, whichever objects have them");
+});
+
 test("nothing of one platform is in the common part", () => {
     const seen = new Set, look = file => { if (seen.has(file)) return; seen.add(file); for (const [, name] of readFileSync(file, "utf8").matchAll(/(?:from|import)\s*\(?\s*"([^"]+)"/g)) { assert.match(name, /^\.\.?\//, `${file} imports ${name}`); look(join(dirname(file), name)); } };
     look(here("../src/serve.mjs"));
@@ -368,6 +377,28 @@ test("a source whose second file nobody wants makes room again", async t => {
     t.mock.timers.tick(31_000);
     await put("b");
     assert.deepEqual([!!find("a"), !!find("b")], [false, true]);
+});
+
+test("several share the room for sources, also with one that has ended", async t => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    const stock = new Set, one = () => later({ first: async () => ({ data: new Uint8Array(5) }), second: async () => ({ data: new Uint8Array(4) }), most: 100, stock });
+    const put = (to, key, size) => to.make(new Uint8Array(size), { key, options: { format: "avif" }, improve: true }), [a, b] = [one(), one()];
+    await put(a, "a", 60);
+    await put(b, "b", 41);
+    assert.deepEqual([!!a.find("a"), !!b.find("b")], [true, false]);
+    await put(b, "b", 40);
+    assert.deepEqual([!!a.find("b"), !!b.find("b")], [false, true], "each one only knows its own");
+    await b.improve("b");
+    await put(b, "c", 37);
+    await put(b, "d", 36);
+    assert.deepEqual([!!b.find("c"), !!b.find("d")], [false, true], "only the file of b is left");
+    // Nobody asks the first one any more, but its source goes after 30 s.
+    t.mock.timers.tick(29_000);
+    await put(b, "e", 50);
+    assert.equal(b.find("e"), undefined);
+    t.mock.timers.tick(2000);
+    await put(b, "e", 100);
+    assert.deepEqual([!!b.find("e"), stock.size], [true, 1]);
 });
 
 test("a source makes room for the next one as soon as its second file is ready", async () => {

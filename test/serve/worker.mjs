@@ -15,6 +15,9 @@ export class Dying extends Images {
 }
 /** One that ends when nobody waits for it */
 export class Tired extends Images { improve() { this.ctx.abort("no memory left"); } }
+/** One that never makes second files, so that the sources stay */
+let held = 0;
+export class Idle extends Images { improve() { held++; } }
 export class Dead extends Images { convert() { this.ctx.abort("no memory left"); } }
 
 const usual = app({ ORIGIN: env.ORIGIN, convert, ...cloudflare() }), said = [], onError = error => said.push(String(error));
@@ -22,7 +25,8 @@ const ending = name => serve({ ...cloudflare({ objects: exports[name] }), onErro
 export default {
     fetch(request) {
         const [, name, file] = new URL(request.url).pathname.split("/"), width = Number(new URL(request.url).searchParams.get("w"));
+        if (name === "held") return Response.json(held);
         if (name === "said") return Response.json(said.splice(0));
-        return ["Dying", "Dead", "Tired"].includes(name) ? ending(name)(request, { source: env.ORIGIN + file, width }) : usual(request);
+        return ["Dying", "Dead", "Idle", "Tired"].includes(name) ? ending(name)(request, { source: env.ORIGIN + file, width }) : usual(request);
     },
 };

@@ -69,8 +69,9 @@ With `threads(3)` in Node.js, the 30 take 0.28 s, and the smaller files were the
   wait for it, for up to about 1.2 s on an EPYC 9V74.
 - **All other files are small at once,** because that takes about 2 ms more at most on average: WebP, JPEG and PNG files, and all animations from GIF files. One `frame` of them is a still picture, so it can get a smaller AVIF file later.
 - **Set `effort` if you want only one file.** Then nothing comes later, and the visitor waits as long as it takes: with `"balanced"` for the usual one, and with `"small"` for the smaller one.
-- **The source isn't read again for this.** It stays in memory until then, up to 8 MiB for each object and 64 MiB for threads. If there is no room, if the source has more than 8 MiB, or if anything
-  fails, the first file stays.
+- **The source isn't read again for this.** It stays in memory until then, up to 24 MiB for all objects that share one thread, and 64 MiB for `threads()`. If there is no room, if the source has more than 8 MiB, or if
+  anything fails, the first file stays. Of a page with 30 photos of phones, 3.9 MB each, 7 got a smaller file with one thread for all objects. With 24 MiB for each of the four objects, it was 24. We expect that on
+  Cloudflare where each object has a thread of its own, but haven't checked it.
 - **Each of the two files has its own `ETag`.** A browser with the first one gets the second one when it asks again, and not the status 304.
 - Pictures with more than about 1.5 megapixels get a shorter search, which saves less.
 - Nothing comes later if the result may not stay in a cache: with `private`, `no-cache` or `no-store` in `Cache-Control`, without `cache`, and on `workers.dev`.

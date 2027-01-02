@@ -13,13 +13,17 @@ const KEEP_MS = 30_000;
 
 /**
  * `first` and `second` convert bytes, the second one when there is time. The sources stay here in between, up to `most` bytes altogether, so that nobody has to
- * get them again. Others just keep their first file.
+ * get them again. Others just keep their first file. Those with the same `stock` share these bytes. None of them has to take its sources out again: one that has
+ * ended can't.
  */
-export function later({ first, second, most }) {
+export function later({ first, second, most, stock = new Set() }) {
     const all = new Map();
-    const clean = () => { for (const [key, one] of all) if (one.since < Date.now() - KEEP_MS) all.delete(key); };
+    const clean = () => {
+        for (const one of stock) if (one.since < Date.now() - KEEP_MS) stock.delete(one);
+        for (const [key, one] of all) if (!stock.has(one)) all.delete(key);
+    };
     // Counted each time, so that only what is really there counts.
-    const used = () => { let sum = 0; for (const { bytes, made } of all.values()) sum += bytes?.length ?? made.data.length; return sum; };
+    const used = () => { let sum = 0; for (const { bytes, made } of stock) sum += bytes?.length ?? made.data.length; return sum; };
     return {
         /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. */
         async make(bytes, { key, options, improve }) {
@@ -27,7 +31,9 @@ export function later({ first, second, most }) {
             clean();
             if (!two || !improve || all.has(key) || size > SURE_BYTES || used() + size > most) return made;
             // A copy, because the other one can have much more memory than it needs, and can belong to somebody else.
-            all.set(key, { bytes: bytes.slice(), options, made, since: Date.now() });
+            const one = { bytes: bytes.slice(), options, made, since: Date.now() };
+            all.set(key, one);
+            stock.add(one);
             return made;
         },
         /** The best file until now, as long as another one may come and shortly after that. `mine` is only true once: one is enough to ask for the second file. */

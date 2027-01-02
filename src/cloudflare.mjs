@@ -18,14 +18,16 @@ await serve({ heavy: async () => ({ ...nothing, held: true, improve: async () =>
 let last = 0;
 // A Worker ends 30 s after its answer, and has to put the first file into the cache before that if there is no second one.
 const PATIENCE = 20_000;
+// Sources that wait for their second file, for all objects of this thread together, as they share its 128 MB. Whoever finds no room doesn't wait for it.
+const MOST_LATER = 24 << 20, stock = new Set();
 const pause = ms => new Promise(done => setTimeout(done, ms)), tagged = async ({ data, contentType }) => ({ data, contentType, tag: await digest(data) });
 
 /** Export this class from the main module, and name it in the migrations of the Worker. */
 export class Images extends DurableObject {
     #active = 0;
     #busy = false;
-    // The thread is free when nothing has come for a moment. Visitors also come before the next one of these. There are 128 MB for all, so only few sources stay.
-    #later = later({ first: convert, most: SURE_BYTES, second: async (...picture) => {
+    // The thread is free when nothing has come for a moment. Visitors also come before the next one of these.
+    #later = later({ first: convert, most: MOST_LATER, stock, second: async (...picture) => {
         const until = Date.now() + PATIENCE;
         do { await pause(50); if (Date.now() > until) return; } while (this.#active || this.#busy || Date.now() - last < 100);
         this.#busy = true;
