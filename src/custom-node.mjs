@@ -1,6 +1,8 @@
+// Kotsubu with the formats that somebody chooses. Only these get into a Worker.
 import { create } from "./engine/node.mjs";
+import { createPlaceholder } from "./engine/placeholder.mjs";
+import { kotsubuOf } from "./serve/kotsubu.mjs";
 
 export { accepted } from "./engine/accept.mjs";
-export { createPlaceholder } from "./engine/placeholder.mjs";
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
-export const createKotsubu = parts => create(parts);
+export const Kotsubu = /* @__PURE__ */ kotsubuOf(undefined, parts => { const kotsubu = create(parts); return { ...kotsubu, placeholder: createPlaceholder(kotsubu) }; });

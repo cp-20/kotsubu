@@ -1,4 +1,4 @@
-// Files that stay in a folder when the process ends, as `store` of serve(). Several processes can share it.
+// Files that stay in a folder when the process ends, for the option keep. Several processes can share it.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ const OURS = /^[0-9a-f]{40}\.kotsubu$/, HALF = /^[0-9a-f]{40}\.kotsubu\.[0-9a-f-
 
 /** `bytes` is for all files together. If there are more, those go that nobody has asked for the longest. */
 export function folder(path, { bytes = 2 ** 30 } = {}) {
-    if (typeof path !== "string" || !path) throw new KotsubuError("INVALID_OPTIONS", "folder() needs the path of a folder.");
+    if (typeof path !== "string" || !path) throw new KotsubuError("INVALID_OPTIONS", 'The option keep is the path of a folder: node({ keep: "./pictures" }).');
     if (!(bytes > 0)) throw new KotsubuError("INVALID_OPTIONS", "bytes must be a number above 0.");
     const file = key => join(path, createHash("sha256").update(key).digest("hex").slice(0, 40) + ".kotsubu");
     let used, turn = Promise.resolve();
@@ -26,7 +26,7 @@ export function folder(path, { bytes = 2 ** 30 } = {}) {
         for (const { at, size } of all) { if (used <= most) break; await rm(at, { force: true }); used -= size; }
     }
     return {
-        async match(key) {
+        async get(key) {
             const at = file(key), all = await readFile(at).catch(() => {});
             if (!all) return;
             // A line with the name and the headers, and then the file
@@ -36,7 +36,7 @@ export function folder(path, { bytes = 2 ** 30 } = {}) {
             utimes(at, now, now).catch(() => {});
             return new Response(all.subarray(end + 1), { headers });
         },
-        async put(key, response) {
+        async set(key, response) {
             const data = Buffer.from(await response.arrayBuffer()), all = Buffer.concat([Buffer.from(JSON.stringify({ name: key, headers: [...response.headers], size: data.length }) + "\n"), data]), at = file(key), half = `${at}.${randomUUID()}`;
             if (all.length > bytes) return;
             await mkdir(path, { recursive: true });

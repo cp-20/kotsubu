@@ -1,4 +1,4 @@
-// The functions of kotsubu/nodejs work in threads. Nobody can tell that from the results.
+// With node(), the work happens in threads. Nobody can tell that from the results.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -9,14 +9,18 @@ import { create } from "../dist/engine/node.mjs";
 import { team } from "../dist/providers/threads/team.mjs";
 import { works } from "../dist/providers/threads/works.mjs";
 import { readInput } from "../dist/engine/input.mjs";
+import { patiently } from "../dist/engine/options.mjs";
 import { opening, stepsOf } from "../dist/engine/steps.mjs";
 import all from "../dist/parts/node/all.mjs";
-import * as threaded from "../dist/nodejs.mjs";
+import { nameOf } from "../dist/serve/formats.mjs";
+import { node } from "../dist/nodejs.mjs";
+import { visitors } from "../dist/providers/node/provider.mjs";
 import { png } from "./inputs.mjs";
 
 const noise = await sharp({ create: { width: 300, height: 200, channels: 3, background: "#456", noise: { type: "gaussian", mean: 100, sigma: 40 } } }).png().toBuffer();
 // Photos with 2.2 megapixels
 const camera = sharp({ create: { width: 1526, height: 1434, channels: 3, background: "#9ab", noise: { type: "gaussian", mean: 120, sigma: 9 } } }), photo = await camera.clone().jpeg().toBuffer(), turned = await camera.clone().withMetadata({ orientation: 6 }).jpeg().toBuffer();
+const threaded = new plain.Kotsubu(node());
 const outcome = async (api, operation, input, options) => { try { return await api[operation](input, options); } catch (error) { return [error.name, error.code, error.message]; } };
 
 test("the same results and errors as without threads", async () => {
@@ -29,8 +33,6 @@ test("the same results and errors as without threads", async () => {
         assert.deepEqual(await outcome(threaded, operation, input, some), await outcome(plain, operation, input, some), `${operation} ${JSON.stringify(some)}`);
     }
     for (const input of [photo, noise, half]) assert.deepEqual(await outcome(threaded, "placeholder", input, { width: 300 }), await outcome(plain, "placeholder", input, { width: 300 }));
-    await threaded.warmUp({ format: "avif" });
-    await assert.rejects(threaded.warmUp({ width: 5 }), { code: "INVALID_OPTIONS" });
     await assert.rejects(threaded.convert(noise, { width: 5, more: () => {} }), { code: "INVALID_OPTIONS" });
 });
 
@@ -53,8 +55,9 @@ test("many pictures at once, and the thread that asks stays free", async () => {
 
 test("a process ends although its threads are still there", async () => {
     const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
-        import { convert } from ${JSON.stringify(new URL("../dist/nodejs.mjs", import.meta.url))};
-        console.log((await convert(Buffer.from("${png(40, 64).toString("base64")}", "base64"))).width);`], { timeout: 8000 });
+        import { Kotsubu } from ${JSON.stringify(new URL("../dist/node.mjs", import.meta.url))};
+        import { node } from ${JSON.stringify(new URL("../dist/nodejs.mjs", import.meta.url))};
+        console.log((await new Kotsubu(node()).convert(Buffer.from("${png(40, 64).toString("base64")}", "base64"))).width);`], { timeout: 8000 });
     assert.equal(stdout, "40\n");
 });
 
@@ -79,17 +82,18 @@ test("a thread that waits for a source also works for others, and keeps the sour
     // As a server does: the second file alone doesn't keep a process alive.
     const alive = setInterval(() => {}, 1000);
     t.after(() => clearInterval(alive));
-    const heavy = threaded.threads(1), options = { width: 200, format: "avif" };
+    const run = visitors(1), formats = nameOf(all), options = { width: 200, format: "avif" }, job = (key, body, size, options) => ({ task: "convert", key, options, formats, hurry: true, open: async () => ({ body, size }) });
     let go, asked = 0;
     const waits = new Promise(done => { go = done; }), body = inParts(jpeg, 65_536, { before: at => { asked++; return at > 600_000 && waits; } });
-    const slow = heavy({ key: "slow", body, size: jpeg.length, options, improve: true });
-    const other = await heavy({ key: "other", body: new Uint8Array(noise), size: noise.length, options: { width: 50 } });
+    const large = job("slow", body, jpeg.length, patiently(options)), slow = run(large);
+    const other = await run(job("other", new Uint8Array(noise), noise.length, { width: 50 }));
     assert.equal((await plain.metadata(other.data)).width, 50);
     assert(asked > 5 && asked < 12, `${asked}`);
     go();
     const first = await slow, right = effort => plain.convert(jpeg, { ...options, effort });
     assert(Buffer.from(first.data).equals((await right("balanced")).data));
-    const better = await first.improve();
+    assert(first.rough);
+    const better = await run({ ...large, hurry: false });
     if (better) assert(Buffer.from(better.data).equals((await right("small")).data));
 });
 
@@ -110,7 +114,7 @@ test("threads that end", async () => {
     const random = n => (state = state * 48271 % 2147483647) % n;
     const start = ({ message, gone }) => {
         let here = true, left = random(2) ? Infinity : random(30);
-        const answer = (...all) => setImmediate(() => { if (here) message(structuredClone(all[0])); }), take = works(answer, create(all), opens);
+        const answer = (...all) => setImmediate(() => { if (here) message(structuredClone(all[0])); }), take = works(answer, create, all);
         return {
             send: value => setImmediate(() => {
                 if (!here) return;

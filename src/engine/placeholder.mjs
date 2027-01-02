@@ -106,7 +106,7 @@ async function make(read, write, sizeOf, p) {
     return small.status ? small : { ...await write(({ core }) => draw(core, small, p)), ...sizeOf(small.originalWidth, small.originalHeight, p) };
 }
 
-/** The function placeholder() for what createKotsubu() gives. It isn't one of its methods, so that Workers without it don't have all of this. */
+/** The function placeholder() for the functions of some parts. It isn't one of them, so that Workers without it don't have all of this. */
 export const createPlaceholder = kotsubu => {
     const run = runOf(kotsubu);
     return (input, options) => run(input, options, "placeholder", { settings, make });

@@ -1,8 +1,11 @@
+import type { ImageFormat, OutputFormat } from "./parts/formats.mjs";
+import type { Job, Provider, Result } from "./serve/provider.mjs";
+
+export type { Job, Original, Provider, Result, Results } from "./serve/provider.mjs";
 /** Keep the input unchanged until the promise settles. Streams must be unlocked and bytes must not be shared memory. */
 export type ImageInput = Uint8Array | ArrayBuffer | ReadableStream<Uint8Array> | Blob;
 
-export type ImageFormat = "png" | "jpeg" | "webp" | "gif" | "tiff" | "svg" | "bmp" | "avif";
-export type OutputFormat = "webp" | "png" | "jpeg" | "baseline-jpeg" | "avif";
+export type { ImageFormat, OutputFormat };
 export type ContentType<F extends ImageFormat> = F extends "svg" ? "image/svg+xml" : `image/${F}`;
 export interface ResizeOptions {
     /** Fit inside this width. Raster images never grow. Integer from 1 to 8192. */
@@ -180,3 +183,49 @@ export function placeholder(input: ImageInput, options?: PlaceholderOptions): Pr
  * With the format "auto" or "avif", it also makes AVIF files.
  */
 export function warmUp(options?: WarmUpOptions): Promise<void>;
+
+/** A file of R2 */
+interface Stored { body: ReadableStream<Uint8Array>; size: number; httpEtag: string; httpMetadata?: { contentType?: string; cacheControl?: string } }
+/** null is a 404. */
+type Found = Response | Stored | Blob | ArrayBuffer | Uint8Array<ArrayBuffer> | null | undefined;
+/** Without `format`, each browser gets the smallest file that it shows. */
+export interface FetchOptions<O extends OutputFormat = OutputFormat> extends Pick<ConvertOptions, "width" | "height" | "fit" | "position" | "quality" | "lossless" | "frame" | "effort"> {
+    /** The website with the originals. The path of the request goes behind it. Without `origin` and `source`, it's your own website. */
+    origin?: string;
+    /**
+     * One original: its address, or a function that gives it. If the cache has the result, this function doesn't run, except for a request with a header Cookie or Authorization. So first
+     * check who may see the picture, and then call fetch().
+     */
+    source?: string | URL | (() => Found | Promise<Found>);
+    /** The widths that visitors can choose with ?w=…: they get the next larger one. */
+    widths?: readonly number[];
+    /** Pixels of the screen for each one of the page: a number, or "auto" for what the browser says. */
+    dpr?: number | "auto";
+    format?: O;
+}
+export interface KotsubuOptions {
+    /** Hears why a visitor got a picture as it was. By default, this goes to console.error(). */
+    onError?(error: unknown, request: Request): void;
+}
+/** The format of a result without the option `format`: WebP, or without its writer the first of AVIF, JPEG and PNG */
+export type DefaultFormat<O extends OutputFormat> = Extract<"webp" extends O ? "webp" : "avif" extends O ? "avif" : "jpeg" extends O ? "jpeg" : "png", O>;
+/** `O`: the formats that it can write */
+export interface Kotsubu<O extends OutputFormat = OutputFormat> {
+    /** Answers a request with a picture. */
+    fetch(request: Request, options?: FetchOptions<O>): Promise<Response>;
+    /** The function with this name, where the provider has time for it. It encodes as the smallest of the accepted formats that have a writer. */
+    convert<const A extends Accept = undefined>(input: ImageInput, options: AutoOptions<A>): Promise<EncodedImage<AcceptedFormat<A, O, DefaultFormat<O>>>>;
+    /** Encode the requested format even when it increases the file size. */
+    convert<F extends O>(input: ImageInput, options: ConvertOptions<F> & { format: F }): Promise<EncodedImage<F>>;
+    convert(input: ImageInput, options?: ConvertOptions<DefaultFormat<O>>): Promise<EncodedImage<DefaultFormat<O>>>;
+    /** Pick the smallest acceptable representation. */
+    optimize(input: ImageInput, options?: Omit<OptimizeOptions, "format"> & { format?: O | "svg" } | AutoOptions): Promise<OptimizedImage>;
+    /** Inspect source and fitted dimensions. This needs a writer, too: the one for WebP, for an animation. */
+    metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
+    /** What a page can show until the picture is there. This needs the writer for WebP. */
+    placeholder(input: ImageInput, options?: PlaceholderOptions): Promise<Placeholder>;
+    /** Does a job right here, for a provider whose work happens somewhere else. */
+    run(job: Job): Promise<Result>;
+}
+/** `new Kotsubu(cloudflare())` or `new Kotsubu(node())`. Without a provider, everything happens right here. */
+export const Kotsubu: new (provider?: Provider, options?: KotsubuOptions) => Kotsubu;

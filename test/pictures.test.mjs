@@ -55,16 +55,16 @@ test("another data center gets the smaller file without a conversion", async () 
 });
 
 test("the larger first file is never shared for long", async () => {
-    // With `patience`, the cache of this data center gets both files, one after the other. Others only get the last one.
+    // Visitors here get both files, one after the other. Others only get the last one.
     await set({ mode: "on" });
-    const path = "open/photo.jpg?w=330&patience=0", tags = new Set;
-    await ask(path);
-    for (let i = 0; i < 100 && tags.size < 2; i++) { await pause(20); const now = await ask(path); if (now.headers.get("Content-Type") === "image/avif") tags.add(now.tag); }
-    assert.equal(tags.size, 2, "both files came");
+    await log();
+    const path = "open/photo.jpg?w=330", [, small] = await settled(path);
     await pause(300);
+    const shared = (await log()).filter(what => /^kept .*width%22%3A330/.test(what));
+    assert.equal(shared.length, 1, shared.join());
     await set({ elsewhere: "yes" });
     await log();
-    assert.equal((await ask(path)).tag, [...tags][1]);
+    assert.equal((await ask(path)).tag, small.tag);
     assert(!(await log()).includes("convert"));
     // If there was no time for a smaller one, others get the first one, but only for ten minutes. Here, it stays.
     await set({ mode: "busy" });
@@ -73,7 +73,7 @@ test("the larger first file is never shared for long", async () => {
     await pause(300);
     assert.deepEqual([(await ask(busy)).tag, life(await ask(busy))], [first.tag, 86400]);
     // Nobody could replace it there before that.
-    const [kept] = (await log()).filter(what => what.startsWith("kept")), seconds = Number(kept.split(" ").at(-1));
+    const [kept] = (await log()).filter(what => /^kept .*width%22%3A331/.test(what)), seconds = Number(kept.split(" ").at(-1));
     assert(seconds > 590 && seconds <= 600, kept);
     await set({ elsewhere: "yes" });
     await log();
@@ -94,7 +94,7 @@ test("the larger first file is never shared for long", async () => {
     assert(now.data.length < first.data.length);
     assert.equal(now.headers.get("X-Kotsubu-Again"), null);
     const events = await log();
-    assert.deepEqual([events.filter(what => what === "renew").length, events.includes("convert")], [1, false]);
+    assert.deepEqual([events.filter(what => what === "alone").length, events.includes("convert")], [1, false]);
     assert(now.data.equals((await ask(busy + "&effort=small")).data));
     await set({ mode: "on" });
 });

@@ -1,10 +1,12 @@
-import { createKotsubu } from "./custom-worker.mjs";
+import { create } from "./engine/worker.mjs";
 import lite from "./parts/lite.mjs";
 import { createPlaceholder } from "./engine/placeholder.mjs";
+import { kotsubuOf } from "./serve/kotsubu.mjs";
 
 export { accepted } from "./engine/accept.mjs";
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
-const kotsubu = createKotsubu(lite);
+const parts = lite, kotsubu = create(parts), all = () => ({ ...kotsubu, placeholder: createPlaceholder(kotsubu) });
 export const { convert, optimize, metadata, warmUp } = kotsubu;
-// Without this note, bundlers would keep it in every Worker.
+// Without these notes, bundlers would keep both in every Worker.
 export const placeholder = /* @__PURE__ */ createPlaceholder(kotsubu);
+export const Kotsubu = /* @__PURE__ */ kotsubuOf(parts, all);

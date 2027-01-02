@@ -6,15 +6,14 @@ import { test } from "node:test";
 
 const root = join(import.meta.dirname, "..");
 const layers = [
-    { name: "conversions", folders: ["engine", "parts"], files: ["api", "errors", "index", "node", "worker", ...["lite", "webp", "avif", "custom"].flatMap(name => [name, `${name}-node`, `${name}-worker`])] },
-    { name: "answers", folders: ["serve"], files: ["serve"] },
+    { name: "conversions", folders: ["engine", "parts"], files: ["api", "errors"] },
+    { name: "answers", folders: ["serve"], files: ["index", "node", "worker", ...["lite", "webp", "avif", "custom"].flatMap(name => [name, `${name}-node`, `${name}-worker`])] },
     { name: "providers", folders: ["providers"], files: ["cloudflare", "nodejs", "browser"] },
-    { name: "frameworks", folders: ["frameworks"], files: ["astro", "vinext", "opennext"] },
+    { name: "frameworks", folders: ["frameworks"], files: ["astro", "vinext", "opennext", "cloudflare-images"] },
 ];
 /** What one file may know although the others of its layer may not, with the reason */
 const known = {
     "engine/node.mjs": ["node:fs/promises"], // It reads the modules.
-    "cloudflare.mjs": ["frameworks/binding.mjs"], // imagesBinding() is still a part of this entry point.
 };
 const layerOf = file => layers.findIndex(({ folders, files }) => file.includes("/") ? folders.includes(file.split("/")[0]) : files.includes(file.replace(/\.(?:d\.mts|mjs)$/, "")));
 

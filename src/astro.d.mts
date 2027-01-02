@@ -2,8 +2,7 @@ import type { ConvertOptions } from "./index.mjs";
 
 /**
  * Kotsubu for <Image> and <Picture> of Astro: `integrations: [kotsubu()]`. These options are for all pictures that don't say something else.
- * `patience` is that of kotsubu/serve, for pages on demand. By default, visitors always wait for the smaller file.
- * `store` keeps the results of pages on demand: `true` on Cloudflare, and the path of a folder with Node.js.
- * While a website is built, `effort` is "small", and elsewhere the one of kotsubu/serve.
+ * `keep`: results of pages on demand stay when the cache has forgotten them. It's `true` on Cloudflare, and the path of a folder with Node.js.
+ * While a website is built, `effort` is "small" if you don't say anything else.
  */
-export default function kotsubu(options?: Pick<ConvertOptions, "quality" | "effort"> & { patience?: number | "auto"; store?: boolean | string | { bytes?: number; rows?: number } }): { name: string; hooks: Record<string, (options: any) => void> };
+export default function kotsubu(options?: Pick<ConvertOptions, "quality" | "effort"> & { keep?: boolean | string }): { name: string; hooks: Record<string, (options: any) => void> };

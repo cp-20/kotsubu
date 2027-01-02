@@ -87,13 +87,13 @@ export function team(start, count, { visitors = () => 0, rest } = {}) {
 export function functions(start, cpus, rest, opens) {
     let own;
     const all = () => own ??= team(start, Math.max(1, Math.min(MOST, cpus() - 1)), { rest });
-    const run = operation => async (input, options) => {
+    const run = operation => async (input, options, formats) => {
         const bytes = await readInput(input, { opens: operation === "convert" ? opens : undefined });
-        if (bytes instanceof Source) return all().arriving({ options }, bytes);
+        if (bytes instanceof Source) return all().arriving({ options, formats }, bytes);
         const whole = bytes.length === bytes.buffer.byteLength, mine = !!(input.getReader || input.arrayBuffer);
         // Bytes of the caller stay there, and a part of a large buffer would take all of it along. slice() of a Buffer makes no copy.
         const own = mine || whole ? bytes : new Uint8Array(bytes);
-        return all()({ operation, input: own, options }, { moved: mine || !whole ? [own.buffer] : [] });
+        return all()({ operation, input: own, options, formats }, { moved: mine || !whole ? [own.buffer] : [] });
     };
     return { convert: run("convert"), optimize: run("optimize"), metadata: run("metadata"), placeholder: run("placeholder"), warmUp: async options => { await all()({ operation: "warmUp", options }); } };
 }

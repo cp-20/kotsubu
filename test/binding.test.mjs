@@ -13,13 +13,17 @@ const here = name => fileURLToPath(new URL(name, import.meta.url)), folder = mkd
 cpSync(here("../dist"), join(folder, "dist"), { recursive: true });
 cpSync(here("binding"), folder, { recursive: true });
 const app = worker(bundle(folder, "worker.mjs"), { images: { binding: "IMAGES" }, additionalUnboundDurableObjects: [{ className: "Images", useSQLite: true }] });
-after(async () => { await app.dispose(); rmSync(folder, { recursive: true, force: true }); });
+// A Worker that only changes this one line of its code, without a class for the objects
+const small = join(folder, "small");
+for (const from of ["../dist", "binding"]) cpSync(here(from), from === "binding" ? small : join(small, "dist"), { recursive: true });
+const simple = worker(bundle(small, "calls.mjs"));
+after(async () => { await app.dispose(); await simple.dispose(); rmSync(folder, { recursive: true, force: true }); });
 
 const [W, H] = [600, 400], photo = await sharp(Buffer.alloc(3 * W * H).map((_, i) => 128 + 100 * Math.sin(i / 997) + i * 7919 % 31), { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 92 }).toBuffer();
 const film = await sharp(Buffer.alloc(3 * 60 * 200).map((_, i) => (i * 37) % 251), { raw: { width: 60, height: 200, channels: 3, pageHeight: 50 } }).gif({ delay: 100 }).toBuffer();
 // Read at once, because an answer that waits for others can lose its connection.
 const ask = async (binding, call, body = photo) => {
-    const answer = await app.dispatchFetch(`http://localhost/?${new URLSearchParams({ with: binding, call: JSON.stringify(call) })}`, { method: "POST", body });
+    const answer = await (binding === "here" ? simple : app).dispatchFetch(`http://localhost/?${new URLSearchParams({ with: binding === "here" ? "own" : binding, call: JSON.stringify(call) })}`, { method: "POST", body });
     return { status: answer.status, headers: answer.headers, data: Buffer.from(await answer.arrayBuffer()) };
 };
 const bytes = ({ status, data }) => { assert.equal(status, 200, data.toString("latin1", 0, 300)); return data; }, problem = ({ status, data }) => { assert.equal(status, 500); return JSON.parse(data); };

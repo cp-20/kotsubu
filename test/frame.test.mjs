@@ -4,7 +4,6 @@ import { test } from "node:test";
 import sharp from "sharp";
 import { convert, metadata, optimize } from "kotsubu";
 import { partSide } from "../dist/engine/geometry.mjs";
-import { light } from "../dist/engine/light.mjs";
 import { animated, apngOf, chunk, flat as flatFiles, flatMovie, movie, png, riff, svg } from "./inputs.mjs";
 import { gifOf, gifScreens, pngScreens, random, randomGif } from "./screens.mjs";
 
@@ -151,9 +150,4 @@ test("damaged files end with an error or a picture", async () => {
 test("which numbers are fine", async () => {
     for (const frame of [-1, 0.5, NaN, Infinity, "0", null, true]) await assert.rejects(convert(movie(), { frame }), { code: "INVALID_OPTIONS" });
     await assert.rejects(metadata(movie(), { frame: 0 }), { code: "INVALID_OPTIONS" });
-});
-
-test("the first frame can be a light picture", async () => {
-    const webp = (await convert(movie())).data;
-    for (const file of [movie(), webp]) assert.deepEqual([undefined, 0, 1].map(frame => light(file, { width: 20, frame })), [false, true, false]);
 });

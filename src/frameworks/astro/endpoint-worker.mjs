@@ -3,13 +3,14 @@ import { imageConfig } from "astro:assets";
 import { baseService } from "astro/assets";
 import { isRemoteAllowed } from "astro/assets/utils";
 import { env } from "cloudflare:workers";
-import { anywhere } from "../../providers/cloudflare/objects.mjs";
-import { serve } from "../../serve.mjs";
-import { options, patience, stays } from "./shared.mjs";
+import { cloudflare } from "../../providers/cloudflare/provider.mjs";
+import { inside } from "../../serve/kotsubu.mjs";
+import { Kotsubu } from "../../worker.mjs";
+import { options, stays } from "./shared.mjs";
 
 export const prerender = false;
 
-const images = serve(anywhere({ store: imageConfig.service?.config?.store }));
+const { keep } = imageConfig.service?.config ?? {}, images = inside(new Kotsubu(cloudflare({ ...keep !== undefined && { keep } }))).answer;
 // A drawing can have scripts, which would run with the rights of this website.
 const harmless = { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox", "X-Content-Type-Options": "nosniff" };
 const refuse = status => new Response(null, { status });
@@ -25,5 +26,5 @@ export async function GET({ request }) {
         const file = await open();
         return file.ok ? new Response(file.body, { headers: { ...Object.fromEntries(file.headers), ...harmless } }) : refuse(file.status);
     }
-    return images(request, { ...options(asked, imageConfig.service?.config), patience: patience(asked, imageConfig.service?.config), source: open, key: source.href, ...own && { cacheControl: "public, max-age=31536000" } });
+    return images(request, { ...options(asked, imageConfig.service?.config), open, key: source.href, ...own && { cacheControl: "public, max-age=31536000" } });
 }

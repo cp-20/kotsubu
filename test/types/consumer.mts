@@ -1,6 +1,6 @@
 import { accepted, convert, optimize, metadata, placeholder, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
 import * as lite from "kotsubu/lite";
-import { createKotsubu, type Kotsubu } from "kotsubu/custom";
+import { Kotsubu } from "kotsubu/custom";
 import { convert as toAvif } from "kotsubu/avif";
 import { convert as toWebp, placeholder as toPlaceholder } from "kotsubu/webp";
 // @ts-expect-error A placeholder is a WebP file.
@@ -113,7 +113,7 @@ await convert(bytes, { effort: "auto" });
 await lite.metadata(bytes, { effort: "small" });
 
 // Only the formats of these writers, and WebP without a format only if its writer is there
-const some = createKotsubu([readJpeg, writeWebp, writeJpeg]), someWebp: "webp" = (await some.convert(bytes)).format;
+const some = new Kotsubu({ formats: [readJpeg, writeWebp, writeJpeg] }), someWebp: "webp" = (await some.convert(bytes)).format;
 const someJpeg: "jpeg" = (await some.convert(bytes, { format: "baseline-jpeg", width: 9 })).format;
 // @ts-expect-error There is no writer for AVIF.
 await some.convert(bytes, { format: "avif" });
@@ -126,18 +126,18 @@ await some.warmUp();
 await some.warmUp({ format: "jpeg" });
 // @ts-expect-error There is no writer for AVIF.
 await some.warmUp({ format: "avif" });
-const avifOnly: Kotsubu<"avif"> = createKotsubu([readJpeg, writeAvif]);
+const avifOnly: Kotsubu<"avif"> = new Kotsubu({ formats: [readJpeg, writeAvif] });
 const someAvif: "avif" = (await avifOnly.convert(bytes)).format;
 await avifOnly.optimize(bytes, { width: 9 });
 // @ts-expect-error There is no writer for WebP.
 await avifOnly.convert(bytes, { format: "webp" });
-const twoFormats = createKotsubu([readJpeg, writePng, writeJpeg]), someDefault: "jpeg" = (await twoFormats.convert(bytes)).format;
+const twoFormats = new Kotsubu({ formats: [readJpeg, writePng, writeJpeg] }), someDefault: "jpeg" = (await twoFormats.convert(bytes)).format;
 const presetWebp: "webp" = (await toWebp(bytes, { width: 9 })).format, presetAvif: "avif" = (await toAvif(bytes, { quality: 60 })).format;
 // @ts-expect-error This entry has no writer for JPEG.
 await toWebp(bytes, { format: "jpeg" });
 const someWidth: number = (await avifOnly.metadata(bytes, { width: 9 })).width;
 // @ts-expect-error Names aren't parts.
-createKotsubu(["jpeg"]);
+new Kotsubu({ formats: ["jpeg"] });
 
 // The formats of `format: "auto"` follow from the list, or from the writers of the entry
 const header = new Request("https://example.org").headers.get("Accept");

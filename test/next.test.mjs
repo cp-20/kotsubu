@@ -82,16 +82,11 @@ test("the bytes of a source don't go through code in the Worker, which would tak
     assert.deepEqual([bytes < 200, after.opennext], [true, 0], `vinext read ${bytes} bytes of 2 × ${photo.length}, and OpenNext got ${after.opennext} other streams`);
 });
 
-test("a visitor who doesn't wait gets the original, and the next one the smaller file", async () => {
-    const path = picture("hurried", "photo.jpg"), first = await ask(path);
-    assert.deepEqual([first.type, first.headers.get("X-Kotsubu-Error"), first.data.equals(photo)], ["image/jpeg", "TOO_SLOW", true]);
-    for (let left = 100; left; left--) { const next = await ask(path); if (next.type === "image/avif") return; await sleep(100); }
-    assert.fail("There is no smaller file after 10 s.");
-});
-
 test("with vinext, too, a smaller file comes ten minutes later", async () => {
-    const path = picture("busy", "photo.jpg", "&w=310&q=75"), first = await ask(path);
+    await ask("busy");
+    const path = picture("plain", "photo.jpg", "&w=310&q=75"), first = await ask(path);
     await sleep(200);
+    assert.equal((await ask(path)).headers.get("ETag"), first.headers.get("ETag"));
     await ask("later");
     assert.equal((await ask(path)).headers.get("ETag"), first.headers.get("ETag"));
     for (let left = 100; left; left--) { const next = await ask(path); if (next.headers.get("ETag") !== first.headers.get("ETag")) { assert(next.data.length < first.data.length); return; } await sleep(100); }

@@ -17,7 +17,7 @@ export const loading = compile => (names, create = instantiate) => {
     return () => wasm ? create(...wasm) : coming ??= load();
 };
 
-/** createKotsubu() for these modules */
+/** What makes the functions for some parts, with these modules */
 export const creating = codec => parts => compose(parts, parts => {
     let make;
     return codec(["core", ...parts.map(({ file }) => file)], (core, ...parts) => (make ??= joined(core, parts))());

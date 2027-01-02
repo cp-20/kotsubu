@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
 import * as full from "kotsubu";
-import { createKotsubu, KotsubuError } from "kotsubu/custom";
+import { Kotsubu, KotsubuError } from "kotsubu/custom";
 import * as lite from "kotsubu/lite";
 import readGif from "kotsubu/read/gif";
 import readJpeg from "kotsubu/read/jpeg";
@@ -17,6 +17,7 @@ import { wide } from "../native/test/wide.mjs";
 
 const { accepted } = full, convert = wide(full.convert), optimize = wide(full.optimize);
 const chrome = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", oldSafari = "image/webp,image/png,image/svg+xml,image/*;q=0.8,video/*;q=0.8,*/*;q=0.5";
+const only = formats => new Kotsubu({ formats });
 const code = wanted => error => error instanceof KotsubuError && error.code === wanted;
 
 let seed = 1;
@@ -243,7 +244,7 @@ test("optimize only returns an original that was accepted", async () => {
 });
 
 test("only formats with a writer come out, and the usual one if none of them is accepted", async () => {
-    const file = await picture("photo", 200, 150), some = parts => createKotsubu([readPng, readJpeg, readGif, ...parts]);
+    const file = await picture("photo", 200, 150), some = parts => only([readPng, readJpeg, readGif, ...parts]);
     for (const [parts, accept, format] of [
         [[writeWebp, writeJpeg], chrome, "webp"], [[writeWebp], "*/*", "webp"], [[writeAvif], "*/*", "avif"], [[writeAvif, writeJpeg], chrome, "avif"],
         [[writeJpeg, writePng], chrome, "jpeg"], [[writePng], chrome, "png"], [[writeAvif, writeJpeg], ["webp"], "avif"],

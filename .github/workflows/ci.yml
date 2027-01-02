@@ -33,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Get Bun and Deno for the tests of kotsubu/serve
+      - name: Get Bun and Deno for the tests of kotsubu/node
         run: bash scripts/runtimes.sh "$RUNNER_TEMP/runtimes" >> "$GITHUB_ENV"
       - run: npm run check
       - run: npm run bench:check

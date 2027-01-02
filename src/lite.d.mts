@@ -1,6 +1,7 @@
 import type * as Full from "./index.mjs";
 
 export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
+export type { FetchOptions, Job, KotsubuOptions, Original, Provider, Result, Results } from "./index.mjs";
 export type { Accept, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode, ImageInput, Placeholder, PlaceholderOptions, ResizeOptions } from "./index.mjs";
 export type ImageFormat = Exclude<Full.ImageFormat, "avif">;
 export type OutputFormat = Exclude<Full.OutputFormat, "avif">;
@@ -14,6 +15,9 @@ export type EncodedImage<F extends OutputFormat = OutputFormat> = Full.EncodedIm
 export type OriginalImage = Full.OriginalImage<ImageFormat>;
 export type RepackedImage = Full.RepackedImage;
 export type CompactSvg = Full.CompactSvg;
+/** `new Kotsubu(cloudflare())` or `new Kotsubu(node())`, with the formats of this entry */
+export type Kotsubu = Full.Kotsubu<OutputFormat>;
+export const Kotsubu: new (provider?: Full.Provider, options?: Full.KotsubuOptions) => Kotsubu;
 export type OptimizedImage = EncodedImage | OriginalImage | RepackedImage | CompactSvg;
 
 /** Encode as the smallest of the accepted formats. There is no AVIF here. */

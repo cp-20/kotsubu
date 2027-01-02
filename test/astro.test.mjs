@@ -1,6 +1,7 @@
 // What <Image> of Astro says, as options of convert(). scripts/test-sites.mjs tries websites with real versions of Astro.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { patiently } from "../dist/engine/options.mjs";
 import { different, ending, options, position, stays } from "../dist/frameworks/astro/shared.mjs";
 
 test("positions of CSS and sharp", () => {
@@ -18,7 +19,7 @@ test("options", () => {
         [{ ...size, fit: "contain", position: "top" }, size], [{ width: 300, fit: "cover", position: "top" }, { width: 300 }], [{ ...size, position: "attention" }, { ...size, fit: "cover" }],
         [{ quality: "high" }, { quality: 80 }], [{ quality: "max" }, { quality: 100 }], [{ quality: "55" }, { quality: 55 }], [{ quality: null }, {}], [{ quality: "no" }, {}], [{ quality: "constructor" }, {}],
         [{}, { quality: 70, effort: "fast" }, { quality: 70, effort: "fast" }], [{ quality: 20 }, { quality: 20 }, { quality: 70 }],
-    ]) assert.deepEqual(options(asked, usual), right, JSON.stringify(asked));
+    ]) assert.deepEqual(options(asked, usual), patiently(right), JSON.stringify(asked));
 });
 
 test("whatever looks different from what somebody asks for is said", () => {

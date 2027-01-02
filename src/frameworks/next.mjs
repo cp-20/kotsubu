@@ -1,6 +1,9 @@
 // The address /_next/image of Next.js, for everything that runs it on Cloudflare
-import { serve } from "../serve.mjs";
-import { anywhere } from "../providers/cloudflare/objects.mjs";
+import { patiently } from "../engine/options.mjs";
+import { cloudflare } from "../providers/cloudflare/provider.mjs";
+import { check } from "../serve/known.mjs";
+import { inside } from "../serve/kotsubu.mjs";
+import { Kotsubu } from "../worker.mjs";
 
 /** A file of a picture. A drawing isn't made of pixels, and everything else is an answer that says what is wrong. */
 export const picture = file => file.ok && file.body && /^image\/(?!svg)/.test(file.headers.get("Content-Type") ?? "");
@@ -10,8 +13,9 @@ export const picture = file => file.ok && file.body && /^image\/(?!svg)/.test(fi
  * It doesn't see the headers `hidden`. With `always`, it does that for every request, and not only for those without a file in the cache: somebody may have to be
  * allowed to see a picture.
  */
-export function withImages(site, { original, always, hidden = [] }, { objects, each, animations, store, quality, ...options } = {}) {
-    const images = serve(anywhere({ objects, each, animations, store }));
+export function withImages(site, { original, always, hidden = [] }, options = {}) {
+    check(options, ["quality", "effort", "keep"]);
+    const { keep, quality, effort } = options, images = inside(new Kotsubu(cloudflare({ keep }))).answer;
     return {
         ...site,
         async fetch(request, env, context) {
@@ -29,7 +33,7 @@ export function withImages(site, { original, always, hidden = [] }, { objects, e
                 return file.headers.has("Cache-Control") ? file : new Response(file.body, { headers: { ...Object.fromEntries(file.headers), "Cache-Control": "public, max-age=14400" } });
             }
             if (always) { before = await open(); if (other) return other; }
-            const answer = await images(request, { ...options, source: open, ...w > 0 && { width: w }, quality: q && q !== 75 ? q : quality ?? "auto" });
+            const answer = await images(request, { ...patiently({ ...effort && { effort } }), open, key: request.url, ...w > 0 && { width: w }, quality: q && q !== 75 ? q : quality ?? "auto" });
             before?.body.cancel().catch(() => {});
             // What goes on after the answer needs another one.
             before = undefined;

@@ -6,10 +6,11 @@ import { arrival } from "../dist/engine/arriving.mjs";
 import { counted, readInput, several } from "../dist/engine/input.mjs";
 import { modules } from "../dist/engine/modules.mjs";
 import all from "../dist/parts/node/all.mjs";
-import { MAX_INPUT_BYTES, convert, optimize } from "kotsubu";
-import { convert as inThreads } from "kotsubu/nodejs";
+import { Kotsubu, MAX_INPUT_BYTES, convert, optimize } from "kotsubu";
+import { node } from "kotsubu/node";
 import sharp from "sharp";
 
+const { convert: inThreads } = new Kotsubu(node());
 const { follow, open } = arrival(), file = Uint8Array.from({ length: 3 << 20 }, (_, i) => i * 7 % 251), opens = (_, size) => size >= 1 << 20 && open;
 /** A stream with pieces of this size, and what happened to it */
 function stream(size, { breaks = Infinity } = {}) {

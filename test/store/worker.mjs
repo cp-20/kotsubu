@@ -1,7 +1,7 @@
 import { exports } from "cloudflare:workers";
 import { cloudflare, Images as Objects, Pictures as Entry } from "./dist/cloudflare.mjs";
 import { Disk } from "./dist/providers/cloudflare/disk.mjs";
-import { serve } from "./dist/serve.mjs";
+import { Kotsubu } from "./dist/worker.mjs";
 import photo from "./photo.mjs";
 
 const log = [], now = Date.now.bind(Date);
@@ -49,7 +49,7 @@ const name = key => `${key}?${place}${lost}`;
 own.match = key => match(name(key));
 own.put = (key, response) => put(name(key), response);
 
-const pictures = serve(cloudflare({ store: true }));
+const pictures = new Kotsubu(cloudflare({ keep: true }));
 export default {
     async fetch(request) {
         const { pathname, searchParams } = new URL(request.url);
@@ -60,6 +60,6 @@ export default {
         // Nobody nearby has anything any more.
         if (pathname === "/alone") { near.clear(); return new Response(); }
         const bytes = Uint8Array.fromBase64(photo), from = new Request(request.url, { headers: { Accept: "image/avif" }, cf: { colo: place } });
-        return pictures(from, { source: () => new Response(bytes, { headers: { "Content-Type": "image/jpeg", ETag: '"1"', "Content-Length": bytes.length } }), key: "photo", width: Number(searchParams.get("w")) });
+        return pictures.fetch(from, { source: () => new Response(bytes, { headers: { "Content-Type": "image/jpeg", ETag: '"1"', "Content-Length": bytes.length } }), width: Number(searchParams.get("w")) });
     },
 };

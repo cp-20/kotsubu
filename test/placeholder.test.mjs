@@ -6,7 +6,7 @@ import { convert, KotsubuError, placeholder } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import * as webp from "kotsubu/webp";
 import * as avif from "kotsubu/avif";
-import { createKotsubu, createPlaceholder } from "kotsubu/custom";
+import { Kotsubu } from "kotsubu/custom";
 import jpeg from "kotsubu/read/jpeg";
 import writeJpeg from "kotsubu/write/jpeg";
 import { movie, png, svg } from "./inputs.mjs";
@@ -103,5 +103,5 @@ test("errors", async () => {
     await fails(placeholder(new Uint8Array(20)), "UNSUPPORTED_FORMAT");
     await fails(placeholder(png().subarray(0, 60)), "DECODE_FAILED");
     assert.equal(avif.placeholder, undefined);
-    await fails(createPlaceholder(createKotsubu([jpeg, writeJpeg]))(png()), "UNSUPPORTED_FORMAT");
+    await fails(new Kotsubu({ formats: [jpeg, writeJpeg] }).placeholder(png()), "UNSUPPORTED_FORMAT");
 });

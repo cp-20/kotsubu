@@ -1,13 +1,13 @@
 import { env, exports } from "cloudflare:workers";
 import { cloudflare, Images as Objects, Pictures as Entry } from "./dist/cloudflare.mjs";
-import { serve } from "./dist/serve.mjs";
+import { Kotsubu } from "./dist/worker.mjs";
 
 const log = [], note = what => { log.push(what); }, pause = ms => new Promise(done => setTimeout(done, ms));
 export class Images extends Objects {
     convert(...all) { note("convert"); return super.convert(...all); }
     // As if visitors had come until there was no time left
-    improve(key) { return mode === "busy" ? null : super.improve(key); }
-    renew(...all) { note("renew"); return super.renew(...all); }
+    better(...all) { return mode === "busy" ? undefined : super.better(...all); }
+    alone(...all) { note("alone"); return super.alone(...all); }
 }
 
 // Workers Cache as we have seen it on Cloudflare: what is called "no-store" stays nothing to keep, and the host and the headers don't count.
@@ -31,7 +31,7 @@ export class Pictures extends Entry {
         if (found) return answer(found.data, found, "HIT");
         const made = await super.fetch(request), data = await made.arrayBuffer(), says = made.headers.get("Cache-Control");
         if (/no-store|private/.test(says)) never.add(pathname);
-        else if (!never.has(pathname) && !/max-age=0/.test(says)) { note("kept for " + /max-age=(\d+)/.exec(says)[1]); stored.set(pathname, { data, status: made.status, headers: new Headers(made.headers) }); }
+        else if (!never.has(pathname) && !/max-age=0/.test(says)) { note(`kept ${pathname} for ` + /max-age=(\d+)/.exec(says)[1]); stored.set(pathname, { data, status: made.status, headers: new Headers(made.headers) }); }
         return answer(data, made, never.has(pathname) ? "BYPASS" : "MISS");
     }
 }
@@ -55,8 +55,8 @@ export default {
         if (what === "set") { mode = get("mode") ?? mode; elsewhere = get("elsewhere") === "yes"; aged = get("aged") === "yes"; return new Response(); }
         // Somebody's own code, which runs before every picture
         if (what === "secret" && request.headers.get("Cookie") !== "friend=yes") return new Response(null, { status: 401 });
-        const source = async () => { note("source"); const answer = await fetch(env.ORIGIN + file); note("source is here"); return answer; };
+        const source = async () => { note("source"); const answer = await fetch(env.ORIGIN + file); note("source is here"); return get("says") ? new Response(answer.body, { headers: { "Content-Type": answer.headers.get("Content-Type"), "Cache-Control": get("says") } }) : answer; };
         // Each one is like a new copy of the Worker.
-        return (servers[get("copy") ?? ""] ??= serve({ ...cloudflare(), onError() {} }))(request, { source, key: what + file, width: Number(get("w")), ...get("effort") && { effort: get("effort") }, ...get("says") && { cacheControl: get("says") }, ...get("patience") && { patience: Number(get("patience")) } });
+        return (servers[get("copy") ?? ""] ??= new Kotsubu(cloudflare(), { onError() {} })).fetch(request, { source, width: Number(get("w")), ...get("effort") && { effort: get("effort") } });
     },
 };

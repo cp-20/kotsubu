@@ -1,7 +1,6 @@
 // What runs in a thread of a browser, or in the page if it can't have threads
 import all from "../../parts/node/all.mjs";
 import { creating, loading } from "../../engine/codec.mjs";
-import { opening, stepsOf } from "../../engine/steps.mjs";
 import { knows, withoutRelaxed } from "../../engine/relaxed.mjs";
 import { works } from "../threads/works.mjs";
 
@@ -24,4 +23,4 @@ const codec = loading(async name => {
 });
 
 /** The function that takes what comes, see works.mjs */
-export const take = send => works(send, creating(codec)(all), opening(stepsOf(all)));
+export const take = send => works(send, creating(codec), all);

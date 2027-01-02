@@ -87,21 +87,17 @@
       "node": "./dist/parts/node/write-*.mjs",
       "default": "./dist/parts/write-*.mjs"
     },
-    "./serve": {
-      "types": "./dist/serve.d.mts",
-      "default": "./dist/serve.mjs"
-    },
     "./cloudflare": {
       "types": "./dist/cloudflare.d.mts",
       "workerd": "./dist/cloudflare.mjs"
     },
+    "./node": {
+      "types": "./dist/nodejs.d.mts",
+      "node": "./dist/nodejs.mjs"
+    },
     "./browser": {
       "types": "./dist/browser.d.mts",
       "default": "./dist/browser.mjs"
-    },
-    "./nodejs": {
-      "types": "./dist/nodejs.d.mts",
-      "node": "./dist/nodejs.mjs"
     },
     "./astro": {
       "types": "./dist/astro.d.mts",
@@ -124,6 +120,10 @@
     "./opennext": {
       "types": "./dist/opennext.d.mts",
       "workerd": "./dist/opennext.mjs"
+    },
+    "./cloudflare-images": {
+      "types": "./dist/cloudflare-images.d.mts",
+      "workerd": "./dist/cloudflare-images.mjs"
     },
     "./package.json": "./package.json"
   },

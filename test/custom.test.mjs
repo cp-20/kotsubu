@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import sharp from "sharp";
 import * as full from "kotsubu";
-import { createKotsubu, KotsubuError } from "kotsubu/custom";
+import { Kotsubu, KotsubuError } from "kotsubu/custom";
 import { checkBorrowed } from "../native/borrowed.mjs";
 import { bundle, worker } from "../scripts/workerd.mjs";
 import { names, read as readModule } from "./engine.mjs";
@@ -23,6 +23,7 @@ const files = {
     jpeg: await to("jpeg"), png: image, gif: movie(), webp: await to("webp"), tiff: await photo.clone().tiff({ compression: "lzw" }).toBuffer(),
     svg: Buffer.from(svg), avif: await to("avif"),
 };
+const only = formats => new Kotsubu({ formats });
 const code = wanted => error => error instanceof KotsubuError && error.code === wanted;
 
 test("each part exists for Workers, for Node.js and as a type", () => {
@@ -41,7 +42,7 @@ test("the documentation has the size of each part", () => {
 });
 
 for (const reader of readers) for (const writer of writers) test(`only ${reader} to ${writer} gives the same file as the full entry`, async () => {
-    const { convert, warmUp } = createKotsubu([read[reader], write[writer]]), options = { width: 70, format: writer };
+    const { convert, warmUp } = only([read[reader], write[writer]]), options = { width: 70, format: writer };
     await warmUp();
     const run = api => api.convert(files[reader], options).then(({ data, frames }) => [frames, Buffer.from(data)], ({ code }) => code);
     const found = await run({ convert });
@@ -85,7 +86,7 @@ assert.deepEqual(Object.keys(others).sort(), readers.toSorted());
 for (const [reader, kinds] of Object.entries(others)) for (const writer of writers) test(`${reader} files of other encoders become ${writer} with only these two parts`, async () => {
     for (const [kind, source] of Object.entries(kinds)) {
         const file = Buffer.isBuffer(source) ? source : await source.clone().toBuffer(), options = { width: 70, format: writer }, moves = kind.includes("animation");
-        const run = (...parts) => createKotsubu([read[reader], write[writer], ...parts]).convert(file, options).then(result => result, error => error.code), whole = await full.convert(file, options).then(result => result, error => error.code);
+        const run = (...parts) => only([read[reader], write[writer], ...parts]).convert(file, options).then(result => result, error => error.code), whole = await full.convert(file, options).then(result => result, error => error.code);
         // Data of another format inside needs its reader, and an animated PNG file the writer for WebP.
         const also = reader === "tiff" && kind.startsWith("jpeg") ? read.jpeg : reader === "tiff" && kind.startsWith("webp") ? read.webp : moves && writer === "png" ? write.webp : undefined;
         if (moves && writer === "jpeg") assert.equal(whole, "UNSUPPORTED_CONVERSION", kind);
@@ -116,21 +117,21 @@ for (const [name, reads] of Object.entries({ webp: ["jpeg", "png", "gif", "webp"
 
 test("without a format, the output is WebP, or the first of AVIF, JPEG and PNG that has a writer", async () => {
     for (const some of [["png", "webp", "avif"], ["png", "jpeg", "avif"], ["png", "jpeg"], ["png"]]) {
-        const { convert, optimize } = createKotsubu([read.png, ...some.map(name => write[name])]), usual = some.includes("webp") ? "webp" : some.at(-1);
+        const { convert, optimize } = only([read.png, ...some.map(name => write[name])]), usual = some.includes("webp") ? "webp" : some.at(-1);
         assert.equal((await convert(files.png)).format, usual);
         assert.deepEqual(await optimize(files.png), await optimize(files.png, { format: usual }));
     }
-    const { convert, metadata } = createKotsubu([read.png]);
+    const { convert, metadata } = only([read.png]);
     for (const call of [convert, metadata]) await assert.rejects(call(files.png), error => code("UNSUPPORTED_FORMAT")(error) && error.message.includes("kotsubu/write/webp"));
 });
 
 test("an animated PNG file comes with the writer for WebP", async () => {
-    const { convert } = createKotsubu([read.gif, write.png, write.webp]);
+    const { convert } = only([read.gif, write.png, write.webp]);
     assert.deepEqual(await convert(files.gif, { format: "png" }), await full.convert(files.gif, { format: "png" }));
 });
 
 test("the error says which part is missing", async () => {
-    const { convert, optimize, metadata } = createKotsubu([read.jpeg, write.webp]);
+    const { convert, optimize, metadata } = only([read.jpeg, write.webp]);
     await assert.rejects(convert(files.png), error => code("UNSUPPORTED_FORMAT")(error) && error.message.includes("kotsubu/read/png"));
     await assert.rejects(metadata(files.gif), error => error.message.includes("kotsubu/read/gif"));
     await assert.rejects(convert(files.jpeg, { format: "avif" }), error => code("UNSUPPORTED_FORMAT")(error) && error.message.includes("kotsubu/write/avif"));
@@ -142,7 +143,7 @@ test("the error says which part is missing", async () => {
 test("a file inside of another one needs its own reader", async () => {
     const inside = await photo.clone().tiff({ compression: "jpeg" }).toBuffer();
     const drawing = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><image width="40" height="30" href="data:image/png;base64,${image.toString("base64")}"/></svg>`);
-    const some = createKotsubu([read.tiff, read.svg, write.webp]), more = createKotsubu([read.tiff, read.svg, read.jpeg, read.png, write.webp]);
+    const some = only([read.tiff, read.svg, write.webp]), more = only([read.tiff, read.svg, read.jpeg, read.png, write.webp]);
     for (const file of [inside, drawing]) {
         await assert.rejects(some.convert(file), code("UNSUPPORTED_FORMAT"));
         assert.deepEqual(await some.convert(files.svg), await full.convert(files.svg), "after an error");
@@ -152,7 +153,7 @@ test("a file inside of another one needs its own reader", async () => {
 
 test("metadata works with any writer", async () => {
     for (const writer of writers) for (const reader of ["jpeg", "svg", "avif"]) {
-        const { metadata } = createKotsubu([read[reader], write[writer]]);
+        const { metadata } = only([read[reader], write[writer]]);
         assert.deepEqual(await metadata(files[reader], { width: 50 }), await full.metadata(files[reader], { width: 50 }), `${reader} with ${writer}`);
     }
 });
@@ -167,8 +168,8 @@ test("the functions of the parts have at most 8 arguments, as links.mjs says", (
     }
 });
 
-test("createKotsubu refuses everything that is no part", () => {
-    for (const parts of [undefined, "jpeg", [undefined], ["jpeg"], [{}]]) assert.throws(() => createKotsubu(parts), code("INVALID_OPTIONS"));
+test("Kotsubu refuses everything that is no part", () => {
+    for (const parts of [undefined, "jpeg", [undefined], ["jpeg"], [{}]]) assert.throws(() => only(parts), code("INVALID_OPTIONS"));
 });
 
 test("a Worker only contains the modules that it imports", async t => {
@@ -176,25 +177,59 @@ test("a Worker only contains the modules that it imports", async t => {
     t.after(() => rmSync(folder, { recursive: true, force: true }));
     cpSync(dist, join(folder, "node_modules/kotsubu/dist"), { recursive: true });
     cpSync(join(dist, "../package.json"), join(folder, "node_modules/kotsubu/package.json"));
-    writeFileSync(join(folder, "index.mjs"), `import { createKotsubu } from "kotsubu/custom";
+    writeFileSync(join(folder, "index.mjs"), `import { Kotsubu } from "kotsubu/custom";
 import jpeg from "kotsubu/read/jpeg";
 import png from "kotsubu/read/png";
 import webp from "kotsubu/write/webp";
-const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
-await warmUp();
-export default { fetch: async request => new Response((await convert(request.body, { width: 70 })).data) };`);
+const images = new Kotsubu({ formats: [jpeg, png, webp] });
+await images.warmUp();
+export default { fetch: async request => new Response((await images.convert(request.body, { width: 70 })).data) };`);
     const build = bundle(folder);
     const names = build.parts.map(({ name }) => name.match(/(core|read-\w+|write-\w+)\.wasm$/)?.[1]).filter(Boolean);
     assert.deepEqual(names.sort(), ["core", "read-jpeg", "read-png", "write-webp"]);
     assert.equal(build.parts.length, 5);
-    // The same for JavaScript: what begins early with GIF files belongs to their reader, and placeholder() to those who import it.
+    // The same for JavaScript: what begins early with GIF files belongs to their reader.
     const script = readFileSync(build.modules[0].path, "utf8"), has = name => script.includes(name);
-    assert.deepEqual(["_coming_start", "_gif_arrives", "image/webp;base64"].map(has), [true, false, false]);
+    assert.deepEqual(["_coming_start", "_gif_arrives"].map(has), [true, false]);
     t.diagnostic(`${build.gzip} bytes after gzip`);
     const app = worker(build);
     t.after(() => app.dispose());
     for (const file of [files.jpeg, files.png]) {
         const response = await app.dispatchFetch("http://localhost/", { method: "POST", body: file });
         assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from((await full.convert(file, { width: 70 })).data));
+    }
+});
+
+test("the objects of a Worker have the formats of each Kotsubu, in whatever order it imports them", async t => {
+    for (const turn of [all => all, all => all.reverse()]) {
+        const folder = mkdtempSync(join(tmpdir(), "kotsubu-custom-"));
+        t.after(() => rmSync(folder, { recursive: true, force: true }));
+        cpSync(dist, join(folder, "node_modules/kotsubu/dist"), { recursive: true });
+        cpSync(join(dist, "../package.json"), join(folder, "node_modules/kotsubu/package.json"));
+        const some = (name, entry, formats) => ({ imports: `import { Kotsubu as ${name}Kotsubu } from "kotsubu/${entry}";`, makes: `const ${name} = new ${name}Kotsubu(cloudflare(), { ${formats}onError: error => said.push(error.message) });` });
+        const all = turn([{ imports: `import { cloudflare } from "kotsubu/cloudflare";\nexport { Images } from "kotsubu/cloudflare";`, makes: "const said = [];" }, some("few", "custom", "formats: [jpeg, webp], "), some("avif", "avif", "")]);
+        writeFileSync(join(folder, "index.mjs"), `${all.map(({ imports }) => imports).join("\n")}
+import jpeg from "kotsubu/read/jpeg";
+import webp from "kotsubu/write/webp";
+${all.map(({ makes }) => makes).sort((a, b) => b.startsWith("const said") - a.startsWith("const said")).join("\n")}
+export default { async fetch(request) {
+    const { pathname } = new URL(request.url), images = pathname.startsWith("/few") ? few : avif, body = await request.arrayBuffer();
+    if (pathname === "/said") return Response.json(said.splice(0));
+    if (pathname.endsWith("convert")) return new Response((await images.convert(body, { width: 50 })).data);
+    return await images.fetch(new Request(request.url, { headers: { Accept: "image/avif,image/webp" } }), { source: () => new Blob([body], { type: "image/png" }), width: 60 });
+} };`);
+        const app = worker(bundle(folder), { additionalUnboundDurableObjects: [{ className: "Images", useSQLite: true }] });
+        t.after(() => app.dispose());
+        const ask = async (path, body) => { const answer = await app.dispatchFetch("http://localhost/" + path, { method: "POST", body }); return [answer.headers.get("Content-Type"), Buffer.from(await answer.arrayBuffer())]; };
+        // At the same time, so that they have the same objects
+        const [few, avif, one, other] = await Promise.all([ask("few.jpg", files.jpeg), ask("avif.jpg", files.jpeg), ask("few/convert", files.jpeg), ask("avif/convert", files.jpeg)]);
+        assert.deepEqual([few[0], avif[0]], ["image/webp", "image/avif"]);
+        assert.deepEqual([(await full.metadata(few[1])).format, (await full.metadata(avif[1])).width], ["webp", 60]);
+        for (const [[, data], format] of [[one, "webp"], [other, "avif"]]) assert.deepEqual(data, Buffer.from((await full.convert(files.jpeg, { width: 50, format })).data));
+        // Only one of them reads PNG files. The other one leaves such a file as it is, and says what is missing.
+        assert.deepEqual([(await ask("few.png", files.png))[0], (await ask("avif.png", files.png))[0]], ["image/png", "image/avif"]);
+        const [message, ...more] = JSON.parse((await ask("said", ""))[1]);
+        assert.match(message, /kotsubu\/read\/png/);
+        assert.deepEqual(more, []);
     }
 });

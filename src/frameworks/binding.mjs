@@ -1,4 +1,4 @@
-// The methods of the binding for Cloudflare Images, for code that was written for it. `make` gets a job as `heavy` of serve() does.
+// The methods of the binding for Cloudflare Images, for code that was written for it. `make` gets the options, and `open()` for the original.
 import { patiently } from "../engine/options.mjs";
 
 /** What the binding of Cloudflare throws: the same words in front, and a number of https://developers.cloudflare.com/images/reference/troubleshooting/ */
@@ -64,7 +64,10 @@ class Transformer {
             if (!anim) invalid("Kotsubu can't make a still picture from an animation.");
             if (!Object.hasOwn(formats, format)) throw new ImagesError("TRANSFORM", 9520, `Kotsubu can't write ${format}.`);
             const options = { ...resized(this.#steps), format: formats[format], ...quality !== undefined && { quality } };
-            return new Result(await this.#make({ key: this.#key + JSON.stringify(options), body: this.#body, size: 0, options: patiently(options) }));
+            let gone = false;
+            // Nobody can read it twice, and nobody keeps the result.
+            const open = async () => { if (gone) throw new ImagesError("TRANSFORM", 9523, "Somebody has read this stream already."); gone = true; return { body: this.#body, size: 0, once: true }; };
+            return new Result(await this.#make({ key: this.#key + JSON.stringify(options), open, options: patiently(options) }));
         } catch (error) {
             // Nobody else can read it any more.
             if (!this.#body.locked) this.#body.cancel?.().catch(() => {});

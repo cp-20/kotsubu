@@ -9,9 +9,9 @@ import { bundle } from "../scripts/workerd.mjs";
 const list = names => names.map(name => name.split("/").map((part, i) => i ? part[0].toUpperCase() + part.slice(1) : part).join(""));
 /** A Worker with these parts of Kotsubu, or with an entry that has more */
 function kotsubu(entry, parts) {
-    const from = parts ? `import { createKotsubu } from "kotsubu/custom";
+    const from = parts ? `import { Kotsubu } from "kotsubu/custom";
 ${parts.map((part, i) => `import ${list(parts)[i]} from "kotsubu/${part}";`).join("\n")}
-const { convert, warmUp } = createKotsubu([${list(parts).join(", ")}]);` : `import { convert, warmUp } from "${entry}";`;
+const { convert, warmUp } = new Kotsubu({ formats: [${list(parts).join(", ")}] });` : `import { convert, warmUp } from "${entry}";`;
     return `${from}
 await warmUp();
 export default { async fetch(request) {

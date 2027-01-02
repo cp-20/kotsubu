@@ -53,7 +53,7 @@ export function wrong({ effort, lossless, ...others }) {
     if (effort !== undefined && !(typeof effort === "string" && efforts[effort])) return `The option effort is ${Object.keys(efforts).map(name => `"${name}"`).join(", ").replace(/, ([^,]*)$/, " or $1")}.`;
     if (lossless !== undefined && lossless !== true) return "The option lossless can only be true. Leave it out to get the smaller kind of file, or use effort for time against bytes.";
 }
-/** The choices for the C functions, from these options. Those in `_` are only for other parts of this package, such as serve.mjs, and for its tests. */
+/** The choices for the C functions, from these options. Those in `_` are only for other parts of this package, such as src/serve, and for its tests. */
 export const asked = ({ effort = "fast", lossless, _ }) => ({ ...efforts[effort], lossless, ..._ });
 /** For those who keep their results: a conversion has all its time if nobody has chosen an effort. The empty `_` tells later.mjs that nobody has. It may become JSON on its way. */
 export const patiently = options => options.effort ? options : { ...options, effort: "balanced", _: {} };

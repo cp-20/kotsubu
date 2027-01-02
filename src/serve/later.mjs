@@ -60,31 +60,30 @@ export function later({ first, second, most, stock = new Set() }) {
             stock.add(one);
             return one.made;
         },
-        /** The best file until now, as long as another one may come and shortly after that. `mine` is only true once: one is enough to ask for the second file. */
+        /** The best file until now, as long as another one may come and shortly after that. It's `rough` until there is an answer about the second one. */
         find(key) {
             clean();
             const one = all.get(key);
-            if (!one) return;
-            const mine = !one.found;
-            one.found = true;
-            return { made: one.made, mine };
+            return one && { ...one.made, ...one.ended ? one.ended === "no time" && { unfinished: true } : { rough: true } };
         },
-        /** The smaller file, or nothing if there is none. It's null if there was no time to look for it. */
-        async improve(key) {
+        /** If improve() can have an answer for this one */
+        knows: key => all.has(key),
+        /** The smaller file, which is the same for all who ask. It's null if there is none, and nothing if there was no time to look for it. */
+        improve(key) {
             const one = all.get(key);
-            if (!one || one.asked) return null;
-            one.asked = true;
-            try {
-                const made = await second(one.bytes, smallest(one.options));
-                if (!made) return null;
-                if (made.data.length >= one.made.data.length) return;
-                // Somebody can come before the cache has it.
-                one.made = made;
-                return made;
-            } finally {
-                // Its place is free for the next one at once. Only the file stays until `clean`.
-                one.bytes = undefined;
-            }
+            return one ? one.coming ??= (async () => {
+                try {
+                    const made = await second(one.bytes, smallest(one.options));
+                    if (!made) { one.ended = "no time"; return; }
+                    if (made.data.length >= one.made.data.length) return null;
+                    // Somebody can come before the cache has it.
+                    return one.made = made;
+                } finally {
+                    // Its place is free for the next one at once. Only the file stays until `clean`.
+                    one.bytes = undefined;
+                    one.ended ??= "done";
+                }
+            })() : Promise.resolve();
         },
     };
 }
