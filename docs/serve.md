@@ -358,7 +358,9 @@ We tried it on Cloudflare on 2027-01-02, from five regions, with photos of 1.2 a
 
 The object sleeps after a while, and the first picture waits until it's awake again. The Worker needs about 0.5 ms more of CPU time for such a visit: 2.0 and not 1.5 ms on average, and at most 6 and not 5. The free plan allows 10.
 
-- **When its time is over, the next visitor gets the old file at once.** After that, `serve()` asks the source if it's still the same, and keeps the file if so. That needs `ETag` or `Last-Modified` in the answer of the source. Without both, the picture is made again, but nobody waits for that, either. Next.js does the same on a server.
+- **When its time is over, the next visitor gets the old file at once.** After that, `serve()` asks the source if it's still the same, and keeps the file if so. Next.js does the same on a server.
+- **That needs `ETag` or `Last-Modified` in the answer of the source.** Without both, each picture is made again after the old file has gone out. On a page with many pictures, the next ones wait for that: with 42 on Cloudflare, each took 98 ms in the median, as long as a
+  new one. So a store is no gain then, and writes two rows each time.
 - **So after you have changed a picture, one visitor can still see the old one,** and others for a minute after that. This is for each data center. Give a changed picture a new address if that matters.
 - **Nobody gets a file whose time has been over for more than a week** before the source has answered. `stale-while-revalidate=3600` in `Cache-Control` makes it an hour, and `must-revalidate` means never. Then a visitor waits for the source, but not for a conversion if it's the same.
 - **If the source says 401, 403, 404 or 410, the file goes,** and the next visitor doesn't get it. One may still have seen it. If the source doesn't answer, or says 500, everybody gets the old file, and somebody asks again a minute later.
