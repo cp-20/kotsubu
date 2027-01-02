@@ -9,7 +9,7 @@ import { pictures } from "./pictures.mjs";
 const data = prepare(JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8"))), page = start(data), wall = JSON.parse(readFileSync(new URL("results/wall.json", import.meta.url), "utf8"));
 
 /** Open the page with a clock that only the test turns, and run its script. `kotsubu` takes the place of the package that it imports. */
-async function open(look, { calm = false, more = {}, kotsubu } = {}) {
+async function open(look, { calm = false, kotsubu } = {}) {
     const window = new Window({ settings: { disableJavaScriptEvaluation: true }, width: 1200 });
     try {
         const { document } = window, frames = [], all = selector => [...document.querySelectorAll(selector)], text = selector => document.querySelector(selector).textContent;
@@ -17,7 +17,7 @@ async function open(look, { calm = false, more = {}, kotsubu } = {}) {
         document.write(page);
         runInNewContext(document.querySelector('script[type="module"]').textContent.replaceAll("import(kotsubu)", "imported(kotsubu)"), {
             document, imported: async () => kotsubu(), Blob, Uint8Array, performance: { now: () => now }, requestAnimationFrame: run => frames.push(run), setTimeout: run => run(), getComputedStyle: window.getComputedStyle.bind(window),
-            addEventListener: window.addEventListener.bind(window), matchMedia: () => ({ matches: calm }), ...more, URL: { createObjectURL: () => "blob:this", revokeObjectURL() {} }, Image: class { set src(_) { this.onload(); } },
+            addEventListener: window.addEventListener.bind(window), matchMedia: () => ({ matches: calm }), URL: { createObjectURL: () => "blob:this", revokeObjectURL() {} }, Image: class { set src(_) { this.onload(); } },
         });
         await look({ window, document, all, text, at: time => { now = time; for (const run of frames.splice(0)) run(now); } });
     } finally {
@@ -54,23 +54,7 @@ test("after a second, each package has as many pictures as it can make in one", 
     assert.match(text("h1"), /One second/);
 }));
 
-test("without motion, all pictures are there at once", () => open(({ all }) => assert.deepEqual([all(".wall i:not(.on)").length, all(".side.there").length], [0, 2]), { calm: true }));
-
-test("two photos arrive at the same time, and each is there when its conversion is done", async () => {
-    const w = JSON.parse(readFileSync(new URL("results/waiting.json", import.meta.url), "utf8")), seconds = ms => `${(ms / 1000).toFixed(2)} s`, ours = Math.max(w.arrives, w.meanwhile);
-    assert(w.afterwards > w.meanwhile && Math.abs(w.meanwhile / w.arrives - 1) < .1, "what the heading says");
-    let sees;
-    class IntersectionObserver { constructor(run) { sees = on => run([{ isIntersecting: on }], this); } observe() {} disconnect() {} }
-    await open(({ all, at, document }) => {
-        const now = () => all(".side").map(side => [side.classList.contains("there"), side.querySelector(".n").textContent]);
-        assert.deepEqual(now(), [[false, "0.00 s"], [false, "0.00 s"]]);
-        sees(false); at(9000); assert.deepEqual(now(), [[false, "0.00 s"], [false, "0.00 s"]]);
-        sees(true); at(9500); assert.deepEqual(now(), [[false, "0.50 s"], [false, "0.50 s"]]);
-        at(9000 + ours); assert.deepEqual(now(), [[false, seconds(ours)], [true, seconds(ours)]]);
-        at(20000); assert.deepEqual(now(), [[true, seconds(w.afterwards)], [true, seconds(ours)]]);
-        document.querySelector(".sides").click(); assert.deepEqual(now(), [[false, "0.00 s"], [false, "0.00 s"]]);
-    }, { more: { IntersectionObserver } });
-});
+test("without motion, all pictures are there at once", () => open(({ all }) => assert.equal(all(".wall i:not(.on)").length, 0), { calm: true }));
 
 test("a picture of a visitor goes through the package, and the result onto the page", async () => {
     const asked = [], settled = async () => { for (let i = 0; i < 9; i++) await new Promise(setImmediate); };

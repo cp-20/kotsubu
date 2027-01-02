@@ -42,32 +42,6 @@ layout(); addEventListener("resize", layout); again.hidden = false; again.addEve
 if (matchMedia("(prefers-reduced-motion: reduce)").matches) for (const { tiles } of lanes) for (const tile of tiles) tile.classList.add("on");
 else { const picture = new Image(); picture.onload = picture.onerror = () => setTimeout(start, 300); picture.src = "wall.avif"; }
 
-/* ---- Waiting ---- */
-const sides = find(".sides"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches, both = each(".side", sides).map(side => ({ side, end: Number(side.dataset.end), out: find(".n", side), bars: each(".bars i", side).map(bar => [bar, Number(bar.dataset.from), Number(bar.dataset.to)]) }));
-function waited(ms) {
-    for (const { side, end, out, bars } of both) {
-        side.classList.toggle("there", ms >= end);
-        out.textContent = `${(Math.min(ms, end) / 1000).toFixed(2)} s`;
-        for (const [bar, from, to] of bars) bar.style.setProperty("--done", Math.max(0, Math.min(1, (ms - from) / (to - from))));
-    }
-}
-let turn = 0;
-function wait() {
-    const me = ++turn, began = performance.now(), step = () => {
-        if (me !== turn) return;
-        const ms = performance.now() - began;
-        waited(ms);
-        if (both.some(({ end }) => ms < end)) requestAnimationFrame(step);
-    };
-    step();
-}
-// It begins when somebody sees the middle of it, and again with a click. Without motion, both pictures are there.
-if (!calm && globalThis.IntersectionObserver) {
-    waited(0);
-    new IntersectionObserver((all, observer) => { if (all.some(one => one.isIntersecting)) { observer.disconnect(); wait(); } }, { rootMargin: "-45% 0px -45% 0px" }).observe(sides);
-    sides.addEventListener("click", wait);
-}
-
 /* ---- Before and after ---- */
 for (const slide of each(".slide")) find("input", slide).addEventListener("input", e => slide.style.setProperty("--at", `${e.target.value}%`));
 

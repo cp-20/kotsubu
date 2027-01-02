@@ -35,7 +35,7 @@ function native() {
 /** The picture in the READMEs */
 export const picture = data => overview(data, font);
 /** The front page, with the pictures that are next to it in docs/ */
-export const start = data => front(data, { style: style("front.css"), script: embed("play.mjs"), bundle: results("bundle"), tiles: results("wall").length, waiting: results("waiting"), files: ["flower.jpg", "flower.avif", "pudding.avif", "pudding-2x.avif"].map(name => statSync(new URL(`../docs/${name}`, import.meta.url)).size) });
+export const start = data => front(data, { style: style("front.css"), script: embed("play.mjs"), bundle: results("bundle"), tiles: results("wall").length, files: ["flower.jpg", "flower.avif", "pudding.avif", "pudding-2x.avif"].map(name => statSync(new URL(`../docs/${name}`, import.meta.url)).size) });
 /** The page with all numbers */
 export const render = data => { const d = native(); return first(data, { style: style(), script: embed("stats.mjs", "app.mjs"), second: d && serverTitle(d), bundle: results("bundle") }); };
 /** The second page */

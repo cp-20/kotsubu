@@ -7,7 +7,6 @@
 - **A HEIC file is the error `UNSUPPORTED_FORMAT`,** with a message that says what to do. `kotsubu/read/heic` is gone, and so is the format `"heic"` in the types and in `accept`.
 - **If people send you photos of iPhones,** a form can ask for JPEG files, or you make them before. [How that works](docs/api.md#heic-photos)
 - **`serve()` treats HEIC files as all others that it can't convert:** visitors get them without what the camera has written, or the answer 415. [What is gone](docs/serve.md#what-originals-dont-tell)
-- **Version 0.19.0 still reads them,** and stays on npm.
 - **A Worker with `kotsubu` has 904 KB after gzip, and not 970.** All other entries are as large as before, or up to 1 KB smaller.
 - Threads don't share the work for one picture any more, because only HEIC photos allowed that. Each picture still has a thread of its own with `kotsubu/nodejs`, `kotsubu/browser` and `threads()`.
 
