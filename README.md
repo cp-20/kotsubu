@@ -67,6 +67,19 @@ One line gives the files of `<Image>` and `<Picture>` in Astro to Kotsubu, while
 `next/image` needs two lines with vinext, and a small file with OpenNext. Other servers need a route of a few lines.
 [Next.js](https://github.com/cp-20/kotsubu/blob/main/docs/next.md)
 
+### In front of any website
+
+`website()` makes the pictures of a whole website smaller at the same addresses, so no page has to change. For one behind Cloudflare, this is the whole Worker:
+
+```js
+import { website } from "kotsubu/cloudflare";
+
+export { Images } from "kotsubu/cloudflare";
+export default website();
+```
+
+[How to put it there, and what visitors notice](https://github.com/cp-20/kotsubu/blob/main/docs/website.md)
+
 ### In a web page
 
 ```js

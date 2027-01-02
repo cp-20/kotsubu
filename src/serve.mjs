@@ -10,7 +10,7 @@ import { KotsubuError, MAX_INPUT_BYTES, SURE_BYTES } from "./errors.mjs";
 
 const invalid = message => { throw new KotsubuError("INVALID_OPTIONS", message); };
 // These will never work, so nobody has to try them again. Everything else may work a minute later.
-const lasting = new Set(["LIMIT_EXCEEDED", "DECODE_FAILED", "UNSUPPORTED_FORMAT", "UNSUPPORTED_CONVERSION", "INVALID_INPUT"]), failed = "X-Kotsubu-Error";
+const lasting = new Set(["LIMIT_EXCEEDED", "DECODE_FAILED", "UNSUPPORTED_FORMAT", "UNSUPPORTED_CONVERSION", "INVALID_INPUT", "NOT_SMALLER"]), failed = "X-Kotsubu-Error";
 // Somebody else made these files, and an SVG file can have scripts, which would run with the rights of this website.
 const harmless = { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" };
 const text = new TextEncoder();

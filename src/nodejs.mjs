@@ -9,7 +9,9 @@ import { Source } from "./engine/input.mjs";
 import { inLine } from "./engine/line.mjs";
 import { opening, stepsOf } from "./engine/steps.mjs";
 import { functions, team } from "./engine/team.mjs";
+import { website as pictures } from "./engine/website.mjs";
 import { MOST_COMING_BYTES } from "./errors.mjs";
+import { memory } from "./serve.mjs";
 import all from "./parts/node/all.mjs";
 
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
@@ -55,6 +57,12 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
 
 /** The same functions as in the other entry points, but the thread that calls them stays free. */
 export const { convert, optimize, metadata, placeholder, warmUp } = functions(start, availableParallelism, 10_000, comes);
+
+/** A whole website with smaller pictures at the same addresses. `site` is a function from a Request to a Response. */
+export function website(site, { heavy = threads(), cache = memory(), store, ...options } = {}) {
+    const answer = pictures({ heavy, cache, store }, options);
+    return request => answer(request, async asked => await site(asked));
+}
 
 /** A function for http.createServer() that answers as `handler` does, which gets a Request and gives a Response. */
 export const listener = handler => async (incoming, outgoing) => {

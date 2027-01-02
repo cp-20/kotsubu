@@ -58,6 +58,19 @@ Astroは、`integrations: [kotsubu()]` の1行で、`<Image>` と `<Picture>` �
 
 `next/image` は、vinextなら2行、OpenNextなら小さなファイル1つで使えます。ほかの環境では、数行のRouteを足します。[Next.jsでの使い方](docs/next.md) (英語)
 
+### 今あるサイトの前に置く
+
+`website()` は、サイト全体の画像を、同じアドレスのまま小さくします。ページは書き換えなくてかまいません。Cloudflareを通しているサイトなら、Workerはこれだけです。
+
+```js
+import { website } from "kotsubu/cloudflare";
+
+export { Images } from "kotsubu/cloudflare";
+export default website();
+```
+
+[置き方と、見る人にとって変わること](docs/website.md) (英語)
+
 ### Webページの中で
 
 ```js

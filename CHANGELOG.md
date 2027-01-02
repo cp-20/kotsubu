@@ -2,6 +2,16 @@
 
 ## 0.21.0
 
+### Smaller pictures for a whole website
+
+**`website()` makes the pictures of any website smaller, and no page has to change.** For a website whose domain is on Cloudflare, a Worker of three lines is enough, also on the free plan. `/photo.jpg` stays `/photo.jpg`, and browsers that show AVIF or WebP get such a file there. 30 public photos
+became 73 KB on average and not 338, and 12 screenshots 11 KB and not 222, with the same number of pixels. [How to use it, and what visitors notice](docs/website.md)
+
+- It's also in `kotsubu/nodejs`, for Node.js, Bun and Deno.
+- **Pictures behind a login stay as they are,** and nobody else gets them. Your website still decides for each request who may see what.
+- The first visitor in a data center waits for about 0.2 s per picture, and everybody else for 4 ms more than before.
+- **Each request for a picture counts for the free plan then,** which has 100,000 in a day. For static files of a Worker, these were free before.
+
 ### Pictures for visitors from many cities
 
 **On Cloudflare, data centers near each other can share their pictures.** Until now, each of them made a picture again for its first visitor. If somebody nearby has it, this visitor of a photo of 5 MB now waits for 103 ms and not 347, and gets the smaller file

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type * as Here from "./index.mjs";
-import type { Job, Made, Store } from "./serve.mjs";
+import type { Job, Made, ServeOptions, Store } from "./serve.mjs";
 
 export { KotsubuError, MAX_INPUT_BYTES, accepted } from "./index.mjs";
 export type * from "./index.mjs";
@@ -16,5 +16,10 @@ export function threads(count?: number): (job: Job) => Promise<Made>;
  * nobody has asked for the longest. Other files in this folder are never touched.
  */
 export function folder(path: string, options?: { bytes?: number }): Store;
+/**
+ * A whole website with smaller pictures at the same addresses. `site` answers as the website does without them. Everything that isn't a JPEG, PNG, GIF, BMP, TIFF or HEIC
+ * file stays as it is. `width` and `height` are the most pixels that a picture may have, by default 2048.
+ */
+export function website(site: (request: Request) => Response | Promise<Response>, options?: Pick<Here.ConvertOptions, "quality" | "effort" | "colors" | "width" | "height"> & Pick<ServeOptions, "heavy" | "cache" | "store" | "onError"> & { patience?: number | "auto" }): (request: Request) => Promise<Response>;
 /** For http.createServer(): answers as a function from a Request to a Response does. It only passes on requests without a body. */
 export function listener(handler: (request: Request) => Response | Promise<Response>): (incoming: IncomingMessage, outgoing: ServerResponse) => Promise<void>;

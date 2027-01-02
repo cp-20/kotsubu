@@ -1,6 +1,6 @@
 # Serve pictures
 
-[Quick start](../README.md) · [API](api.md) · [What fits into 10 ms](limits.md) · [Astro](astro.md) · [Next.js](next.md)
+[Quick start](../README.md) · [API](api.md) · [What fits into 10 ms](limits.md) · [Astro](astro.md) · [Next.js](next.md) · [Whole websites](website.md)
 
 `serve()` makes a function from a `Request` to a `Response`. It gets the source, makes it as small as this browser allows, and
 keeps the result in a cache. [When nobody waits, it looks for an even smaller file.](#smaller-files-when-nobody-waits) It only uses web standards, imports no codec, and has 10 KB after gzip. So it runs wherever these

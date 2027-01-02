@@ -1,6 +1,6 @@
 # Pictures in Astro
 
-[Quick start](../README.md) · [Next.js](next.md) · [Serve pictures](serve.md) · [API](api.md)
+[Quick start](../README.md) · [Next.js](next.md) · [Serve pictures](serve.md) · [Whole websites](website.md) · [API](api.md)
 
 With `kotsubu/astro`, `<Image>` and `<Picture>` of [Astro](https://astro.build) get their files from Kotsubu. Your pages stay as they are.
 

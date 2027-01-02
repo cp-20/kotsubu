@@ -1,4 +1,5 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import type { ConvertOptions } from "./index.mjs";
 import type { Job, Made, Original, Results, Store } from "./serve.mjs";
 
 /** Export this class from the main module of the Worker, and name it in "new_sqlite_classes" of its migrations. */
@@ -43,5 +44,19 @@ export function cloudflare(options?: ObjectOptions): { heavy(job: Job): Promise<
  * or rotate. Pictures never grow. Without `quality`, each one gets what it needs. With `request`, all visitors of a data center share its objects. Nothing stays in a cache.
  */
 export function imagesBinding(options?: ObjectOptions & { request?: Request }): ImagesBinding;
+export interface WebsiteOptions extends ObjectOptions, Pick<ConvertOptions, "quality" | "effort" | "colors"> {
+    /** No picture gets more pixels than that in one direction. By default, both are 2048. */
+    width?: number;
+    height?: number;
+    /** How many milliseconds a visitor waits before the original comes, or "auto", as for kotsubu/serve, which is the default here */
+    patience?: number | "auto";
+    /** Why a picture stays as it is. By default, this goes to console.error(). */
+    onError?(error: unknown, request: Request): void;
+}
+/**
+ * A whole website with smaller pictures at the same addresses: `export default website()`. `site` is a Worker with a website. Without it, that is what this Worker has as
+ * static files (the binding ASSETS), or else the server behind its address. Everything that isn't a JPEG, PNG, GIF, BMP, TIFF or HEIC file stays as it is.
+ */
+export function website<Site extends { fetch?: unknown } = {}>(site?: Site, options?: WebsiteOptions): Site & { fetch(request: Request, env?: any, context?: any): Promise<Response> };
 /** A file of R2 as a Response: `source: async () => fromR2(await env.BUCKET.get(name))` */
 export function fromR2(object: R2ObjectBody | null): Response | null;

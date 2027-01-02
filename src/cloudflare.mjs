@@ -9,6 +9,7 @@ import { anywhere, comes, large, LATE } from "./engine/objects.mjs";
 import { Disk } from "./engine/disk.mjs";
 import { behind } from "./engine/near.mjs";
 import { quiet } from "./engine/quiet.mjs";
+import { website as pictures } from "./engine/website.mjs";
 import { digest, serve } from "./serve.mjs";
 import { convert, metadata } from "./worker.mjs";
 
@@ -111,6 +112,14 @@ export class Pictures extends WorkerEntrypoint {
 export function imagesBinding({ request, ...options } = {}) {
     const { heavy } = anywhere(options);
     return binding(job => heavy({ ...job, request }), metadata);
+}
+
+/**
+ * A whole website with smaller pictures at the same addresses. `site` is a Worker. Without it, that is what this one has as static files, or else what is behind its address.
+ */
+export function website(site, { objects, each, store, ...options } = {}) {
+    const answer = pictures(anywhere({ objects, each, store }), options);
+    return { ...site, fetch: (request, env, context) => answer(request, async asked => await (site?.fetch ? site.fetch(asked, env, context) : env?.ASSETS ? env.ASSETS.fetch(asked) : fetch(asked))) };
 }
 
 /** A file of R2 as a Response, for the option source */

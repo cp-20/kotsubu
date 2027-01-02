@@ -1,6 +1,6 @@
 # Pictures in Next.js
 
-[Quick start](../README.md) · [Astro](astro.md) · [Serve pictures](serve.md) · [API](api.md)
+[Quick start](../README.md) · [Astro](astro.md) · [Serve pictures](serve.md) · [Whole websites](website.md) · [API](api.md)
 
 `next/image` asks for its pictures at `/_next/image`. Kotsubu can answer there. Your pages and `next.config` stay as they are.
 
