@@ -304,7 +304,7 @@ await convert(input, { width: 360, frame: 0 });
 - **It's much faster, because nothing reads the rest.** Of 132 public animations, 128 then fit into the [10 ms of a free Worker](limits.md) with at most
   360 pixels for each side. As a whole, 35 do. All results together are 34 times as small.
 - **0 is the fastest.** Each frame only says what changes, so all frames before the one that you want have to be read, too.
-  With `frame: 10`, 110 of the 132 still fit.
+  With `frame: 10`, about 110 of the 132 still fit.
 - **If there are fewer frames, you get the last one.** So nobody has to count them first.
 - **The result is a still picture like any other,** in the format that you ask for, also JPEG. `frames` is 1. For still pictures, the option changes nothing.
 - **Some animations start with an empty picture.** That was so for 3 of the 132. Another frame, such as `frame: 10`, can show more.
@@ -312,6 +312,7 @@ await convert(input, { width: 360, frame: 0 });
 - With `frame: 0`, damage behind the first frame of a GIF, WebP or PNG file is no error. Long files that are too much as a whole work, too: what
   comes later doesn't count for the [limits](#limits-for-results). For PNG, that is only so with `frame: 0`.
 - **The first frame can have as many pixels as a still picture,** so 52,428,800 in WebP, PNG and AVIF files. Later ones need the whole canvas in memory, and have [the limits for animations](#resource-bounds).
+  So does a PNG file whose first frame isn't the picture that programs without APNG show.
 - With [`fit: "cover"`](#cut-to-a-shape), you get a part of the frame.
 
 ## metadata(input, bounds?)

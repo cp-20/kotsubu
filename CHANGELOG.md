@@ -127,7 +127,7 @@ other frames, so this is much faster:
 | Fit into the 10 ms of a free Worker, up to 360 pixels wide and high | 35 | 128 |
 | The same with 1000 pixels | 22 | 101 |
 | Time with 360 pixels, median on an EPYC 9V74 | 17.3 ms | 1.8 ms |
-| The same for 12 AVIF animations that we made of them, of which 3 are refused as a whole | 121 ms for the other 9 | 3.1 ms |
+| The same for 12 AVIF animations that we made of them, of which 3 are refused as a whole | 131 ms for the other 9 | 2.9 ms |
 
 Other numbers work, too, but take longer: all frames before this one have to be read. [How it works](docs/api.md#one-frame-of-an-animation). The Go package
 has the same as `Still` and `Frame`.
