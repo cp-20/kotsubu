@@ -484,13 +484,13 @@ With a provider, that's `new Kotsubu(cloudflare(), { formats: [jpeg, png, webp] 
 
 | Part | After gzip | Also needs |
 | --- | ---: | --- |
-| `kotsubu/custom`, always there, reads BMP files | 105 KB | |
+| `kotsubu/custom`, always there, reads BMP files | 106 KB | |
 | `kotsubu/read/jpeg` | 55 KB | |
 | `kotsubu/read/png`, with animated PNG files | 25 KB | |
 | `kotsubu/read/gif` | 25 KB | |
 | `kotsubu/read/webp` | 45 KB | |
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
-| `kotsubu/read/svg` | 121 KB | The readers for pictures inside of a drawing |
+| `kotsubu/read/svg` | 119 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
 | `kotsubu/write/webp` | 125 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |

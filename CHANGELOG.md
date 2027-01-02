@@ -22,6 +22,7 @@
 - **Text in HTML inside of an SVG file no longer vanishes without an error.** Mermaid wrote the labels of its diagrams like that up to version 12, and only a browser can draw them. Now `convert` fails with
   `UNSUPPORTED_FORMAT` and says what helps, `optimize` returns the original, and `images.fetch()` sends it. If the file also loads something from elsewhere, as some of Mermaid do, `optimize` fails, too. Nothing changes for files that have another text for other programs, such as those of draw.io.
 - **Variables of CSS in SVG files:** `fill="var(--fill, blue)"` was always black, and now has the color of the variable, or the one behind the comma.
+- A Worker with `kotsubu` has 910 KB after gzip, and not 905. With `kotsubu/lite`, it's 600 and not 596. The Go package draws the same things.
 
 ## 0.21.0
 
