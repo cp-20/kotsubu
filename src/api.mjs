@@ -76,9 +76,9 @@ const formatsOf = ({ avif, avifRead, heic }) => ({
 });
 
 /** The factories make instances of modules, and the sets have the formats that these modules read and write. */
-export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
+export function createAPI(factories, { reads, writes, share } = formatsOf(factories)) {
     const pool = modules(factories);
-    const processImage = createOptimizer(pool, writes);
+    const processImage = createOptimizer(pool, writes, share);
     // The format of a result unless the call says another one
     const usual = ["webp", "avif", "jpeg", "png"].find(format => writes.has(format)) ?? "webp";
     const missing = (what, part) => new KotsubuError("UNSUPPORTED_FORMAT", `${what} needs ${part}, or the full kotsubu entry point.`);

@@ -1,6 +1,6 @@
 import { MAX_INPUT_BYTES, SURE_BYTES } from "../errors.mjs";
 import { CLEAN, DRAW, belowAvif, convert, convertLarge, convertSvg, repack } from "./core.mjs";
-import { readAvif, writeAvif } from "./render.mjs";
+import { readAvif, still, writeAvif } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { choices, optionIn, room } from "./options.mjs";
 import { qualityFor, staysWebp } from "./pick.mjs";
@@ -20,7 +20,7 @@ const quickly = 70_000, alone = 90_000;
 const moves = new Set(["gif", "webp", "png"]);
 const [, fast, small] = choices.effort.keys(), always = choices.lossless.indexOf(true);
 
-export function createOptimizer(m, writes) {
+export function createOptimizer(m, writes, share) {
     // What measure() writes: the first of these takes the least time, and knows animations.
     const quickest = ["webp", "png", "jpeg", "avif"].find(format => writes.has(format));
 
@@ -37,7 +37,9 @@ export function createOptimizer(m, writes) {
             if (output.status === 409 && movie)
                 output = await run(["core", "avifRead", "avif"], ({ core, avifRead, avif }) => readAvif(core, avifRead, bytes, p, avif));
         } else if (kind === "heic") {
-            output = await run(["core", "heic"], ({ core, heic }) => readAvif(core, heic, bytes, p));
+            // Other threads can help if this is one of several.
+            const shared = p.careful ? undefined : await share?.(bytes, p, (heic, at) => run(["core"], ({ core }) => still(core, heic, at, p)));
+            output = shared ?? await run(["core", "heic"], ({ core, heic }) => readAvif(core, heic, bytes, p));
         } else if (p.part && !p.part.still) {
             output = await run(["core"], ({ core }) => nativeFrame(core, bytes, kind, p, p.part.index));
         } else {

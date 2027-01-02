@@ -53,7 +53,7 @@ test("a detached ArrayBuffer and its views are invalid inputs", async () => {
 });
 
 test("other inputs cannot stand in for bytes or a readable stream", async () => {
-    for (const input of [null, undefined, new Blob([movie()]), new Uint16Array(8), new DataView(new ArrayBuffer(8)),
+    for (const input of [null, undefined, new Uint16Array(8), new DataView(new ArrayBuffer(8)),
         Buffer.from(movie()).toString("base64"), { getReader() { return {}; } }])
         await assert.rejects(metadata(input), invalid);
 });
@@ -114,6 +114,7 @@ test("a stream is consumed once, including one supplied by a Blob", async () => 
     const file = movie();
     for (const call of [convert, optimize, metadata]) {
         const expected = await call(file);
+        assert.deepEqual(await call(new Blob([file])), expected);
         for (const body of [new Blob([file]).stream(), pieces(file, 1)]) {
             assert.deepEqual(await call(body), expected);
             assert(!body.locked);

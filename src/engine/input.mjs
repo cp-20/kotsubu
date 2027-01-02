@@ -186,5 +186,12 @@ export function readInput(input, told) {
     if (typeof input?.getReader === "function") return readStream(input, told);
     // A detached one has no bytes, and no view.
     if (isArrayBuffer(input)) return readInput(input.byteLength ? new Uint8Array(input) : new Uint8Array(0), told);
+    // A Blob, such as a file of a form
+    if (typeof input?.arrayBuffer === "function" && typeof input.size === "number") {
+        // Nobody can have all of such a file, but a part of it at a time.
+        if (input.size > MAX_INPUT_BYTES && told?.opens) return readStream(input.stream(), { ...told, size: input.size });
+        checkLength(input.size);
+        return input.arrayBuffer().then(all => new Uint8Array(all));
+    }
     unknown();
 }

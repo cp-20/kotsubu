@@ -88,7 +88,6 @@ await lite.optimize(bytes, { format: "avif" });
 const heic: lite.ImageFormat = "heic";
 // @ts-expect-error A compact SVG is only an optimization candidate.
 await convert(bytes, { format: "svg" });
-// @ts-expect-error A Blob needs to be streamed.
 await metadata(new Blob([bytes]));
 // @ts-expect-error A stream supplies byte chunks, never strings.
 await convert(new ReadableStream<string>());

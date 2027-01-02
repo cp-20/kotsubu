@@ -6,48 +6,32 @@ import { Worker } from "node:worker_threads";
 import { kept } from "./engine/kept.mjs";
 import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
-import { KotsubuError } from "./errors.mjs";
+import { functions, team } from "./engine/team.mjs";
+
+export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
+export { accepted } from "./engine/accept.mjs";
 
 /** How many bytes of sources may wait for their second conversion */
 const MOST_LATER = 64 << 20;
 /** How many bytes of sources may be in memory for each thread. That is enough for the next ones to be there when it's free. */
 const MOST_READ = 16 << 20;
 
+// The threads don't keep the process alive when nobody waits for them. They need none of the options of the process: each of them would load what --import names, and
+// with --input-type they wouldn't start at all.
+function start({ message, gone }) {
+    const worker = new Worker(new URL("./engine/thread.mjs", import.meta.url), { execArgv: [] });
+    worker.on("message", message).on("error", gone).on("exit", gone);
+    return { send: (...all) => worker.postMessage(...all), hold: busy => busy ? worker.ref() : worker.unref(), end: () => worker.terminate() };
+}
+
 /**
- * `heavy` for serve(): each thread works on one picture at a time. They start when somebody needs them, and don't keep the process alive. What nobody waits
- * for takes at most half of them, and only those that no visitor needs.
+ * `heavy` for serve(): each thread works on one picture at a time. What nobody waits for takes at most half of them, and only those that no visitor needs. Those without
+ * work help with the photos of others, see share.mjs.
  */
 export function threads(count = Math.max(1, availableParallelism() - 1)) {
-    const all = [], waiting = [], rest = [], most = Math.max(1, count >> 1);
-    let active = 0, resting = 0;
-    function next() {
-        const late = !waiting.length;
-        if (late && (!rest.length || resting >= most || active + resting >= count)) return;
-        let own = all.find(thread => !thread.job);
-        if (!own && all.length < count) {
-            own = { worker: new Worker(new URL("./engine/thread.mjs", import.meta.url)) };
-            all.push(own);
-            own.worker.on("message", ({ code, message, ...made }) => end(own, job => code ? job.reject(new KotsubuError(code, message)) : job.resolve(made)));
-            const gone = error => { const at = all.indexOf(own); if (at >= 0) all.splice(at, 1); end(own, job => job.reject(new KotsubuError("CODEC_ERROR", "The thread has ended.", { cause: error }))); };
-            own.worker.on("error", gone).on("exit", gone);
-        }
-        if (!own) return;
-        const { body, options, ...job } = (late ? rest : waiting).shift();
-        own.job = { ...job, late };
-        if (late) resting++; else own.worker.ref();
-        own.worker.postMessage({ body, options });
-        next();
-    }
-    function end(own, finish) {
-        const { job } = own;
-        own.job = undefined;
-        own.worker.unref();
-        if (job?.late) resting--;
-        if (job) finish(job);
-        next();
-    }
-    const work = list => (body, options) => new Promise((resolve, reject) => { list.push({ body, options, resolve, reject }); next(); });
-    const { make, find, improve: better } = later({ first: work(waiting), second: work(rest), most: MOST_LATER }), once = kept(inLine(make, { most: count * MOST_READ }));
+    let active = 0;
+    const work = team(start, count, { visitors: () => active }), first = (input, options) => work({ input, options });
+    const { make, find, improve: better } = later({ first, second: (input, options) => work({ input, options }, { late: true }), most: MOST_LATER }), once = kept(inLine(make, { most: count * MOST_READ }));
     return async ({ key, body, size, options, improve }) => {
         active++;
         try {
@@ -55,10 +39,13 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
             return one ? { ...one.made, ...one.mine && { improve: () => better(key) } } : made;
         } finally {
             active--;
-            next();
+            work.next();
         }
     };
 }
+
+/** The same functions as in the other entry points, but the thread that calls them stays free, and photos of iPhones take a third of the time. */
+export const { convert, optimize, metadata, warmUp } = functions(start, availableParallelism, 10_000);
 
 /** A function for http.createServer() that answers as `handler` does, which gets a Request and gives a Response. */
 export const listener = handler => async (incoming, outgoing) => {
