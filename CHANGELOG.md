@@ -4,7 +4,8 @@
 
 ### More pictures at the same time in Node.js, Bun and Deno
 
-- **`convert()` of `new Kotsubu(node())` uses all CPUs but one.** Until now, there were never more than four threads. If a container has little memory, there are fewer.
+- **`convert()` of `new Kotsubu(node())` uses all CPUs but one.** Until now, there were never more than four threads. With 8 CPUs of an Intel Core i9-10980XE, it made
+  1,145 WebP files with 360 pixels in a second, and 757 before. With 17, it was 2,390 and 935. If a container has little memory, there are fewer threads.
 - **Threads need about half the memory,** because they let go of each source as soon as its picture is ready: with three of them on an EPYC 7763, a process that makes WebP files with 360 pixels takes 192 MB in place of 382. The pixels for an AVIF file go at once, too, also without threads.
 - **The first page is ready sooner with many CPUs.** Only four threads start at once, and more of them if the work doesn't end.
 - **A server in a small container isn't ended any more.** With 1 GB for 12 CPUs of an Intel Core i9-10980XE, Node.js 24, and 24 new pictures with 400 pixels at any time, `fetch()` of version 0.21.0 needed more
