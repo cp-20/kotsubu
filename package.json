@@ -52,20 +52,6 @@
       "node": "./dist/lite-node.mjs",
       "default": "./dist/lite-worker.mjs"
     },
-    "./webp": {
-      "types": "./dist/webp.d.mts",
-      "edge-light": "./dist/edge/webp-worker.mjs",
-      "workerd": "./dist/webp-worker.mjs",
-      "node": "./dist/webp-node.mjs",
-      "default": "./dist/webp-worker.mjs"
-    },
-    "./avif": {
-      "types": "./dist/avif.d.mts",
-      "edge-light": "./dist/edge/avif-worker.mjs",
-      "workerd": "./dist/avif-worker.mjs",
-      "node": "./dist/avif-node.mjs",
-      "default": "./dist/avif-worker.mjs"
-    },
     "./custom": {
       "types": "./dist/custom.d.mts",
       "edge-light": "./dist/edge/custom-worker.mjs",

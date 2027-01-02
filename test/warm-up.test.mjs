@@ -45,7 +45,11 @@ async function recording() {
 // It misses that if a limit in the native code changes, such as the size from
 // which PNG rows are resized on their own.
 // Without the writer for PNG or the reader for SVG, it cannot make as many pictures.
-for (const entry of ["kotsubu/lite", "kotsubu/webp"]) test(`after warmUp, common conversions with ${entry} find compiled code`, async t => {
+const entries = {
+    "kotsubu/lite": `import { convert, warmUp } from "kotsubu/lite";`,
+    "kotsubu/custom": `import { Kotsubu } from "kotsubu/custom"; import jpeg from "kotsubu/read/jpeg"; import png from "kotsubu/read/png"; import gif from "kotsubu/read/gif"; import read from "kotsubu/read/webp"; import write from "kotsubu/write/webp"; const { convert, warmUp } = new Kotsubu({ formats: [jpeg, png, gif, read, write] });`,
+};
+for (const entry in entries) test(`after warmUp, common conversions with ${entry} find compiled code`, async t => {
     const folder = mkdtempSync(join(tmpdir(), "kotsubu-"));
     t.after(() => rmSync(folder, { recursive: true }));
     // At the default quality a small palette also takes the lossless WebP writer.
@@ -61,7 +65,7 @@ for (const entry of ["kotsubu/lite", "kotsubu/webp"]) test(`after warmUp, common
     for (const name in files) writeFileSync(join(folder, name), files[name]);
     const code = `
         import { readFileSync } from "node:fs";
-        import { convert, warmUp } from "${entry}";
+        ${entries[entry]}
         const files = ${JSON.stringify(Object.keys(files))}.map(name => [name, readFileSync(${JSON.stringify(folder)} + "/" + name)]);
         await warmUp();
         for (const [name, file] of files) {

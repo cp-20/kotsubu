@@ -17,7 +17,7 @@ const response = await images.fetch(request, { origin: "https://example.com", wi
 | `cloudflare()` of `kotsubu/cloudflare` | [Durable Objects](cloudflare.md), with 30 s of CPU time for each request | The cache of the data center |
 | `node()` of `kotsubu/node` | [Threads](#nodejs-bun-and-deno), so other requests go on | The memory of the process, up to 64 MiB |
 
-Without a provider, `new Kotsubu()` does everything right where it's called, which stops all other requests of a server. Both providers have the option `keep`, with which [results stay longer](#keep-what-is-made).
+Without a provider, `new Kotsubu()` does everything right where it's called, which stops all other requests of a server. Only then, it also has [`warmUp()`](api.md#warmup). Both providers have the option `keep`, with which [results stay longer](#keep-what-is-made).
 
 ## Options
 
@@ -67,6 +67,7 @@ app.get("/avatars/:id", c => images.fetch(c.req.raw, {
 
 - **It only runs if the cache has no result,** so a picture that was there before costs nothing. It can run a second time for the same picture, for example after an error.
 - **If somebody sends `Cookie` or `Authorization`, it runs for each request.** Then it can give each visitor another picture at the same address, or none. The result only comes from the cache if the original says with `ETag` or `Last-Modified` that it's the same one.
+- **Don't pass on what the visitor has sent,** as `fetch(address, c.req.raw)` does. With a header `Range`, that gives a part of the file, which is an error for this visitor. Kotsubu never keeps such a picture.
 - **The address of the request names the result in the cache,** also what comes after `?`. So one address is one picture.
 - `Cache-Control` of the original says how long a result may stay. With R2, that's `httpMetadata.cacheControl` of the file. Without one, it's a day. To say something else, give a `Response` with this header.
 

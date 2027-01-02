@@ -9,10 +9,7 @@ export type { ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetada
 type Written<P> = P extends Writer<infer F> ? F : never;
 
 /** `O`: the formats that it can write */
-export interface Kotsubu<O extends OutputFormat = OutputFormat> extends Full<O> {
-    /** Convert a few pictures in the global scope of a Worker, so that later calls find compiled code: `await images.warmUp();` */
-    warmUp(options?: WarmUpOptions<O>): Promise<void>;
-}
+export type Kotsubu<O extends OutputFormat = OutputFormat> = Full<O>;
 /** `formats` are the default exports of kotsubu/read/… and kotsubu/write/…. */
 export interface CustomOptions<P extends readonly (Reader | Writer)[]> extends KotsubuOptions {
     formats: P;
@@ -31,6 +28,6 @@ export interface CustomOptions<P extends readonly (Reader | Writer)[]> extends K
  * ```
  */
 export const Kotsubu: {
-    new <const P extends readonly (Reader | Writer)[]>(options: CustomOptions<P>): Kotsubu<Written<P[number]>>;
-    new <const P extends readonly (Reader | Writer)[]>(provider: Provider, options: CustomOptions<P>): Kotsubu<Written<P[number]>>;
+    new <const P extends readonly (Reader | Writer)[]>(options: CustomOptions<P>): Full<Written<P[number]>>;
+    new <const P extends readonly (Reader | Writer)[]>(provider: Provider, options: CustomOptions<P>): Full<Written<P[number]>>;
 };

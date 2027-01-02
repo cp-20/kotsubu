@@ -185,15 +185,13 @@ export default {
 
 ## 読み込む機能を選ぶ
 
-**ほとんどの人は `kotsubu` のままでかまいません。** Workerの上限は、どのプランでもgzip前で64 MiBです。ただしWorkerには、使わない形式も含めて、インポートしたものがすべて入ります。小さくしたいときは、必要な形式がそろう、いちばん小さいものを選んでください。
+**ほとんどの人は `kotsubu` のままでかまいません。** Workerの上限は、どのプランでもgzip前で64 MiBです。ただしWorkerには、使わない形式も含めて、インポートしたものがすべて入ります。小さくしたいときのために、形式の少ないものが2つあります。
 
 | インポート | 読み込み | 書き出し | Workerの大きさ (gzip後) |
 | --- | --- | --- | ---: |
-| `kotsubu/webp` | JPEG、PNG、GIF、WebP | WebP | 370 KB |
-| `kotsubu/avif` | JPEG、PNG、WebP | AVIF | 373 KB |
 | `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 596 KB |
 | `kotsubu` | liteの対応形式とAVIF | liteの対応形式とAVIF | 904 KB |
-| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 298 KB (JPEGとPNGからWebPの場合) |
+| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 312 KB (JPEGとPNGからWebPの場合) |
 
 変換した結果は、どれを使っても同じファイルになります。BMPはどれでも読み込めます。GIF、PNG、WebPはアニメーションにも対応しています。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 

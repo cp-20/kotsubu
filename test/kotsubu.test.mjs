@@ -202,6 +202,12 @@ test("one picture, where the provider works", async () => {
     assert.deepEqual([(await new Kotsubu().convert(text.encode("ab"), { width: 3 })).width, (await new Kotsubu().metadata(new Uint8Array(4))).width], [7, 4]);
 });
 
+test("the class has every function of the package, and warmUp() only where the work happens", async () => {
+    const full = await import("kotsubu"), lite = await import("kotsubu/lite"), other = ["Kotsubu", "KotsubuError", "MAX_INPUT_BYTES", "accepted"];
+    for (const entry of [full, lite]) { const images = new entry.Kotsubu(); for (const name of Object.keys(entry)) if (!other.includes(name)) assert.equal(typeof images[name], "function", name); await images.warmUp(); await assert.rejects(images.warmUp({ width: 5 }), wrong); }
+    await assert.rejects(new full.Kotsubu({ async run() {} }).warmUp(), { ...wrong, message: /somewhere else/ });
+});
+
 test("what is wrong says what to do", async () => {
     const says = async work => { try { await work(); } catch (error) { assert.equal(error.code, "INVALID_OPTIONS", error.stack); return error.message; } assert.fail("no error"); }, request = new Request("https://example.com/a.jpg"), images = new Kotsubu(), source = () => null;
     assert.match(await says(() => images.fetch(request)), /origin or source/);

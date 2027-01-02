@@ -46,11 +46,31 @@ The configuration of the Worker stays the same. Results have new names, so each 
 | `createServer(listener(answer)).listen(3000)` | `listen(3000, answer)` |
 | `fromR2(await bucket.get(name))` | `bucket.get(name)` |
 | `kotsubu/nodejs` | `kotsubu/node`. Its `convert` is `new Kotsubu(node()).convert` |
-| `createKotsubu([jpeg, png, webp])` | `new Kotsubu({ formats: [jpeg, png, webp] })`, also from `kotsubu/custom`. It has `convert`, `optimize`, `metadata`, `warmUp` and `placeholder` |
+| `createKotsubu([jpeg, png, webp])` | `new Kotsubu({ formats: [jpeg, png, webp] })`, also from `kotsubu/custom`. The class has all functions of the package |
+| `kotsubu/webp`, `kotsubu/avif` | [`kotsubu/custom` with these formats](#kotsubuwebp-and-kotsubuavif), or `kotsubu/lite` |
 | `createPlaceholder(kotsubu)` | `images.placeholder` |
 | `imagesBinding()` of `kotsubu/cloudflare` | The same function of [`kotsubu/cloudflare-images`](cloudflare-images.md) |
 | `imagesBinding({ objects: {} })` | The same without the class `Images` in your Worker |
 | A `heavy` or a `cache` of your own | [A provider of your own](provider.md). `match` of a cache is called `get` there, and `put` is called `set` |
+
+## `kotsubu/webp` and `kotsubu/avif`
+
+Both are gone. `kotsubu/lite` reads and writes all that `kotsubu/webp` did, and only this one word changes. The Worker gets about 230 KB larger after gzip, which is no problem for most: Cloudflare allows 64 MiB before gzip.
+
+To keep it as small as it was, put the same formats together:
+
+```js
+import { Kotsubu } from "kotsubu/custom";
+import readGif from "kotsubu/read/gif";
+import readJpeg from "kotsubu/read/jpeg";
+import readPng from "kotsubu/read/png";
+import readWebp from "kotsubu/read/webp";
+import writeWebp from "kotsubu/write/webp";
+
+const { convert } = new Kotsubu({ formats: [readGif, readJpeg, readPng, readWebp, writeWebp] });
+```
+
+For `kotsubu/avif`, that's `read/jpeg`, `read/png`, `read/webp` and `write/avif`. Then AVIF is the format without the option `format`, as before.
 
 ## Options that are gone
 
@@ -77,5 +97,5 @@ Each one is an error now that says what to do.
 - **With `Cookie` or `Authorization`, `source` runs for each request.** Before, it didn't run for a picture that was in the cache.
 - The text of an error for an option that nobody knows also says what you may have meant.
 - `export default images` is an error that says what to write, because Cloudflare gives more than the request to `fetch`.
-- `kotsubu/lite`, `kotsubu/webp` and `kotsubu/avif` have the same class with fewer formats, and [the objects use these, too](../README.md#choose-an-entry-point). Before, a Worker with `kotsubu/cloudflare` had all formats.
+- `kotsubu/lite` has the same class with fewer formats, and [the objects use these, too](../README.md#choose-an-entry-point). Before, a Worker with `kotsubu/cloudflare` had all formats.
 - On Cloudflare, no object starts early for an address that ends with `.gif`.

@@ -4,11 +4,11 @@ import { test } from "node:test";
 import sharp from "sharp";
 import { convert, KotsubuError, placeholder } from "kotsubu";
 import * as lite from "kotsubu/lite";
-import * as webp from "kotsubu/webp";
-import * as avif from "kotsubu/avif";
 import { Kotsubu } from "kotsubu/custom";
 import jpeg from "kotsubu/read/jpeg";
+import readPng from "kotsubu/read/png";
 import writeJpeg from "kotsubu/write/jpeg";
+import writeWebp from "kotsubu/write/webp";
 import { movie, png, svg } from "./inputs.mjs";
 import { others, profileWith, withProfile } from "./properties/profiles.mjs";
 import { random } from "./screens.mjs";
@@ -39,7 +39,7 @@ test("the size is that of convert(), and the small picture has its shape", async
 
 test("colors are where they are in the picture", async () => {
     const corners = [[220, 30, 30], [30, 160, 60], [40, 60, 200], [240, 210, 40]], source = await file(400, 300, (x, y) => corners[(x >= 200) + 2 * (y >= 150)]);
-    for (const api of [{ placeholder }, lite, webp]) {
+    for (const api of [{ placeholder }, lite, new Kotsubu({ formats: [readPng, writeWebp] })]) {
         const shown = await api.placeholder(source), small = await open(shown);
         for (const [i, color] of corners.entries()) near(at(small, i % 2 * (small.w - 1), (i >> 1) * (small.h - 1)), [...color, 255], 12, `corner ${i}`);
         near([1, 3, 5].map(i => parseInt(shown.color.slice(i, i + 2), 16)), [133, 115, 83], 2, "average");
@@ -102,6 +102,5 @@ test("errors", async () => {
     for (const options of [{ quality: 50 }, { format: "webp" }, { lossless: true }, { accept: "image/webp" }, { frame: -1 }, { width: 0 }, { fit: "cover" }, null]) await fails(placeholder(png(), options), "INVALID_OPTIONS");
     await fails(placeholder(new Uint8Array(20)), "UNSUPPORTED_FORMAT");
     await fails(placeholder(png().subarray(0, 60)), "DECODE_FAILED");
-    assert.equal(avif.placeholder, undefined);
     await fails(new Kotsubu({ formats: [jpeg, writeJpeg] }).placeholder(png()), "UNSUPPORTED_FORMAT");
 });

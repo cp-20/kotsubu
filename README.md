@@ -134,7 +134,7 @@ To show something before a picture is there, put a tiny blurred one into the HTM
 characters, the size and the average color. [How to use it](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#placeholderinput-options)
 
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
-adds AVIF, and [smaller entries](#choose-an-entry-point) have fewer formats. In Node.js, those of `new Kotsubu(node())` work in [threads](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#threads). All accept a `Uint8Array`, `ArrayBuffer`,
+adds AVIF, and [with `kotsubu/custom`](#choose-an-entry-point), you choose the formats. In Node.js, those of `new Kotsubu(node())` work in [threads](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#threads). All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer`, `Blob` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
 for SVG files. `convert` takes [most JPEG photos up to 256 MiB](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
 
@@ -220,16 +220,13 @@ there, and runs on the request thread. Large images and long animations can exce
 
 ## Choose an entry point
 
-**Most people can take `kotsubu`.** Cloudflare allows 64 MiB before gzip, on all plans. But a Worker contains everything that it imports, even if no request ever uses it. So if you want a small one, import the
-smallest entry that has your formats:
+**Most people can take `kotsubu`.** Cloudflare allows 64 MiB before gzip, on all plans. But a Worker contains everything that it imports, even if no request ever uses it. So there are two smaller entries:
 
 | Import | Reads | Writes | Worker, after gzip |
 | --- | --- | --- | ---: |
-| `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP | 370 KB |
-| `kotsubu/avif` | JPEG, PNG, WebP | AVIF | 373 KB |
 | `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller | 596 KB |
 | `kotsubu` | Everything in lite plus AVIF | Everything in lite plus AVIF | 904 KB |
-| `kotsubu/custom` | The formats that you choose | The formats that you choose | 298 KB for JPEG and PNG to WebP |
+| `kotsubu/custom` | The formats that you choose | The formats that you choose | 312 KB for JPEG and PNG to WebP |
 
 All of them make the same files, and also read BMP. None reads HEIC: [what to do with photos of iPhones](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#heic-photos). GIF, PNG and WebP input can be animated. Format
 support has limits. For example, a multi-frame image cannot be converted to a still JPEG.

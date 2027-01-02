@@ -224,6 +224,8 @@ export interface Kotsubu<O extends OutputFormat = OutputFormat> {
     metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
     /** What a page can show until the picture is there. This needs the writer for WebP. */
     placeholder(input: ImageInput, options?: PlaceholderOptions): Promise<Placeholder>;
+    /** Convert a few pictures, so that later calls find compiled code. Only without a provider, because with one, the work happens somewhere else. */
+    warmUp(options?: WarmUpOptions<O>): Promise<void>;
     /** Does a job right here, for a provider whose work happens somewhere else. */
     run(job: Job): Promise<Result>;
 }

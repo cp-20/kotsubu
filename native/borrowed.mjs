@@ -1,8 +1,8 @@
 // borrowed.mjs: what a part of the package may take from another one, and why an app can do without that one.
 //
 // An app has only the parts that it imports. So a part may only call core.wasm and itself, or a file that seems fine in the full package can't be read or
-// written there. Until 0.13.0, the reader for WebP took the tables of lossless files from the writer for WebP, and kotsubu/avif
-// refused such files. parts.mjs stops if anything isn't in this list, and test/custom.test.mjs looks at the modules of the package again.
+// written there. Until 0.13.0, the reader for WebP took the tables of lossless files from the writer for WebP, and apps without
+// that one refused such files. parts.mjs stops if anything isn't in this list, and test/custom.test.mjs looks at the modules of the package again.
 import { strict as assert } from "node:assert";
 
 /** Each entry: the part that calls, the one that is called, the functions, and the reason */

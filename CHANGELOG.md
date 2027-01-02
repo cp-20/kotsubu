@@ -26,6 +26,7 @@ export default {
 - **Eight options are gone, and Kotsubu decides:** `patience`, `cacheControl`, `key`, `maxBytes`, `strip`, `objects`, `each`, and `accept` of `serve()`. Each of them is an error that says what to write.
 - **A Worker with `kotsubu/cloudflare` only has the formats of its `Kotsubu`.** With `import { Kotsubu } from "kotsubu/lite"`, it has 300 KB less after gzip. Until now, it always had all of them.
 - `kotsubu/custom` has the same class with the option `formats`, in place of `createKotsubu()`. Such a Worker has 13 KB more.
+- **`kotsubu/webp` and `kotsubu/avif` are gone.** Use `kotsubu/lite`, or [put the same formats together with `kotsubu/custom`](docs/moving.md#kotsubuwebp-and-kotsubuavif).
 - `kotsubu/nodejs` is called `kotsubu/node` now, and `imagesBinding()` is in `kotsubu/cloudflare-images`.
 - **Somebody else's queue, server or bucket can be a provider, too.** It needs one function. [How to write one](docs/provider.md)
 

@@ -1,10 +1,6 @@
 import { accepted, convert, optimize, metadata, placeholder, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { Kotsubu } from "kotsubu/custom";
-import { convert as toAvif } from "kotsubu/avif";
-import { convert as toWebp, placeholder as toPlaceholder } from "kotsubu/webp";
-// @ts-expect-error A placeholder is a WebP file.
-import { placeholder as none } from "kotsubu/avif";
 import readJpeg from "kotsubu/read/jpeg";
 import writeAvif from "kotsubu/write/avif";
 import writeJpeg from "kotsubu/write/jpeg";
@@ -55,7 +51,7 @@ const bytes = new Uint8Array();
 const dimensions = await metadata(bytes, { height: 32 });
 const fits: number = dimensions.width;
 const { dataURL, color, width: shownWidth }: lite.Placeholder = await placeholder(bytes, { width: 800, height: 300, fit: "cover", position: { y: 0.3 }, frame: 2 });
-await lite.placeholder(await toPlaceholder(bytes).then(() => bytes));
+await lite.placeholder(bytes);
 // @ts-expect-error It always looks the same.
 await placeholder(bytes, { quality: 50 });
 const encoded = await lite.convert(bytes);
@@ -132,9 +128,7 @@ await avifOnly.optimize(bytes, { width: 9 });
 // @ts-expect-error There is no writer for WebP.
 await avifOnly.convert(bytes, { format: "webp" });
 const twoFormats = new Kotsubu({ formats: [readJpeg, writePng, writeJpeg] }), someDefault: "jpeg" = (await twoFormats.convert(bytes)).format;
-const presetWebp: "webp" = (await toWebp(bytes, { width: 9 })).format, presetAvif: "avif" = (await toAvif(bytes, { quality: 60 })).format;
-// @ts-expect-error This entry has no writer for JPEG.
-await toWebp(bytes, { format: "jpeg" });
+const presetWebp: "webp" = (await new Kotsubu({ formats: [readJpeg, writeWebp] }).convert(bytes, { width: 9 })).format;
 const someWidth: number = (await avifOnly.metadata(bytes, { width: 9 })).width;
 // @ts-expect-error Names aren't parts.
 new Kotsubu({ formats: ["jpeg"] });

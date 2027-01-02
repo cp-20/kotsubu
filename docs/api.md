@@ -4,8 +4,8 @@
 
 Both `kotsubu` and `kotsubu/lite` export `convert`, `optimize`, `metadata`,
 `placeholder`, `warmUp`, `accepted`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same codecs.
-So do `kotsubu/webp` and `kotsubu/avif`, which have fewer formats, and `kotsubu/custom` makes
-these functions for [the formats that you choose](#choose-the-formats). All of them also have the class `Kotsubu`, which [answers requests](serve.md).
+They also have the class `Kotsubu`, which has all of these functions, too, and [answers requests](serve.md). With `kotsubu/custom`, it has
+[the formats that you choose](#choose-the-formats).
 Each entry manages its own instances, so import just one in a Worker.
 
 **To answer requests for pictures, use [`new Kotsubu(cloudflare())` or `new Kotsubu(node())`](serve.md).** It calls `convert` for you, and adds the cache, the headers and more time
@@ -304,7 +304,7 @@ result is the repacked file or the original.
 As with the original, `width` and `height` of a repacked file can be larger than those that you ask for. The original comes back if it cannot
 get smaller, if it holds more pictures, such as the gain map of an HDR photo, if it is damaged, if there is too little memory,
 or if it uses a rare kind of JPEG, such as one with 12 bits or arithmetic codes. The code for this is in the part
-that writes JPEG files, so `kotsubu/webp`, `kotsubu/avif` and a `kotsubu/custom` without `write/jpeg` never repack one.
+that writes JPEG files, so a `kotsubu/custom` without `write/jpeg` never repacks one.
 
 ### One frame of an animation
 
@@ -373,7 +373,7 @@ four of five pictures fit into the 10 ms of a free Worker, and photos with 12 me
 - **Transparent pictures don't hide what is behind them.** So remove the background when they are there: `onload="this.style.background = 'none'"`.
 - **No CSS filter is necessary.** Browsers draw smooth colors between the few pixels, and `filter: blur()` makes the edges pale.
 - **In Next.js,** use `<Image placeholder="blur" blurDataURL={dataURL}>`. It makes the picture even softer.
-- It needs [the writer for WebP](#choose-the-formats), so `kotsubu/avif` doesn't have it.
+- It needs [the writer for WebP](#choose-the-formats), so a `kotsubu/custom` without that one can't make it.
 - Workers that don't import it don't contain it.
 - The colors of Display P3, as in photos of phones, become those of sRGB.
 
@@ -409,7 +409,7 @@ still compiles on its first use.
 
 If you use `accept` or the format `"auto"` or `"avif"`, say so: `await warmUp({ format: "auto" });`. Then it also makes a few AVIF files. This adds
 about 6 ms to the start, and the first photo that becomes AVIF with 360 pixels takes 10 ms of CPU time instead of 13 (medians in
-workerd on an AMD EPYC 9V74). In `kotsubu/avif`, `warmUp()` does that anyway. `format` is the only option, and the other formats change nothing.
+workerd on an AMD EPYC 9V74). If AVIF is the only format that a `kotsubu/custom` writes, `warmUp()` does that anyway. `format` is the only option, and the other formats change nothing.
 
 A program that converts one picture and ends is faster without this call. In our
 measurement, a new process of Node.js took 55 ms for that, and 147 ms with `warmUp()`.
@@ -459,15 +459,8 @@ input.onchange = async () => {
 
 ## Choose the formats
 
-A Worker contains every module that it imports, used or not. Two entries have the formats that many apps need:
-
-| Import | Reads, and BMP | Writes |
-| --- | --- | --- |
-| `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP |
-| `kotsubu/avif` | JPEG, PNG, WebP | AVIF, which is the default there |
-
-For other formats, the class `Kotsubu` of `kotsubu/custom` takes an
-array of parts as the option `formats`. It has `convert`, `optimize`, `metadata`, `placeholder` and `warmUp` for them, and [`fetch`](serve.md) as all others. Each part has an import of its
+A Worker contains every module that it imports, used or not. `kotsubu/lite` has everything except for AVIF. For other formats, the class `Kotsubu` of `kotsubu/custom` takes an
+array of parts as the option `formats`. It has all functions of the package for them, and [`fetch`](serve.md) as all others. Each part has an import of its
 own, because Wrangler uploads all modules that a file names, even if your code ignores them:
 
 ```ts
@@ -483,7 +476,7 @@ With a provider, that's `new Kotsubu(cloudflare(), { formats: [jpeg, png, webp] 
 
 | Part | After gzip | Also needs |
 | --- | ---: | --- |
-| `kotsubu/custom`, always there, reads BMP files | 92 KB | |
+| `kotsubu/custom`, always there, reads BMP files | 105 KB | |
 | `kotsubu/read/jpeg` | 55 KB | |
 | `kotsubu/read/png`, with animated PNG files | 25 KB | |
 | `kotsubu/read/gif` | 25 KB | |

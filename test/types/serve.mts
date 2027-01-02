@@ -1,11 +1,9 @@
 import { Kotsubu, type Job, type Provider, type Result } from "kotsubu";
-import { Kotsubu as Avif } from "kotsubu/avif";
 import { Kotsubu as Some } from "kotsubu/custom";
 import { Kotsubu as Lite } from "kotsubu/lite";
 import { listen, node } from "kotsubu/node";
 import jpeg from "kotsubu/read/jpeg";
 import png from "kotsubu/read/png";
-import { Kotsubu as Webp } from "kotsubu/webp";
 import webp from "kotsubu/write/webp";
 
 const images = new Kotsubu(node({ keep: "./pictures" }), { onError: (error, request) => console.error(request.url, error) });
@@ -32,7 +30,9 @@ await some.fetch(request, { format: "avif" });
 await new Lite(node()).fetch(request, { format: "png" });
 // @ts-expect-error There is no writer for AVIF.
 await new Lite(node()).fetch(request, { format: "avif" });
-const small: "webp" = (await new Webp().convert(bytes)).format, smaller: "avif" = (await new Avif().convert(bytes)).format;
+await new Kotsubu().warmUp({ format: "avif" });
+// @ts-expect-error There is no writer for AVIF.
+await new Lite().warmUp({ format: "avif" });
 // @ts-expect-error These entries have all of their formats.
 new Lite(node(), { formats: [jpeg] });
 // @ts-expect-error Nobody knows which formats it needs.

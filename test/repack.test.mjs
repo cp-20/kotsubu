@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
 import { convert, metadata, optimize as optimizeGiven } from "kotsubu";
-import { optimize as optimizeToWebp } from "kotsubu/webp";
+import { Kotsubu } from "kotsubu/custom";
+import readJpeg from "kotsubu/read/jpeg";
+import writeWebp from "kotsubu/write/webp";
 import { all as profiles, profileIn, profileWith, same as srgb, saysSame, withoutProfile, withProfile } from "./properties/profiles.mjs";
 import { wide } from "../native/test/wide.mjs";
 const optimize = wide(optimizeGiven);
@@ -109,7 +111,7 @@ test("lossless: true follows the effort, too", async () => {
 });
 
 test("An entry that cannot write JPEG files returns the original", async () => {
-    const source = await jpeg({}, 300, 200).toBuffer();
+    const source = await jpeg({}, 300, 200).toBuffer(), { optimize: optimizeToWebp } = new Kotsubu({ formats: [readJpeg, writeWebp] });
     for (const options of [{ lossless: true }, { lossless: true, effort: "small" }, { quality: 100 }]) {
         const result = await optimizeToWebp(source, options);
         assert.equal(result.action, "original");

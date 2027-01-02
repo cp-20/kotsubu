@@ -29,8 +29,6 @@ const versionOf = path => JSON.parse(readFileSync(path)).version;
 /** [entry, its formats in a few words, the parts for kotsubu/custom] */
 const workers = [
     ["kotsubu/custom", "JPEG, PNG → WebP", ["read/jpeg", "read/png", "write/webp"]],
-    ["kotsubu/webp", "+ GIF and WebP"],
-    ["kotsubu/avif", "JPEG, PNG, WebP → AVIF"],
     ["kotsubu/lite", "All but AVIF"],
     ["kotsubu", "All formats"],
 ];

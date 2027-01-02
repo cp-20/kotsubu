@@ -34,7 +34,7 @@ export const inside = images => insides.get(images);
 export function kotsubuOf(parts, make) {
     const usual = parts && offer(parts, make);
     return class Kotsubu {
-        #provider; #formats; #answer;
+        #provider; #formats; #answer; #here;
         constructor(provider, options) {
             if (typeof provider === "function") invalid("The first argument is what cloudflare() or node() gives: new Kotsubu(cloudflare()).");
             if (provider && !provider.run && options === undefined) [provider, options] = [undefined, provider];
@@ -43,13 +43,12 @@ export function kotsubuOf(parts, make) {
             check(options, ["onError", ...parts ? [] : ["formats"]], parts && { formats: "The option formats is for kotsubu/custom. This entry has all of its formats." });
             if (!parts && !(Array.isArray(options?.formats) && options.formats.every(part => part?.reads || part?.writes))) invalid("Say which formats you need, with what kotsubu/read/jpeg, kotsubu/write/webp and so on give: new Kotsubu({ formats: [jpeg, webp] }).");
             this.#formats = usual ?? offer(options.formats, make);
+            this.#here = !provider;
             this.#provider = provider ?? { run: quickly };
             if (!this.#provider.cache) { const own = Object.create(this.#provider), cache = memory(); Object.defineProperty(own, "cache", { value: cache }); this.#provider = own; }
             this.#answer = answering(this.#provider, { formats: this.#formats, onError: options?.onError ?? ((error, request) => console.error(`${request.url} stays as it is:`, error)) });
-            // The other entry points have a function for that.
-            if (!parts) this.warmUp = options => offered(this.#formats).functions.warmUp(options);
             insides.set(this, { provider: this.#provider, formats: this.#formats, answer: this.#answer });
-            for (const name of ["fetch", "convert", "optimize", "metadata", "placeholder", "run"]) this[name] = this[name].bind(this);
+            for (const name of ["fetch", "convert", "optimize", "metadata", "placeholder", "warmUp", "run"]) this[name] = this[name].bind(this);
         }
 
         async fetch(request, options = {}, ...more) {
@@ -85,6 +84,10 @@ export function kotsubuOf(parts, make) {
         async optimize(input, options) { return await this.#ask("optimize", input, options); }
         async metadata(input, options) { return await this.#ask("metadata", input, options); }
         async placeholder(input, options) { return await this.#ask("placeholder", input, options); }
+        async warmUp(options) {
+            if (!this.#here) invalid("warmUp() is for a Kotsubu without a provider. With one, the pictures are made somewhere else, so there is nothing to warm up here.");
+            await offered(this.#formats).functions.warmUp(options);
+        }
         async run(job) { return await here({ ...job, formats: this.#formats }); }
     };
 }

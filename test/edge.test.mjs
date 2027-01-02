@@ -9,7 +9,7 @@ const root = join(import.meta.dirname, ".."), read = name => readFileSync(join(r
 const resolve = (entry, conditions) => typeof entry === "string" ? entry : Object.entries(entry).find(([name]) => name === "default" || conditions.includes(name))?.[1];
 const worker = name => `./dist/${name}worker.mjs`, node = name => `./dist/${name}node.mjs`;
 const right = {
-    ".": [worker(""), node("")], "./lite": [worker("lite-"), node("lite-")], "./webp": [worker("webp-"), node("webp-")], "./avif": [worker("avif-"), node("avif-")], "./custom": [worker("custom-"), node("custom-")],
+    ".": [worker(""), node("")], "./lite": [worker("lite-"), node("lite-")], "./custom": [worker("custom-"), node("custom-")],
     "./read/*": ["./dist/parts/read-*.mjs", "./dist/parts/node/read-*.mjs"], "./write/*": ["./dist/parts/write-*.mjs", "./dist/parts/node/write-*.mjs"],
 };
 
