@@ -174,153 +174,24 @@ if (!calm && globalThis.IntersectionObserver) {
 for (const slide of each(".slide")) find("input", slide).addEventListener("input", e => slide.style.setProperty("--at", `${e.target.value}%`));
 
 /* ---- One's own picture ---- */
-/** The package as npm has it, in a thread of its own. It compiles the modules from the network, as a browser does best. Safari needs other instructions first, see relaxed.mjs. */
-const thread = `
-
-/** As it's in a module, with 7 bits in each byte */
-const number = n => { const bytes = []; for (; n > 127; n >>>= 7) bytes.push(n & 127 | 128); return [...bytes, n]; };
-const vector = n => [0xfd, ...number(n)], get = local => [0x20, ...number(local)], set = local => [0x21, ...number(local)];
-const VECTOR = 0x7b, INT = 0x7f, NOTHING = [0xfd, 12, ...Array(16).fill(0)], empty = { [INT]: [0x41, 0], [VECTOR]: NOTHING };
-
-// For five of them, there is one that does this for all operands.
-const twins = new Map([[0x100, 0x0e], [0x101, 0xf8], [0x102, 0xf9], [0x10a, 0x52], [0x111, 0x82]]);
-// The sixth adds products of bytes. This is dot_of_bytes() in native/simd.h, with both operands in locals. It isn't a function of its own, because WebKit up to 26.0 on
-// processors of Apple makes wrong pixels when it puts that into the loops that call it.
-const DOT = 0x112, by8 = n => [0x41, 8, ...vector(n)], odd = by8(0x8c), even = [...by8(0x8b), ...odd], times = vector(0x95);
-const dot = (a, b) => [...set(b), ...set(a), ...get(a), ...even, ...get(b), ...even, ...times, ...get(a), ...odd, ...get(b), ...odd, ...times, ...vector(0x8e)];
-
-// A function that returns the sum of two vectors after such an instruction
-const example = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 0x60, 0, 1, 0x7b, 3, 2, 1, 0, 10, 15, 1, 13, 0, 0x41, 0, 0xfd, 15, 0x41, 0, 0xfd, 15, 0xfd, 0x80, 2, 0x0b);
-/** Whether this runtime knows them */
-const knows = () => WebAssembly.validate(example);
-
-/** The same module without them. The given bytes stay as they are. */
-function withoutRelaxed(module) {
-    const bytes = new Uint8Array(module), out = [bytes.subarray(0, 8)], types = [], functions = [];
-    let at = 8, globals = 0, added, starts, usual;
-    const read = () => { let n = 0, b, by = 0; do { b = bytes[at++]; n |= (b & 127) << by; by += 7; } while (b & 128); return n >>> 0; }, skip = n => { while (n--) read(); };
-    const list = one => Array.from({ length: read() }, one), byte = () => bytes[at++];
-    const size = parts => parts.reduce((sum, part) => sum + part.length, 0), section = (id, ...parts) => out.push([id, ...number(size(parts))], ...parts);
-    /** A section with more entries than it had */
-    const longer = (id, count, rest, ...more) => section(id, number(count + more.length), rest, ...more);
-
-    // What follows on the number of a vector instruction: a place in memory, a lane, or 16 bytes
-    function skipVector(n) {
-        if (n < 12 || (n > 83 && n < 94)) skip(2);
-        if (n === 12 || n === 13) at += 16;
-        if ((n > 20 && n < 35) || (n > 83 && n < 92)) at++;
-    }
-    function skipOther(op) {
-        if (op === 0xfc) { const n = read(); skip(n < 8 ? 0 : n === 9 || n === 11 || n === 13 || n > 14 ? 1 : 2); }
-        else if (op === 0x0e || op === 0x1c) skip(read() + (op === 0x0e));
-        else if (op === 0x11 || (op > 0x27 && op < 0x3f)) skip(2);
-        else if (op === 0x43) at += 4;
-        else if (op === 0x44) at += 8;
-        else if ((op > 1 && op < 5) || op === 0x0c || op === 0x0d || op === 0x10 || (op > 0x1f && op < 0x27) || (op > 0x3e && op < 0x43) || op === 0xd0 || op === 0xd2) skip(1);
-    }
-    /** What takes the place of a vector instruction, if anything does */
-    function instead(n, operand, local) {
-        if (twins.has(n)) return vector(twins.get(n));
-        if (n === DOT) return dot(local, local + 1);
-        if (n > 0xff) throw new Error("There is nothing else for the instruction " + n);
-        // If the second operand of a shuffle comes from a shuffle of one vector, WebKit 26.4 on x86 takes zeros instead. So there is an OR in between, with a value of which the compiler can't know that it's 0.
-        if (n === 13 && bytes.subarray(operand, operand + 16).every((lane, _, all) => lane >> 4 === all[0] >> 4)) return [...bytes.subarray(operand - 2, operand + 16), 0x23, ...number(globals + 1), ...vector(0x50)];
-    }
-    function body(type) {
-        const end = read() + at, locals = list(() => [read(), byte()]), parts = [], first = locals.reduce((sum, [n]) => sum + n, type.takes.length);
-        parts.push([...number(locals.length + 1), ...locals.flatMap(([n, kind]) => [...number(n), kind]), 2, VECTOR]);
-        if (type.takes.includes(VECTOR)) parts.push([0x23, ...number(globals), 0x04, 0x40, ...type.gives.flatMap(kind => empty[kind]), 0x0f, 0x0b]);
-        let from = at;
-        while (at < end) {
-            const start = at, op = byte();
-            if (op !== 0xfd) { skipOther(op); continue; }
-            const n = read(), operand = at;
-            if (n < 0x100) skipVector(n);
-            const other = instead(n, operand, first);
-            if (other) { parts.push(bytes.subarray(from, start), other); from = at; }
-        }
-        parts.push(bytes.subarray(from, end));
-        return [number(size(parts)), ...parts];
-    }
-    /* When an instance calls a function for the first time, and it was compiled before for another instance, WebKit 26.4 loses the upper half of each vector that the function gets. So all of these get called once
-     * before anything else, and return at once, because the first new global value is 1 then. The second one is always 0. */
-    function start() {
-        const calls = functions.flatMap((type, i) => type.takes.includes(VECTOR) ? [...type.takes.flatMap(kind => empty[kind]), 0x10, ...number(i), ...type.gives.map(() => 0x1a)] : []);
-        const code = [0, 0x41, 1, 0x24, ...number(globals), ...calls, 0x41, 0, 0x24, ...number(globals), ...usual === undefined ? [] : [0x10, ...number(usual)], 0x0b];
-        return [...number(code.length), ...code];
-    }
-    const addGlobals = (count, rest) => { added = true; globals += count; longer(6, count, rest, [INT, 1, 0x41, 0, 0x0b], [VECTOR, 1, ...NOTHING, 0x0b]); };
-    while (at < bytes.length) {
-        const from = at, id = byte(), end = read() + at;
-        // Sections are in the order of their numbers, except that 12 comes before 10.
-        if (id > 6 && !added) addGlobals(0, []);
-        if (id > 7 && !starts) { starts = true; section(8, number(functions.length)); }
-        if (id === 8) { usual = read(); continue; }
-        const before = at, count = id === 1 || id === 3 || id === 6 || id === 10 ? read() : 0, rest = bytes.subarray(at, end);
-        if (id === 1) {
-            while (types.length < count) { at++; types.push({ takes: list(byte), gives: list(byte) }); }
-            longer(1, count, rest, [0x60, 0, 0]);
-        } else if (id === 3) {
-            for (let left = count; left--;) functions.push(types[read()]);
-            longer(3, count, rest, number(types.length));
-        } else if (id === 6) addGlobals(count, rest);
-        else if (id === 10) {
-            const imported = functions.length - count, all = functions.slice(imported).flatMap(body);
-            section(10, number(count + 1), ...all, start());
-        } else {
-            if (id === 2) list(() => {
-                for (let names = 2; names--;) { const length = read(); at += length; }
-                const kind = byte();
-                // A function, a table, a memory or a global value
-                if (kind === 0) functions.push(types[read()]);
-                if (kind === 3) { globals++; at += 2; }
-                if (kind === 1) at++;
-                if (kind === 1 || kind === 2) skip(1 + (read() & 1));
-            });
-            at = before;
-            out.push(bytes.subarray(from, end));
-        }
-        at = end;
-    }
-    return new Blob(out.map(part => part instanceof Uint8Array ? part : Uint8Array.from(part))).arrayBuffer();
-}
-const at = "https://cdn.jsdelivr.net/npm/kotsubu@0.18.0/dist/";
-async function load(name) {
-    const answer = await fetch(at + "wasm/" + name + ".wasm");
-    return knows() ? WebAssembly.compileStreaming(answer) : WebAssembly.compile(await withoutRelaxed(new Uint8Array(await answer.arrayBuffer())));
-}
-const open = async () => {
-    const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "heic", "write-webp", "avif-write"].map(load)]);
-    const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { reads: "heic", module: "heic" }, { writes: "webp" }, { writes: "avif", module: "avif" }];
-    return compose(kinds.map((kind, i) => ({ ...kind, wasm: wasm[i] })), list => joined(core, list.map(part => part.wasm)), part => () => instantiate(part.wasm));
-};
-let kotsubu;
-onmessage = async ({ data: bytes }) => {
-    try {
-        kotsubu ??= open(); const { convert } = await kotsubu;
-        if (!bytes) return;
-        // This is the picture on the left if the browser can't show the file itself, without losses.
-        if (bytes.show) return postMessage({ seen: (await convert(bytes.show, { width: 1549, height: 1549, lossless: true })).data });
-        const options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
-        // The first time has the start of the modules, too. The second one is what a warm Worker takes.
-        await convert(bytes.slice(), options); const began = performance.now(), result = await convert(bytes, options);
-        postMessage({ ...result, took: performance.now() - began });
-    } catch (error) { postMessage({ error: error.message }); }
-};`;
+/** The package as npm has it, which works in threads of its own */
+const kotsubu = "https://cdn.jsdelivr.net/npm/kotsubu@0.18.0/dist/browser.mjs";
 const drop = find(".drop"), say = find("b", drop), result = find(".result"), size = n => n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)} KB` : `${(n / 1e6).toFixed(1)} MB`;
-let worker, file, shown = [];
-const ready = () => worker ??= Object.assign(new Worker(URL.createObjectURL(new Blob([thread], { type: "text/javascript" })), { type: "module" }), { onerror: () => show({ error: "Kotsubu didn't load" }) });
-// It starts to load when somebody gets close.
-for (const event of ["pointerenter", "focusin"]) drop.addEventListener(event, () => { if (!worker) ready().postMessage(null); }, { once: true });
-function show({ data, contentType, width, height, took, error, seen }) {
-    if (!file) return;
-    if (seen) { shown.push(find("img", result).src = URL.createObjectURL(new Blob([seen], { type: "image/webp" }))); return; }
+let file, near, shown = [];
+// It starts to load when somebody gets close. If that fails, the picture tells.
+const load = () => near ??= import(kotsubu).then(({ warmUp }) => warmUp({ format: "auto" })).catch(() => { near = undefined; });
+for (const event of ["pointerenter", "focusin"]) drop.addEventListener(event, load, { once: true });
+function show({ data, contentType, width, height, took, error }) {
     drop.classList.remove("busy");
     if (error) { say.textContent = error.replace(/\.$/, ""); result.classList.remove("on"); return; }
     for (const url of shown) URL.revokeObjectURL(url);
     const now = file, made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
-    // Most browsers can't show a HEIC file. Safari can, but below the other picture, it only shows a part of a large one. So the thread makes a picture of it.
-    const other = async () => { before.onerror = null; worker.postMessage({ show: new Uint8Array(await now.arrayBuffer()) }); };
+    // Most browsers can't show a HEIC file. Safari can, but below the other picture, it only shows a part of a large one. So this makes a picture without losses of it.
+    async function other() {
+        before.onerror = null;
+        const { convert } = await import(kotsubu), { data } = await convert(now, { width: 1549, height: 1549, lossless: true });
+        if (file === now) shown.push(before.src = URL.createObjectURL(new Blob([data], { type: "image/webp" })));
+    }
     shown = [file, made].map(blob => URL.createObjectURL(blob)); after.src = shown[1]; before.onerror = other; if (/hei[cf]$/.test(file.type)) { before.removeAttribute("src"); other(); } else before.src = shown[0];
     from.textContent = size(file.size); find("b > small", result).textContent = file.name === "iphone.heic" ? "iPhone" : "Yours"; to.textContent = size(data.length);
     find(".slide", result).style.setProperty("--ratio", width / height); find("#less").textContent = `${Math.max(0, Math.floor(100 * less))}%`; find("#what").textContent = `smaller, as ${contentType.split("/")[1].replace("+xml", "").toUpperCase().replace("WEBP", "WebP")} with ${width} × ${height} pixels`; find("#took").textContent = took < 1000 ? `${took.toFixed(took < 9.95 ? 1 : 0)} ms` : `${(took / 1000).toFixed(1)} s`;
@@ -329,12 +200,20 @@ function show({ data, contentType, width, height, took, error, seen }) {
 }
 async function take(chosen) {
     if (!chosen) return;
-    file = chosen; say.textContent = "One moment"; drop.classList.add("busy"); ready().onmessage = e => show(e.data);
-    const bytes = new Uint8Array(await chosen.arrayBuffer()); worker.postMessage(bytes, [bytes.buffer]);
+    file = chosen; say.textContent = "One moment"; drop.classList.add("busy");
+    let answer;
+    try {
+        const { convert } = await import(kotsubu), options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
+        // The first time has the start of the threads and modules, too. The second one is what it takes from then on.
+        await convert(chosen, options); const began = performance.now(), made = await convert(chosen, options);
+        answer = { ...made, took: performance.now() - began };
+    } catch (error) { answer = { error: error.name === "KotsubuError" ? error.message : "Kotsubu didn't load" }; }
+    // Somebody may have chosen another one meanwhile.
+    if (file === chosen) show(answer);
 }
 find("input", drop).addEventListener("change", e => take(e.target.files[0]));
 find(".phone button").addEventListener("click", async e => {
-    ready(); say.textContent = "One moment"; drop.classList.add("busy");
+    load(); say.textContent = "One moment"; drop.classList.add("busy");
     try { const answer = await fetch(e.currentTarget.dataset.from); if (!answer.ok) throw 0; take(Object.assign(await answer.blob(), { name: "iphone.heic" })); }
     catch { file = {}; show({ error: "That photo didn't load" }); }
 });

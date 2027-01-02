@@ -72,46 +72,24 @@ if (!calm && globalThis.IntersectionObserver) {
 for (const slide of each(".slide")) find("input", slide).addEventListener("input", e => slide.style.setProperty("--at", `${e.target.value}%`));
 
 /* ---- One's own picture ---- */
-/** The package as npm has it, in a thread of its own. It compiles the modules from the network, as a browser does best. Safari needs other instructions first, see relaxed.mjs. */
-const thread = `
-RELAXED
-const at = "https://cdn.jsdelivr.net/npm/kotsubu@VERSION/dist/";
-async function load(name) {
-    const answer = await fetch(at + "wasm/" + name + ".wasm");
-    return knows() ? WebAssembly.compileStreaming(answer) : WebAssembly.compile(await withoutRelaxed(new Uint8Array(await answer.arrayBuffer())));
-}
-const open = async () => {
-    const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "heic", "write-webp", "avif-write"].map(load)]);
-    const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { reads: "heic", module: "heic" }, { writes: "webp" }, { writes: "avif", module: "avif" }];
-    return compose(kinds.map((kind, i) => ({ ...kind, wasm: wasm[i] })), list => joined(core, list.map(part => part.wasm)), part => () => instantiate(part.wasm));
-};
-let kotsubu;
-onmessage = async ({ data: bytes }) => {
-    try {
-        kotsubu ??= open(); const { convert } = await kotsubu;
-        if (!bytes) return;
-        // This is the picture on the left if the browser can't show the file itself, without losses.
-        if (bytes.show) return postMessage({ seen: (await convert(bytes.show, { width: 1549, height: 1549, lossless: true })).data });
-        const options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
-        // The first time has the start of the modules, too. The second one is what a warm Worker takes.
-        await convert(bytes.slice(), options); const began = performance.now(), result = await convert(bytes, options);
-        postMessage({ ...result, took: performance.now() - began });
-    } catch (error) { postMessage({ error: error.message }); }
-};`;
+/** The package as npm has it, which works in threads of its own */
+const kotsubu = "https://cdn.jsdelivr.net/npm/kotsubu@VERSION/dist/browser.mjs";
 const drop = find(".drop"), say = find("b", drop), result = find(".result"), size = n => n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)} KB` : `${(n / 1e6).toFixed(1)} MB`;
-let worker, file, shown = [];
-const ready = () => worker ??= Object.assign(new Worker(URL.createObjectURL(new Blob([thread], { type: "text/javascript" })), { type: "module" }), { onerror: () => show({ error: "Kotsubu didn't load" }) });
-// It starts to load when somebody gets close.
-for (const event of ["pointerenter", "focusin"]) drop.addEventListener(event, () => { if (!worker) ready().postMessage(null); }, { once: true });
-function show({ data, contentType, width, height, took, error, seen }) {
-    if (!file) return;
-    if (seen) { shown.push(find("img", result).src = URL.createObjectURL(new Blob([seen], { type: "image/webp" }))); return; }
+let file, near, shown = [];
+// It starts to load when somebody gets close. If that fails, the picture tells.
+const load = () => near ??= import(kotsubu).then(({ warmUp }) => warmUp({ format: "auto" })).catch(() => { near = undefined; });
+for (const event of ["pointerenter", "focusin"]) drop.addEventListener(event, load, { once: true });
+function show({ data, contentType, width, height, took, error }) {
     drop.classList.remove("busy");
     if (error) { say.textContent = error.replace(/\.$/, ""); result.classList.remove("on"); return; }
     for (const url of shown) URL.revokeObjectURL(url);
     const now = file, made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
-    // Most browsers can't show a HEIC file. Safari can, but below the other picture, it only shows a part of a large one. So the thread makes a picture of it.
-    const other = async () => { before.onerror = null; worker.postMessage({ show: new Uint8Array(await now.arrayBuffer()) }); };
+    // Most browsers can't show a HEIC file. Safari can, but below the other picture, it only shows a part of a large one. So this makes a picture without losses of it.
+    async function other() {
+        before.onerror = null;
+        const { convert } = await import(kotsubu), { data } = await convert(now, { width: 1549, height: 1549, lossless: true });
+        if (file === now) shown.push(before.src = URL.createObjectURL(new Blob([data], { type: "image/webp" })));
+    }
     shown = [file, made].map(blob => URL.createObjectURL(blob)); after.src = shown[1]; before.onerror = other; if (/hei[cf]$/.test(file.type)) { before.removeAttribute("src"); other(); } else before.src = shown[0];
     from.textContent = size(file.size); find("b > small", result).textContent = file.name === "iphone.heic" ? "iPhone" : "Yours"; to.textContent = size(data.length);
     find(".slide", result).style.setProperty("--ratio", width / height); find("#less").textContent = `${Math.max(0, Math.floor(100 * less))}%`; find("#what").textContent = `smaller, as ${contentType.split("/")[1].replace("+xml", "").toUpperCase().replace("WEBP", "WebP")} with ${width} × ${height} pixels`; find("#took").textContent = took < 1000 ? `${took.toFixed(took < 9.95 ? 1 : 0)} ms` : `${(took / 1000).toFixed(1)} s`;
@@ -120,12 +98,20 @@ function show({ data, contentType, width, height, took, error, seen }) {
 }
 async function take(chosen) {
     if (!chosen) return;
-    file = chosen; say.textContent = "One moment"; drop.classList.add("busy"); ready().onmessage = e => show(e.data);
-    const bytes = new Uint8Array(await chosen.arrayBuffer()); worker.postMessage(bytes, [bytes.buffer]);
+    file = chosen; say.textContent = "One moment"; drop.classList.add("busy");
+    let answer;
+    try {
+        const { convert } = await import(kotsubu), options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
+        // The first time has the start of the threads and modules, too. The second one is what it takes from then on.
+        await convert(chosen, options); const began = performance.now(), made = await convert(chosen, options);
+        answer = { ...made, took: performance.now() - began };
+    } catch (error) { answer = { error: error.name === "KotsubuError" ? error.message : "Kotsubu didn't load" }; }
+    // Somebody may have chosen another one meanwhile.
+    if (file === chosen) show(answer);
 }
 find("input", drop).addEventListener("change", e => take(e.target.files[0]));
 find(".phone button").addEventListener("click", async e => {
-    ready(); say.textContent = "One moment"; drop.classList.add("busy");
+    load(); say.textContent = "One moment"; drop.classList.add("busy");
     try { const answer = await fetch(e.currentTarget.dataset.from); if (!answer.ok) throw 0; take(Object.assign(await answer.blob(), { name: "iphone.heic" })); }
     catch { file = {}; show({ error: "That photo didn't load" }); }
 });
