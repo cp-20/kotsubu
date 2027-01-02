@@ -61,7 +61,7 @@ test("without motion, all pictures are there at once", () => open(({ all }) => a
 
 test("a picture of a visitor goes to the thread, and the result onto the page", () => open(async ({ window, document, threads, all, text }) => {
     const input = document.querySelector(".drop input"), file = Object.assign(new Blob([new Uint8Array(200_000)]), { name: "holiday.photo.jpg" });
-    Object.defineProperty(input, "files", { value: [file] });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
     input.dispatchEvent(new window.Event("change")); await new Promise(setImmediate); await new Promise(setImmediate);
     assert.equal(threads.length, 1); assert.equal(threads[0].got[0].length, 200_000);
     threads[0].onmessage({ data: { error: "Input exceeds 8 MiB." } });
@@ -76,23 +76,32 @@ test("a picture of a visitor goes to the thread, and the result onto the page", 
     assert.equal(threads[0].got.at(-1).show.length, 200_000);
     threads[0].onmessage({ data: { seen: new Uint8Array(9) } });
     assert.equal(text("#less"), "89%");
+    // For a HEIC file, it does that at once.
+    Object.defineProperty(input, "files", { value: [Object.assign(new Blob([new Uint8Array(3000)], { type: "image/heic" }), { name: "phone.heic" })] });
+    input.dispatchEvent(new window.Event("change")); await new Promise(setImmediate); await new Promise(setImmediate);
+    threads[0].onmessage({ data: { data: new Uint8Array(200), contentType: "image/avif", width: 30, height: 40, took: 12.3 } }); await new Promise(setImmediate); await new Promise(setImmediate);
+    assert.equal(threads[0].got.at(-1).show.length, 3000); assert(!document.querySelector(".result img").hasAttribute("src"));
 }));
 
-test("the thread converts pictures of each kind with the files of this package", { skip: !existsSync("dist/wasm") && "no package was built" }, async () => {
+// Safari doesn't know some instructions of our modules, so the thread puts others in their place. The pictures are the same.
+for (const knows of [true, false]) test(`the thread converts pictures of each kind with the files of this package, ${knows ? "with" : "without"} relaxed SIMD`, { skip: !existsSync("dist/wasm") && "no package was built" }, async () => {
     // In the page, the files come from jsDelivr. Here, they are those in dist/, so that a file with another name or place shows up before a release.
     const code = page.match(/const thread = `([^]*?\n\};)`;/)[1], own = code.replace(/const at = "[^"]*"/, `const at = ${JSON.stringify(new URL("../dist/", import.meta.url).href)}`);
     assert.notEqual(own, code);
-    const answers = [], scope = { fetch, postMessage: globalThis.postMessage, onmessage: globalThis.onmessage };
+    const answers = [], { validate, compile } = WebAssembly, changed = [], scope = { fetch, postMessage: globalThis.postMessage, onmessage: globalThis.onmessage };
     Object.assign(globalThis, { onmessage: null, postMessage: answer => answers.push(answer), fetch: async url => new Response(readFileSync(new URL(url)), { headers: { "content-type": "application/wasm" } }) });
     try {
-        await import(`data:text/javascript,${encodeURIComponent(own)}`);
+        if (!knows) Object.assign(WebAssembly, { validate: () => false, compile: bytes => { changed.push(bytes.byteLength); return compile(bytes); } });
+        await import(`data:text/javascript,${encodeURIComponent(own)}#${knows}`);
         const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><circle cx="20" cy="15" r="9" fill="red"/></svg>');
         for (const bytes of [new Uint8Array(readFileSync("docs/flower.jpg")), new Uint8Array(readFileSync("docs/flower.avif")), svg, new Uint8Array(9), new Uint8Array(heic), { show: new Uint8Array(heic) }]) await globalThis.onmessage({ data: bytes });
         assert.deepEqual(answers.slice(0, 2).map(a => [a.width, a.height, a.contentType]), [[1024, 1024, "image/avif"], [1024, 1024, "image/avif"]]);
         assert.equal(answers[0].data.length, readFileSync("docs/flower.avif").length, "docs/flower.avif is what the package makes now");
+        assert.equal(changed.length, knows ? 0 : 10);
         assert(answers[0].took > 0); assert.match(answers[2].contentType, /^image\//); assert.match(answers[3].error, /\S/);
         assert.deepEqual([answers[4].width, answers[4].height], [40, 64]); assert.equal(Buffer.from(answers[5].seen).toString("latin1", 0, 4), "RIFF");
     } finally {
         Object.assign(globalThis, scope);
+        Object.assign(WebAssembly, { validate, compile });
     }
 });

@@ -46,9 +46,14 @@ else { const picture = new Image(); picture.onload = picture.onerror = () => set
 for (const slide of each(".slide")) find("input", slide).addEventListener("input", e => slide.style.setProperty("--at", `${e.target.value}%`));
 
 /* ---- One's own picture ---- */
-/** The package as npm has it, in a thread of its own. It compiles the modules from the network, as a browser does best. */
+/** The package as npm has it, in a thread of its own. It compiles the modules from the network, as a browser does best. Safari needs other instructions first, see relaxed.mjs. */
 const thread = `
-const at = "https://cdn.jsdelivr.net/npm/kotsubu@VERSION/dist/", get = name => WebAssembly.compileStreaming(fetch(at + "wasm/" + name + ".wasm"));
+RELAXED
+const at = "https://cdn.jsdelivr.net/npm/kotsubu@VERSION/dist/";
+async function get(name) {
+    const answer = await fetch(at + "wasm/" + name + ".wasm");
+    return knows() ? WebAssembly.compileStreaming(answer) : WebAssembly.compile(await withoutRelaxed(new Uint8Array(await answer.arrayBuffer())));
+}
 const open = async () => {
     const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "heic", "write-webp", "avif-write"].map(get)]);
     const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { reads: "heic", module: "heic" }, { writes: "webp" }, { writes: "avif", module: "avif" }];
@@ -59,7 +64,7 @@ onmessage = async ({ data: bytes }) => {
     try {
         kotsubu ??= open(); const { convert } = await kotsubu;
         if (!bytes) return;
-        // Most browsers can't show a HEIC file. Then this is the picture on the left, without losses.
+        // This is the picture on the left if the browser can't show the file itself, without losses.
         if (bytes.show) return postMessage({ seen: (await convert(bytes.show, { width: 1549, height: 1549, lossless: true })).data });
         const options = { width: 1600, height: 1600, accept: "image/avif,image/webp", cpuMs: Infinity };
         // The first time has the start of the modules, too. The second one is what a warm Worker takes.
@@ -79,7 +84,10 @@ function show({ data, contentType, width, height, took, error, seen }) {
     if (error) { say.textContent = error.replace(/\.$/, ""); result.classList.remove("on"); return; }
     for (const url of shown) URL.revokeObjectURL(url);
     const now = file, made = new Blob([data], { type: contentType }), [before, after] = each("img", result), [from, to] = each("b > i", result), less = 1 - data.length / file.size;
-    shown = [file, made].map(blob => URL.createObjectURL(blob)); [before.src, after.src] = shown; before.onerror = async () => { before.onerror = null; worker.postMessage({ show: new Uint8Array(await now.arrayBuffer()) }); }; from.textContent = size(file.size); find("b > small", result).textContent = file.name === "iphone.heic" ? "iPhone" : "Yours"; to.textContent = size(data.length);
+    // Most browsers can't show a HEIC file. Safari can, but below the other picture, it only shows a part of a large one. So the thread makes a picture of it.
+    const other = async () => { before.onerror = null; worker.postMessage({ show: new Uint8Array(await now.arrayBuffer()) }); };
+    shown = [file, made].map(blob => URL.createObjectURL(blob)); after.src = shown[1]; before.onerror = other; if (/hei[cf]$/.test(file.type)) { before.removeAttribute("src"); other(); } else before.src = shown[0];
+    from.textContent = size(file.size); find("b > small", result).textContent = file.name === "iphone.heic" ? "iPhone" : "Yours"; to.textContent = size(data.length);
     find(".slide", result).style.setProperty("--ratio", width / height); find("#less").textContent = `${Math.max(0, Math.floor(100 * less))}%`; find("#what").textContent = `smaller, as ${contentType.split("/")[1].replace("+xml", "").toUpperCase().replace("WEBP", "WebP")} with ${width} × ${height} pixels`; find("#took").textContent = took < 1000 ? `${took.toFixed(took < 9.95 ? 1 : 0)} ms` : `${(took / 1000).toFixed(1)} s`;
     Object.assign(find("#save"), { href: shown[1], download: `${file.name.replace(/\.[^.]*$/, "")}.${contentType.split("/")[1].replace("jpeg", "jpg").replace("svg+xml", "svg")}` });
     say.textContent = "Drop another one"; result.classList.add("on"); drop.classList.add("small"); result.scrollIntoView({ block: "nearest", behavior: "smooth" });
