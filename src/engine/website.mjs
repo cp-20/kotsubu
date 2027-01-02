@@ -18,7 +18,8 @@ function smaller(heavy) {
         const made = await heavy(job);
         if (made && job.size && made.data.length >= job.size) throw new KotsubuError("NOT_SMALLER", "The picture is as small as it gets.");
         return made;
-    }, heavy);
+    // The website has answered before serve() begins. So there is nothing that could start meanwhile.
+    }, heavy, { soon: undefined });
 }
 
 /**

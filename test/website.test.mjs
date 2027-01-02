@@ -42,6 +42,13 @@ test("a picture gets smaller at its address, and everything else that the websit
     assert.equal(log.length, 3);
 });
 
+test("nobody calls an object early, because the picture is there already", async () => {
+    let early = 0;
+    const heavy = Object.assign(async () => ({ data: text.encode("small"), contentType: "image/avif", tag: "a" }), { soon() { early++; } }), { ask } = site(() => jpeg(), { heavy });
+    assert.equal((await ask()).text, "small");
+    assert.equal(early, 0);
+});
+
 test("a changed picture is new at once, and one that is gone is gone", async () => {
     let now = () => jpeg();
     const { ask, asked } = site(() => now());
