@@ -24,6 +24,13 @@ pages on demand, on Cloudflare and in Node.js. [How it works, and what differs f
 - **A `heavy` that fails at once leaves no error in the log of a Worker any more.** The answer was right, but with a `compatibility_date` before 2026-03-03, the log also had an unhandled rejection.
 - [How to use it with Workers Cache](docs/serve.md#workers-cache), which answers before your Worker runs.
 
+### Half the memory after `warmUp()`
+
+**A Worker that calls `warmUp()` keeps 3.1 MiB of linear memory for most pictures, and not 6.1.** It wrote to 8 MiB in advance, and then nobody got that memory back. Now it only keeps what its own pictures
+need. In local `workerd` on an EPYC 9V74, the whole process has 3 MB less, and starts about 2 ms sooner.
+
+- For a picture that needs more, such as a photo with many megapixels, the first one in each new isolate takes about 1 ms longer. All others, and all later ones, take as long as before.
+
 ## 0.17.0
 
 ### Photos of iPhones

@@ -122,7 +122,6 @@ export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
         const { format } = options(settings, "warmUp", usual);
         if (format !== "auto" && format !== usual && !writes.has(format)) throw missing("This output", "kotsubu/write/" + format.replace("baseline-", ""));
         await warmUp(convert, { reads, writes, usual, format });
-        await pool.touch();
     }
     return {
         convert,

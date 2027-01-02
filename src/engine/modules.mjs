@@ -87,15 +87,6 @@ export function modules(factories) {
                 }
             }
         },
-        // The system provides linear memory page by page, when something first
-        // writes there. A conversion loses 1 ms for 3 MiB of new pages. So
-        // write to as many as common conversions need while nobody waits.
-        touch: () => pool.use(["core"], ({ core }) => {
-            const size = (8 << 20) - core.HEAPU8.byteLength, start = size > 0 && core._malloc(size);
-            if (!start) return;
-            core.HEAPU8.fill(0, start, start + size);
-            core._free(start);
-        }),
         // `used` is an instance that once had too little memory. It doesn't stay.
         done(used, large) {
             if (running) reset();

@@ -52,8 +52,9 @@ test("the modules that read and write AVIF stay, also after animations", async (
 });
 
 test("warmUp only makes an instance for AVIF if somebody wants such files, and that one stays", async () => {
-    const made = { core: [], avif: [] }, own = core(create => {
+    const made = { core: [], avif: [] }, sizes = [], own = core(create => {
         made.core.push(create());
+        sizes.push(made.core.at(-1).HEAPU8.length);
         return made.core.at(-1);
     }), make = codec("avif-write");
     const api = createAPI({ core: own, avif: () => {
@@ -64,6 +65,8 @@ test("warmUp only makes an instance for AVIF if somebody wants such files, and t
     await api.warmUp();
     await api.warmUp({ format: "webp" });
     assert.deepEqual([made.core.length, made.avif.length], [1, 0]);
+    // Each Worker keeps what its memory has grown to, also if all of its pictures need less.
+    assert.equal(made.core[0].HEAPU8.length, sizes[0]);
     for (const format of ["auto", "avif"]) await api.warmUp({ format });
     await api.convert(small, { format: "avif" });
     assert.deepEqual([made.core.length, made.avif.length], [1, 1]);
