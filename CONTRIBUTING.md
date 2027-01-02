@@ -51,6 +51,7 @@ npm run bench -- --smoke
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
 | `npm run test:browser` | `kotsubu/browser` in Chromium, or `-- firefox`, `-- webkit` and, on a Mac, `-- safari`: as plain files, from another address, and with esbuild, webpack and Vite. It downloads them and the browser |
+| `npm run test:webkit` | 270 files in WebKit 26.0 and 26.4, which it downloads. Compilers of older versions make mistakes in code that runs often, and these files show whether we avoid them |
 | `npm run test:native` | [Checks of the C code](native/test/) against exact models and [other libraries](native/test/references.sh) for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The compiled functions with SIMD, compared with their formulas for random numbers. Byte comparisons with checked-in generated code. For a part of it, use `bash scripts/one-cpu.sh bash scripts/test-native.sh codecs`, `simd` or `module` |
 | `npm run test:proofs` | The [proofs](docs/proofs.md) with z3 and CBMC, and those about sizes and memory. No merge or release needs them. Those in Lean about files run with `lake build` in `native/proofs` |
 | `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take 10 hours of CPU time at first. A proof only runs again if its function or something that it needs has changed; comments don't count |

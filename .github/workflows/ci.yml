@@ -105,6 +105,10 @@ jobs:
       - if: ${{ matrix.browser == 'safari' }}
         run: sudo safaridriver --enable
       - run: npm run test:browser -- ${{ matrix.browser }}
+      # Older versions of WebKit make other mistakes on each of these systems.
+      - if: ${{ matrix.browser == 'chromium' }}
+        run: sudo npx --yes playwright-core@1.59.0 install-deps webkit
+      - run: npm run test:webkit
 
   simd:
     name: "Native code: simd"

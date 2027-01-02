@@ -144,6 +144,7 @@
     "test:formats": "bash native/test/readers/run.sh",
     "test:types": "tsc -p test/types && tsc -p test/types/worker.json",
     "test:browser": "node scripts/test-browser.mjs",
+    "test:webkit": "node scripts/test-webkit.mjs",
     "test:pack": "bash scripts/one-cpu.sh node scripts/test-package.mjs",
     "check": "npm test && npm run test:types && npm run test:pack",
     "test:sites": "node scripts/test-sites.mjs",
