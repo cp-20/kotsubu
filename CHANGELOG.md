@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.18.0
+
+### Pictures in Astro and Next.js
+
+**With one line in the configuration of Astro, `<Image>` and `<Picture>` get their files from Kotsubu:** `integrations: [kotsubu()]` of `kotsubu/astro`. It makes them while the website is built, and for
+pages on demand, on Cloudflare and in Node.js. [How it works, and what differs from sharp](docs/astro.md)
+
+**`next/image` gets them, too,** with two lines for vinext, and a small file for OpenNext. All others can use a route of their own, also in the edge runtime of Next.js. [All three ways](docs/next.md)
+
+- There is no limit for the number of pictures, as Cloudflare Images has on the free plan.
+- Results stay in the cache, and later visitors get smaller files. With Cloudflare Images, vinext 1.4.9 and OpenNext 1.21.2 ask for every picture again, unless you add a cache yourself.
+- We have tried all of this in `workerd` on our computers, but not on Cloudflare yet.
+
+**`imagesBinding()` of `kotsubu/cloudflare` has the methods of the binding for Cloudflare Images,** for code that calls `env.IMAGES`. [What it can do](docs/serve.md#in-place-of-the-binding-for-cloudflare-images)
+
 ## 0.17.0
 
 ### Photos of iPhones

@@ -1,0 +1,13 @@
+---
+import { Image, Picture } from "astro:assets";
+import drawing from "../assets/drawing.svg";
+import photo from "../assets/photo.jpg";
+
+export const prerender = false;
+---
+<Image src={photo} width={320} alt="" />
+<Image src={photo} width={300} height={100} fit="cover" position="50% 30%" alt="" />
+<Image src={photo} width={300} height={100} fit="fill" alt="" />
+<Image src={drawing} width={50} alt="" />
+<Image src={photo} width={100} densities={[1, 2]} alt="" />
+<Picture src={photo} widths={[160, 240]} formats={["avif", "webp"]} alt="" />

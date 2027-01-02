@@ -59,6 +59,14 @@ createServer(listener(site)).listen(3000);
 
 Threads do the work, so other requests go on. `Bun.serve({ fetch: site })` and `Deno.serve(site)` work, too.
 
+### In Astro and Next.js
+
+One line gives the files of `<Image>` and `<Picture>` in Astro to Kotsubu, while the website is built and on demand: `integrations: [kotsubu()]`.
+[Astro](https://github.com/cp-20/kotsubu/blob/main/docs/astro.md)
+
+`next/image` needs two lines with vinext, and a small file with OpenNext. Other servers need a route of a few lines.
+[Next.js](https://github.com/cp-20/kotsubu/blob/main/docs/next.md)
+
 ### Convert one file
 
 ```js

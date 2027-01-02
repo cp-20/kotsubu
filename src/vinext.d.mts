@@ -1,0 +1,11 @@
+import type { ConvertOptions } from "./index.mjs";
+import type { ObjectOptions } from "./cloudflare.mjs";
+
+export { Images } from "./cloudflare.mjs";
+/** For all pictures. `quality` counts for those without one, and so does 75, which Next.js writes by itself. */
+export interface PictureOptions extends ObjectOptions, Pick<ConvertOptions, "quality" | "effort" | "colors" | "cpuMs"> {
+    /** Without it, each browser gets the smallest format that it shows. */
+    format?: ConvertOptions["format"];
+}
+/** A Worker of vinext whose next/image gets its pictures from Kotsubu: `export default withImages(handler)`. Everything else stays the same. */
+export function withImages<Site extends { fetch?: unknown }>(site: Site, options?: PictureOptions): Site;

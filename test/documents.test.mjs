@@ -80,7 +80,7 @@ test("a theorem or function that a document names is in the file that it links t
 });
 
 test("names in documents exist in the code", () => {
-    const sources = all.filter(file => /\.(?:m?[jt]s|c|cpp|h|lean|sh|json|jsonc|txt|yml)$/.test(file) && file !== "test/documents.test.mjs");
+    const sources = all.filter(file => /\.(?:m?[jt]s|astro|c|cpp|h|lean|sh|json|jsonc|txt|yml)$/.test(file) && file !== "test/documents.test.mjs");
     const words = new Set(sources.flatMap(file => read(file).match(/\w+/g) ?? [])), names = new Set(all.map(file => basename(file)));
     const wrong = [];
     for (const file of current) for (const [, name] of lines(file).join("\n").matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)) {

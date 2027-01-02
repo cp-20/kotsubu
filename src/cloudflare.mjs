@@ -1,11 +1,15 @@
 // What serve.mjs needs on Cloudflare: a Durable Object has 30 s of CPU time for each request, also on the free plan, where a Worker has 10 ms.
-import { DurableObject, exports, waitUntil } from "cloudflare:workers";
+import { DurableObject } from "cloudflare:workers";
+import { binding } from "./engine/binding.mjs";
 import { kept } from "./engine/kept.mjs";
 import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
+import { anywhere } from "./engine/objects.mjs";
 import { SURE_BYTES } from "./errors.mjs";
 import { digest, serve } from "./serve.mjs";
-import { convert, KotsubuError } from "./worker.mjs";
+import { convert, metadata } from "./worker.mjs";
+
+export { cloudflare } from "./engine/objects.mjs";
 
 // The first request would also pay for compiling all that it calls. So the whole way runs once while the Worker starts, which costs no request anything.
 // Nothing may have content then: a body counts as input and output.
@@ -61,27 +65,13 @@ export class Images extends DurableObject {
     }
 }
 
-const spread = text => { let n = 0; for (let i = 0; i < text.length; i++) n = Math.imul(n, 31) + text.charCodeAt(i) >>> 0; return n; };
-
 /**
- * `heavy` and `cache` for serve(). An object works on one picture at a time, so there are several for each data center. The same picture
- * always goes to the same one. Those above 8 MiB have one for themselves, which makes them one by one.
+ * An object with the methods of the binding for Cloudflare Images, for code that was written for that: `{ ...env, IMAGES: imagesBinding() }`.
+ * With `request`, all visitors of a data center share its objects.
  */
-export function cloudflare({ objects, each = 4 } = {}) {
-    return {
-        async heavy({ key, body, size, options, request, improve }) {
-            const all = objects ?? exports.Images;
-            // Without the migration, it's only a class that nobody can start.
-            if (!all?.idFromName || !(all.idFromName(key) instanceof Object)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
-            // Nothing stays in the cache there, so nobody would see a second file.
-            const lasts = improve && !new URL(request.url).hostname.endsWith(".workers.dev");
-            const object = all.getByName(`${request.cf?.colo} ${size > SURE_BYTES ? "large" : spread(key) % each}`), { code, message, improve: more, ...made } = await object.convert(key, body, options, size, lasts);
-            if (code) throw new KotsubuError(code, message);
-            return more ? { ...made, improve: () => object.improve(key) } : made;
-        },
-        cache: { match: key => caches.default.match(key), put: (key, response) => caches.default.put(key, response) },
-        after: waitUntil,
-    };
+export function imagesBinding({ request, ...options } = {}) {
+    const { heavy } = anywhere(options);
+    return binding(job => heavy({ ...job, request }), metadata);
 }
 
 /** A file of R2 as a Response, for the option source */

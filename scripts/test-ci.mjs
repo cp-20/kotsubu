@@ -1,6 +1,6 @@
 // Check HEAD before pushing. Each job gets a fresh checkout, HOME and
 // toolchain. Only the build and the pictures pass between jobs, as in CI.
-// node scripts/test-ci.mjs [--archive built.tar.zst] [package|codecs|simd|formats-1|module|...|all] or, for proofs.yml, [compiled|definitions|memory-1|planted-1|planted-programs|planted-compiled|...|proofs]
+// node scripts/test-ci.mjs [--archive built.tar.zst] [package|codecs|simd|formats-1|module|site-astro|...|all] or, for proofs.yml, [compiled|definitions|memory-1|planted-1|planted-programs|planted-compiled|...|proofs]
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +27,7 @@ const jobs = {
 };
 for (const part of parts) jobs[fileJob(part)] = [part === "codecs" ? "emscripten" : "emscripten lean", "bash scripts/ci-files.sh " + part];
 jobs.module = ["emscripten lean", "bash scripts/ci-files.sh module"];
+for (const site of ["astro-oldest", "astro", "vinext", "opennext"]) jobs["site-" + site] = ["", "npm run test:sites -- " + site];
 const tests = Object.keys(jobs);
 jobs.compiled = ["emscripten lean", "bash scripts/test-native.sh proofs"];
 jobs.definitions = ["lean", "(cd native/proofs && lake build)"];

@@ -98,6 +98,28 @@
       "types": "./dist/nodejs.d.mts",
       "node": "./dist/nodejs.mjs"
     },
+    "./astro": {
+      "types": "./dist/astro.d.mts",
+      "node": "./dist/astro.mjs"
+    },
+    "./astro/convert": {
+      "workerd": "./dist/astro/convert-worker.mjs",
+      "node": "./dist/astro/convert-node.mjs"
+    },
+    "./astro/worker": {
+      "workerd": "./dist/astro/worker.mjs"
+    },
+    "./vinext": {
+      "types": "./dist/vinext.d.mts",
+      "workerd": "./dist/vinext.mjs"
+    },
+    "./vinext/worker": {
+      "workerd": "./dist/vinext/worker.mjs"
+    },
+    "./opennext": {
+      "types": "./dist/opennext.d.mts",
+      "workerd": "./dist/opennext.mjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -118,9 +140,29 @@
     "test:types": "tsc -p test/types && tsc -p test/types/worker.json",
     "test:pack": "bash scripts/one-cpu.sh node scripts/test-package.mjs",
     "check": "npm test && npm run test:types && npm run test:pack",
+    "test:sites": "node scripts/test-sites.mjs",
     "bench": "bash bench/run.sh",
     "bench:report": "node bench/report.mjs",
     "bench:check": "node --test --test-concurrency=1 bench/*.test.mjs"
+  },
+  "peerDependencies": {
+    "@astrojs/cloudflare": ">=14.4",
+    "astro": ">=7.4",
+    "vinext": ">=1.4"
+  },
+  "peerDependenciesMeta": {
+    "@astrojs/cloudflare": {
+      "optional": true
+    },
+    "astro": {
+      "optional": true
+    },
+    "vinext": {
+      "optional": true
+    }
+  },
+  "astro": {
+    "external": true
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261217.1",

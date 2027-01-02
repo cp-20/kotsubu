@@ -1,0 +1,9 @@
+{
+    "name": "my-site",
+    "main": "worker.mjs",
+    "compatibility_date": "2026-12-01",
+    "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+    "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+    "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "my-site" }],
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Images"] }]
+}

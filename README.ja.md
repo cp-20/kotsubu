@@ -52,6 +52,12 @@ createServer(listener(site)).listen(3000);
 
 変換は別のスレッドで行うので、ほかのリクエストは止まりません。`Bun.serve({ fetch: site })` と `Deno.serve(site)` でも動きます。
 
+### AstroとNext.jsで
+
+Astroは、`integrations: [kotsubu()]` の1行で、`<Image>` と `<Picture>` の画像をKotsubuが作ります。ビルド時にも、リクエスト時にも使えます。[Astroでの使い方](docs/astro.md) (英語)
+
+`next/image` は、vinextなら2行、OpenNextなら小さなファイル1つで使えます。ほかの環境では、数行のRouteを足します。[Next.jsでの使い方](docs/next.md) (英語)
+
 ### ファイルを1つ変換する
 
 ```js

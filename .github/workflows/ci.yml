@@ -70,6 +70,23 @@ jobs:
       - name: Run the API tests on the minimum supported Node.js
         run: npm test
 
+  sites:
+    name: "Website: ${{ matrix.site }}"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [astro-oldest, astro, vinext, opennext]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # The versions are fixed. newest.yml tries the newest ones.
+      - run: npm run test:sites -- ${{ matrix.site }}
+
   simd:
     name: "Native code: simd"
     needs: build
