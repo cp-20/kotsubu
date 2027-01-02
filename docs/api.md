@@ -439,7 +439,8 @@ They start when somebody needs them, and end after 10 seconds without work, or 3
 - **Each thread takes 30 to 60 MB once it has made some pictures,** and up to 100 MB with large photos that become large AVIF files. The bytes that you pass stay with you. The thread has a copy,
   and lets go of it as soon as the picture is ready.
 
-If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. [Requests have threads of their own](serve.md#nodejs-bun-and-deno).
+If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. [Requests have threads of their own](serve.md#nodejs-bun-and-deno), because
+visitors would have to wait for long conversions otherwise.
 
 ### In web pages
 

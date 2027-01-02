@@ -7,7 +7,10 @@
 - **`convert()` of `new Kotsubu(node())` uses all CPUs but one.** Until now, there were never more than four threads. If a container has little memory, there are fewer.
 - **Threads need about half the memory,** because they let go of each source as soon as its picture is ready: with three of them on an EPYC 7763, a process that makes WebP files with 360 pixels takes 192 MB in place of 382. The pixels for an AVIF file go at once, too, also without threads.
 - **The first page is ready sooner with many CPUs.** Only four threads start at once, and more of them if the work doesn't end.
-- **In Deno, threads are many times as fast.** It takes very long to pass on a `Uint8Array`, so they get the same bytes in another form.
+- **A server in a small container isn't ended any more.** With 1 GB for 12 CPUs of an Intel Core i9-10980XE, Node.js 24, and 24 new pictures with 400 pixels at any time, `fetch()` of version 0.21.0 needed more
+  than that, and the process was ended in both tries. Now it needs up to 728 MB.
+- **In Deno, threads are more than ten times as fast.** With 8 CPUs of the same computer, Deno 2.7.14 made 1,204 WebP files with 360 pixels in a second, and 81 before, with 608 MB in place of 1,877. Deno takes very long to
+  pass on a `Uint8Array`, so threads get the same bytes in another form.
 - [How many threads there are, and how much memory they need](docs/api.md#threads).
 
 ## 0.21.0
