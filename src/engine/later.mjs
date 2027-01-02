@@ -13,6 +13,8 @@ const KEEP_MS = 30_000;
 
 /** The options for the smallest file, when nobody waits */
 export const smallest = options => ({ ...options, effort: "small", cpuMs: Math.min(options.cpuMs ?? MOST_MS, MOST_MS) });
+/** How many bytes are in there. Counted each time, so that only what is really there counts. */
+export const held = stock => { let sum = 0; for (const { size, bytes, made } of stock) sum += size ?? bytes?.length ?? made.data.length; return sum; };
 
 /**
  * `first` and `second` convert bytes, the second one when there is time. The sources stay here in between, up to `most` bytes altogether, so that nobody has to
@@ -25,12 +27,10 @@ export function later({ first, second, most, stock = new Set() }) {
         for (const one of stock) if (one.since < Date.now() - KEEP_MS) stock.delete(one);
         for (const [key, one] of all) if (!stock.has(one)) all.delete(key);
     };
-    // Counted each time, so that only what is really there counts.
-    const used = () => { let sum = 0; for (const { size, bytes, made } of stock) sum += size ?? bytes?.length ?? made.data.length; return sum; };
     return {
         /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. It's `unfinished` if there is only no room for that now. */
         async make(source, { key, options, improve }) {
-            const two = waits(source.head ?? source, options), settings = { ...options, effort: options.effort ?? (two ? "balanced" : "small") }, fits = size => size <= SURE_BYTES && used() + size <= most;
+            const two = waits(source.head ?? source, options), settings = { ...options, effort: options.effort ?? (two ? "balanced" : "small") }, fits = size => size <= SURE_BYTES && held(stock) + size <= most;
             const one = { options, since: Date.now() };
             clean();
             // A source that is still coming has to know before its first bytes go. Its place is taken from now on.

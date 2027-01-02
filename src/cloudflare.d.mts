@@ -30,6 +30,8 @@ export interface ObjectOptions {
     objects?: DurableObjectNamespace<Images>;
     /** The number of objects for one data center, by default 4 */
     each?: number;
+    /** The number of other objects for large animations, by default 16, or 0 with `each`. With 0, they take those of all other pictures, which wait for them then. */
+    animations?: number;
     /**
      * Keeps results in the storage of an object, one for each data center, so that nobody has to make the same picture again. `bytes` is what it may have, by default 256 MiB,
      * and `rows` how many rows it may write in a day, by default 2000. Each new file needs two. With more, the others just don't stay.

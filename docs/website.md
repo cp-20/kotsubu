@@ -105,7 +105,7 @@ passes on requests without a body. So only give it the addresses of your picture
 ## What it costs
 
 On Cloudflare, the Worker needed 0.3 ms of CPU time for a picture that was in the cache, and 1.4 ms for a new one, on average. The most of 376 requests was 5 ms, and the free plan allows 10. New pictures are made in a Durable Object, which has 30 s. Each one needs up to two calls of it,
-and the free plan has 100,000 of these in a day, too. `objects` and `each` are as for `cloudflare()`.
+and the free plan has 100,000 of these in a day, too. `objects`, `each` and `animations` are as for [`cloudflare()`](serve.md#cloudflare-workers).
 
 **`website(undefined, { store: true })` [keeps the results](serve.md#keep-what-is-made) when the cache has forgotten them.** We tried that with the same page on the same day. The first visitor after that waited for 30 ms per picture in the median and not 84, and after 12 minutes without anybody, for 32 and not 88. The Worker needed 7 ms of CPU
 time at most. Each picture writes two rows once. If your website sends neither `ETag` nor `Last-Modified`, this is no gain, and after the time of a picture is over, one visitor can still get the old one.

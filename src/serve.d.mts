@@ -8,6 +8,8 @@ export interface Job {
     body: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>;
     /** The bytes of the source, if it says its Content-Length, or else 0. Above 8 MiB, one can need most of 128 MB of memory. */
     size: number;
+    /** What the source says it is, such as "image/gif" */
+    type?: string;
     /**
      * For convert(), of any entry: nobody knows here which formats yours can write, so `format` and `accept` have no type. They are an OutputFormat and a list
      * of "avif", "webp", "jpeg" and "png", and one of them is always there.

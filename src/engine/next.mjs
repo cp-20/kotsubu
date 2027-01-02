@@ -10,8 +10,8 @@ export const picture = file => file.ok && file.body && /^image\/(?!svg)/.test(fi
  * It doesn't see the headers `hidden`. With `always`, it does that for every request, and not only for those without a file in the cache: somebody may have to be
  * allowed to see a picture.
  */
-export function withImages(site, { original, always, hidden = [] }, { objects, each, store, quality, ...options } = {}) {
-    const images = serve(anywhere({ objects, each, store }));
+export function withImages(site, { original, always, hidden = [] }, { objects, each, animations, store, quality, ...options } = {}) {
+    const images = serve(anywhere({ objects, each, animations, store }));
     return {
         ...site,
         async fetch(request, env, context) {

@@ -181,7 +181,10 @@ The configuration only needs the name of the class, and no binding for it:
 - **An object starts while the source is on its way.** The Worker calls it before it asks for the source, unless it has answered this Worker in the last 30 s. On 2027-01-02, we asked for new photos in ten data centers, twice
   after 12 minutes without any visitor. With a source that answered after 0.15 s, the picture was there 78 ms after that in the median, and not 127. With one that answered after 0.02 s, it was 115 ms instead of 130. Of ten visitors, the slowest
   waited as long as before after such a rest. This is one more request to an object for such a picture, also if there is no source at this address, and [the free plan has 100,000 a day](limits.md#large-pictures-on-the-free-plan). If `convert`
-  makes light pictures in the Worker, nothing starts early.
+  makes light pictures in the Worker, nothing starts early. Large animations get another object than the one that has started, because nobody knows before the answer of the source that it's one.
+- **Large animations have 16 objects of their own,** so that photos on the same page don't wait for them: a GIF file can need several seconds, and no still picture of ours took more than 0.2 s. These are GIF files, and animated WebP,
+  AVIF and PNG files, with 256 KiB or more. For a GIF file, the `Content-Type` of the source says that, and for most others its first bytes do. They use the same class, so nothing changes in your configuration.
+  `cloudflare({ animations: 8 })` makes it eight, and with 0, they take the same objects as all others. That is also so if you set `each`, unless you set `animations`, too.
 - **If an object can't start, or hasn't after 0.7 s, the next one gets the same picture,** and the first one that starts makes it. The source is opened again for that. This helps
   [in the first half minute of a new Worker](limits.md#the-first-half-minute-of-a-new-worker). Files above 8 MiB wait for their object, because they would come twice, and so does everybody whose object has started.
 - **An object has time, so files with `effort: "small"` [come later](#smaller-files-when-nobody-waits).** Each picture needs two calls of its object for that. The cache only gets one file, the
@@ -191,13 +194,14 @@ The configuration only needs the name of the class, and no binding for it:
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
 - **Large JPEG files become small ones while they come.** So they are never in memory as a whole, and can have 256 MiB. Objects that share a thread read four of them at the same time, and the next ones wait. Progressive files, and those with
   `colors: "fine"` or results above 4 megapixels, need all of their bytes first. They can have 32 MiB, as all other formats.
-- **GIF files only become pictures when all of their bytes are there.** A large one can need several seconds of CPU time. In a trial where they began early, pieces of other files waited so long
-  that Cloudflare ended the object.
-- **Many large GIF files at once are the hardest for an object, and now and then, one stays as it is.** On 2027-01-02, we asked Cloudflare for 10 to 30 files with 2.8 to 7.3 MiB at once, several times. 1 of 350
-  visitors got the GIF file as it was, because requests had waited too long for the object. With version 0.18.0, it was 2 of 420. With 30 at once, half of the visitors waited for more than 10 s.
+- **GIF files only become pictures when all of their bytes are there.** A large one can need several seconds of CPU time. In trials where they began early, pieces of other files waited so long
+  that Cloudflare ended the object, also with 16 objects only for them.
+- **Many large GIF files at once still take a while.** With 30 of them, of 2.8 to 7.3 MiB, half of the files took more than 4.4 s on 2027-01-02, in Japan, the USA and Germany, and the slowest one 17 s. On top of that comes the way to the visitor.
+  All 480 files of this trial became pictures. With version 0.19.0, where all pictures took the same four objects, a few stayed as they were, because requests had waited too long for an object. That can still happen.
 - **Other files above 8 MiB come one after another** in all objects that share a thread. Such a file can need most of the 128 MB that Cloudflare gives. The
   others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB, and if it has more than it says, after that.
-- **An object reads at most 16 MiB of other sources at once,** because they all stay in memory until their picture is ready. The next ones wait, one after another, and nobody reads them before. A source
+- **An object reads at most 16 MiB of other sources at once,** because they all stay in memory until their picture is ready. The next ones wait, one after another, and nobody reads them before. Objects that share a thread have at most
+  32 MiB together, with the sources that wait for a second file. 60 recordings and 60 photos of 7 MB each, all at once for 20 objects in one thread, needed up to 112 MB in three tries, of the 128 that Cloudflare gives. A source
   without a `Content-Length` counts as 8 MiB. So send this header, above all for a page with many pictures. If nothing moves for 10 s, for example because a connection hangs, the next one comes anyway.
 - **The cache needs a domain of your own.** Cloudflare doesn't promise it for `workers.dev`. The first files stayed there when we tried it on 2027-01-02, but second files don't come there. [Shared results](#visitors-from-many-cities) work on both.
 - **The Worker stays small in time, not in bytes.** It starts in 2 to 3 ms, because it compiles no codec before a picture needs it. It only

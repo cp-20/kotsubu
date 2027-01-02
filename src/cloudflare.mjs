@@ -2,7 +2,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { binding } from "./engine/binding.mjs";
 import { kept } from "./engine/kept.mjs";
-import { later, smallest } from "./engine/later.mjs";
+import { held, later, smallest } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
 import { clean } from "./engine/clean.mjs";
 import { anywhere, comes, large, LATE } from "./engine/objects.mjs";
@@ -36,6 +36,8 @@ globalThis.setTimeout = setTimeout;
 const { visit, spare } = quiet({ rest: 500, patience: 20_000 });
 // Sources that wait for their second file, for all objects of this thread together, as they share its 128 MB. Whoever finds no room doesn't wait for it.
 const MOST_LATER = 24 << 20, stock = new Set();
+// One that is still coming has the same bytes as its picture, which counts already.
+large.besides = () => held([...stock].filter(one => one.size === undefined));
 /** A name as a number that JavaScript and SQLite both have */
 const place = async name => parseInt((await digest(new TextEncoder().encode(name))).slice(0, 13), 16);
 const tagged = async ({ data, contentType, unfinished }) => ({ data, contentType, tag: await digest(data), ...unfinished && { unfinished } });
@@ -119,8 +121,8 @@ export function imagesBinding({ request, ...options } = {}) {
 /**
  * A whole website with smaller pictures at the same addresses. `site` is a Worker. Without it, that is what this one has as static files, or else what is behind its address.
  */
-export function website(site, { objects, each, store, ...options } = {}) {
-    const answer = pictures(anywhere({ objects, each, store }), options);
+export function website(site, { objects, each, animations, store, ...options } = {}) {
+    const answer = pictures(anywhere({ objects, each, animations, store }), options);
     return { ...site, fetch: (request, env, context) => answer(request, async asked => await (site?.fetch ? site.fetch(asked, env, context) : env?.ASSETS ? env.ASSETS.fetch(asked) : fetch(asked))) };
 }
 

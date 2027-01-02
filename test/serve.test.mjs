@@ -8,16 +8,18 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { convert, metadata } from "kotsubu";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import sharp from "sharp";
 import { kept } from "../dist/engine/kept.mjs";
 import { later } from "../dist/engine/later.mjs";
 import { quiet } from "../dist/engine/quiet.mjs";
 import { light } from "../dist/engine/light.mjs";
+import { long } from "../dist/engine/long.mjs";
 import { inLine } from "../dist/engine/line.mjs";
 import { usual } from "../dist/engine/patience.mjs";
 import { threads } from "../dist/nodejs.mjs";
 import { memory, serve } from "../dist/serve.mjs";
-import { bundle, worker } from "../scripts/workerd.mjs";
+import { bundle, compatibilityDate, worker } from "../scripts/workerd.mjs";
 import { flatJpeg } from "./inputs.mjs";
 import { avif, size } from "../native/test/readers/writers/avif.mjs";
 
@@ -38,9 +40,13 @@ const SECRET = "35.0116N-135.7681E", place = Buffer.concat([photo.subarray(0, 2)
 const heic = Buffer.from(avif([{ type: "hvc1", data: Buffer.alloc(900, 5), properties: [size(40, 40)] }, { type: "Exif", data: Buffer.from(SECRET), hidden: true }]).toString("latin1").replaceAll("avif", "heic"), "latin1");
 // Frames that take a while, in more than 1 MiB
 const wall = Buffer.alloc(3 * (480 * 360 + 90 * 4000), 0).map((_, i) => 128 + 90 * Math.sin(i / 991) + i * 7919 % 31);
-const long = await sharp(Buffer.concat(Array.from({ length: 90 }, (_, n) => wall.subarray(3 * 4000 * n, 3 * (4000 * n + 480 * 360)))), { raw: { width: 480, height: 360 * 90, channels: 3, pageHeight: 360 } }).gif({ delay: 100, dither: 0, effort: 1 }).toBuffer();
+const recording = await sharp(Buffer.concat(Array.from({ length: 90 }, (_, n) => wall.subarray(3 * 4000 * n, 3 * (4000 * n + 480 * 360)))), { raw: { width: 480, height: 360 * 90, channels: 3, pageHeight: 360 } }).gif({ delay: 100, dither: 0, effort: 1 }).toBuffer();
 const files = {
-    "halting.gif": ["image/gif", long],
+    "halting.gif": ["image/gif", recording],
+    // With comments in front of its end, 7 MiB of them
+    "recording.gif": ["image/gif", Buffer.concat([recording.subarray(0, -1), ...Array(28).fill(Buffer.concat([Buffer.from([0x21, 0xfe]), ...Array(1024).fill(Buffer.alloc(256, 255)), Buffer.from([0])])), recording.subarray(-1)])],
+    // Their names don't say which one moves.
+    "moving.webp": ["image/webp", Buffer.from((await convert(recording, { format: "webp", quality: 90, cpuMs: Infinity })).data)], "still.webp": ["image/webp", await sharp(noise, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: 95 }).toBuffer()],
     "place.jpg": ["image/jpeg", place], "scan.tiff": ["image/tiff", Buffer.from("II*\0" + SECRET.repeat(9), "latin1")],
     "full.jpg": ["image/jpeg", padded(Math.round(((6.5 * 2 ** 20) - photo.length) / 65537))],
     "panorama.jpg": ["image/jpeg", flatJpeg(10000, 400, {})], "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
@@ -86,7 +92,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: more => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Early", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].map(className => ({ className, useSQLite: true })), ...more });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Early", "Dying", "Dead", "Idle", "Named", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
         // Miniflare hands on the body of an answer that it then forgets, and the garbage collector ends such a body if nobody has read it yet. So this reads it at once.
         return async (path, more) => { const answer = await app.dispatchFetch("http://localhost/" + path, more); return new Response(answer.body && await answer.arrayBuffer(), { status: answer.status, headers: [...answer.headers] }); };
@@ -95,6 +101,23 @@ const platforms = {
 const all = "image/avif,image/webp,*/*", bytes = async response => Buffer.from(await response.arrayBuffer());
 /** For whole files: if they differ, deepEqual() needs gigabytes to say where. */
 const alike = (a, b, what) => assert(a.equals(b), `${what ?? "the bytes differ"}: ${a.length} and ${b.length}`);
+/** One Worker for the pictures, and another one that only has a binding for its objects */
+test("large animations have objects of their own in another Worker, too", async () => {
+    const { root, modules } = bundle(folder, "worker.mjs"), same = { compatibilityDate, modulesRoot: root, modules, bindings: { ORIGIN } };
+    const both = new Miniflare(convertV4MiniflareOptions({ workers: [
+        { ...same, name: "shop", durableObjects: { PICTURES: { className: "Named", scriptName: "pictures", useSQLite: true } } },
+        { ...same, name: "pictures", additionalUnboundDurableObjects: [{ className: "Named", useSQLite: true }] },
+    ] }));
+    try {
+        for (const file of ["recording.gif", "moving.webp", "photo.jpg", "still.webp"]) {
+            const answer = await both.dispatchFetch(`http://localhost/Elsewhere/${file}?w=50`, { headers: { Accept: all } });
+            assert.deepEqual([answer.headers.get("X-Kotsubu-Error"), (await metadata(await bytes(answer))).width], [null, 50]);
+        }
+        const places = await (await (await both.getWorker("pictures")).fetch("http://localhost/places")).json();
+        assert.deepEqual(places.map(place => place.slice(0, 2)), [["recording.gif", "animations "], ["moving.webp", "animations "], ["photo.jpg", ""], ["still.webp", ""]]);
+        assert.deepEqual(await (await both.dispatchFetch("http://localhost/places")).json(), []);
+    } finally { await both.dispose(); }
+});
 /** The first answer with another ETag */
 async function changed(look, tag) {
     for (let i = 0; i < 200; i++) {
@@ -291,9 +314,9 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
     });
     // They take so long that others wait too long for the object, and then Cloudflare ends it. workerd never does that, and a busy computer makes its clock late. So this asks who begins early.
     if (name === "workerd") await t.test("an object doesn't begin with GIF files that are still on their way", async () => {
-        const begins = []; for (const file of [long, huge]) begins.push(await (await send("begins", { method: "POST", body: file.subarray(0, 4096) })).json());
+        const begins = []; for (const file of [recording, huge]) begins.push(await (await send("begins", { method: "POST", body: file.subarray(0, 4096) })).json());
         assert.deepEqual(begins, [false, true], "GIF, JPEG");
-        assert(long.length > 1.2 * 2 ** 20, `${long.length}`);
+        assert(recording.length > 1.2 * 2 ** 20, `${recording.length}`);
         const answers = [];
         for (let i = 0; i < 4; i++) {
             answers.push(ask("usual", "halting.gif", { width: 300 + i }));
@@ -303,6 +326,31 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         halting = false;
         for (const end of unfinished) end();
         for (const [i, answer] of (await Promise.all(answers)).entries()) assert.deepEqual([answer.headers.get("X-Kotsubu-Error"), (await metadata(await bytes(answer))).width], [null, 300 + i]);
+    });
+    // On Cloudflare, each object mostly has a thread of its own. Here, all 20 of them share one, which would have 128 MB there.
+    if (name === "workerd") await t.test("10 recordings and 20 photos at once fit into one thread", async () => {
+        const answers = await Promise.all(Array.from({ length: 30 }, (_, i) => send(`Named/${i % 3 ? "full.jpg" : "recording.gif"}?w=${320 + i}`, { headers: { Accept: all } })));
+        for (const [i, answer] of answers.entries()) assert.deepEqual([answer.headers.get("X-Kotsubu-Error"), (await metadata(await bytes(answer))).width], [null, 320 + i]);
+        const most = await (await send("most")).json(), used = new Set((await (await send("places")).json()).map(place => place[2])).size;
+        t.diagnostic(`${used} objects, ${JSON.stringify(most)}`);
+        // More than one of them alone may read, or this says nothing about all of them.
+        assert(used > 10 && most.together > 16 * 2 ** 20 && most.wasm > 0, JSON.stringify(most));
+        assert(most.all < 128e6, JSON.stringify(most));
+    });
+    if (name === "workerd") await t.test("large animations have objects of their own, and everything else has the others", async () => {
+        const names = ["recording.gif", "film.gif", "photo.jpg", "moving.webp", "still.webp"];
+        for (const width of [30, 31, 32, 33]) {
+            const answers = names.map(file => send(`Named/${file}?w=${width}`, { headers: { Accept: all } }));
+            for (const answer of await Promise.all(answers)) assert.deepEqual([answer.headers.get("X-Kotsubu-Error"), (await metadata(await bytes(answer))).width], [null, width]);
+        }
+        const places = await (await send("places")).json(), of = group => new Set(places.filter(place => place[1] === group).map(place => place[0]));
+        assert.deepEqual([[...of("animations ")].sort(), [...of("")].sort()], [["moving.webp", "recording.gif"], ["film.gif", "photo.jpg", "still.webp"]]);
+        // The same picture always goes to the same object, and not all of them to one.
+        assert.equal(places.length, 4 * names.length);
+        assert(new Set(places.filter(place => place[1]).map(place => place[2])).size > 2);
+        // Whoever chooses their number gets just these.
+        for (const width of [30, 31]) await bytes(await send(`Chosen/recording.gif?w=${width}`, { headers: { Accept: all } }));
+        assert.deepEqual((await (await send("places")).json()).map(place => place[1]), ["", ""]);
     });
     if (name === "workerd") await t.test("an object that ends in the middle gets a second chance", async () => {
         // Each width is another picture, and so the first call of another one
@@ -732,6 +780,28 @@ test("whoever comes while a second file is made waits for that one, and not for 
     await assert.rejects(busy.visit(() => { throw new Error("broken"); }), /broken/);
 });
 
+test("who needs seconds, by the type or the first bytes", async () => {
+    const animations = await Promise.all(["webp", "png", "avif"].map(async format => [`image/${format}`, Buffer.from((await convert(film, { format, cpuMs: Infinity })).data)])), still = await sharp(photo).resize(200).toBuffer();
+    const stills = await Promise.all(["webp", "png", "avif"].map(async format => [`image/${format}`, await sharp(still).toFormat(format).toBuffer()]));
+    const stream = data => new ReadableStream({ start(c) { c.enqueue(new Uint8Array(data.subarray(0, 100))); c.enqueue(new Uint8Array(data.subarray(100))); c.close(); } }), size = 300 << 10;
+    const cases = [[true, "image/gif", film], ...animations.map(one => [true, ...one]), ...stills.map(one => [false, ...one]), [false, "image/jpeg", photo], [false, "image/heic", heic]];
+    for (const [right, type, data] of cases) for (const said of [type, "application/octet-stream", undefined]) {
+        const body = stream(data), [answer, source] = await long({ body, size, type: said });
+        assert.equal(answer, right, `${type} as ${said}`);
+        alike(await bytes(new Response(source)), data, type);
+        assert.equal((await long({ body: new Uint8Array(data), size, type: said }))[0], right);
+        // Small ones are soon done, and nobody knows that of one that doesn't say its size.
+        assert.equal((await long({ body: stream(data), size: 200 << 10, type: said }))[0], false);
+        assert.equal((await long({ body: stream(data), size: 0, type: said }))[0], right);
+    }
+    // Nobody looks into a photo. Streams that are empty or break off go on to whoever reads them.
+    const body = stream(photo);
+    assert.equal((await long({ body, size, type: "image/jpeg" }))[1], body);
+    const [empty, none] = await long({ body: new ReadableStream({ start(c) { c.close(); } }), size }), [broken, cut] = await long({ body: new ReadableStream({ start(c) { c.error(new Error("cut")); } }), size });
+    assert.deepEqual([empty, broken, (await bytes(new Response(none))).length], [false, false, 0]);
+    await assert.rejects(bytes(new Response(cut)), /cut/);
+});
+
 test("files above 8 MiB wait for each other, and nobody reads them before", async () => {
     const MiB = 1 << 20, log = [], ends = {}, pause = () => new Promise(done => setTimeout(done, 20));
     const body = (name, size) => {
@@ -818,6 +888,21 @@ test("sources that are read at once have at most 16 MiB, and everybody gets in, 
     const again = reservoir();
     await Promise.all([0, 1].map(i => make(again.body(i, 8 * MiB), i, 8 * MiB).catch(() => {})));
     assert.equal(again.now.most, 16 * MiB);
+});
+
+test("20 objects that share a thread have at most 32 MiB of sources together, and one that has ended doesn't count for ever", async t => {
+    const large = {}, { now, body, end } = reservoir(), lines = Array.from({ length: 20 }, () => inLine(async (bytes, name) => { await wait(3); end(name); return bytes.length; }, { large }));
+    const sizes = Array.from({ length: 80 }, (_, i) => (1 + i * 7 % 8) * MiB);
+    assert.deepEqual(await Promise.all(sizes.map((size, i) => lines[i % 20](body(i, size), i, size))), sizes);
+    assert(now.most <= 32 * MiB && now.most > 24 * MiB, `${now.most / MiB} MiB at once`);
+    // Four with 8 MiB each that never end
+    for (let i = 0; i < 4; i++) lines[i](new ReadableStream({ pull: () => new Promise(() => {}) }), "", 8 * MiB);
+    const next = lines[9](body("next", 2 * MiB), "next", 2 * MiB);
+    await wait(100);
+    assert(!now.read.includes("next"));
+    const before = Date.now();
+    t.mock.method(Date, "now", () => before + 31_000);
+    assert.equal(await next, 2 * MiB);
 });
 
 test("a source without a size counts as 8 MiB, and only one at a time may be larger than it says", async () => {

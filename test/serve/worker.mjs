@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { convert } from "./dist/worker.mjs";
 import { cloudflare, Images } from "./dist/cloudflare.mjs";
 import { comes } from "./dist/engine/objects.mjs";
+import { large } from "./dist/engine/objects.mjs";
 import { serve } from "./dist/serve.mjs";
 import { app } from "./app.mjs";
 
@@ -25,6 +26,20 @@ export class Early extends Images {
     soon() { soon.push("soon"); }
     convert(...all) { soon.push("convert"); return super.convert(...all); }
 }
+// The memory of all WebAssembly instances that are still there, and the sources next to them
+const memories = [], { Instance } = WebAssembly;
+WebAssembly.Instance = class extends Instance { constructor(...all) { super(...all); for (const one of Object.values(this.exports)) if (one instanceof WebAssembly.Memory) memories.push(new WeakRef(one)); } };
+const most = { all: 0, wasm: 0, together: 0, sources: 0, later: 0 };
+function look() {
+    let wasm = 0, sources = 0;
+    for (const one of new Set(memories.map(one => one.deref()))) wasm += one?.buffer.byteLength ?? 0;
+    for (const one of large.reads ?? []) sources += one.size;
+    const later = large.besides();
+    for (const [name, now] of Object.entries({ all: wasm + sources + later, wasm, together: sources + later, sources, later })) most[name] = Math.max(most[name], now);
+}
+/** One that knows which object has made which picture */
+const places = [];
+export class Named extends Images { convert(key, ...all) { places.push([decodeURIComponent(key).match(/\w+\.(gif|jpg|webp|heic)/)[0], this.ctx.id.toString()]); const timer = setInterval(look, 5); return super.convert(key, ...all).finally(() => { clearInterval(timer); look(); }); } }
 /** One that takes its time, and one that never answers */
 export class Slow extends Images { async convert(...all) { await new Promise(done => setTimeout(done, 1800)); return super.convert(...all); } }
 export class Stuck extends Images { convert() { return new Promise(done => setTimeout(done, 60_000)); } }
@@ -61,8 +76,10 @@ const usual = app({ ORIGIN: env.ORIGIN, convert, ...cloudflare() }), said = [], 
 // What workerd would write to the log of a Worker
 const alone = [];
 addEventListener("unhandledrejection", ({ reason }) => alone.push(String(reason)));
-const make = name => serve({ ...cloudflare({ objects: exports[name] }), onError });
-let often;
+const make = (name, more) => serve({ ...cloudflare({ objects: exports[name], ...more }), onError });
+// Names as the package has them
+const group = (id, colo) => ["", "animations "].find(kind => Array.from({ length: 16 }, (_, i) => exports.Named.idFromName(`${colo} ${kind}${i}`).toString()).includes(id));
+let often, elsewhere;
 // Only this one knows which objects have answered before.
 let early;
 const ending = name => name === "Often" ? often ??= make(name) : name === "Early" ? early ??= make(name) : make(name);
@@ -72,6 +89,11 @@ export default {
         if (name === "stripped") return Response.json(stripped);
         if (name === "events") return Response.json(events.splice(0));
         if (name === "begins") return request.arrayBuffer().then(start => Response.json(!!comes(new Uint8Array(start), 5 << 20)));
+        if (name === "most") return Response.json(most);
+        if (name === "places") return Response.json(places.splice(0).map(([file, id]) => [file, group(id, request.cf?.colo), id]));
+        if (name === "Named") return make(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width });
+        if (name === "Chosen") return make("Named", { each: 4 })(request, { source: `${env.ORIGIN}${file}?for=${name}`, width });
+        if (name === "Elsewhere") return (elsewhere ??= serve({ ...cloudflare({ objects: env.PICTURES }), onError }))(request, { source: `${env.ORIGIN}${file}?for=${name}`, width });
         if (name === "held") return Response.json(held);
         if (name === "alone") return Response.json(alone.splice(0));
         if (name === "soon") return Response.json(soon.splice(0));

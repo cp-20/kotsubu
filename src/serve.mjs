@@ -99,7 +99,7 @@ export function serve({ convert, heavy, strip = true, cache, store, after, maxBy
             if (file.ok && file.body) return file.body;
             file.body?.cancel().catch(() => {});
         };
-        return await heavy({ key, body, size: file.size, options: big, request, improve, again, ...late && { late: true } });
+        return await heavy({ key, body, size: file.size, type: file.type, options: big, request, improve, again, ...late && { late: true } });
     }
     const renewing = new Set();
 
@@ -163,12 +163,13 @@ export function serve({ convert, heavy, strip = true, cache, store, after, maxBy
                 for (let left = before || length > most ? 0 : heavy && !late ? 2 : 1; left && original.ok && original.body; left--) try {
                     const own = original;
                     from = own.headers;
-                    let file = { body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() };
+                    const type = from.get("Content-Type") ?? undefined;
+                    let file = { body: own.body, size: length, type, arrayBuffer: () => own.arrayBuffer() };
                     // Nobody knows how long these are before they end: the header is about the compressed bytes.
                     if (wish && (!length || own.headers.has("Content-Encoding"))) {
                         bytes = await upTo(Math.min(most, MAX_INPUT_BYTES), own.body);
                         if (!bytes) { problem = "LIMIT_EXCEEDED"; original = await open(); return; }
-                        file = { body: bytes, size: bytes.length, arrayBuffer: () => bytes.buffer };
+                        file = { body: bytes, size: bytes.length, type, arrayBuffer: () => bytes.buffer };
                     }
                     return await make(file, settings, name, request, stays, open, late);
                 } catch (error) {

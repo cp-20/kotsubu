@@ -48,6 +48,24 @@ Right after an upload of the Worker, it was 55 ms instead of 115. The source ans
 
 - Such a picture takes one more request to an object. Nothing changes for pictures that are in the cache, and for objects that have just answered.
 
+### Photos next to large GIF files
+
+**On Cloudflare, photos don't wait for large animations any more.** A GIF file can need several seconds, and until now, photos on the same page could get the same object, behind it. Now animations with 256 KiB or more have 16
+objects of their own. We asked Cloudflare for 10 GIF files of 2.8 to 7.3 MiB and 20 photos at once, 12 times, in Japan, the USA and Germany. These are the times until the Worker had the new file:
+
+| | Median before | Now | 9 of 10 before | Now |
+| --- | ---: | ---: | ---: | ---: |
+| The photos | 3.0 s | 0.38 s | 9.0 s | 0.77 s |
+| The GIF files next to them | 5.3 s | 3.1 s | 11.7 s | 4.9 s |
+| 30 GIF files alone | 11.2 s | 4.4 s | 21.0 s | 8.7 s |
+| 30 photos alone | 0.51 s | 0.47 s | 1.0 s | 0.97 s |
+
+- **Files that stayed as they were:** 2 of these 1,080 before, because requests had waited too long for an object, and none now.
+- **You don't need to change anything.** They use the same class. If you have set `each`, all pictures still take that number of objects, unless you set
+  [`animations`](docs/serve.md#cloudflare-workers), too. `withImages()` for Next.js and `website()` also have this option.
+- That is also for animated WebP, AVIF and PNG files. Their first bytes say that they move.
+- **Objects that share a thread have at most 32 MiB of sources together,** and not 16 for each of them. On Cloudflare, each one mostly has a thread of its own.
+
 ## 0.20.0
 
 **Kotsubu doesn't read HEIC files any more.** HEVC, the codec in them, has patents. Nothing else changes: all other files become the same results, byte for byte.

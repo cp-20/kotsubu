@@ -4,6 +4,7 @@ import { MOST_COMING_BYTES, SURE_BYTES } from "../errors.mjs";
 import { convert, KotsubuError } from "../worker.mjs";
 import { clean } from "./clean.mjs";
 import { inLine } from "./line.mjs";
+import { long } from "./long.mjs";
 import all from "../parts/all.mjs";
 import { near } from "./near.mjs";
 import { opening, stepsOf } from "./steps.mjs";
@@ -20,7 +21,7 @@ let isolate, said;
 const unwanted = new Error("Another object has made this picture.");
 /**
  * Large sources begin to become pictures while they come, but not GIF files: these take seconds of CPU time. With 20 of them at once, pieces of the others
- * waited so long for the thread that Cloudflare ended the object ("Requests queued for too long") for one in seven. It was also one in 120 if only the first one began early.
+ * waited so long for the thread that Cloudflare ended the object ("Requests queued for too long") for one in seven. It was also one in 120 if only the first one began early, and one in eight with 16 objects only for them.
  */
 export const comes = opening(stepsOf(all.filter(part => part.reads !== "gif")));
 /** Who has the turn for a file that needs most of the memory of this thread, for all of its objects */
@@ -52,29 +53,32 @@ function files(all, more) {
  * `heavy` and `cache` for serve(). An object works on one picture at a time, so there are several for each data center. The same picture
  * always goes to the same one. Some objects need many seconds to start. Then the next one
  * gets the picture, too, and whoever starts first makes it, except for files above 8 MiB, which would come twice.
+ * Large animations have objects of their own, so that no photo waits for them. They need seconds, so there are more of these. Whoever chooses the number of objects gets just that.
  */
-export function cloudflare({ objects, each = 4, store } = {}) {
+export function cloudflare({ objects, each, animations = each ? 0 : 16, store } = {}) {
+    each ??= 4;
     const heard = {}, failed = {};
     // This Worker stays in one data center.
     let colo;
     const platform = {
-        async heavy({ key, body, size, options, request, improve, again, late }) {
+        async heavy({ key, body, size, type, options, request, improve, again, late }) {
             const all = objects ?? exports.Images;
             if (!usable(all)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
             // An object stays where somebody has asked for it first. Without a request, nobody knows where that is, so each isolate has its own ones.
             const place = request ? colo = request.cf?.colo : isolate ??= crypto.randomUUID();
             // Cloudflare promises no cache of a data center there, so maybe nobody would see a second file.
             const lasts = improve && (near.ready() || !new URL(request.url).hostname.endsWith(".workers.dev"));
-            const next = from => { for (let i = from; i < from + each; i++) if (!(Date.now() - failed[`${place} ${i % each}`] < BROKEN)) return i % each; return from % each; };
-            const usual = next(spread(key)), two = again && !(size > SURE_BYTES) && each > 1 && !(Date.now() - heard[`${place} ${usual}`] < AWAKE);
+            const [takesLong, source] = animations > 0 ? await long({ body, size, type }) : [false, body], count = takesLong ? animations : each, called = number => `${place} ${takesLong ? "animations " : ""}${number}`;
+            const next = from => { for (let i = from; i < from + count; i++) if (!(Date.now() - failed[called(i % count)] < BROKEN)) return i % count; return from % count; };
+            const usual = next(spread(key)), two = again && !(size > SURE_BYTES) && count > 1 && !(Date.now() - heard[called(usual)] < AWAKE);
             if (late) {
-                const made = await all.getByName(`${place} ${usual}`).renew(body, options, size);
+                const made = await all.getByName(called(usual)).renew(source, options, size);
                 if (made?.code) throw new KotsubuError(made.code, made.message);
                 return made;
             }
             let chosen;
             async function ask(number, body) {
-                const name = `${place} ${number}`, object = all.getByName(name), started = () => (chosen ??= name) === name;
+                const name = called(number), object = all.getByName(name), started = () => (chosen ??= name) === name;
                 heard[name] = undefined;
                 const result = await object.convert(key, body, options, size, lasts, ...two ? [started, Date.now()] : []).catch(error => { if (two && chosen !== name) failed[name] = Date.now(); throw error; });
                 heard[name] = Date.now();
@@ -86,7 +90,7 @@ export function cloudflare({ objects, each = 4, store } = {}) {
                 // Also if the object has ended meanwhile
                 return { ...made, improve: async () => { const better = await object.improve(key).catch(() => null); return better === null ? { ...made, unfinished: true } : better; } };
             }
-            const first = ask(usual, body);
+            const first = ask(usual, source);
             if (!two) return await first;
             let timer;
             const begun = first.catch(error => { if (chosen !== undefined) throw error; });
@@ -120,6 +124,7 @@ export function cloudflare({ objects, each = 4, store } = {}) {
     };
     platform.heavy.most = MOST_COMING_BYTES;
     // An object needs a while to start, and the source a while to come. So both happen at the same time. One that has just answered still runs.
+    // Nobody knows yet if it's a large animation, which then gets another object.
     platform.heavy.soon = ({ key, request }) => {
         const all = objects ?? exports.Images, name = `${request.cf?.colo} ${spread(key) % each}`;
         if (usable(all) && !(Date.now() - heard[name] < AWAKE)) all.getByName(name).soon().catch(() => {});
