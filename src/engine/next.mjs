@@ -3,13 +3,14 @@ import { serve } from "../serve.mjs";
 import { anywhere } from "./objects.mjs";
 
 /** A file of a picture. A drawing isn't made of pixels, and everything else is an answer that says what is wrong. */
-const picture = file => file.ok && file.body && /^image\/(?!svg)/.test(file.headers.get("Content-Type") ?? "");
+export const picture = file => file.ok && file.body && /^image\/(?!svg)/.test(file.headers.get("Content-Type") ?? "");
 
 /**
  * `site` with pictures of Kotsubu. `original` asks it for a picture as it is, so that it checks the address, and knows which other websites are allowed.
- * With `always`, it does that for every request, and not only for those without a file in the cache: somebody may have to be allowed to see a picture.
+ * It doesn't see the headers `hidden`. With `always`, it does that for every request, and not only for those without a file in the cache: somebody may have to be
+ * allowed to see a picture.
  */
-export function withImages(site, { original, always }, { objects, each, quality, ...options } = {}) {
+export function withImages(site, { original, always, hidden = [] }, { objects, each, quality, ...options } = {}) {
     const images = serve(anywhere({ objects, each }));
     return {
         ...site,
@@ -18,7 +19,7 @@ export function withImages(site, { original, always }, { objects, each, quality,
             if (!/\/_(?:next|vinext)\/image\/?$/.test(pathname)) return await site.fetch(request, env, context);
             // Whatever asks for a part of a file or for a newer one is about ours, and not about the original.
             const headers = new Headers(request.headers);
-            for (const name of ["If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "If-Range", "Range"]) headers.delete(name);
+            for (const name of ["If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "If-Range", "Range", ...hidden]) headers.delete(name);
             let other, before;
             async function open() {
                 const file = before ?? await original(new Request(request, { method: "GET", headers }), env, context);

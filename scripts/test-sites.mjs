@@ -28,7 +28,7 @@ const pack = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json
 const free = () => new Promise(done => { const server = createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); }); });
 
 /** A website that runs until `check` has ended */
-async function running(cwd, more, command, check) {
+async function running(cwd, more, command, check, ready = "/") {
     const port = await free(), args = command.map(word => word.replace("PORT", port)), log = [], own = spawn(args[0], args.slice(1), { cwd, env: { ...env, HOST: "127.0.0.1", PORT: port, ...more }, detached: true });
     groups.add(own);
     for (const from of [own.stdout, own.stderr]) from.on("data", data => log.push(data));
@@ -37,8 +37,8 @@ async function running(cwd, more, command, check) {
         return { status: answer.status, type: answer.headers.get("Content-Type"), tag: answer.headers.get("ETag"), failed: answer.headers.get("X-Kotsubu-Error"), data: Buffer.from(await answer.arrayBuffer()) };
     };
     try {
-        for (let left = 120; ; left--) try { await ask("/"); break; } catch (error) { if (!left || own.exitCode !== null) throw error; await sleep(250); }
-        await check(ask);
+        for (let left = 120; ; left--) try { await ask(ready); break; } catch (error) { if (!left || own.exitCode !== null) throw error; await sleep(250); }
+        await check(ask, () => Buffer.concat(log).toString());
     } catch (error) {
         console.error(Buffer.concat(log).toString().slice(-5000));
         throw error;
@@ -66,6 +66,16 @@ async function pictures(ask, all, width) {
         assert.equal(answer.status, 304, name);
     }
 }
+const started = "The server of Next.js is here.";
+/** A picture needs nothing of Next.js that makes pages, which takes much longer than the 10 ms of a Worker on the free plan. */
+const alone = async (ask, said) => {
+    assert.equal((await ask("/_next/image?url=%2Fphoto.jpg&w=750&q=75")).type, "image/avif");
+    await sleep(500);
+    assert(!said().includes(started), "A picture has started the server of Next.js.");
+    await ask("/");
+    await sleep(500);
+    assert(said().includes(started), "Nobody knows whether the server of Next.js has started.");
+};
 const nextPictures = async ask => {
     const page = await ask("/"), all = addresses(page.data, "/_next/image?");
     assert(page.status === 200 && all.length > 5, page.data.toString());
@@ -99,15 +109,20 @@ const checks = {
         }
     },
     async vinext(cwd) {
+        const page = join(cwd, "app/page.js");
+        writeFileSync(page, `${readFileSync(page)}\nconsole.log(${JSON.stringify(started)});\n`);
         build(cwd, {}, "vinext", "build");
-        await running(cwd, {}, ["npx", "vite", "preview", "--port", "PORT"], async ask => {
+        await running(cwd, {}, ["npx", "vite", "preview", "--port", "PORT"], async (ask, said) => {
+            await alone(ask, said);
             await nextPictures(ask);
             assert.equal((await ask("/_next/image?url=%2Fphoto.jpg&w=384&q=75")).status, 401);
-        });
+        }, "/photo.jpg");
     },
     async opennext(cwd) {
         build(cwd, {}, "opennextjs-cloudflare", "build");
-        await running(cwd, {}, ["npx", "wrangler", "dev", "--port", "PORT", "--inspector-port", String(await free())], nextPictures);
+        const server = join(cwd, ".open-next/server-functions/default/handler.mjs");
+        writeFileSync(server, `console.log(${JSON.stringify(started)});\n${readFileSync(server)}`);
+        await running(cwd, {}, ["npx", "wrangler", "dev", "--port", "PORT", "--inspector-port", String(await free())], async (ask, said) => { await alone(ask, said); await nextPictures(ask); }, "/photo.jpg");
     },
 };
 

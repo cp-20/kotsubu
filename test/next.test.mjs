@@ -75,6 +75,13 @@ for (const [name, usual] of [["vinext", {}], ["opennext", { effort: "balanced", 
     });
 });
 
+test("the bytes of a source don't go through code in the Worker, which would take most of its time", async () => {
+    const before = JSON.parse((await ask("seen")).data);
+    for (const site of ["vinext", "opennext"]) for (const width of [110, 120]) assert.equal((await ask(picture(site, "photo.jpg", `&w=${width}&q=75`))).type, "image/avif");
+    const after = JSON.parse((await ask("seen")).data), bytes = after.vinext - before.vinext;
+    assert.deepEqual([bytes < 200, after.opennext], [true, 0], `vinext read ${bytes} bytes of 2 × ${photo.length}, and OpenNext got ${after.opennext} other streams`);
+});
+
 test("vinext still decides who may see a picture", async () => {
     const path = picture("vinext", "secret.jpg");
     assert.equal((await ask(path, { Accept: all, Cookie: "me=1" })).status, 200);
