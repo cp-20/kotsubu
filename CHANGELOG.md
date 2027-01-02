@@ -8,6 +8,8 @@
 
 - **JPEG files can have 256 MiB, and not only 32,** with `convert` and `serve()`. That is so for files that aren't progressive, and for results with up to 4 megapixels.
 - **Files above 8 MiB don't wait for each other any more** with `kotsubu/cloudflare`, if they are such photos. Up to four come at the same time.
+- **`threads()` and the `convert` of `kotsubu/nodejs` begin early, too.** A photo that comes with 9 MB/s was ready 31 ms after its last byte, and not 65, for one of 50 megapixels with 1000 pixels as AVIF. With
+  eight photos at the same time, the process needed at most 221 MiB, and not 321. This is for an Intel Core i9-10980XE.
 
 ### `serve()`
 

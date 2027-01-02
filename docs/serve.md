@@ -16,7 +16,7 @@ const response = await images(request, { source, width: 800 });
 | `heavy` | A function that makes a picture [somewhere else](#somewhere-else), where it has more time or stops nobody |
 | `convert` | `convert` of `kotsubu` or of a smaller entry. Without `heavy`, it makes all pictures right here, from files of up to 8 MiB. With both, it makes those that are probably light |
 | `cache` | [Where results stay](#the-cache). Without it, each request makes its picture again |
-| `maxBytes` | [Larger sources stay as they are](#no-large-files). Without it, that's so above 8 MiB, or above 32 MiB with `heavy`, and above 256 MiB for JPEG files on Cloudflare |
+| `maxBytes` | [Larger sources stay as they are](#no-large-files). Without it, that's so above 8 MiB, or above 32 MiB with `heavy`, and above 256 MiB for JPEG files with `cloudflare()` and `threads()` |
 | `after` | Gets a promise for what goes on after the answer. A Worker of Cloudflare has to know that, and nobody else needs it |
 | `onError` | Gets the error and the request when a visitor gets a picture as it was. By default, that's `console.error` |
 
@@ -113,7 +113,7 @@ place, the time, the device, names and comments are gone, and so are a film or a
 ## When a picture can't be converted
 
 The visitor gets it as it is, which is better than none, and the header `X-Kotsubu-Error` has [the code of the
-error](api.md#errors). That is so for damaged files, for files above 32 MiB, JPEG files above 256 MiB on Cloudflare, all files above 8 MiB without `heavy`, and if `heavy` fails twice. Of the 1,649 public pictures
+error](api.md#errors). That is so for damaged files, for files above 32 MiB, JPEG files above 256 MiB with `cloudflare()` and `threads()`, all files above 8 MiB without `heavy`, and if `heavy` fails twice. Of the 1,649 public pictures
 of our benchmark, 10 come back like this with 360 or 1000 pixels, and all others are converted.
 
 - **It doesn't tell where a photo was taken,** as in a converted file. [What else is gone](#what-originals-dont-tell)
@@ -262,7 +262,7 @@ createServer(listener(site)).listen(3000);
 
 Bun and Deno take the function itself: `Bun.serve({ fetch: site })` and `Deno.serve(site)`. `threads(4)` starts up to four threads. By default, it's one
 less than the computer has CPUs. Threads that have no work help others with their HEIC photos: with four threads, one photo of an iPhone with 12 megapixels took 53 to 56 ms in our measurement, and 125 to 142 if
-only one thread does it. No thread starts for that, so it needs no more memory. Files above 8 MiB wait for each other here, too, and the others if they have more than 16 MiB for each thread together. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
+only one thread does it. No thread starts for that, so it needs no more memory. Large JPEG files and animated GIF files go to a thread while they come, and it works on other pictures until the next bytes are there. Other files above 8 MiB wait for each other here, too, and the rest if they have more than 16 MiB for each thread together. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
 relaxed SIMD. 1.5.0 can.
 
 ## Somewhere else

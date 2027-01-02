@@ -5,8 +5,12 @@ import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
 import { kept } from "./engine/kept.mjs";
 import { later } from "./engine/later.mjs";
+import { Source } from "./engine/input.mjs";
 import { inLine } from "./engine/line.mjs";
+import { opening, stepsOf } from "./engine/steps.mjs";
 import { functions, team } from "./engine/team.mjs";
+import { MOST_COMING_BYTES } from "./errors.mjs";
+import all from "./parts/node/all.mjs";
 
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
 export { accepted } from "./engine/accept.mjs";
@@ -15,6 +19,9 @@ export { accepted } from "./engine/accept.mjs";
 const MOST_LATER = 64 << 20;
 /** How many bytes of sources may be in memory for each thread. That is enough for the next ones to be there when it's free. */
 const MOST_READ = 16 << 20;
+
+// Large sources begin to become pictures while they come. HEIC photos don't: with all of their bytes, several threads can share the work.
+const comes = opening(stepsOf(all.filter(part => part.reads !== "heic")));
 
 // The threads don't keep the process alive when nobody waits for them. They need none of the options of the process: each of them would load what --import names, and
 // with --input-type they wouldn't start at all.
@@ -30,9 +37,9 @@ function start({ message, gone }) {
  */
 export function threads(count = Math.max(1, availableParallelism() - 1)) {
     let active = 0;
-    const work = team(start, count, { visitors: () => active }), first = (input, options) => work({ input, options });
-    const { make, find, improve: better } = later({ first, second: (input, options) => work({ input, options }, { late: true }), most: MOST_LATER }), once = kept(inLine(make, { most: count * MOST_READ }));
-    return async ({ key, body, size, options, improve }) => {
+    const work = team(start, count, { visitors: () => active }), first = (input, options) => input instanceof Source ? work.arriving({ options }, input) : work({ input, options });
+    const { make, find, improve: better } = later({ first, second: (input, options) => work({ input, options }, { late: true }), most: MOST_LATER }), once = kept(inLine(make, { most: count * MOST_READ, opens: comes }));
+    return Object.assign(async ({ key, body, size, options, improve }) => {
         active++;
         try {
             const made = await once(key, body, { key, options, improve }, size), one = find(key);
@@ -41,11 +48,11 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
             active--;
             work.next();
         }
-    };
+    }, { most: MOST_COMING_BYTES });
 }
 
 /** The same functions as in the other entry points, but the thread that calls them stays free, and photos of iPhones take a third of the time. */
-export const { convert, optimize, metadata, placeholder, warmUp } = functions(start, availableParallelism, 10_000);
+export const { convert, optimize, metadata, placeholder, warmUp } = functions(start, availableParallelism, 10_000, comes);
 
 /** A function for http.createServer() that answers as `handler` does, which gets a Request and gives a Response. */
 export const listener = handler => async (incoming, outgoing) => {
