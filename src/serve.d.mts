@@ -1,6 +1,6 @@
 import type { Accept, ConvertOptions, OutputFormat } from "./index.mjs";
 
-/** What a picture needs to become a new file somewhere else. All of it can be sent: to a thread, another Worker or another computer. */
+/** What a picture needs to become a new file somewhere else. It can be sent: to a thread, another Worker or another computer. */
 export interface Job {
     /** The same for the same work, so that somebody else can recognize it. */
     key: string;
@@ -17,6 +17,8 @@ export interface Job {
     request: Request;
     /** Whether the result goes to a cache, where a smaller one could take its place: then the answer can have `improve`. */
     improve: boolean;
+    /** The source once more, for somebody who wants to ask two others at the same time. Nothing if it's gone. This function is the only part that can't be sent. */
+    again(): Promise<ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer> | undefined>;
 }
 export interface Made {
     data: Uint8Array<ArrayBuffer>;

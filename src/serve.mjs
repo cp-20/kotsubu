@@ -66,7 +66,7 @@ export function serve({ convert, heavy, cache, after, maxBytes, onError = (error
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
     // With `await` for each one: before the compatibility date 2026-03-03, a Worker reports each failed promise that nobody waits for yet, even if somebody does right after that.
-    async function make(file, options, key, request, improve) {
+    async function make(file, options, key, request, improve, open) {
         if (!heavy) return await convert(file.body, options);
         const big = { cpuMs: Infinity, ...options };
         let body = file.body;
@@ -74,7 +74,13 @@ export function serve({ convert, heavy, cache, after, maxBytes, onError = (error
             body = new Uint8Array(await file.arrayBuffer());
             if (light(body, options)) return await convert(body, options);
         }
-        return await heavy({ key, body, size: file.size, options: big, request, improve });
+        const again = async () => {
+            if (body.length) return body;
+            const file = await open();
+            if (file.ok && file.body) return file.body;
+            file.body?.cancel().catch(() => {});
+        };
+        return await heavy({ key, body, size: file.size, options: big, request, improve, again });
     }
 
     /**
@@ -134,7 +140,7 @@ export function serve({ convert, heavy, cache, after, maxBytes, onError = (error
                     if (!bytes) { problem = "LIMIT_EXCEEDED"; original = await open(); return; }
                     file = { body: bytes, size: bytes.length, arrayBuffer: () => bytes.buffer };
                 }
-                return await make(file, settings, name, request, stays);
+                return await make(file, settings, name, request, stays, open);
             } catch (error) {
                 problem = error?.code ?? "CODEC_ERROR";
                 if (problem === "INVALID_OPTIONS") throw error;

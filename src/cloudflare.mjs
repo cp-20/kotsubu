@@ -4,7 +4,7 @@ import { binding } from "./engine/binding.mjs";
 import { kept } from "./engine/kept.mjs";
 import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
-import { anywhere } from "./engine/objects.mjs";
+import { anywhere, LATE } from "./engine/objects.mjs";
 import { SURE_BYTES } from "./errors.mjs";
 import { digest, serve } from "./serve.mjs";
 import { convert, metadata } from "./worker.mjs";
@@ -53,7 +53,12 @@ export class Images extends DurableObject {
     });
     // Until there is a second file, this object has the answer for all. So only one Worker has to put something into the cache, and only once: that takes about half
     // of its time.
-    async convert(key, body, options, size, improve) {
+    async convert(key, body, options, size, improve, started, asked) {
+        if (started) {
+            // Whoever has asked wants to know that this object runs. After a while, another one may have the work, but until then, nobody has to wait for the answer.
+            const wanted = started().catch(() => false).finally(() => started[Symbol.dispose]?.());
+            if (Date.now() - asked > LATE / 2 && !await wanted) { body.cancel?.().catch(() => {}); return; }
+        }
         const before = this.#later.find(key);
         if (before) body.cancel?.().catch(() => {});
         const made = before ? await tagged(before.made) : await this.#make(key, body, { key, options, improve }, size), one = before ?? this.#later.find(key);

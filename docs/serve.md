@@ -150,6 +150,8 @@ The configuration only needs the name of the class, and no binding for it:
 
 - **Each data center has four objects,** and the same picture always goes to the same one. So it's only converted once if many
   visitors want it at the same time. `cloudflare({ each: 8 })` makes it eight. We haven't compared these numbers.
+- **If an object hasn't started after 0.7 s, the next one gets the same picture,** and the first one that starts makes it. The source is opened again for that. We have only tried this with objects
+  that we made slow, so we don't know how much it helps on Cloudflare. Files above 8 MiB wait for their object, and so does everybody whose object has started.
 - **An object has time, so files with `effort: "small"` [come later](#smaller-files-when-nobody-waits).** Each picture needs two calls of its object for that. The cache only gets one file, the
   better one, because that takes about half of the time of the Worker. Until then, the object gives the first file to everybody. If the second one hasn't started after 20 s, the cache gets the first one. On a slower
   computer, that happened to up to 6 of the 30 pictures above.

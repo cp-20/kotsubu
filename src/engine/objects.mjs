@@ -8,24 +8,54 @@ import { inLine } from "./line.mjs";
 const usable = objects => Boolean(objects?.idFromName) && objects.idFromName("a") instanceof Object;
 const spread = text => { let n = 0; for (let i = 0; i < text.length; i++) n = Math.imul(n, 31) + text.charCodeAt(i) >>> 0; return n; };
 let isolate, said;
+const unwanted = new Error("Another object has made this picture.");
 const here = inLine(convert);
+/** An object that has run before answers at once, and most others start within half a second. After so many ms, another one gets the same work. */
+export const LATE = 700;
+/** An object that has answered in the last so many ms still runs, so nobody has to watch its start. */
+const AWAKE = 30_000;
 
 /**
  * `heavy` and `cache` for serve(). An object works on one picture at a time, so there are several for each data center. The same picture
- * always goes to the same one. Those above 8 MiB have one for themselves, which makes them one by one.
+ * always goes to the same one. Those above 8 MiB have one for themselves, which makes them one by one. Some objects need many seconds to start. Then the next one
+ * gets the picture, too, and whoever starts first makes it.
  */
 export function cloudflare({ objects, each = 4 } = {}) {
+    const heard = {};
     return {
-        async heavy({ key, body, size, options, request, improve }) {
+        async heavy({ key, body, size, options, request, improve, again }) {
             const all = objects ?? exports.Images;
             if (!usable(all)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
             // An object stays where somebody has asked for it first. Without a request, nobody knows where that is, so each isolate has its own ones.
             const place = request ? request.cf?.colo : isolate ??= crypto.randomUUID();
             // Cloudflare promises no cache there, so maybe nobody would see a second file.
             const lasts = improve && !new URL(request.url).hostname.endsWith(".workers.dev");
-            const object = all.getByName(`${place} ${size > SURE_BYTES ? "large" : spread(key) % each}`), { code, message, improve: more, ...made } = await object.convert(key, body, options, size, lasts);
-            if (code) throw new KotsubuError(code, message);
-            return more ? { ...made, improve: () => object.improve(key) } : made;
+            const large = size > SURE_BYTES, usual = spread(key) % each, two = again && !large && each > 1 && !(Date.now() - heard[`${place} ${usual}`] < AWAKE);
+            let chosen;
+            async function ask(number, body) {
+                const name = `${place} ${number}`, object = all.getByName(name), started = () => (chosen ??= name) === name;
+                heard[name] = undefined;
+                const result = await object.convert(key, body, options, size, lasts, ...two ? [started, Date.now()] : []);
+                heard[name] = Date.now();
+                // It came too late, and has done nothing. A short answer can be here before the call that says that the object runs.
+                if (!result || two && !started()) throw unwanted;
+                const { code, message, improve: more, ...made } = result;
+                if (code) throw new KotsubuError(code, message);
+                return more ? { ...made, improve: () => object.improve(key) } : made;
+            }
+            const first = ask(large ? "large" : usual, body);
+            if (!two) return await first;
+            let timer;
+            const soon = await Promise.race([first, new Promise(done => { timer = setTimeout(done, LATE); })]);
+            clearTimeout(timer);
+            if (soon || chosen !== undefined) return soon ?? await first;
+            const second = (async () => {
+                const body = await again();
+                if (body && chosen === undefined) return await ask((usual + 1) % each, body);
+                body?.cancel?.().catch(() => {});
+                throw unwanted;
+            })();
+            try { return await Promise.any([first, second]); } catch ({ errors }) { throw errors.find(error => error !== unwanted) ?? unwanted; }
         },
         cache: { match: key => caches.default.match(key), put: (key, response) => caches.default.put(key, response) },
         after: waitUntil,

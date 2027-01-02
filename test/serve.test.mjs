@@ -36,7 +36,8 @@ const files = {
     "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, "BM")], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
 };
 const got = {}, origin = createServer((request, response) => {
-    const name = request.url.slice(1), [type, data, more] = files[name] ?? [];
+    // The same picture has several addresses, so that no test gets one that another test has in the cache.
+    const name = request.url.slice(1).replace(/\?for=.*/, ""), [type, data, more] = files[name] ?? [];
     got[name] = (got[name] ?? 0) + 1;
     if (!data) return response.writeHead(404).end();
     response.writeHead(200, { "Content-Type": type, ...request.url.includes("large") ? {} : { "Content-Length": data.length }, ...more }).end(data);
@@ -61,7 +62,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: more => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck"].map(className => ({ className, useSQLite: true })), ...more });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
         return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
     },
@@ -272,6 +273,38 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         for (let left = 40; left; left--) { later = await send("Slow/photo.jpg?w=470", headers); const data = await bytes(later); if (!later.headers.get("X-Kotsubu-Error")) { assert.deepEqual([(await metadata(data)).width, later.headers.get("Content-Type")], [470, "image/avif"]); break; } await new Promise(done => setTimeout(done, 100)); }
         assert.equal(later.headers.get("X-Kotsubu-Error"), null);
         assert.match((await (await send("said")).json()).join(), /^(?:[^,]*more than 1000 ms[^,]*,?){2}$/);
+    });
+    if (name === "workerd") await t.test("another object makes the picture if the first one doesn't start", async () => {
+        const look = async (path, width) => {
+            const began = Date.now(), answer = await send(path, { headers: { Accept: all } }), data = await bytes(answer), ms = Date.now() - began;
+            assert.deepEqual([answer.status, answer.headers.get("X-Kotsubu-Error"), (await metadata(data)).width], [200, null, width]);
+            return { ms };
+        };
+        const events = async () => { const all = await (await send("events")).json(), by = {}; for (const [object, what] of all) (by[object] ??= []).push(what); return Object.values(by).map(list => list.sort().join()).sort(); };
+        const made = "disposed,made,wanted";
+        await events();
+        // It makes the picture once, and the one that comes too late does nothing. This one starts while the other one is done for long.
+        const late = await look("Late/photo.jpg?w=471", 471);
+        assert(late.ms > 650 && late.ms < 2900, `${late.ms} ms`);
+        await new Promise(done => setTimeout(done, 2600));
+        const both = await events();
+        assert.equal(both.length, 2);
+        assert(both.includes(made), both.join(" "));
+        assert(both.some(list => /^disposed,nothing(,not wanted)?$/.test(list)), both.join(" "));
+        const never = await look("Never/photo.jpg?w=472", 472);
+        assert(never.ms > 650 && never.ms < 2900, `${never.ms} ms`);
+        assert.deepEqual(await events(), [made]);
+        // One that has started has the picture, also if it takes long.
+        const quiet = await look("Quiet/photo.jpg?w=473", 473);
+        assert(quiet.ms > 1450, `${quiet.ms} ms`);
+        assert.deepEqual(await events(), [made]);
+        // Nobody watches an object that has answered just before.
+        for (let width = 601; width < 613; width++) await look(`Often/photo.jpg?w=${width}`, width);
+        const often = (await (await send("events")).json()).map(([, what]) => what), times = what => often.filter(one => one === what).length;
+        assert.equal(times("made"), 12);
+        assert(times("wanted") > 0 && times("wanted") <= 4, often.join());
+        assert.deepEqual(await (await send("said")).json(), []);
+        assert.deepEqual(await (await send("alone")).json(), []);
     });
     await t.test("many at once get the right ones", async () => {
         const widths = Array.from({ length: 24 }, (_, i) => 41 + 10 * (i % 12)), answers = await Promise.all(widths.map(width => ask("usual", "photo.jpg", { width }).then(bytes)));

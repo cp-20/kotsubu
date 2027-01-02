@@ -19,6 +19,7 @@ pages on demand, on Cloudflare and in Node.js. [How it works, and what differs f
 
 - **`serve({ convert, maxBytes: 1_000_000 })` leaves larger files as they are,** also those that don't say their size. [How it works](docs/serve.md#no-large-files)
 - **`patience` sends the original if a conversion takes too long,** and the smaller file to the next visitors. Originals can tell where a photo was taken, so this is only for you to turn on. [How it works](docs/serve.md#if-nobody-should-wait-long)
+- **If a Durable Object hasn't started after 0.7 s, another one makes the picture.** We haven't tried this on Cloudflare yet. [How it works](docs/serve.md#cloudflare-workers)
 - **`heavy` can call the `convert` of any entry** in TypeScript: `heavy: ({ body, options }) => convert(body, options)` was an error with `kotsubu/lite` and `createKotsubu()`.
 - **A `heavy` that fails at once leaves no error in the log of a Worker any more.** The answer was right, but with a `compatibility_date` before 2026-03-03, the log also had an unhandled rejection.
 - [How to use it with Workers Cache](docs/serve.md#workers-cache), which answers before your Worker runs.
