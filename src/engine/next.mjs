@@ -15,7 +15,7 @@ export function withImages(site, { original, always }, { objects, each, quality,
         ...site,
         async fetch(request, env, context) {
             const { pathname, searchParams } = new URL(request.url), w = Number(searchParams.get("w")), q = Number(searchParams.get("q"));
-            if (!/\/_(?:next|vinext)\/image\/?$/.test(pathname)) return site.fetch(request, env, context);
+            if (!/\/_(?:next|vinext)\/image\/?$/.test(pathname)) return await site.fetch(request, env, context);
             // Whatever asks for a part of a file or for a newer one is about ours, and not about the original.
             const headers = new Headers(request.headers);
             for (const name of ["If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "If-Range", "Range"]) headers.delete(name);

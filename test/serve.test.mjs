@@ -59,8 +59,8 @@ const platforms = {
     "Node.js": () => program(process.execPath),
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
-    workerd: () => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired"].map(className => ({ className, useSQLite: true })) });
+    workerd: more => {
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
         return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
     },
@@ -255,6 +255,13 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         const widths = Array.from({ length: 24 }, (_, i) => 41 + 10 * (i % 12)), answers = await Promise.all(widths.map(width => ask("usual", "photo.jpg", { width }).then(bytes)));
         for (const [i, answer] of answers.entries()) assert.equal((await metadata(answer)).width, widths[i]);
     });
+});
+
+test("the log of a Worker has no errors that somebody has seen already", async () => {
+    // As with a compatibility date before 2026-03-03. Later ones only report what nobody has seen in the end.
+    const send = platforms.workerd({ compatibilityFlags: ["no_unhandled_rejection_after_microtask_checkpoint"] });
+    for (const server of ["broken", "flaky"]) for (const width of [61, 62]) await bytes(await send(`${server}/small.jpg?${new URLSearchParams({ options: JSON.stringify({ width }) })}`, { headers: { Accept: all } }));
+    assert.deepEqual(await (await send("alone")).json(), []);
 });
 
 test("all objects of a thread on Cloudflare together have at most 24 MiB of sources for second files", async () => {

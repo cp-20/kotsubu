@@ -15,6 +15,10 @@ pages on demand, on Cloudflare and in Node.js. [How it works, and what differs f
 
 **`imagesBinding()` of `kotsubu/cloudflare` has the methods of the binding for Cloudflare Images,** for code that calls `env.IMAGES`. [What it can do](docs/serve.md#in-place-of-the-binding-for-cloudflare-images)
 
+### `serve()`
+
+- **A `heavy` that fails at once leaves no error in the log of a Worker any more.** The answer was right, but with a `compatibility_date` before 2026-03-03, the log also had an unhandled rejection.
+
 ## 0.17.0
 
 ### Photos of iPhones

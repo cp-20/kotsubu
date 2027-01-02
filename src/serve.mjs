@@ -53,15 +53,16 @@ export function serve({ convert, heavy, cache, after, onError = (error, request)
     const most = heavy ? MAX_INPUT_BYTES : SURE_BYTES;
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
+    // With `await` for each one: before the compatibility date 2026-03-03, a Worker reports each failed promise that nobody waits for yet, even if somebody does right after that.
     async function make(file, options, key, request, improve) {
-        if (!heavy) return convert(file.body, options);
+        if (!heavy) return await convert(file.body, options);
         const big = { cpuMs: Infinity, ...options };
         let body = file.body;
         if (convert && file.size && file.size <= LIGHT_BYTES) {
             body = new Uint8Array(await file.arrayBuffer());
-            if (light(body, options)) return convert(body, options);
+            if (light(body, options)) return await convert(body, options);
         }
-        return heavy({ key, body, size: file.size, options: big, request, improve });
+        return await heavy({ key, body, size: file.size, options: big, request, improve });
     }
 
     /** The answer for a picture. `source` is an address, or a function that gives a Response. All other options are those of convert(). */
