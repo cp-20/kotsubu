@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { convert } from "./dist/worker.mjs";
 import { cloudflare, Images } from "./dist/cloudflare.mjs";
+import { comes } from "./dist/engine/objects.mjs";
 import { serve } from "./dist/serve.mjs";
 import { app } from "./app.mjs";
 
@@ -18,14 +19,6 @@ export class Tired extends Images { improve() { this.ctx.abort("no memory left")
 /** One that never makes second files, so that the sources stay */
 let held = 0;
 export class Idle extends Images { improve() { held++; } }
-/** One that knows for how many ms its thread has computed since the first picture came */
-let busy, watched = 0;
-export class Watched extends Images {
-    async convert(...all) {
-        if (!watched++) (async () => { busy = 0; while (watched) { const from = Date.now(); await pause(10); const more = Date.now() - from - 10; if (more > 5) busy += more; } })();
-        try { return await super.convert(...all); } finally { watched--; }
-    }
-}
 /** One that takes its time, and one that never answers */
 export class Slow extends Images { async convert(...all) { await new Promise(done => setTimeout(done, 1800)); return super.convert(...all); } }
 export class Stuck extends Images { convert() { return new Promise(done => setTimeout(done, 60_000)); } }
@@ -71,10 +64,10 @@ export default {
         const [, name, file] = new URL(request.url).pathname.split("/"), width = Number(new URL(request.url).searchParams.get("w"));
         if (name === "stripped") return Response.json(stripped);
         if (name === "events") return Response.json(events.splice(0));
-        if (name === "busy") return Response.json(busy);
+        if (name === "begins") return request.arrayBuffer().then(start => Response.json(!!comes(new Uint8Array(start), 5 << 20)));
         if (name === "held") return Response.json(held);
         if (name === "alone") return Response.json(alone.splice(0));
         if (name === "said") return Response.json(said.splice(0));
-        return ["Dying", "Dead", "Idle", "Watched", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].includes(name) ? ending(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width, ...["Slow", "Stuck"].includes(name) && { patience: "auto" } }) : usual(request);
+        return ["Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].includes(name) ? ending(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width, ...["Slow", "Stuck"].includes(name) && { patience: "auto" } }) : usual(request);
     },
 };

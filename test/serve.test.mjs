@@ -46,8 +46,9 @@ const files = {
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
     "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, "BM")], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
 };
-// These only get their last tenth when a test says so.
+// These only get their last tenth when a test says so, and then all at once.
 const unfinished = [];
+let halting = true;
 const got = {}, origin = createServer((request, response) => {
     // The same picture has several addresses, so that no test gets one that another test has in the cache.
     const name = request.url.slice(1).replace(/\?for=.*/, ""), [type, data, more] = files[name] ?? [];
@@ -55,7 +56,9 @@ const got = {}, origin = createServer((request, response) => {
     if (!data) return response.writeHead(404).end();
     if (name.startsWith("halting")) {
         const most = Math.floor(0.9 * data.length);
-        response.writeHead(200, { "Content-Type": type, "Content-Length": data.length }).write(data.subarray(0, most), () => unfinished.push(() => response.end(data.subarray(most))));
+        response.writeHead(200, { "Content-Type": type, "Content-Length": data.length }).write(data.subarray(0, most));
+        const end = () => response.end(data.subarray(most));
+        if (halting) unfinished.push(end); else end();
         return;
     }
     response.writeHead(200, { "Content-Type": type, ...request.url.includes("large") ? {} : { "Content-Length": data.length }, ...more }).end(data);
@@ -80,7 +83,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: more => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Watched", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].map(className => ({ className, useSQLite: true })), ...more });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
         // Miniflare hands on the body of an answer that it then forgets, and the garbage collector ends such a body if nobody has read it yet. So this reads it at once.
         return async (path, more) => { const answer = await app.dispatchFetch("http://localhost/" + path, more); return new Response(answer.body && await answer.arrayBuffer(), { status: answer.status, headers: [...answer.headers] }); };
@@ -281,21 +284,20 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         const same = await ask("usual", "huge.webp", { width: 211 });
         assert.deepEqual([same.headers.get("X-Kotsubu-Error"), (await bytes(same)).length], ["LIMIT_EXCEEDED", huge.length]);
     });
-    // They take so long that others wait too long for the object, and then Cloudflare ends it. workerd never does that, so this only looks at the work.
-    if (name === "workerd") await t.test("an object doesn't work on GIF files that are still on their way", async () => {
+    // They take so long that others wait too long for the object, and then Cloudflare ends it. workerd never does that, and a busy computer makes its clock late. So this asks who begins early.
+    if (name === "workerd") await t.test("an object doesn't begin with GIF files that are still on their way", async () => {
+        const begins = []; for (const file of [long, huge, heic]) begins.push(await (await send("begins", { method: "POST", body: file.subarray(0, 4096) })).json());
+        assert.deepEqual(begins, [false, true, true], "GIF, JPEG, HEIC");
         assert(long.length > 1.2 * 2 ** 20, `${long.length}`);
-        // The first one is alone when it comes, so it could begin.
-        const answers = [], pause = ms => new Promise(done => setTimeout(done, ms));
-        for (const [i, wait] of [1000, 0, 0, 500].entries()) {
-            answers.push(send(`Watched/halting.gif?w=${300 + i}`, { headers: { Accept: all } }));
-            while (unfinished.length <= i) await pause(20);
-            await pause(wait);
+        const answers = [];
+        for (let i = 0; i < 4; i++) {
+            answers.push(ask("usual", "halting.gif", { width: 300 + i }));
+            while (unfinished.length <= i) await new Promise(done => setTimeout(done, 20));
         }
-        const busy = await (await send("busy")).json();
-        for (const end of unfinished.splice(0)) end();
+        // An object that starts slowly makes the Worker ask for the same file again, also later.
+        halting = false;
+        for (const end of unfinished) end();
         for (const [i, answer] of (await Promise.all(answers)).entries()) assert.deepEqual([answer.headers.get("X-Kotsubu-Error"), (await metadata(await bytes(answer))).width], [null, 300 + i]);
-        t.diagnostic(`${busy} ms of work before the last bytes`);
-        assert(busy < 100, `The object has worked for ${busy} ms before all bytes of a file were there.`);
     });
     if (name === "workerd") await t.test("an object that ends in the middle gets a second chance", async () => {
         // Each width is another picture, and so the first call of another one
