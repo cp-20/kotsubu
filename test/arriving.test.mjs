@@ -7,7 +7,7 @@ import { modules } from "../dist/engine/modules.mjs";
 import { MAX_INPUT_BYTES, convert, optimize } from "kotsubu";
 import sharp from "sharp";
 
-const file = Uint8Array.from({ length: 3 << 20 }, (_, i) => i * 7 % 251), opens = () => 32 << 20;
+const file = Uint8Array.from({ length: 3 << 20 }, (_, i) => i * 7 % 251), opens = (_, size) => size >= 1 << 20 ? 32 << 20 : undefined;
 /** A stream with pieces of this size, and what happened to it */
 function stream(size, { breaks = Infinity } = {}) {
     const seen = { given: 0, cancelled: undefined };
@@ -46,8 +46,9 @@ test("small files, other bytes and those that nobody can begin with come as befo
     assert(await readInput(small, { opens }) instanceof Uint8Array);
     assert.equal(await readInput(file, { opens }), file);
     let asked = 0;
-    const data = await readInput(stream(1 << 16)[0], { opens: () => { asked++; } });
-    assert.deepEqual([Buffer.from(data).equals(file), asked], [true, 1]);
+    const data = await readInput(stream(1 << 16)[0], { opens: (start, size) => { asked++; assert.equal(start.length, size); } });
+    // From 256 KiB on, and not any more after 1 MiB
+    assert.deepEqual([Buffer.from(data).equals(file), asked], [true, 13]);
 });
 
 test("everybody sees whether somebody else converts something, but not for ever", async t => {

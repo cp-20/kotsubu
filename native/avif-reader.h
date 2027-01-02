@@ -33,6 +33,8 @@ int read_avif(AvifStill *still, const uint8_t *data, uint32_t size);
 /* A still picture whose cells other threads decode, see cell_whole() in avif-cell.h */
 typedef struct {
 	AvifStill still;
+	/* What the caller wants, too: a row of cells may take so many bytes, or any number if this is 0. */
+	uint32_t most;
 	/* Somebody has to decode the cells from column `from` and row `row` on, before `to` and `end`, with this size, and in this way. */
 	int from, to, row, end, cell_w, cell_h, rough, less;
 	/* The data of a cell, and what describes it */
@@ -43,10 +45,13 @@ typedef struct {
 } JoinedStill;
 
 /* All of these return 0, or a status for which read_avif() should have a try: that one knows all files, and tells what is wrong. The file has to stay until
- * join_close(), which is necessary in any case. */
-int join_open(JoinedStill *s, const uint8_t *data, uint32_t size);
-/* Finds the data of a cell. */
+ * join_close(), which is necessary in any case. Of its `size` bytes, only `here` have to be there. If join_open() needs more, it returns 103, and can begin again later,
+ * also after join_close(). */
+int join_open(JoinedStill *s, const uint8_t *data, uint32_t here, uint32_t size);
+/* Finds the data of a cell. Without a copy, it's in the file, also if it isn't here yet. */
 int join_cell(JoinedStill *s, int row, int i);
+/* A small file could take a minute if many cells have the same data. Is that right if the file has this size? For those who have only guessed it before */
+int join_fits(const JoinedStill *s, uint32_t size);
 /* join_rows() makes the rows of the result that are possible, and returns 102 until all are done. Then the next row of cells has to come: join_take() for each of them,
  * and join_rows() again, which gets whether they are `there`. */
 int join_rows(JoinedStill *s, int there);

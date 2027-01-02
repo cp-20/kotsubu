@@ -67,6 +67,8 @@ typedef struct {
 	uint64_t taken;
 	/* Do other threads decode the cells? Then all of a row come at once. Are they there? */
 	int joined, there;
+	/* So much memory is fine for their rows, or any if this is 0. */
+	uint32_t most;
 #endif
 	PlaneRows windows[3];
 } Layer;
@@ -270,14 +272,21 @@ make_windows(Layer *l, int planes)
 			/* None of them has to stay until the next ones come. */
 			w->stride = 2 * SLACK + 2 * (p->w >> LESS(l));
 			w->rows = (NEW_ROWS(l) >> LESS(l)) + 1;
-			w->memory = malloc((size_t) w->rows * w->stride);
-			if (!w->memory)
-				return 413;
 			continue;
 		}
 		w->stride = 2 * SLACK + l->bytes * (plane ? (p->w + s->half_w) >> s->half_w : p->w);
 		/* The row above can still be necessary for colors. Rows move up less often if there is room for some more. */
 		w->rows = ((4 + MOST_NEW_ROWS + NEW_ROWS(l)) >> (plane ? s->half_h : 0)) + 1;
+	}
+#ifdef HEIC
+	uint64_t all = 0;
+	for (int plane = 0; plane < l->planes; plane++)
+		all += (uint64_t) l->windows[plane].rows * l->windows[plane].stride;
+	if (l->most && all > l->most)
+		return 415;
+#endif
+	for (int plane = 0; plane < l->planes; plane++) {
+		PlaneRows *const w = l->windows + plane;
 		w->memory = malloc((size_t) w->rows * w->stride);
 		if (!w->memory)
 			return 413;
@@ -792,11 +801,18 @@ readable(int w, int h)
 #endif
 }
 
-/* The boxes of the file, and the size of the picture */
+/* The boxes of the file, of which `here` bytes are there, and the size of the picture */
 static int
-open_file(Reader *r, const uint8_t *data, uint32_t size)
+open_file(Reader *r, const uint8_t *data, uint32_t here, uint32_t size)
 {
-	int status = avif_open(&r->file, data, size);
+	int status = avif_open(&r->file, data, here);
+#ifdef HEIC
+	if (here < size && !r->file.described)
+		return NOT_HERE;
+	r->file.size = size;
+#else
+	(void) size;
+#endif
 	if (!status)
 		status = avif_colors(&r->file, &r->colors.picture);
 	const AvifPicture *const p = &r->colors.picture;
@@ -890,7 +906,7 @@ read_avif(AvifStill *still, const uint8_t *data, uint32_t size)
 {
 	Reader r = { 0 };
 	still->pixels = NULL;
-	int status = open_file(&r, data, size);
+	int status = open_file(&r, data, size, size);
 	const int moves = !status && r.file.frames > 1, first = still->first;
 	still->first = moves;
 	if (moves && !first)
@@ -932,20 +948,21 @@ last_row(const Reader *r)
 }
 
 int
-join_open(JoinedStill *s, const uint8_t *data, uint32_t size)
+join_open(JoinedStill *s, const uint8_t *data, uint32_t here, uint32_t size)
 {
 	Reader *const r = s->reader = calloc(1, sizeof(Reader));
 	if (!r)
 		return 413;
 	Layer *const l = &r->colors;
 	const AvifPicture *const p = &l->picture;
-	int status = open_file(r, data, size);
+	int status = open_file(r, data, here, size);
 	if (status)
 		return status;
 	if (avif_is_pile(p) || (int64_t) p->cell_w * p->cell_h > MOST_CELL)
 		return 415;
 	choose_size(r, &s->still);
 	l->joined = 1;
+	l->most = s->most;
 	status = open_layers(r);
 	close_cells(l);
 	l->taken = 0;
@@ -978,14 +995,21 @@ join_cell(JoinedStill *s, int row, int i)
 	const AvifItem *const item = avif_cell(&r->file, &l->picture, row * l->picture.across + i);
 	free(s->copy);
 	s->copy = NULL;
+	s->size = 0;
 	const int status = item ? avif_data(&r->file, item, &s->data, &s->size, &s->copy) : 422;
-	if (status)
+	if (status && !(status == NOT_HERE && s->size))
 		return status;
 	l->taken += s->size;
 	s->size = layers_size(item, s->size);
 	s->sets = item->config.data + item->config.at;
 	s->sets_size = item->config.end - item->config.at;
-	return l->taken > (1 << 20) + 4 * (uint64_t) r->file.size ? 413 : 0;
+	return join_fits(s, r->file.size) ? 0 : 413;
+}
+
+int
+join_fits(const JoinedStill *s, uint32_t size)
+{
+	return s->reader->colors.taken <= (1 << 20) + 4 * (uint64_t) size;
 }
 
 int
@@ -1032,7 +1056,7 @@ open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size, uint32_t most)
 	Reader *const r = m->reader = calloc(1, sizeof(Reader));
 	if (!r)
 		return 413;
-	const int status = open_file(r, data, size);
+	const int status = open_file(r, data, size, size);
 	if (status)
 		return status;
 	const AvifFile *const f = &r->file;

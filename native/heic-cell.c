@@ -116,13 +116,19 @@ find_planes(WholeCell *c, int w, int h, int less)
 	return at;
 }
 
-WholeCell *
-cell_whole(const uint8_t *data, uint32_t size, Choice choice, int w, int h, int rough, int less)
+int
+cell_whole(WholeCell **whole, const uint8_t *data, uint32_t size, Choice choice, int w, int h, int rough, int less)
 {
 	Cell cell = { 0 };
 	WholeCell *c = NULL;
-	/* No sample needs more than 2 bytes. */
-	if ((int64_t) w * h <= MOST_CELL && !cell_open(&cell, data, size, choice, w, h, rough) && (c = malloc(sizeof(*c) + 6 * ((w >> less) + 8) * ((h >> less) + 1)))) {
+	int status = (int64_t) w * h > MOST_CELL ? 415 : cell_open(&cell, data, size, choice, w, h, rough);
+	if (!status) {
+		WholeCell about = { .shown = *cell.shown };
+		c = malloc(find_planes(&about, w, h, less));
+		if (!c)
+			status = 413;
+	}
+	if (c) {
 		c->shown = *cell.shown;
 		c->size = find_planes(c, w, h, less);
 	}
@@ -143,5 +149,6 @@ cell_whole(const uint8_t *data, uint32_t size, Choice choice, int w, int h, int 
 		c->shown.end = h;
 	}
 	cell_close(&cell);
-	return c;
+	*whole = c;
+	return status;
 }

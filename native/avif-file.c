@@ -957,6 +957,8 @@ avif_open(AvifFile *f, const uint8_t *data, uint32_t size)
 		if (b.name == META)
 			meta = b.in;
 	(void) movie;
+	f->described = meta.data && c.at < size;
+	f->here = size;
 #else
 	const uint32_t brand = number(&b.in, 4);
 	int still = brand == AVIF, moving = brand == AVIS;
@@ -1004,6 +1006,7 @@ avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_
 	const uint8_t *const from = method ? f->data + f->stored.at : f->data;
 	const uint32_t room = method ? f->stored.end - f->stored.at : f->size;
 	uint32_t all = 0;
+	int later = 0;
 	*copy = NULL;
 	if (method > 1 || (method && !f->stored.data))
 		return 422;
@@ -1015,6 +1018,9 @@ avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_
 			const uint64_t offset = number(&c, f->offset_bytes), length = number(&c, f->length_bytes);
 			if (base > room || offset > room - base || length > room - base - offset || length > INT32_MAX - done)
 				return 422;
+#ifdef HEIC
+			later |= !method && base + offset + length > f->here;
+#endif
 			if (!pass)
 				*data = from + base + offset;
 			else
@@ -1026,13 +1032,15 @@ avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_
 			return 422;
 		if (count == 1 || pass)
 			break;
+		if (later)
+			return NOT_HERE;
 		*copy = malloc(all);
 		if (!*copy)
 			return 413;
 		*data = *copy;
 	}
 	*size = all;
-	return 0;
+	return later ? NOT_HERE : 0;
 }
 
 const AvifItem *

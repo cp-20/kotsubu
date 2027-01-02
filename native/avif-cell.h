@@ -34,8 +34,8 @@ typedef struct WholeCell {
 } WholeCell;
 /* A cell has at most this many pixels then. */
 enum { MOST_CELL = 1 << 22 };
-/* Returns NULL if it can't be decoded, or if there isn't enough memory. */
-WholeCell *cell_whole(const uint8_t *data, uint32_t size, Choice choice, int w, int h, int rough, int less);
+/* Returns 0, or a status and *whole is NULL. */
+int cell_whole(WholeCell **whole, const uint8_t *data, uint32_t size, Choice choice, int w, int h, int rough, int less);
 /* Says where the planes are in this copy of it, and how long it has to be for a cell of this size. */
 uint32_t find_planes(WholeCell *c, int w, int h, int less);
 #else

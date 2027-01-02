@@ -985,7 +985,9 @@ that needs less of it. This takes longer, and WebP files can become larger. It
 mostly happens to large images that are hard to compress. If the memory isn't enough
 for that either, `convert` reports `LIMIT_EXCEEDED`.
 
-A conversion starts when all bytes of a stream are there, and the result is
-complete when you get it. While a stream is slow, other requests can use the
-same instance. For publicly reachable endpoints, set a request size policy, protect
+A conversion starts when all bytes of a stream are there. HEIC photos of phones
+begin earlier if they have at least 256 KiB: each of
+their cells becomes pixels as soon as it's there, so only a few ms of work are left after
+the last byte. The result is always complete when you get it, and has the same bytes.
+While a stream is slow, other requests can go on with another instance. For publicly reachable endpoints, set a request size policy, protect
 the origin, limit concurrency and cache repeated results.

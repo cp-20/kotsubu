@@ -2,8 +2,8 @@
 // one has come. Then nobody needs to have all of the file in memory, either.
 import { KotsubuError } from "../errors.mjs";
 
-/** From this size on, it pays to begin before everything is here. Nobody waits long for less. */
-export const LARGE = 1 << 20;
+/** From this size on, it can pay to begin before everything is here. That depends on the format, and from LARGE on, nobody is asked again. */
+export const LEAST = 256 << 10, LARGE = 1 << 20;
 /** So many bytes come at once from a reader that fills a buffer. */
 export const PIECE = 64 << 10;
 

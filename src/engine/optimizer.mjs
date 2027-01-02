@@ -9,8 +9,9 @@ import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { measureMovie, nativeFrame, nativeMovie } from "./sequence.mjs";
 import { upTo } from "./frame.mjs";
-import { Arriving, LARGE, follow } from "./arriving.mjs";
+import { Arriving, LARGE, LEAST, follow } from "./arriving.mjs";
 import { several } from "./input.mjs";
+import { inParts } from "./share.mjs";
 import { steps } from "./steps.mjs";
 
 // With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
@@ -39,7 +40,11 @@ export function createOptimizer(m, writes, share) {
         } else if (kind === "heic") {
             // Other threads can help if this is one of several.
             const shared = p.careful ? undefined : await share?.(bytes, p, (heic, at) => run(["core"], ({ core }) => still(core, heic, at, p)));
-            output = shared ?? await run(["core", "heic"], ({ core, heic }) => readAvif(core, heic, bytes, p));
+            output = shared ?? await run(["core", "heic"], ({ core, heic }) => {
+                const got = bytes.length >= LEAST && !p.careful && inParts(heic, bytes, p);
+                if (!got) return readAvif(core, heic, bytes, p);
+                try { return got.make(core, p); } finally { got.end(); }
+            });
         } else if (p.part && !p.part.still) {
             output = await run(["core"], ({ core }) => nativeFrame(core, bytes, kind, p, p.part.index));
         } else {
@@ -111,9 +116,14 @@ export function createOptimizer(m, writes, share) {
 
     // A source that is still coming, or nothing if only all of its bytes together are enough
     async function arriving(source, kind, p) {
-        const { needs, start, alone } = steps[kind], { size } = source, other = { again: new Uint8Array(0) }, output = await m.hold(needs(p), (found, moves) => {
-            const machine = start(found, p, source);
-            return machine ? follow(source, machine, moves) : other;
+        const { needs, start, alone } = steps[kind], { size } = source, other = { again: new Uint8Array(0) }, output = await m.hold(needs(p), async (found, moves) => {
+            const machine = start(found, p, source), got = machine ? await follow(source, machine, moves) : other;
+            if (!got.make) return got;
+            try {
+                return await attempt((use, p) => use(["core"], ({ core }) => got.make(core, p)), p);
+            } finally {
+                got.end();
+            }
         // A file that can't be here as a whole has no other way.
         }, { size, alone, others: several(), waits: size > (source.waits ? SURE_BYTES : MAX_INPUT_BYTES) }) ?? other;
         return output.again ? output : attempt((use, p) => written(use, output, p), p);
@@ -171,6 +181,6 @@ export function createOptimizer(m, writes, share) {
         return files.length ? files.reduce(choose) : result;
     }
     /** How many bytes such a file can have if its start is enough to begin with it, and otherwise nothing. Everything else compares the result with the source, which has to be there then. */
-    run.begins = (kind, p, operation) => operation === "convert" && steps[kind]?.fits(p) ? steps[kind].most ?? MAX_INPUT_BYTES : undefined;
+    run.begins = (kind, p, operation, size) => operation === "convert" && size >= steps[kind]?.least && steps[kind].fits(p) ? steps[kind].most ?? MAX_INPUT_BYTES : undefined;
     return run;
 }

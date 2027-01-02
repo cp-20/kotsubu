@@ -496,6 +496,9 @@ H.265 (HEVC) that don't refer to others. Nothing about it is proven.
   turned or cropped, and damages all of that. This runs for each change, with sanitizers.
 - [Whole conversions](../native/test/readers/heif.mjs) have to show the samples that FFmpeg decodes. Where pixels share their colors, these change smoothly, as in AVIF files. libheif
   repeats them instead, so edges between strong colors can look different there.
+- The same test reads grids in two more ways: cell by cell, as [several threads](api.md#threads) do, and with only the first bytes of the file, as if the rest were still coming. The pictures
+  have to be the same, and so do the errors.
+- We sent 342 public HEIC files as streams with pieces of random sizes, also cut and damaged: 1,320 conversions gave the same files and errors as with all bytes at once.
 - Before the first release, we compared it with two other decoders, libde265 and the one of FFmpeg: 5,680 pictures in public HEIC files, 567 random
   streams from x265, and those for testing decoders of H.265, as far as they don't refer to other pictures. All samples are the same, except where our decoder
   refuses a picture or the two others don't agree.

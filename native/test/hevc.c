@@ -417,6 +417,8 @@ typedef struct {
 	int turned, mirrored, cut;
 	/* If it isn't NULL, every second column of a grid has this one. */
 	const Stream *other;
+	/* Does each cell have data of its own, as in photos? */
+	int spread;
 } Kind;
 
 static void
@@ -596,7 +598,7 @@ make_file(const Kind *k)
 		const Stream *const a = m && i == items ? m : cell_of_other(k, i) ? k->other : s;
 		if (i == top && k->kind)
 			continue;
-		if (i == 1 || a == m || k->other)
+		if (i == 1 || a == m || k->other || k->spread)
 			add(&f, a->data + a->sets, a->size - a->sets);
 		put_four(f.data + places[i - 1], f.size - (a->size - a->sets));
 	}
@@ -615,8 +617,8 @@ read_file(AvifStill *still, const File *f, int w, int h, int place)
 	return status;
 }
 
-/* How many files others could decode */
-static int joined;
+/* How many files others could decode, and how many of these could begin before all of their bytes were there */
+static int joined, later;
 
 /* The same picture, if every cell of it goes through a piece of memory, as between threads. Other files are fine, too. */
 static void
@@ -624,7 +626,22 @@ check_joined(const File *f, int number, int status, const AvifStill *still, int 
 {
 	uint8_t *const data = memcpy(malloc(f->size ? f->size : 1), f->data, f->size);
 	JoinedStill s = { .still = { .bound_w = w, .bound_h = h, .kernel = KERNEL_LANCZOS, .place_x = place, .place_y = place } };
-	int got = join_open(&s, data, f->size);
+	/* As if the file were still coming, or all at once. Nobody knows the size then, only that it isn't larger than this. */
+	const uint32_t guess = f->size + some(3) * 1000;
+	uint32_t here = !f->size || some(2) ? f->size : 1 + some(f->size), opened = 0;
+	uint8_t *part = memcpy(malloc(here ? here : 1), data, here);
+	int got = join_open(&s, part, here, here < f->size ? guess : f->size);
+	while (got == 103 && here < f->size) {
+		join_close(&s);
+		free(part);
+		here += 1 + some(f->size - here);
+		part = memcpy(malloc(here), data, here);
+		s.still = (AvifStill) { .bound_w = w, .bound_h = h, .kernel = KERNEL_LANCZOS, .place_x = place, .place_y = place };
+		got = join_open(&s, part, here, guess);
+	}
+	opened = here;
+	const int early = !got && here < f->size;
+	later += early;
 	if (!got)
 		got = join_rows(&s, 0);
 	for (int row = s.row; got == 102; row++) {
@@ -632,24 +649,31 @@ check_joined(const File *f, int number, int status, const AvifStill *still, int 
 			fail("file %d: no row %d of cells", number, row);
 		for (int i = s.from; i < s.to && got == 102; i++) {
 			WholeCell *c = NULL, *copy = NULL;
-			const int bad = row < s.end ? join_cell(&s, row, i) : 422;
+			int bad = row < s.end ? join_cell(&s, row, i) : 422;
+			const uint64_t at = s.copy ? 0 : s.data - part;
 			if (!bad)
-				c = cell_whole(s.data, s.size, (Choice) { s.sets, s.sets_size, NULL }, s.cell_w, s.cell_h, s.rough, s.less);
+				bad = at + s.size > f->size ? 422 : cell_whole(&c, s.copy ? s.copy : data + at, s.size, (Choice) { s.sets, s.sets_size, NULL }, s.cell_w, s.cell_h, s.rough, s.less);
 			if (c)
 				copy = memcpy(malloc(c->size), c, c->size);
-			got = !c ? 422 : join_take(&s, i, copy, c->size) ? 422 : 102;
+			got = bad ? bad : join_take(&s, i, copy, c->size) ? 422 : 102;
 			free(c);
 			free(copy);
 		}
 		if (got == 102)
 			got = join_rows(&s, 1);
 	}
+	if (!got && opened < f->size && !join_fits(&s, f->size))
+		got = 413;
+	/* Whoever has begun early can't go back. */
+	if (early && got && got != status)
+		fail("file %d: status %d from single cells, not %d", number, got, status);
 	const AvifStill *const a = &s.still;
 	joined += !got;
 	if (!got && (status || a->width != still->width || a->height != still->height || a->source_w != still->source_w || a->source_h != still->source_h ||
 		memcmp(a->pixels, still->pixels, (size_t) 4 * a->width * a->height) || memcmp(a->colors.numbers, still->colors.numbers, 2) || a->colors.size != still->colors.size))
 		fail("file %d: another picture from single cells, status %d", number, status);
 	join_close(&s);
+	free(part);
 	free(data);
 }
 
@@ -699,6 +723,9 @@ some_kind(void)
 	k.turned = some(3) ? 0 : some(4);
 	k.mirrored = some(3) ? 0 : 1 + some(2);
 	k.cut = !some(4);
+	k.spread = some(2);
+	if (k.picture >= streams + count - 2 && some(2))
+		k.other = streams + count - 1 - (k.picture == streams + count - 1);
 	/* A mask needs the same shape, or nearly. */
 	if (!some(4))
 		k.mask = &streams[some(count)];
@@ -826,7 +853,7 @@ main(int argc, char **argv)
 		free(still.pixels);
 		free(f.data);
 	}
-	printf("%d streams. %d of %d damaged ones still have pictures, and %d of %d damaged files. %d of %d other files are read. %d of all could come from several threads. The slowest one took %.0f ms.\n",
-		count, pictures, n, files, n - whole, read, whole, joined, slowest);
+	printf("%d streams. %d of %d damaged ones still have pictures, and %d of %d damaged files. %d of %d other files are read. %d of all could come from several threads, %d of them from their first bytes on. The slowest one took %.0f ms.\n",
+		count, pictures, n, files, n - whole, read, whole, joined, later, slowest);
 	return finish();
 }

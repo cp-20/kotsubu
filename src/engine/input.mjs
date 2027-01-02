@@ -1,5 +1,5 @@
 import { MAX_INPUT_BYTES, SURE_BYTES, KotsubuError } from "../errors.mjs";
-import { Arriving, LARGE, PIECE } from "./arriving.mjs";
+import { Arriving, LARGE, LEAST, PIECE } from "./arriving.mjs";
 
 // A different realm has its own constructors. The built-in getters still
 // recognize its bytes, and distinguish ArrayBuffer from shared memory.
@@ -93,8 +93,8 @@ export function several() {
     return now.size > 1;
 }
 
-/** All bytes of a stream, of which the first `used` are in `bytes` already. If it's a large one, `opens` gets its start, and says how many bytes may come if
-    somebody can begin with that, and otherwise nothing. */
+/** All bytes of a stream, of which the first `used` are in `bytes` already. If it's a large one, `opens` gets its start and how many bytes are
+    sure or promised, and says how many may come if somebody can begin with that, and otherwise nothing. */
 async function collect(reader, direct, bytes, used, { size = 0, turn, most, opens }) {
     // More than somebody has said, or more than is sure
     const limit = size > 0 && size < SURE_BYTES ? size + 1 : SURE_BYTES;
@@ -121,13 +121,14 @@ async function collect(reader, direct, bytes, used, { size = 0, turn, most, open
     try {
         if (size > SURE_BYTES && !opens) await large();
         for (;;) {
-            if (opens && used && (used >= LARGE || size >= LARGE)) {
-                const all = opens(bytes.subarray(0, used));
+            const sure = Math.max(used, size);
+            if (opens && used && sure >= LEAST) {
+                const all = opens(bytes.subarray(0, used), sure);
                 if (all) {
                     goes = true;
                     return new Arriving(reader, direct, bytes.subarray(0, used), { size, turn, most: all }, { more, collect, checkLength });
                 }
-                opens = undefined;
+                if (sure >= LARGE) opens = undefined;
                 if (size > SURE_BYTES) await large();
             }
             if (used >= limit && turn) await wait();
@@ -179,7 +180,7 @@ async function collect(reader, direct, bytes, used, { size = 0, turn, most, open
 export function readInput(input, told) {
     if (input instanceof Arriving) return input;
     if (isBytes(input)) {
-        checkLength(input.byteLength, input.byteLength > MAX_INPUT_BYTES && told?.opens?.(input) || undefined);
+        checkLength(input.byteLength, input.byteLength > MAX_INPUT_BYTES && told?.opens?.(input, input.byteLength) || undefined);
         return input;
     }
     // Streams can come from another realm or from another implementation.

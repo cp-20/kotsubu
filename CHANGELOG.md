@@ -44,6 +44,22 @@ These are medians of 12 photos on an Intel Core i9-10980XE.
 - `threads()` also works if Node.js runs with `--input-type`, and its threads don't load what `--import` names any more.
 - HEIC files that mix cells with different settings could have a few wrong pixels where two cells meet. None of 330 public HEIC files has such a place.
 
+### HEIC photos are converted while they come
+
+**While a photo of an iPhone is still on its way, `convert` already works on the part that is there.** Such a photo consists of 48 cells, and each one becomes pixels as soon as it has arrived.
+Only a few ms of work are left after the last byte. This needs a stream with at least 256 KiB, such as the body of a request or of `fetch()`. Results have the same bytes as before.
+
+| A photo with 12 megapixels, sent with 100 Mbit/s | After the last byte, before | Now |
+| --- | ---: | ---: |
+| WebP with 360 pixels | 110 ms | 7.1 ms |
+| AVIF with 1000 pixels | 165 ms | 34 ms |
+
+These are times on an AMD EPYC 9V74.
+
+- **A visitor who uploads a photo waits less:** in workerd, with 3.9 MB that came with 9 MB/s, the picture was there after 0.51 s, and not after 0.73.
+- **It needs less memory,** because the bytes of a cell go as soon as it is decoded. For a photo with 3.9 MB and a result with 360 pixels, the module had 64 pages of 64 KiB, and not 91. With 48 megapixels and 8.7 MB, it was 91, and not 170.
+  That is also so if you give `convert` all bytes at once.
+
 ## 0.18.0
 
 ### Pictures in Astro and Next.js

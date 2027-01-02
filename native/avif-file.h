@@ -108,6 +108,9 @@ typedef struct {
 #ifdef HEIC
 	/* Some items only turn or cut another one. This is the one with the pixels. */
 	AvifItem *shown;
+	/* Does something follow on the boxes that describe all items? Then all of these are here. After avif_open(), `size` can be larger than `here`: the rest comes later. */
+	int described;
+	uint32_t here;
 #endif
 
 	/* Of an animation, or 0. These have no items. The number of repetitions is 0 for endless ones. */
@@ -152,7 +155,10 @@ int avif_part(const AvifFile *f, const AvifPicture *p, uint32_t i, AvifFile *par
 #endif
 /* A cell, or NULL if it's missing */
 const AvifItem *avif_cell(const AvifFile *f, const AvifPicture *p, uint32_t i);
-/* Its data. If it's in several pieces, *copy has all of them, and otherwise it's NULL. Returns 0, 413 or 422. */
+/* A status, only for HEIC files: these bytes of the file come later. */
+#define NOT_HERE 103
+/* Its data. If it's in several pieces, *copy has all of them, and otherwise it's NULL. Returns 0, 413, 422 or NOT_HERE. Then *data and *size still say where it will be, if
+ * it's in one piece. */
 int avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_t *size, uint8_t **copy);
 
 /* For animations: *frame starts with zeros, and then it's the next one with each call. Returns 0 or 422. */
