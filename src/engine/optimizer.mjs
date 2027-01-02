@@ -1,5 +1,5 @@
 import { SURE_BYTES } from "../errors.mjs";
-import { CLEAN, DRAW, belowAvif, convert, convertSvg, repack } from "./core.mjs";
+import { CLEAN, DRAW, belowAvif, convert, convertLarge, convertSvg, repack } from "./core.mjs";
 import { readAvif, writeAvif } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { choices, optionIn, room } from "./options.mjs";
@@ -9,7 +9,7 @@ import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { measureMovie, nativeFrame, nativeMovie } from "./sequence.mjs";
 import { upTo } from "./frame.mjs";
-import { Arriving, follow } from "./arriving.mjs";
+import { Arriving, LARGE, follow } from "./arriving.mjs";
 import { steps } from "./steps.mjs";
 
 // With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
@@ -42,7 +42,7 @@ export function createOptimizer(m, writes) {
         } else {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
-            output = await run(["core"], ({ core }) => convert(core, file, kind, p));
+            output = await run(["core"], ({ core }) => (kind === "jpeg" && file.length >= LARGE && !p.careful && convertLarge(core, file, p)) || convert(core, file, kind, p));
             if (output.status === 409 && movie)
                 output = await run(["core", "avif"], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
@@ -108,10 +108,10 @@ export function createOptimizer(m, writes) {
 
     // A source that is still coming, or nothing if only all of its bytes together are enough
     async function arriving(source, kind, p) {
-        const { needs, start } = steps[kind], output = await m.hold(needs(p), found => {
+        const { needs, start } = steps[kind], other = { again: new Uint8Array(0) }, output = await m.hold(needs(p), (found, moves) => {
             const machine = start(found, p, source);
-            return machine ? follow(source, machine) : { again: new Uint8Array(0) };
-        });
+            return machine ? follow(source, machine, moves) : other;
+        }, source.size) ?? other;
         return output.again ? output : attempt((use, p) => written(use, output, p), p);
     }
 

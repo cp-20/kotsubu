@@ -27,8 +27,8 @@ const { some, one, between, often } = random, kinds = { whole: 0, again: 0, erro
 
 // Places where a piece ends right in front of, inside of or behind something special
 const edges = data => { const all = []; for (let i = 0; i < data.length; i++) if (data[i] === 0xff) all.push(i, i + 1, i + 2); return all; };
-function pieces(data) {
-    const way = some(5), ends = way === 0 ? edges(data) : [], out = [];
+function pieces(data, small) {
+    const way = small ? 2 : some(5), ends = way === 0 ? edges(data) : [], out = [];
     for (let at = 0; at < data.length;) {
         let n = way === 1 ? 1 + some(3) : way === 2 ? 1 + some(300) : way === 3 ? between(200, 5000) : 1 + some(20000);
         if (way === 0) { const k = ends.find(end => end > at); ends.splice(0, ends.indexOf(k)); n = Math.min(k ? k - at : data.length, often(20) ? 70000 : Infinity) || 1; }
@@ -41,8 +41,8 @@ function pieces(data) {
 const same = (a, b) => { assert.equal(a.status ?? 0, b.status ?? 0); if (!a.status) assert.deepEqual({ ...a, data: Buffer.from(a.data).toString("base64") }, { ...b, data: Buffer.from(b.data).toString("base64") }); else assert.equal(!!a.half, !!b.half); };
 
 /** Everything comes, unless it breaks off in the middle. */
-function comes(data, p, told) {
-    const list = pieces(data), machine = convertComing(v, { size: told ? data.length : 0, head: list[0] ?? data }, p);
+function comes(data, p, told, small) {
+    const list = pieces(data, small), machine = convertComing(v, { size: told ? data.length : 0, head: list[0] ?? data }, p);
     if (!machine) return { again: new Uint8Array(0) };
     let given = 0;
     try {
@@ -57,12 +57,12 @@ function comes(data, p, told) {
     } finally { machine.end(); }
 }
 
-function check(data, name) {
+function check(data, name, small) {
     const quality = between(1, 100), p = { width: some(4) ? between(1, 200) : 0, height: some(4) ? 0 : between(1, 200), format: one(["webp", "webp", "jpeg", "png", "avif"]), quality, ways: one([0, 1 << 4, 1 << 6]) };
     if (p.width && p.height && some(2)) p.place = [some(65537), some(65537)];
     report = [];
     try {
-        const right = convert(v, data, "jpeg", p), found = comes(data, p, often(50));
+        const right = convert(v, data, "jpeg", p), found = comes(data, p, often(50), small);
         assert.deepEqual(report, []);
         if (!found) return;
         kinds[found.again ? "again" : found.status ? "errors" : "whole"]++;
@@ -86,6 +86,8 @@ for (let i = 0; i < +count; i++) {
     check(more, `file ${i}`);
     for (let k = some(4); k; k--) check(changed(more), `file ${i} with changes`);
     if (some(2)) check(more.subarray(0, between(3, more.length)), `file ${i} that ends early`);
+    // Something wrong behind the picture. A height only counts right behind the scan, where the first of these isn't.
+    if (!some(4)) { const end = more.lastIndexOf(Buffer.from([0xff, 0xd9])); check(bytes(more.subarray(0, end), segment(0xfe, random.noise(between(0, 3000))), segment(0xdc, [some(2), some(256)]), segment(0xfe, random.noise(some(2000))), one([segment(0xc5, [1]), more.subarray(end)])), `file ${i} with something wrong behind it`, true); }
     // Something behind the picture, and another height behind the scan
     if (!some(4)) check(Buffer.concat([more, Buffer.alloc(some(3000), some(256))]), `file ${i} with more behind it`);
     if (!some(4)) { const end = more.lastIndexOf(Buffer.from([0xff, 0xd9])); check(Buffer.concat([changed(more.subarray(0, end)), segment(0xdc, [some(2), some(256)]), more.subarray(end)]), `file ${i} with a height behind it`); }

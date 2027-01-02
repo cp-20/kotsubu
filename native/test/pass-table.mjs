@@ -10,6 +10,7 @@ export const NEVER = new Map([
     ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
     ["webp-animation.c draw_rows copy", "Only the first frame of an animated WebP file inside of an SVG file. SVG files don't come here. test/svg.test.mjs converts one."],
     ["jpeg-repack.c choose_scans", "The scans are chosen with about 4,096 blocks or a single row, whose symbols always fit into the memory for all of them. This is only to be safe."],
+    ["jpeg-reader.c jpeg_reader_move copy", "Only files that come in pieces make room for more. native/test/coming.mjs reads some."],
     ["marks.c find_squares copy 3", "A lossy animation has no marks if there is no memory for a copy of its last picture. The C test for hidden squares does without them."],
 ]);
 

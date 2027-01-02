@@ -1,5 +1,5 @@
 import { MAX_INPUT_BYTES, SURE_BYTES, KotsubuError } from "../errors.mjs";
-import { Arriving, PIECE } from "./arriving.mjs";
+import { Arriving, LARGE, PIECE } from "./arriving.mjs";
 
 // A different realm has its own constructors. The built-in getters still
 // recognize its bytes, and distinguish ArrayBuffer from shared memory.
@@ -61,9 +61,6 @@ function open(stream) {
     return reader;
 }
 
-// From this size on, it pays to begin before everything is here. Nobody waits long for less.
-const LARGE = 1 << 20;
-
 /** The next bytes of a stream, or nothing at its end. `own` is a buffer for a reader that fills one. Its place in there says how many bytes it has already. */
 async function more(reader, own, used) {
     if (own) {
@@ -111,7 +108,7 @@ async function collect(reader, direct, bytes, used, { size, turn, most, opens })
             if (opens && used && (used >= LARGE || size >= LARGE)) {
                 if (opens(bytes.subarray(0, used))) {
                     goes = true;
-                    return new Arriving(reader, direct, bytes.subarray(0, used), size, { more, collect, checkLength });
+                    return new Arriving(reader, direct, bytes.subarray(0, used), { size, turn }, { more, collect, checkLength });
                 }
                 opens = undefined;
                 if (size > SURE_BYTES) await large();
@@ -163,6 +160,7 @@ async function collect(reader, direct, bytes, used, { size, turn, most, opens })
 // more than SURE_BYTES are in memory, and the rest stays where it is until its promise is fulfilled. With `opens`, the result can be an
 // Arriving. Without it, a stream with more than `most` bytes is an error.
 export function readInput(input, told) {
+    if (input instanceof Arriving) return input;
     if (isBytes(input)) {
         checkLength(input.byteLength);
         return input;

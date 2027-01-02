@@ -10,9 +10,9 @@ const PATIENCE = 10_000;
  * `work` with the bytes of a body. Conversions come one after another, but bodies come all at once, and 30 photos of phones have 120 MB. So files that are read or
  * converted have at most `most` bytes together, by what they say, and the others wait before anybody reads them. Who doesn't say a size counts as 8 MiB.
  * One file above 8 MiB can need most of the 128 MB that Cloudflare gives, so only one of them is there at a time, next to the others. So is one that is
- * larger than it says.
+ * larger than it says. With `opens`, `work` can also get an Arriving, see readInput().
  */
-export function inLine(work, most = 2 * SURE_BYTES) {
+export function inLine(work, most = 2 * SURE_BYTES, opens) {
     const waiting = [], line = [];
     let busy = false, room = most, timer;
     const turn = () => new Promise(ready => { waiting.push(ready); next(); });
@@ -33,11 +33,11 @@ export function inLine(work, most = 2 * SURE_BYTES) {
         let mine = false, bytes;
         if (needs) await new Promise(ready => { line.push({ size: needs, ready }); move(); });
         try {
-            bytes = await readInput(body, { size, turn: () => { mine = true; return turn(); } });
+            bytes = await readInput(body, { size, opens, turn: () => { mine = true; return turn(); } });
             return await work(bytes, options);
         } finally {
             // Gone at once, and not when the garbage collector finds it: the next one comes right now. Bytes that came without a stream belong to somebody else.
-            if (body.getReader) bytes?.buffer.transfer(0);
+            if (body.getReader) bytes?.drop ? bytes.drop() : bytes?.buffer.transfer(0);
             if (mine) {
                 busy = false;
                 next();

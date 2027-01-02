@@ -11,12 +11,19 @@ const afterLarge = 48 << 20;
 // next to them.
 const besides = 16 << 20;
 
+// So many sources can be read at the same time while they come. An instance for one of them needs about 4 MiB, so next to another one, this only saves memory for
+// files with more than so many bytes. All others wait for all of their bytes as before. What hasn't moved for so many ms doesn't count any more.
+const MOST_HELD = 4, HELD_BYTES = 8 << 20, WORTH_BYTES = 5 << 20, PATIENCE = 10_000;
+
 // A Worker request that reaches its CPU limit ends at once, usually inside a
 // codec. No exception handler runs, and the isolate serves the next request
 // with the same instances. So `running` tells whether a codec has returned.
 // If it has not, its memory is in an unknown state, as after a trap.
 export function modules(factories) {
     let active = {}, running = false;
+    // Instances that somebody holds, and those that somebody has held: sources often come together, and a new one each time would leave its memory to the garbage collector.
+    const held = new Set(), spare = [];
+    let lastHeld = 0;
 
     function reset() {
         active = {};
@@ -48,6 +55,7 @@ export function modules(factories) {
         async use(names, work, refused, again = {}) {
             const found = {};
             let returned = false;
+            if (spare.length && Date.now() - lastHeld > PATIENCE) spare.length = 0;
             // In Workers, a factory makes an instance at once, so no request waits
             // for another one that might hit its CPU limit. In Node.js, all wait
             // while a module compiles. A promise only tells when to ask again,
@@ -88,25 +96,40 @@ export function modules(factories) {
             }
         },
         // Lend instances to somebody who waits for something while they work, such as the rest of a source. Nobody else gets them until then. If that
-        // never happens, because a request has ended, they just go.
-        async hold(names, work) {
-            const found = {};
-            do {
-                if (running) reset();
-                for (const name of names) if (!active[name]) {
-                    const made = factories[name]();
-                    if (made instanceof Promise) await made;
-                    else active[name] = made;
+        // never happens, because a request has ended, they just go. There are only a few at a time, and nothing for all others. `work` also gets a function
+        // that it has to call when something has come. `size` is what the source has, or 0.
+        async hold(names, work, size) {
+            const now = Date.now(), one = { moved: now }, found = {};
+            for (const other of held) if (other.moved < now - PATIENCE) held.delete(other);
+            if (held.size >= (size > WORTH_BYTES ? MOST_HELD : 1)) return;
+            held.add(one);
+            try {
+                for (const name of names) {
+                    if (running) reset();
+                    const other = spare.findIndex(([of]) => of === name);
+                    // One that has become large stays for a source that needs it.
+                    if (active[name] && small(name, active[name], HELD_BYTES)) {
+                        found[name] = active[name];
+                        delete active[name];
+                    }
+                    else if (other >= 0) found[name] = spare.splice(other, 1)[0][1];
+                    else while (!found[name]) {
+                        const made = factories[name]();
+                        if (made instanceof Promise) await made;
+                        else found[name] = made;
+                    }
                 }
-            } while (running || names.some(name => !active[name]));
-            for (const name of names) {
-                found[name] = active[name];
-                delete active[name];
+                const value = await work(found, () => { one.moved = Date.now(); });
+                lastHeld = Date.now();
+                // There can be another one meanwhile.
+                for (const name of names) if (small(name, found[name], HELD_BYTES)) {
+                    if (!active[name]) active[name] = found[name];
+                    else if (spare.length < MOST_HELD) spare.push([name, found[name]]);
+                }
+                return value;
+            } finally {
+                held.delete(one);
             }
-            const value = await work(found);
-            // There can be another one meanwhile.
-            for (const name of names) if (!active[name] && small(name, found[name])) active[name] = found[name];
-            return value;
         },
         // `used` is an instance that once had too little memory. It doesn't stay.
         done(used, large) {

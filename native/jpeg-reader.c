@@ -2904,6 +2904,17 @@ typedef struct {
 #define LANES_IN(r, i, p) ((r)->lane_memory[i] != NULL && (r)->lane_size[i] >= LANES_NEED(i) && \
 	within((r)->lane_memory[i], (uint8_t *) (p), (r)->lane_memory[i] + ((r)->lane_size[i] - LANES_NEED(i))))
 
+/* How many bytes of the file follow this place. For a source that is still coming, this is what somebody has said, or a number that is usual for a photo. */
+static size_t
+bytes_left(const JpegReader *r, const Image *img, size_t at)
+{
+	const size_t here = img->len - at;
+	if (!img->more)
+		return here;
+	const size_t behind = img->gone + at, all = img->told > behind ? img->told - behind : (size_t) r->w * (size_t) r->h / 4;
+	return all > here ? all : here;
+}
+
 /* Prepare them for a scan that has just begun. Returns 0 if they have no memory. Proof: separate */
 static int
 lanes_begin(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
@@ -2926,13 +2937,24 @@ PROMISE(
 	lane_codes = s->codes;
 	SAYS_UNSURE();
 	lanes_tables(s, scale);
-	lanes_start(s->pos, img->len, s->across * s->down * s->parts);
+	/* This is also a first guess at how long the blocks are. */
+	lanes_start(s->pos, s->pos + bytes_left(r, img, s->pos), s->across * s->down * s->parts);
 	*a = (LanePlace) { .behind = !!s->interval };
 	return 1;
 }
 
+/* Whether they should have more bytes of a source that is still coming. They would take a few at a time, too, but that is slow. */
+#ifndef LANES_WAIT
+#define LANES_WAIT (DATA_ROOM + DATA_ROOM / 4)
+#endif
+INLINE int
+lanes_wait(const Image *img)
+{
+	return img->more && img->len - lanes.pos < LANES_WAIT;
+}
+
 /* Take over what the lanes have found, up to the end of a row. Returns 0 where
- * the usual way has to go on. */
+ * the usual way has to go on, or where they wait. Then this can go on in the middle of the row. */
 static int
 lane_row(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(
@@ -2951,6 +2973,10 @@ PROMISE(
 	)
 	{
 		if (a->span >= lanes.spans) {
+			if (lanes_wait(img)) {
+				a->bit = lanes.start;
+				return 0;
+			}
 			/* Data like noise takes longer this way. */
 			const uint32_t all = s->lane_loss < lane_limits.loss ? lanes_next(img->src, img->len) : 0;
 			if (!all) {
@@ -3010,16 +3036,6 @@ last_row(const JpegReader *r, const Scan *s)
 	lanes.values: whole(lane_slots)
 #define LANES_WITH(s, img, a, always) always(LANES_STATE(a, img)) always(SCAN_PLACE(s)) PARTS_FIT(s, always)
 
-/* Whether they should have more bytes of a source that is still coming. They would take a few at a time, too, but that is slow. */
-#ifndef LANES_WAIT
-#define LANES_WAIT (DATA_ROOM + DATA_ROOM / 4)
-#endif
-INLINE int
-lanes_wait(const Image *img)
-{
-	return img->more && img->len - lanes.pos < LANES_WAIT;
-}
-
 /* Take over all rows that they find. Each one becomes a part of the result at
  * once.
  * Proof: cases FOR_PLANES; parts 2 */
@@ -3041,9 +3057,6 @@ PROMISE(
 		lessens(s->down - s->y)
 	)
 	{
-		/* They can stop anywhere, and go on later. */
-		if (a->span >= lanes.spans && lanes_wait(img))
-			return JPEG_MORE;
 		if (!lane_row(r, s, img, a))
 			return lanes_wait(img) ? JPEG_MORE : 0;
 		finish_until(r, img, s->y);
@@ -3888,17 +3901,6 @@ PROMISE(
 	memcpy(s->arithmetic.low, r->low, sizeof(r->low));
 	/* A lossless picture has whole rows between restart markers (H.1.1). */
 	return r->lossless && (s->across < 1 || s->interval % s->across) ? 422 : 0;
-}
-
-/* How many bytes of the file follow this place. For a source that is still coming, this is what somebody has said, or a number that is usual for a photo. */
-static size_t
-bytes_left(const JpegReader *r, const Image *img, size_t at)
-{
-	const size_t here = img->len - at;
-	if (!img->more)
-		return here;
-	const size_t behind = img->gone + at, all = img->told > behind ? img->told - behind : (size_t) r->w * (size_t) r->h / 4;
-	return all > here ? all : here;
 }
 
 /* Lanes need large tables. They are no help if the blocks are so short that it's

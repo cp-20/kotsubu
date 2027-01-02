@@ -73,6 +73,7 @@ export function convertComing(v, source, p) {
                 if (at) v.HEAPU8.set(part, at);
                 const state = at ? v._coming_step(part.length, last) : 2;
                 if (state === 1) return result(v, v._coming_result(), p, true);
+                if (state === 2 && source.whole) return { again: source.whole };
                 if (state === 2) {
                     const start = v._coming_bytes(), length = v._coming_length(), rest = at ? bytes.subarray(i + PIECE) : bytes.subarray(i), all = new Uint8Array(length + rest.length);
                     all.set(v.HEAPU8.subarray(start, start + length));
@@ -83,6 +84,19 @@ export function convertComing(v, source, p) {
         },
         end: () => v._coming_end(),
     };
+}
+
+/** A large JPEG file that is all there. So the module only needs memory for a part of it at a time. Returns nothing if this file needs the usual way. */
+export function convertLarge(v, bytes, p) {
+    const machine = convertComing(v, { size: bytes.length, head: bytes, whole: bytes }, p);
+    if (!machine) return;
+    try {
+        const result = machine.take(bytes, false) ?? machine.take(new Uint8Array(0), true);
+        // The usual way says what is wrong.
+        return result.again || result.status ? undefined : result;
+    } finally {
+        machine.end();
+    }
 }
 
 // The size of an AVIF file is known now. A WebP file without losses is the result if it's shorter, or only a

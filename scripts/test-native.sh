@@ -26,6 +26,8 @@ for part in "$@"; do
         SANITIZE=1 OUT_DIR="$BUILD_DIR/sanitized" bash native/compact.sh
         node native/test/module.mjs "$BUILD_DIR/sanitized/raster.mjs"
         node native/test/memory.mjs "$BUILD_DIR/sanitized/raster.mjs"
+        EMCC_CFLAGS="-DCOMING_LEAST=700 -DLANES_WAIT=1500" SANITIZE=1 OUT_DIR="$BUILD_DIR/coming" bash native/compact.sh
+        node native/test/coming.mjs "$BUILD_DIR/coming/raster.mjs"
         COUNT=1 OUT_DIR="$BUILD_DIR/counted" bash native/compact.sh
         inputs=()
         if [[ -n ${KEEP:-} ]]; then inputs=(--files "$KEEP"); fi

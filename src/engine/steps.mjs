@@ -1,5 +1,5 @@
 import { convertComing } from "./core.mjs";
-import { jpegStart } from "./policy.mjs";
+import { identify, jpegStart } from "./policy.mjs";
 
 /**
  * The formats whose files become a picture while they come. For each of them:
@@ -17,3 +17,6 @@ export const steps = {
         start: ({ core }, p, source) => jpegStart(source.head) ? undefined : convertComing(core, source, p),
     },
 };
+
+/** Whether a file with this start is of such a format */
+export const comes = start => !!steps[identify(start)];

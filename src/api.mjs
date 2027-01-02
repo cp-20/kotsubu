@@ -89,7 +89,9 @@ export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
         if (operation === "metadata" ? !writes.size : p.format !== "svg" && !(p.formats && writes.size) && !writes.has(p.format))
             throw missing("This output", "kotsubu/write/" + p.format.replace("baseline-", ""));
         // A large source can become a picture while it comes. Then only its start is here.
-        const data = await readInput(input, { opens: start => processImage.begins(identify(start), p, operation) });
+        const begins = start => processImage.begins(identify(start), p, operation);
+        let data = await readInput(input, { opens: begins });
+        if (data.head && !begins(data.head)) data = await data.all();
         const kind = identify(data.head ?? data);
         if (!kind) throw new KotsubuError("UNSUPPORTED_FORMAT", "Unrecognized image format.");
         if (!reads.has(kind)) throw missing("This input", "kotsubu/read/" + kind);

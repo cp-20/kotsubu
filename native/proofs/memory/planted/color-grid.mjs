@@ -7,7 +7,7 @@ export default [
     reader("one of the two color planes is enough for sharing", "start_picture", "2 * r->component[2].h <= r->most_h && 2 * r->component[2].v <= r->most_v", "1", "both colors have at most one sample in two by two pixels"),
     reader("the first scan starts with half as many colors", "first_scan", "if ((status = start_picture(r, img))", "img->whole_colors = 0;\n\tif ((status = start_picture(r, img))"),
     reader("the headers lose the choice of the first scan", "read_headers", "if ((status = first_scan(r, img)))", "img->whole_colors = 0;\n\tif ((status = first_scan(r, img)))"),
-    reader("the scan ignores shared colors", "jpeg_reader_read", "int status = read_headers(r, img);", "int status = read_headers(r, img); img->shares = 0;"),
+    reader("the scan ignores shared colors", "jpeg_reader_read", "int status = r->started ? 0 : read_headers(r, img);", "int status = r->started ? 0 : read_headers(r, img); img->shares = 0;"),
     ["the JPEG reader loses the number of colors", "codecs.c", "read_jpeg", "jpeg_reader_free(reader);", "jpeg_reader_free(reader); img->shares = 0;", gives],
     ["every JPEG file gets one color for four pixels", "codecs.c", "decode_still", "return read_jpeg(img);", "return img->whole_colors = 0, read_jpeg(img);", gives],
     ["the TIFF reader only takes the pixels of a JPEG file", "tiff-jpeg.c", "read_as_file", "img->shares = from->shares;", "", gives],
@@ -27,7 +27,7 @@ export default [
     ["the sample output drops an existing result flag", "complete/codec.c", "write_samples", "img->general |= img->whole_colors", "img->general = img->whole_colors", gives],
     ["a plane buffer is sent to the RGBA writer", "complete/codec.c", "encode_still", "return write_samples(img, out);", "return img->planes ? write_pixels(img, out) : write_samples(img, out);", calls("write_pixels")],
     ["still encoding reports success without handing off the planes", "complete/codec.c", "encode_still", "return write_samples(img, out);", "return img->planes ? 0 : write_samples(img, out);", gives],
-    ["sample conversion reads a byte past a short input", "complete/codec.c", "proxy_convert", ".src = data, .len = len, .type = rw || !len ? 0 : data[0]", ".src = data, .len = len, .type = rw || !len ? 0 : data[target == AVIF_OUT]", "pointer outside object bounds"],
+    ["sample conversion reads a byte past a short input", "complete/codec.c", "proxy_convert", "picture_for(rw || !len ? 0 : data[0], x", "picture_for(rw || !len ? 0 : data[FORMAT_IN(ways) == AVIF_OUT], x", "pointer outside object bounds"],
     ["a drawing gives the same buffer as both pixels and planes", "complete/codec.c", "svg_convert", "img.frame = (uint8_t *) g.pixels;", "img.frame = img.planes = (uint8_t *) g.pixels;", calls("encode_still")],
 
     // Other uses of the output format and its settings

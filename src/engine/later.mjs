@@ -23,18 +23,38 @@ export function later({ first, second, most, stock = new Set() }) {
         for (const [key, one] of all) if (!stock.has(one)) all.delete(key);
     };
     // Counted each time, so that only what is really there counts.
-    const used = () => { let sum = 0; for (const { bytes, made } of stock) sum += bytes?.length ?? made.data.length; return sum; };
+    const used = () => { let sum = 0; for (const { size, bytes, made } of stock) sum += size ?? bytes?.length ?? made.data.length; return sum; };
     return {
         /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. */
-        async make(bytes, { key, options, improve }) {
-            const two = waits(bytes, options), made = await first(bytes, { ...options, effort: options.effort ?? (two ? "balanced" : "small") }), size = bytes.length;
+        async make(source, { key, options, improve }) {
+            const two = waits(source.head ?? source, options), settings = { ...options, effort: options.effort ?? (two ? "balanced" : "small") }, fits = size => size <= SURE_BYTES && used() + size <= most;
+            const one = { options, since: Date.now() };
             clean();
-            if (!two || !improve || all.has(key) || size > SURE_BYTES || used() + size > most) return made;
+            // A source that is still coming has to know before its first bytes go. Its place is taken from now on.
+            const coming = !!source.head, size = coming ? source.size || SURE_BYTES : source.length, keeps = coming && two && improve && !all.has(key) && fits(size);
+            if (keeps) {
+                one.size = size;
+                stock.add(one);
+                source.keep();
+            }
+            try {
+                one.made = await first(source, settings);
+            } catch (error) {
+                stock.delete(one);
+                throw error;
+            }
+            clean();
+            one.size = undefined;
+            one.since = Date.now();
+            if (coming ? !keeps || source.used > SURE_BYTES || all.has(key) : !two || !improve || all.has(key) || !fits(size)) {
+                stock.delete(one);
+                return one.made;
+            }
             // A copy, because the other one can have much more memory than it needs, and can belong to somebody else.
-            const one = { bytes: bytes.slice(), options, made, since: Date.now() };
+            one.bytes = coming ? source.take() : source.slice();
             all.set(key, one);
             stock.add(one);
-            return made;
+            return one.made;
         },
         /** The best file until now, as long as another one may come and shortly after that. `mine` is only true once: one is enough to ask for the second file. */
         find(key) {
