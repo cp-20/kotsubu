@@ -32,8 +32,8 @@ function unknown() {
     throw new KotsubuError("INVALID_INPUT", "Expected a Uint8Array, ArrayBuffer, or readable byte stream.");
 }
 
-function checkLength(n) {
-    if (n > MAX_INPUT_BYTES) throw new KotsubuError("LIMIT_EXCEEDED", "Input exceeds 32 MiB.");
+function checkLength(n, most = MAX_INPUT_BYTES) {
+    if (n > most) throw new KotsubuError("LIMIT_EXCEEDED", most === MAX_INPUT_BYTES ? "Input exceeds 32 MiB." : `Input exceeds ${most} bytes.`);
     if (!n) throw new KotsubuError("INVALID_INPUT", "The input image is empty.");
 }
 
@@ -60,7 +60,7 @@ function open(stream) {
     return reader;
 }
 
-async function readStream(stream, { size = 0, turn } = {}) {
+async function readStream(stream, { size = 0, turn, most } = {}) {
     const reader = open(stream), direct = !!reader.readAtLeast;
     // More than somebody has said, or more than is sure
     const limit = size > 0 && size < SURE_BYTES ? size + 1 : SURE_BYTES;
@@ -98,7 +98,7 @@ async function readStream(stream, { size = 0, turn } = {}) {
                 // The buffer has moved into the answer.
                 bytes = new Uint8Array(value.buffer);
                 used += value.length;
-                if (used) checkLength(used);
+                if (used) checkLength(used, most);
                 if (done) break;
             } else {
                 const { value, done } = await reader.read();
@@ -107,7 +107,7 @@ async function readStream(stream, { size = 0, turn } = {}) {
                     throw new KotsubuError("INVALID_INPUT", "Expected a stream of Uint8Array chunks.");
                 if (!value.length) continue;
                 const needed = used + value.length;
-                checkLength(needed);
+                checkLength(needed, most);
                 if (needed > bytes.length) grow(needed);
                 bytes.set(value, used);
                 used = needed;
@@ -131,7 +131,7 @@ async function readStream(stream, { size = 0, turn } = {}) {
 }
 
 // `size` is what somebody has said about a stream. It doesn't have to be true. `turn` is called once before more than that or
-// more than SURE_BYTES are in memory, and the rest stays where it is until its promise is fulfilled.
+// more than SURE_BYTES are in memory, and the rest stays where it is until its promise is fulfilled. A stream with more than `most` bytes is an error.
 export function readInput(input, told) {
     if (isBytes(input)) {
         checkLength(input.byteLength);

@@ -11,7 +11,7 @@ export function app({ ORIGIN, convert, heavy, cache, after }) {
         return improve ? { ...made, improve: async () => { const better = await improve(); count.order.push("second"); return better; } } : made;
     }), here = convert && ((...all) => (count.light++, convert(...all)));
     const servers = {
-        usual: serve({ heavy: counted, cache, after }), both: serve({ convert: here, heavy: counted, after }), here: serve({ convert: here }), memory: serve({ convert: here, cache: memory() }),
+        usual: serve({ heavy: counted, cache, after }), both: serve({ convert: here, heavy: counted, after }), here: serve({ convert: here }), limited: serve({ convert: here, maxBytes: 100_000 }), memory: serve({ convert: here, cache: memory() }),
         broken: serve({ heavy: () => (count.heavy++, Promise.reject(new Error("no"))) }),
         // Each first try fails, as it can if the other computer has just stopped.
         flaky: serve({ heavy: job => tries++ % 2 ? convert(job.body, job.options) : Promise.reject(new Error("no")) }),

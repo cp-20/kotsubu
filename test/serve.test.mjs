@@ -30,7 +30,7 @@ const padded = count => Buffer.concat([photo.subarray(0, 2), ...Array(count).fil
 const files = {
     "full.jpg": ["image/jpeg", padded(Math.round(((6.5 * 2 ** 20) - photo.length) / 65537))],
     "panorama.jpg": ["image/jpeg", flatJpeg(10000, 400, {})], "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
-    "phone.heic": ["image/heic", heic], "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
+    "phone.heic": ["image/heic", heic], "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "small-large.jpg": ["image/jpeg", small], "photo-large.jpg": ["image/jpeg", photo], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
     "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, "BM")], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
 };
@@ -212,6 +212,14 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         const same = await ask("here", "heavy.jpg", { width: 210 });
         assert.deepEqual([same.headers.get("X-Kotsubu-Error"), (await bytes(same)).length], ["LIMIT_EXCEEDED", heavy.length]);
     });
+    await t.test("files above maxBytes stay as they are, also if nobody says their size", async () => {
+        assert(small.length < 1e5 && photo.length > 1e5);
+        for (const [file, code] of [["small.jpg", null], ["small-large.jpg", null], ["photo.jpg", "LIMIT_EXCEEDED"], ["photo-large.jpg", "LIMIT_EXCEEDED"]]) {
+            const answer = await ask("limited", file, { width: 90 }), data = await bytes(answer);
+            assert.deepEqual([answer.status, answer.headers.get("X-Kotsubu-Error")], [200, code], file);
+            if (code) alike(data, photo); else assert.equal((await metadata(data)).width, 90);
+        }
+    });
     await t.test("a panorama only becomes at most half as wide, or stays as it is", async () => {
         assert.equal((await metadata(await bytes(await ask("usual", "panorama.jpg", { width: 5000 })))).width, 5000);
         for (const width of [5001, undefined]) {
@@ -310,6 +318,25 @@ test("somebody hears about a picture that stays as it is", async t => {
     assert.deepEqual([own, error.mock.callCount()], [[["LIMIT_EXCEEDED", "https://example.com/huge.bmp"]], 1]);
     assert.throws(() => serve(), { code: "INVALID_OPTIONS" });
     await assert.rejects(serve({ convert })(new Request("https://example.com"), { source: 5 }), { code: "INVALID_OPTIONS" });
+});
+
+test("maxBytes", async () => {
+    const jobs = [], said = [], heavy = async ({ body, size }) => { jobs.push([body instanceof Uint8Array, size, body.buffer?.byteLength]); return { data: new Uint8Array(3), contentType: "image/webp" }; };
+    const ask = async (maxBytes, source, more) => (await serve({ heavy, maxBytes, onError: error => said.push(error.code), ...more })(new Request("https://example.com/a"), { source })).headers.get("X-Kotsubu-Error");
+    const n = photo.length, headers = { "Content-Type": "image/jpeg" }, limit = "LIMIT_EXCEEDED";
+    // With the size, without it, and with that of the compressed bytes, which fetch() has taken apart already
+    const known = ORIGIN + "photo.jpg", unknown = ORIGIN + "photo-large.jpg", packed = () => new Response(photo, { headers: { ...headers, "Content-Length": 10, "Content-Encoding": "gzip" } });
+    for (const source of [known, unknown, packed]) assert.deepEqual([await ask(n - 1, source), await ask(n, source)], [limit, null]);
+    // Only who doesn't know the size reads the file here, and no more memory than that goes along.
+    assert.deepEqual([jobs.splice(0), said.splice(0)], [[[false, n, undefined], [true, n, n], [true, n, n]], []]);
+    // Without it, and with more than there is, the usual limit stays, and somebody hears about that one.
+    for (const maxBytes of [undefined, 1e9]) assert.deepEqual([await ask(maxBytes, unknown), await ask(maxBytes, ORIGIN + "huge.bmp", { heavy: undefined, convert: heavy })], [null, limit]);
+    assert.deepEqual([jobs.splice(0), said.splice(0)], [[[false, 0, undefined], [false, 0, undefined]], [limit, limit]]);
+    // Nobody tries it again while the cache knows it.
+    const cache = memory(), before = got["photo-large.jpg"];
+    for (let i = 0; i < 2; i++) assert.equal(await ask(n - 1, unknown, { cache }), limit);
+    assert.deepEqual([got["photo-large.jpg"] - before, jobs, said], [3, [], []]);
+    for (const wrong of [0, -1, NaN, "a", null]) assert.throws(() => serve({ convert, maxBytes: wrong }), { code: "INVALID_OPTIONS" });
 });
 
 test("the same work only once", async () => {

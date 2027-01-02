@@ -3,11 +3,11 @@
 [Quick start](../README.md) · [API](api.md) · [What fits into 10 ms](limits.md) · [Astro](astro.md) · [Next.js](next.md)
 
 `serve()` makes a function from a `Request` to a `Response`. It gets the source, makes it as small as this browser allows, and
-keeps the result in a cache. [When nobody waits, it looks for an even smaller file.](#smaller-files-when-nobody-waits) It only uses web standards, imports no codec, and has 3 KB after gzip. So it runs wherever these
+keeps the result in a cache. [When nobody waits, it looks for an even smaller file.](#smaller-files-when-nobody-waits) It only uses web standards, imports no codec, and has 4 KB after gzip. So it runs wherever these
 standards do: we test it in Cloudflare Workers, Node.js, Bun and Deno.
 
 ```js
-const images = serve({ convert, heavy, cache, after, onError });
+const images = serve({ convert, heavy, cache, maxBytes, after, onError });
 const response = await images(request, { source, width: 800 });
 ```
 
@@ -16,6 +16,7 @@ const response = await images(request, { source, width: 800 });
 | `heavy` | A function that makes a picture [somewhere else](#somewhere-else), where it has more time or stops nobody |
 | `convert` | `convert` of `kotsubu` or of a smaller entry. Without `heavy`, it makes all pictures right here, from files of up to 8 MiB. With both, it makes those that are probably light |
 | `cache` | [Where results stay](#the-cache). Without it, each request makes its picture again |
+| `maxBytes` | [Larger sources stay as they are](#no-large-files). Without it, that's so above 8 MiB, or above 32 MiB with `heavy` |
 | `after` | Gets a promise for what goes on after the answer. A Worker of Cloudflare has to know that, and nobody else needs it |
 | `onError` | Gets the error and the request when a visitor gets a picture as it was. By default, that's `console.error` |
 
@@ -90,6 +91,15 @@ of our benchmark, 10 come back like this with 360 or 1000 pixels, and all others
 
 **Never take the address of a source from a visitor without a check.** Otherwise, everybody can use your server to
 read from others. Nor should they choose each `width`: give them a list with `widths`.
+
+### No large files
+
+`serve({ convert, maxBytes: 1_000_000 })` converts nothing with more than 1,000,000 bytes. Visitors get these files as they are, with `X-Kotsubu-Error: LIMIT_EXCEEDED`. `onError` doesn't hear about it, because you want this.
+That helps if there is little time, such as [in a Worker on the free plan](limits.md).
+
+- **If a source doesn't say its `Content-Length`,** or if it was sent compressed, `serve()` counts while it reads. If there is too much, it asks for the file a second time.
+- **The pixels of the source hardly matter for a photo, but those of the result do.** On an EPYC 9V74, we expect about 4 ms for each million bytes of a JPEG file that becomes a WebP file, 0.1 ms for each million pixels of it,
+  and 15 ms for each million pixels of the result. Cloudflare takes about twice as long. So also keep `width` or `widths` small.
 
 ## Cloudflare Workers
 

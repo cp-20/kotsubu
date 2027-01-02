@@ -1,5 +1,6 @@
 // A server for pictures, as a function from a Request to a Response. Nothing here belongs to one platform.
 import { accepted } from "./engine/accept.mjs";
+import { readInput } from "./engine/input.mjs";
 import { LIGHT_BYTES, light } from "./engine/light.mjs";
 import { KotsubuError, MAX_INPUT_BYTES, SURE_BYTES } from "./errors.mjs";
 
@@ -39,18 +40,28 @@ export function memory(most = 64 << 20) {
     };
 }
 
+/** All bytes of a stream, or nothing if there are more than that */
+async function upTo(most, body) {
+    try {
+        const bytes = await readInput(body, { most });
+        // Without the room behind them, which would go along to another thread or computer.
+        return bytes.length < bytes.buffer.byteLength ? bytes.slice() : bytes;
+    } catch (error) { if (error?.code !== "LIMIT_EXCEEDED") throw error; }
+}
+
 /** What somebody asks for, as the next one of these numbers, so that strangers can't ask for thousands of sizes */
 const next = (value, list) => { const all = [...list].sort((a, b) => a - b); return value > 0 ? all.find(n => n >= value) ?? all.at(-1) : undefined; };
 
 /**
  * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results. `after` gets what goes
- * on when the visitor has the answer, where a platform has to know that.
+ * on when the visitor has the answer, where a platform has to know that. Larger sources than `maxBytes` stay as they are.
  * `onError` gets what went wrong when a visitor gets the picture as it is, which nobody would notice otherwise.
  */
-export function serve({ convert, heavy, cache, after, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
+export function serve({ convert, heavy, cache, after, maxBytes, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
     if (!convert && !heavy) invalid("serve() needs convert, heavy, or both.");
     // Without `heavy`, many files can be in memory at once, and nobody knows the others.
-    const most = heavy ? MAX_INPUT_BYTES : SURE_BYTES;
+    const sure = heavy ? MAX_INPUT_BYTES : SURE_BYTES, wish = maxBytes <= sure, most = wish ? maxBytes : sure;
+    if (maxBytes !== undefined && !(maxBytes > 0)) invalid("maxBytes must be a number above 0.");
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
     // With `await` for each one: before the compatibility date 2026-03-03, a Worker reports each failed promise that nobody waits for yet, even if somebody does right after that.
@@ -106,11 +117,19 @@ export function serve({ convert, heavy, cache, after, onError = (error, request)
         // Nobody would see a second file that no cache takes.
         const stays = !!cache && !/no-store|no-cache|private/.test(headers["Cache-Control"]);
         let made, problem = before ?? "LIMIT_EXCEEDED", original = file;
-        if (!before && length > most) onError(new KotsubuError(problem, `The source has more than ${most >> 20} MiB.`), request);
+        // Whoever has set the limit wants this, so it's no news.
+        if (!before && length > most && !wish) onError(new KotsubuError(problem, `The source has more than ${most >> 20} MiB.`), request);
         // Somewhere else, a call can fail for reasons that are gone right after that. So it gets a second chance.
         for (let left = before || length > most ? 0 : heavy ? 2 : 1; left && !made && original.ok && original.body; left--) try {
             const own = original;
-            made = await make({ body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() }, settings, name, request, stays);
+            let file = { body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() };
+            // Nobody knows how long these are before they end: the header is about the compressed bytes.
+            if (wish && (!length || own.headers.has("Content-Encoding"))) {
+                const body = await upTo(most, own.body);
+                if (!body) { problem = "LIMIT_EXCEEDED"; original = await open(); break; }
+                file = { body, size: body.length, arrayBuffer: () => body.buffer };
+            }
+            made = await make(file, settings, name, request, stays);
         } catch (error) {
             problem = error?.code ?? "CODEC_ERROR";
             if (problem === "INVALID_OPTIONS") throw error;

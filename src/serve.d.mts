@@ -40,6 +40,8 @@ export interface ServeOptions {
     /** Makes the pictures that would take too long here, or all of them without `convert`. An error should have the `code` of a KotsubuError. */
     heavy?(job: Job): Promise<Made>;
     cache?: Results;
+    /** Sources with more bytes stay as they are, and onError doesn't hear about it. By default, and at most, that's 32 MiB with `heavy`, or else 8 MiB, and onError does. */
+    maxBytes?: number;
     /** Gets the work that goes on after the answer, such as waitUntil() of a Worker. It never fails. Where a process just goes on, nobody needs this. */
     after?(work: Promise<unknown>): void;
     /** Why a visitor gets a picture as it was. By default, this goes to console.error(). */
