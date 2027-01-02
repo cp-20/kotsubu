@@ -430,9 +430,16 @@ const { convert } = new Kotsubu(node());
 - **Your own thread stays free,** for example for other requests.
 - Each picture takes as long as before, but several of them can be converted at the same time.
 
-There are up to four threads, and one less than the computer has CPUs. They start when somebody needs them, and end after 10 seconds without work, or 30 in a browser. Each of them takes about
-14 MB in Node.js, and more while it works.
-If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. [For requests, there are more threads](serve.md#nodejs-bun-and-deno).
+They start when somebody needs them, and end after 10 seconds without work, or 30 in a browser:
+
+- **In Node.js, Bun and Deno, there is at most one less than the computer has CPUs.** If there is little memory, or a container may only use a part of it, there
+  are fewer: one for each 128 MB, after 256 MB for everything else, but up to four in any case. The first four start at once. A further one starts each time that there has been more work than threads for 200 ms, because for a
+  few pictures, more threads would take longer.
+- **In a browser, there are up to four.**
+- **Each thread takes 30 to 60 MB once it has made some pictures,** and up to 100 MB with large photos that become large AVIF files. The bytes that you pass stay with you. The thread has a copy,
+  and lets go of it as soon as the picture is ready.
+
+If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. [Requests have threads of their own](serve.md#nodejs-bun-and-deno).
 
 ### In web pages
 
