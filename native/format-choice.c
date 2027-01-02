@@ -84,7 +84,7 @@ milliseconds(const Price *p, float bytes, float source, float result)
 }
 
 int
-must_hurry(int type, size_t length, Sides s, int bound_w, int bound_h, float more)
+must_hurry(int type, size_t least, size_t most, Sides s, int bound_w, int bound_h, float more)
 {
 	if (!s.w)
 		return 0;
@@ -96,8 +96,8 @@ must_hurry(int type, size_t length, Sides s, int bound_w, int bound_h, float mor
 		scale = bound_h / h;
 	for (size_t i = 0; i < sizeof(prices) / sizeof(*prices); i++)
 		if (prices[i].type == type)
-			return milliseconds(&prices[i].avif, length, w * h, w * h * scale * scale) > ENOUGH_TIME * TIMES_USUAL(more) &&
-				milliseconds(&prices[i].webp, length, w * h, w * h * scale * scale) <= SURE_TIME * TIMES_USUAL(more);
+			return milliseconds(&prices[i].avif, most, w * h, w * h * scale * scale) > ENOUGH_TIME * TIMES_USUAL(more) &&
+				milliseconds(&prices[i].webp, least, w * h, w * h * scale * scale) <= SURE_TIME * TIMES_USUAL(more);
 	return 0;
 }
 

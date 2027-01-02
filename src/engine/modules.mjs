@@ -12,7 +12,7 @@ const afterLarge = 48 << 20;
 const besides = 16 << 20;
 
 // So many sources can be read at the same time while they come. An instance for one of them needs about 4 MiB, so next to another one, this only saves memory for
-// files with more than so many bytes. All others wait for all of their bytes as before. What hasn't moved for so many ms doesn't count any more.
+// files with more than so many bytes. Smaller ones only hold an instance if nobody else converts anything. What hasn't moved for so many ms doesn't count any more.
 const MOST_HELD = 4, HELD_BYTES = 8 << 20, WORTH_BYTES = 5 << 20, PATIENCE = 10_000;
 
 // A Worker request that reaches its CPU limit ends at once, usually inside a
@@ -97,18 +97,25 @@ export function modules(factories) {
         },
         // Lend instances to somebody who waits for something while they work, such as the rest of a source. Nobody else gets them until then. If that
         // never happens, because a request has ended, they just go. There are only a few at a time, and nothing for all others. `work` also gets a function
-        // that it has to call when something has come. `size` is what the source has, or 0.
-        async hold(names, work, size) {
-            const now = Date.now(), one = { moved: now }, found = {};
-            for (const other of held) if (other.moved < now - PATIENCE) held.delete(other);
-            if (held.size >= (size > WORTH_BYTES ? MOST_HELD : 1)) return;
+        // that it has to call when something has come. `size` is what the source has, or 0, and `others` whether somebody else converts something. With `waits`, it waits for
+        // its place. Of those that are `alone`, there is only one. It can need as much memory as other conversions.
+        async hold(names, work, { size = 0, others, waits, alone } = {}) {
+            const one = { alone }, found = {}, most = alone ? undefined : HELD_BYTES;
+            for (;; await new Promise(again => setTimeout(again, 20))) {
+                one.moved = Date.now();
+                for (const other of held) if (other.moved < one.moved - PATIENCE) held.delete(other);
+                // Who doesn't say a size can have a large one.
+                if (!(!size || size > WORTH_BYTES ? held.size >= MOST_HELD : held.size || others) && !(alone && [...held].some(other => other.alone))) break;
+                // This can be another request, and nobody can wait for a promise of that one.
+                if (!waits) return;
+            }
             held.add(one);
             try {
                 for (const name of names) {
                     if (running) reset();
                     const other = spare.findIndex(([of]) => of === name);
                     // One that has become large stays for a source that needs it.
-                    if (active[name] && small(name, active[name], HELD_BYTES)) {
+                    if (active[name] && small(name, active[name], most)) {
                         found[name] = active[name];
                         delete active[name];
                     }
@@ -122,9 +129,9 @@ export function modules(factories) {
                 const value = await work(found, () => { one.moved = Date.now(); });
                 lastHeld = Date.now();
                 // There can be another one meanwhile.
-                for (const name of names) if (small(name, found[name], HELD_BYTES)) {
+                for (const name of names) if (small(name, found[name], most)) {
                     if (!active[name]) active[name] = found[name];
-                    else if (spare.length < MOST_HELD) spare.push([name, found[name]]);
+                    else if (spare.length < MOST_HELD && small(name, found[name], HELD_BYTES)) spare.push([name, found[name]]);
                 }
                 return value;
             } finally {

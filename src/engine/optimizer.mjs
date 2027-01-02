@@ -1,4 +1,4 @@
-import { SURE_BYTES } from "../errors.mjs";
+import { MAX_INPUT_BYTES, SURE_BYTES } from "../errors.mjs";
 import { CLEAN, DRAW, belowAvif, convert, convertLarge, convertSvg, repack } from "./core.mjs";
 import { readAvif, writeAvif } from "./render.mjs";
 import { choose } from "./choose.mjs";
@@ -10,6 +10,7 @@ import { shorterVector } from "./vector.mjs";
 import { measureMovie, nativeFrame, nativeMovie } from "./sequence.mjs";
 import { upTo } from "./frame.mjs";
 import { Arriving, LARGE, follow } from "./arriving.mjs";
+import { several } from "./input.mjs";
 import { steps } from "./steps.mjs";
 
 // With the usual time, a JPEG source with more bytes isn't repacked, however many pixels it has. On an EPYC 9V74, up to
@@ -108,10 +109,11 @@ export function createOptimizer(m, writes) {
 
     // A source that is still coming, or nothing if only all of its bytes together are enough
     async function arriving(source, kind, p) {
-        const { needs, start } = steps[kind], other = { again: new Uint8Array(0) }, output = await m.hold(needs(p), (found, moves) => {
+        const { needs, start, alone } = steps[kind], { size } = source, other = { again: new Uint8Array(0) }, output = await m.hold(needs(p), (found, moves) => {
             const machine = start(found, p, source);
             return machine ? follow(source, machine, moves) : other;
-        }, source.size) ?? other;
+        // A file that can't be here as a whole has no other way.
+        }, { size, alone, others: several(), waits: size > (source.waits ? SURE_BYTES : MAX_INPUT_BYTES) }) ?? other;
         return output.again ? output : attempt((use, p) => written(use, output, p), p);
     }
 
@@ -166,7 +168,7 @@ export function createOptimizer(m, writes) {
         if (result.safe && shown("svg")) files.unshift(original);
         return files.length ? files.reduce(choose) : result;
     }
-    /** Whether the start of such a file is enough to begin with it. Everything else compares the result with the source, which has to be there then. */
-    run.begins = (kind, p, operation) => operation === "convert" && !!steps[kind]?.fits(p);
+    /** How many bytes such a file can have if its start is enough to begin with it, and otherwise nothing. Everything else compares the result with the source, which has to be there then. */
+    run.begins = (kind, p, operation) => operation === "convert" && steps[kind]?.fits(p) ? steps[kind].most ?? MAX_INPUT_BYTES : undefined;
     return run;
 }

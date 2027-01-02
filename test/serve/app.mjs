@@ -10,6 +10,7 @@ export function app({ ORIGIN, convert, heavy, cache, after }) {
         count.order.push("first");
         return improve ? { ...made, improve: async () => { const better = await improve(); count.order.push("second"); return better; } } : made;
     }), here = convert && ((...all) => (count.light++, convert(...all)));
+    if (heavy) counted.most = heavy.most;
     const servers = {
         usual: serve({ heavy: counted, cache, after }), both: serve({ convert: here, heavy: counted, after }), here: serve({ convert: here }), limited: serve({ convert: here, maxBytes: 100_000 }), memory: serve({ convert: here, cache: memory() }),
         broken: serve({ heavy: () => (count.heavy++, Promise.reject(new Error("no"))) }),

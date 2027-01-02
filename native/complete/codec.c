@@ -988,11 +988,11 @@ PROMISE(
 	return read_animation(img, config, out);
 }
 
-/* Whether to write a WebP file without a look at the pixels */
+/* Whether to write a WebP file without a look at the pixels, if the file has between least and most bytes: whether that is possible, if these differ */
 static int
-prefers_webp(const uint8_t *file, size_t len, int x, int y, int ways)
+prefers_webp(const uint8_t *file, size_t least, size_t most, int x, int y, int ways)
 {
-	const Sides s = first_look(file, len);
+	const Sides s = first_look(file, least);
 	if (!s.w)
 		return 0;
 	if (POINT_IN(x)) {
@@ -1000,10 +1000,10 @@ prefers_webp(const uint8_t *file, size_t len, int x, int y, int ways)
 		const Sides part = { part_side(s.w, s.h, BOUND_IN(x), BOUND_IN(y)), part_side(s.h, s.w, BOUND_IN(y), BOUND_IN(x)) };
 		const int w = bounded(part.w, BOUND_IN(x)), h = bounded(part.h, BOUND_IN(y));
 		/* So wide would a picture with as many pixels be that shows everything. */
-		return is_tiny(file[0], w, h) || must_hurry(file[0], len, s, larger(1, (int) sqrtf((float) w * h * s.w / s.h)), 0, more_time(ways));
+		return is_tiny(file[0], w, h) || must_hurry(file[0], least, most, s, larger(1, (int) sqrtf((float) w * h * s.w / s.h)), 0, more_time(ways));
 	}
 	const int w = bounded(s.w, x), h = bounded(s.h, y);
-	return is_tiny(file[0], fit_width(s.w, s.h, w, h), fit_height(s.w, s.h, w, h)) || must_hurry(file[0], len, s, x, y, more_time(ways));
+	return is_tiny(file[0], fit_width(s.w, s.h, w, h), fit_height(s.w, s.h, w, h)) || must_hurry(file[0], least, most, s, x, y, more_time(ways));
 }
 
 /* Whether a still picture is in a file that loses nothing: PNG, GIF, BMP, or WebP without losses. TIFF files can have JPEG data inside. */
@@ -1050,7 +1050,7 @@ PROMISE(
 {
 	const int quality = QUALITY_IN(both);
 	/* These pictures have no other way than the one for WebP files, from the first row on. */
-	const int hurries = FORMAT_IN(ways) == AUTO_OUT && prefers_webp(data, rw ? 0 : len, x, y, ways);
+	const int hurries = FORMAT_IN(ways) == AUTO_OUT && prefers_webp(data, rw ? 0 : len, rw ? 0 : len, x, y, ways);
 	Image img = picture_for(rw || !len ? 0 : data[0], x, y, both, ways, hurries, careful);
 	img.src = data;
 	img.len = len;
@@ -1088,6 +1088,8 @@ PROMISE(
 enum {
 	/* Not more than so many: its headers have to fit in, and later what jpeg-reader.c needs at once. */
 	COMING_MOST = 8 << 20,
+	/* No file has more bytes. See MOST_COMING_BYTES in errors.mjs. */
+	COMING_ALL = 1 << 28,
 	/* With more pixels, memory can run out, and another attempt begins with the first byte. */
 	COMING_PIXELS = 1 << 22,
 };
@@ -1097,7 +1099,7 @@ static struct {
 	Settings config;
 	JpegReader *reader;
 	size_t room;
-	int x, y, ways, exact;
+	int x, y, both, ways;
 } coming;
 
 /* Free everything, also in the middle of a file. */
@@ -1113,23 +1115,37 @@ coming_end(void)
 	coming.stage = NOTHING_COMES;
 }
 
+/* The picture, of which nobody has read anything. hurries: as in proxy_convert(). Returns whether this is possible. */
+static int
+coming_picture(int hurries)
+{
+	const Image before = coming.img;
+	Image *const img = &coming.img;
+	*img = picture_for(0xff, coming.x, coming.y, coming.both, coming.ways, hurries, 0);
+	img->src = before.src;
+	img->len = before.len;
+	img->more = before.more;
+	img->told = before.told;
+	img->least = before.least;
+	if (configuration(&coming.config, coming.both, coming.ways, img->lossless) || coming.config.colors == COLORS_FINE)
+		return 0;
+	img->may_share = coming.config.colors == COLORS_AUTO;
+	return 1;
+}
+
 /* Begin, with the same numbers as for proxy_convert(). told: how many bytes there are, or 0. least: so many are sure. Returns whether this is possible. */
 EMSCRIPTEN_KEEPALIVE
 int
 coming_start(size_t told, size_t least, int x, int y, int both, int ways)
 {
 	coming_end();
-	coming.img = picture_for(0xff, x, y, both, ways, 0, 0);
-	coming.img.more = 1;
-	coming.img.told = told;
-	coming.img.least = least;
+	coming.img = (Image) { .more = 1, .told = told, .least = least };
 	coming.x = x;
 	coming.y = y;
+	coming.both = both;
 	coming.ways = ways;
-	coming.exact = QUALITY_IN(both) == 100;
-	if (configuration(&coming.config, both, ways, coming.img.lossless) || !BOUNDS_KNOWN(x, y) || coming.img.target > AVIF_OUT || coming.config.colors == COLORS_FINE)
+	if (!coming_picture(0) || !BOUNDS_KNOWN(x, y) || coming.img.target > AVIF_OUT)
 		return 0;
-	coming.img.may_share = coming.config.colors == COLORS_AUTO;
 	coming.reader = jpeg_reader_new();
 	coming.img.src = malloc(coming.room = COMING_LEAST);
 	coming.stage = BEGINS;
@@ -1160,16 +1176,19 @@ coming_room(size_t n)
 	return img->src + img->len;
 }
 
-/* Without the target, a file whose AVIF file would take too long becomes a WebP file, see prefers_webp(). That depends on how many bytes the file has. If nobody has
- * said it, it has to be the same for any number. Returns whether it's known. */
+/* Without the target, a small result or a file whose AVIF file would take too long becomes a WebP file, see prefers_webp(). That can depend on how many bytes the file has.
+ * If nobody has said it, it has to be the same for any number. Returns whether it's known. */
 static int
 coming_format(void)
 {
 	Image *const img = &coming.img;
 	if (FORMAT_IN(coming.ways) != AUTO_OUT)
 		return 1;
-	const int hurries = prefers_webp(img->src, img->told ? img->told : img->least, coming.x, coming.y, coming.ways);
-	return !hurries && (img->told || !prefers_webp(img->src, MOST_INPUT, coming.x, coming.y, coming.ways));
+	const size_t least = img->told ? img->told : img->least, most = img->told ? img->told : COMING_ALL;
+	if (!prefers_webp(img->src, least, most, coming.x, coming.y, coming.ways))
+		return 1;
+	/* With no time for WebP either, only a small result is a reason. */
+	return (img->told || prefers_webp(img->src, COMING_ALL, COMING_ALL, coming.x, coming.y, coming.ways)) && coming_picture(1);
 }
 
 /* Go on with n more bytes at that place. Returns 0 as long as more are needed, 1 if there is a result, and 2 if only all bytes together will do, also because something
@@ -1218,7 +1237,7 @@ coming_step(size_t n, int ended)
 	img->took.more = more_time(coming.ways);
 	if (!status)
 		status = encode_still(img, &coming.config, &out);
-	finish(img, &out, status == JPEG_MORE ? 422 : status, coming.exact);
+	finish(img, &out, status == JPEG_MORE ? 422 : status, QUALITY_IN(coming.both) == 100);
 	coming.stage = NOTHING_COMES;
 	return 1;
 }

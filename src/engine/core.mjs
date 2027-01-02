@@ -66,16 +66,18 @@ export function convert(v, bytes, kind, p, raw) {
 export function convertComing(v, source, p) {
     const target = targetOf(p);
     if (target === undefined || !v._coming_start(source.size, source.head.length, ...boundsOf(p), qualityOf(p), target | p.ways)) return;
+    // Each piece costs a bit. So there are fewer if nobody waits for them.
+    const size = source.whole ? 4 * PIECE : PIECE;
     return {
         take(bytes, ended) {
-            for (let i = 0; i < bytes.length || ended; i += PIECE) {
-                const part = bytes.subarray(i, i + PIECE), last = ended && i + PIECE >= bytes.length, at = v._coming_room(part.length);
+            for (let i = 0; i < bytes.length || ended; i += size) {
+                const part = bytes.subarray(i, i + size), last = ended && i + size >= bytes.length, at = v._coming_room(part.length);
                 if (at) v.HEAPU8.set(part, at);
                 const state = at ? v._coming_step(part.length, last) : 2;
                 if (state === 1) return result(v, v._coming_result(), p, true);
                 if (state === 2 && source.whole) return { again: source.whole };
                 if (state === 2) {
-                    const start = v._coming_bytes(), length = v._coming_length(), rest = at ? bytes.subarray(i + PIECE) : bytes.subarray(i), all = new Uint8Array(length + rest.length);
+                    const start = v._coming_bytes(), length = v._coming_length(), rest = at ? bytes.subarray(i + size) : bytes.subarray(i), all = new Uint8Array(length + rest.length);
                     all.set(v.HEAPU8.subarray(start, start + length));
                     all.set(rest, length);
                     return { again: all };

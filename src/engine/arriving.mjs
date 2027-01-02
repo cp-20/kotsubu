@@ -8,16 +8,20 @@ export const LARGE = 1 << 20;
 export const PIECE = 64 << 10;
 
 export class Arriving {
-    #reader; #own; #input; #first; #turn; #keeps = false; #kept; #used = 0; #ended = false;
-    /** Only for input.mjs. `head`: the first bytes. `size`: how many there are, or 0 if nobody has said it. It doesn't have to be true. `turn`: see readInput(). */
-    constructor(reader, direct, head, { size, turn }, input) {
+    #reader; #own; #input; #first; #turn; #most; #keeps = false; #kept; #used = 0; #ended = false;
+    /** Only for input.mjs. `head`: the first bytes. `size`: how many there are, or 0 if nobody has said it. It doesn't have to be true. `turn`: see readInput(). `most`: so many
+        bytes may come. */
+    constructor(reader, direct, head, { size, turn, most }, input) {
         this.#reader = reader;
         this.#own = direct ? new Uint8Array(PIECE) : undefined;
         this.#input = input;
         this.#turn = turn;
+        this.#most = most;
         this.#first = this.head = head;
         this.size = size;
     }
+    /** Whether large files wait for each other */
+    get waits() { return !!this.#turn; }
     /** How many bytes next() has given until now */
     get used() { return this.#used; }
     /** The next bytes, as long as nobody asks again, or nothing at the end */
@@ -36,7 +40,7 @@ export class Arriving {
                 return;
             }
             const at = this.#used;
-            this.#input.checkLength(this.#used += bytes.length);
+            this.#input.checkLength(this.#used += bytes.length, this.#most);
             if (this.#keeps) {
                 this.#kept ??= new Uint8Array(Math.max(this.size, this.#used));
                 if (this.#kept.length < this.#used) this.#kept = new Uint8Array(this.#kept.buffer.transfer(Math.max(this.#used, 2 * at)));
@@ -53,27 +57,26 @@ export class Arriving {
     get keeps() { return this.#keeps; }
     /** That file, once follow() has a result. It belongs to the caller then. */
     take() {
-        const all = this.#kept, exact = all.length === this.#used && all.byteLength === all.buffer.byteLength, own = exact ? all : all.slice(0, this.#used);
-        if (!exact) all.buffer.transfer(0);
+        const all = this.#kept;
         this.#kept = undefined;
-        return own;
+        return all.buffer.byteLength === this.#used ? all : new Uint8Array(all.buffer.transfer(this.#used));
     }
-    /** The whole file, for those who can't go on with a part of it. `before`: all bytes that next() has given, in memory of their own */
+    /** The whole file, for those who can't go on with a part of it. `before`: all bytes that next() has given, in a buffer of their own */
     async all(before = new Uint8Array(0)) {
         if (before.length !== this.#used) throw new KotsubuError("CODEC_ERROR", "Some bytes of the source are gone.");
         const first = this.#first ?? new Uint8Array(0);
-        let bytes = before.length ? before : first;
+        let bytes = before.length ? before : first, used;
         if (before.length && first.length) {
             bytes = new Uint8Array(before.length + first.length);
             bytes.set(before);
             bytes.set(first, before.length);
         }
+        used = bytes.length;
         this.#first = undefined;
         if (this.#ended) this.#reader.releaseLock();
         else {
-            // It grows from here on, so it needs a buffer that nobody else sees.
-            if (bytes.length !== bytes.buffer.byteLength) bytes = bytes.slice();
-            bytes = await this.#input.collect(this.#reader, !!this.#own, bytes, bytes.length, { size: this.size, turn: this.#turn });
+            // It grows from here on. Nobody else sees this buffer, neither the first one of collect() nor a copy.
+            bytes = await this.#input.collect(this.#reader, !!this.#own, new Uint8Array(bytes.buffer), used, { size: this.size, turn: this.#turn });
         }
         this.#kept = bytes;
         this.#used = bytes.length;

@@ -110,13 +110,16 @@ main(int argc, char **argv)
 
 		/* Nobody hurries for a small result, nor for one that has no chance, nor without a size. */
 		const int types[] = { 0xff, 'R', 0x89 }, bytes = some(1 << some(24)), bound = some(2) ? 0 : 1 + some(1200);
-		hurried += must_hurry(types[kind], bytes, s, bound, 0, 0);
+		hurried += must_hurry(types[kind], bytes, bytes, s, bound, 0, 0);
 		/* With more time, less has to be left out, and nothing without a limit. With less, it can be that WebP is too late, too. */
-		CHECK(!must_hurry(types[kind], bytes, s, bound, 0, INFINITY));
-		CHECK(!must_hurry(types[kind], bytes, (Sides) { 0 }, bound, 0, 0));
-		CHECK(!must_hurry(types[kind], 1000, (Sides) { 100, 100 }, bound, 0, 0));
-		CHECK(!must_hurry(types[kind], 7 << 20, (Sides) { 6000, 4000 }, bound, 0, 0));
-		CHECK(!must_hurry('G', bytes, s, bound, 0, 0));
+		CHECK(!must_hurry(types[kind], bytes, bytes, s, bound, 0, INFINITY));
+		CHECK(!must_hurry(types[kind], bytes, bytes, (Sides) { 0 }, bound, 0, 0));
+		CHECK(!must_hurry(types[kind], 1000, 1000, (Sides) { 100, 100 }, bound, 0, 0));
+		CHECK(!must_hurry(types[kind], 7 << 20, 7 << 20, (Sides) { 6000, 4000 }, bound, 0, 0));
+		CHECK(!must_hurry('G', bytes, bytes, s, bound, 0, 0));
+		/* If it could be for some number of bytes, it says so for all of them together. */
+		const int least = some(bytes + 1), most = bytes + some(1 << 25), between = least + some(most - least + 1);
+		CHECK(!must_hurry(types[kind], between, between, s, bound, 0, 0) || must_hurry(types[kind], least, most, s, bound, 0, 0));
 
 		/* More bytes and more pixels take longer, and nobody knows the time of a GIF file. */
 		const Took t = time_for_file(types[kind], bytes, s, s), more = time_for_file(types[kind], bytes + 100000, s, s), pixels = time_for_file(0, 0, s, s);

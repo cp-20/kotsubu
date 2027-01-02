@@ -58,7 +58,7 @@ function comes(data, p, told, small) {
 }
 
 function check(data, name, small) {
-    const quality = between(1, 100), p = { width: some(4) ? between(1, 200) : 0, height: some(4) ? 0 : between(1, 200), format: one(["webp", "webp", "jpeg", "png", "avif"]), quality, ways: one([0, 1 << 4, 1 << 6]) };
+    const quality = between(1, 100), p = { width: some(4) ? between(1, 200) : 0, height: some(4) ? 0 : between(1, 200), format: one(["webp", "webp", "jpeg", "png", "avif", "auto"]), quality, ways: one([0, 1 << 4, 1 << 6]) };
     if (p.width && p.height && some(2)) p.place = [some(65537), some(65537)];
     report = [];
     try {

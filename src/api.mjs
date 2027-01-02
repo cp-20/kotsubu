@@ -1,5 +1,6 @@
 import { KotsubuError, codecError } from "./errors.mjs";
-import { readInput } from "./engine/input.mjs";
+import { Arriving } from "./engine/arriving.mjs";
+import { counted, readInput } from "./engine/input.mjs";
 import { modules } from "./engine/modules.mjs";
 import { createOptimizer } from "./engine/optimizer.mjs";
 import { accepted } from "./engine/accept.mjs";
@@ -120,7 +121,8 @@ export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
             return { action: "repacked", data: result.data, format, contentType, width, height, frames };
         return { action: "encoded", data: result.data, format, contentType, width, height, frames };
     }
-    const convert = (input, options) => run(input, options, "convert");
+    // Whoever has an Arriving counts already.
+    const start = (input, options, operation) => input instanceof Arriving ? run(input, options, operation) : counted(() => run(input, options, operation)), convert = (input, options) => start(input, options, "convert");
     async function prepare(settings) {
         const { format } = options(settings, "warmUp", usual);
         if (format !== "auto" && format !== usual && !writes.has(format)) throw missing("This output", "kotsubu/write/" + format.replace("baseline-", ""));
@@ -128,8 +130,8 @@ export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
     }
     return {
         convert,
-        optimize: (input, options) => run(input, options, "optimize"),
-        metadata: (input, options) => run(input, options, "metadata"),
+        optimize: (input, options) => start(input, options, "optimize"),
+        metadata: (input, options) => start(input, options, "metadata"),
         warmUp: prepare,
     };
 }

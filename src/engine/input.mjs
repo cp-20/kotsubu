@@ -34,13 +34,13 @@ function unknown() {
 }
 
 function checkLength(n, most = MAX_INPUT_BYTES) {
-    if (n > most) throw new KotsubuError("LIMIT_EXCEEDED", most === MAX_INPUT_BYTES ? "Input exceeds 32 MiB." : `Input exceeds ${most} bytes.`);
+    if (n > most) throw new KotsubuError("LIMIT_EXCEEDED", `Input exceeds ${most % 2 ** 20 ? most + " bytes" : most / 2 ** 20 + " MiB"}.`);
     if (!n) throw new KotsubuError("INVALID_INPUT", "The input image is empty.");
 }
 
 // The first buffer for a stream, which is enough for most files. It stays for the next
 // one, because new memory of this size takes 0.2 ms, and a small drawing only needs
-// 1.3 ms in all. For a larger file it grows four times, but by at most 2 MiB at once, and by half above 8 MiB.
+// 1.3 ms in all. For a larger file it grows four times, but by at most 2 MiB at once, and by half above 8 MiB, and not beyond what somebody has said.
 const START = 512 << 10, STEP = 2 << 20;
 let spare;
 
@@ -79,16 +79,31 @@ async function readStream(stream, { size = 0, turn, most, opens } = {}) {
     return collect(reader, direct, new Uint8Array(0), 0, { size, turn, most, opens });
 }
 
-/** All bytes of a stream, of which the first `used` are in `bytes` already. If it's a large one, `opens` gets its start, and says whether somebody can begin with that. */
-async function collect(reader, direct, bytes, used, { size, turn, most, opens }) {
+// Who converts something in this thread right now, also while the source comes. One that has ended with its request never leaves, so nobody counts for longer than this.
+const now = new Set(), LONGEST = 10_000;
+/** `work` as one of them */
+export async function counted(work) {
+    const one = { since: Date.now() };
+    now.add(one);
+    try { return await work(); } finally { now.delete(one); }
+}
+/** Whether there is more than one */
+export function several() {
+    for (const one of now) if (one.since < Date.now() - LONGEST) now.delete(one);
+    return now.size > 1;
+}
+
+/** All bytes of a stream, of which the first `used` are in `bytes` already. If it's a large one, `opens` gets its start, and says how many bytes may come if
+    somebody can begin with that, and otherwise nothing. */
+async function collect(reader, direct, bytes, used, { size = 0, turn, most, opens }) {
     // More than somebody has said, or more than is sure
     const limit = size > 0 && size < SURE_BYTES ? size + 1 : SURE_BYTES;
     let goes = false;
     // Make room for at least this many bytes. transfer() can often extend a large
     // block where it is, so this is faster than a copy.
     function grow(needed) {
-        const size = Math.max(needed, needed > SURE_BYTES ? Math.min(MAX_INPUT_BYTES, used + (used >> 1)) : Math.min(SURE_BYTES, 4 * used, used + STEP, opens && used < LARGE ? LARGE : Infinity));
-        bytes = new Uint8Array(bytes.buffer.transfer(size));
+        const room = Math.max(needed, needed > SURE_BYTES ? Math.min(MAX_INPUT_BYTES, used + (used >> 1)) : Math.min(SURE_BYTES, 4 * used, used + STEP, opens && used < LARGE ? LARGE : Infinity, size > used ? size + 1 : Infinity));
+        bytes = new Uint8Array(bytes.buffer.transfer(room));
     }
     async function wait() {
         const ready = turn?.();
@@ -97,6 +112,7 @@ async function collect(reader, direct, bytes, used, { size, turn, most, opens })
     }
     // Somebody says that the file is large.
     async function large() {
+        checkLength(size);
         await wait();
         // One more, so that the end shows before there has to be more room
         const room = Math.min(size, MAX_INPUT_BYTES) + 1;
@@ -106,9 +122,10 @@ async function collect(reader, direct, bytes, used, { size, turn, most, opens })
         if (size > SURE_BYTES && !opens) await large();
         for (;;) {
             if (opens && used && (used >= LARGE || size >= LARGE)) {
-                if (opens(bytes.subarray(0, used))) {
+                const all = opens(bytes.subarray(0, used));
+                if (all) {
                     goes = true;
-                    return new Arriving(reader, direct, bytes.subarray(0, used), { size, turn }, { more, collect, checkLength });
+                    return new Arriving(reader, direct, bytes.subarray(0, used), { size, turn, most: all }, { more, collect, checkLength });
                 }
                 opens = undefined;
                 if (size > SURE_BYTES) await large();
@@ -162,14 +179,12 @@ async function collect(reader, direct, bytes, used, { size, turn, most, opens })
 export function readInput(input, told) {
     if (input instanceof Arriving) return input;
     if (isBytes(input)) {
-        checkLength(input.byteLength);
+        checkLength(input.byteLength, input.byteLength > MAX_INPUT_BYTES && told?.opens?.(input) || undefined);
         return input;
     }
     // Streams can come from another realm or from another implementation.
     if (typeof input?.getReader === "function") return readStream(input, told);
-    if (isArrayBuffer(input)) {
-        checkLength(input.byteLength);
-        return new Uint8Array(input);
-    }
+    // A detached one has no bytes, and no view.
+    if (isArrayBuffer(input)) return readInput(input.byteLength ? new Uint8Array(input) : new Uint8Array(0), told);
     unknown();
 }

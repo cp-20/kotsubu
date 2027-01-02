@@ -56,12 +56,13 @@ const next = (value, list) => { const all = [...list].sort((a, b) => a - b); ret
 /**
  * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results. `after` gets what goes
  * on when the visitor has the answer, where a platform has to know that. Larger sources than `maxBytes` stay as they are.
+ * A JPEG file can have as many bytes as `heavy.most` says. All others can have 32 MiB.
  * `onError` gets what went wrong when a visitor gets the picture as it is, which nobody would notice otherwise.
  */
 export function serve({ convert, heavy, cache, after, maxBytes, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
     if (!convert && !heavy) invalid("serve() needs convert, heavy, or both.");
     // Without `heavy`, many files can be in memory at once, and nobody knows the others.
-    const sure = heavy ? MAX_INPUT_BYTES : SURE_BYTES, wish = maxBytes <= sure, most = wish ? maxBytes : sure;
+    const sure = file => !heavy ? SURE_BYTES : /^image\/(?!jpe?g)/i.test(file.headers.get("Content-Type") ?? "") ? MAX_INPUT_BYTES : heavy.most ?? MAX_INPUT_BYTES;
     if (maxBytes !== undefined && !(maxBytes > 0)) invalid("maxBytes must be a number above 0.");
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
@@ -125,6 +126,7 @@ export function serve({ convert, heavy, cache, after, maxBytes, onError = (error
         const lifetime = cacheControl ?? file.headers.get("Cache-Control") ?? "public, max-age=86400", headers = { "Cache-Control": lifetime, "X-Content-Type-Options": "nosniff", ...vary.length && { Vary: vary.join(", ") }, ...vary.includes("Sec-CH-DPR") && { "Accept-CH": "Sec-CH-DPR" } };
         // Nobody would see a second file that no cache takes.
         const stays = !!cache && !/no-store|no-cache|private/.test(headers["Cache-Control"]);
+        const wish = maxBytes <= sure(file), most = wish ? maxBytes : sure(file);
         let problem = before ?? "LIMIT_EXCEEDED", original = file, bytes;
         if (patience !== undefined && patience !== "auto" && !(typeof patience === "number" && patience >= 0) && typeof patience !== "function") invalid('patience must be a number of milliseconds, or "auto".');
         // Whoever has set the limit wants this, so it's no news.
@@ -136,7 +138,7 @@ export function serve({ convert, heavy, cache, after, maxBytes, onError = (error
                 let file = { body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() };
                 // Nobody knows how long these are before they end: the header is about the compressed bytes.
                 if (wish && (!length || own.headers.has("Content-Encoding"))) {
-                    bytes = await upTo(most, own.body);
+                    bytes = await upTo(Math.min(most, MAX_INPUT_BYTES), own.body);
                     if (!bytes) { problem = "LIMIT_EXCEEDED"; original = await open(); return; }
                     file = { body: bytes, size: bytes.length, arrayBuffer: () => bytes.buffer };
                 }

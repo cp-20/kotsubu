@@ -4,9 +4,8 @@ import { binding } from "./engine/binding.mjs";
 import { kept } from "./engine/kept.mjs";
 import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
-import { anywhere, LATE } from "./engine/objects.mjs";
+import { anywhere, large, LATE } from "./engine/objects.mjs";
 import { comes } from "./engine/steps.mjs";
-import { SURE_BYTES } from "./errors.mjs";
 import { digest, serve } from "./serve.mjs";
 import { convert, metadata } from "./worker.mjs";
 
@@ -38,7 +37,7 @@ export class Images extends DurableObject {
         this.#busy = true;
         try { return await convert(...picture); } finally { this.#busy = false; }
     } });
-    #convert = inLine(this.#later.make, undefined, comes);
+    #convert = inLine(this.#later.make, { opens: comes, large });
     // Errors lose their properties on the way, so the code is a part of the result.
     #make = kept(async (...picture) => {
         this.#active++;

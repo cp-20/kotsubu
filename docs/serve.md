@@ -16,7 +16,7 @@ const response = await images(request, { source, width: 800 });
 | `heavy` | A function that makes a picture [somewhere else](#somewhere-else), where it has more time or stops nobody |
 | `convert` | `convert` of `kotsubu` or of a smaller entry. Without `heavy`, it makes all pictures right here, from files of up to 8 MiB. With both, it makes those that are probably light |
 | `cache` | [Where results stay](#the-cache). Without it, each request makes its picture again |
-| `maxBytes` | [Larger sources stay as they are](#no-large-files). Without it, that's so above 8 MiB, or above 32 MiB with `heavy` |
+| `maxBytes` | [Larger sources stay as they are](#no-large-files). Without it, that's so above 8 MiB, or above 32 MiB with `heavy`, and above 256 MiB for JPEG files on Cloudflare |
 | `after` | Gets a promise for what goes on after the answer. A Worker of Cloudflare has to know that, and nobody else needs it |
 | `onError` | Gets the error and the request when a visitor gets a picture as it was. By default, that's `console.error` |
 
@@ -96,7 +96,7 @@ It's for objects that don't answer.
 ## When a picture can't be converted
 
 The visitor gets it as it is, which is better than none, and the header `X-Kotsubu-Error` has [the code of the
-error](api.md#errors). That is so for damaged files, for files above 32 MiB, or above 8 MiB without `heavy`, and if `heavy` fails twice. Of the 1,649 public pictures
+error](api.md#errors). That is so for damaged files, for files above 32 MiB, JPEG files above 256 MiB on Cloudflare, all files above 8 MiB without `heavy`, and if `heavy` fails twice. Of the 1,649 public pictures
 of our benchmark, 10 come back like this with 360 or 1000 pixels, and all others are converted.
 
 - **Such a file still has everything that the camera has written,** such as the place where a photo was taken. A conversion leaves that out.
@@ -152,13 +152,15 @@ The configuration only needs the name of the class, and no binding for it:
   visitors want it at the same time. `cloudflare({ each: 8 })` makes it eight. Each of them has to start once, which takes about 0.25 s. Of 24 visitors who came one after another to objects that hadn't started yet, 4 waited for more than 0.2 s with
   four objects, and 8 with eight. So more objects only make sense if many new pictures come at once. We haven't measured that.
 - **If an object can't start, or hasn't after 0.7 s, the next one gets the same picture,** and the first one that starts makes it. The source is opened again for that. This helps
-  [in the first half minute of a new Worker](limits.md#the-first-half-minute-of-a-new-worker). Files above 8 MiB wait for their object, and so does everybody whose object has started.
+  [in the first half minute of a new Worker](limits.md#the-first-half-minute-of-a-new-worker). Files above 8 MiB wait for their object, because they would come twice, and so does everybody whose object has started.
 - **An object has time, so files with `effort: "small"` [come later](#smaller-files-when-nobody-waits).** Each picture needs two calls of its object for that. The cache only gets one file, the
   better one, because that takes about half of the time of the Worker. Until then, the object gives the first file to everybody. If the second one hasn't started after 20 s, the cache gets the first one. On a slower
   computer, that happened to up to 6 of the 30 pictures above.
 - **With more time, some pictures become another kind of file.** Within 10 ms, 63 of these pictures with 360 pixels, and 202 with 1000, become WebP files, and most of them keep all or nearly all
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
-- **Files above 8 MiB have an object for themselves, which makes one after another.** Such a photo can need most of the 128 MB that Cloudflare gives. The
+- **Large JPEG files become small ones while they come.** So they are never in memory as a whole, and can have 256 MiB. Objects that share a thread read four of them at the same time, and the next ones wait. Progressive files, and those with
+  `colors: "fine"` or results above 4 megapixels, need all of their bytes first, as all other formats do. They can have 32 MiB.
+- **Other files above 8 MiB come one after another** in all objects that share a thread. Such a file can need most of the 128 MB that Cloudflare gives. The
   others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB, and if it has more than it says, after that.
 - **An object reads at most 16 MiB of other sources at once,** because they all stay in memory until their picture is ready. The next ones wait, one after another, and nobody reads them before. A source
   without a `Content-Length` counts as 8 MiB. So send this header, above all for a page with many pictures. If nothing moves for 10 s, for example because a connection hangs, the next one comes anyway.

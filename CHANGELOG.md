@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.0
+
+### Large photos
+
+**Large JPEG files become small ones while they come.** Before, nothing began until the last byte was there, and the file had to fit into memory twice. Now they are never in memory as a whole.
+
+- **JPEG files can have 256 MiB, and not only 32,** with `convert` and `serve()`. That is so for files that aren't progressive, and for results with up to 4 megapixels.
+- **Files above 8 MiB don't wait for each other any more** with `kotsubu/cloudflare`, if they are such photos. Up to four come at the same time.
+
 ## 0.18.0
 
 ### Pictures in Astro and Next.js

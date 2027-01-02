@@ -18,8 +18,8 @@ Sides first_look(const uint8_t *file, size_t length);
 int is_tiny(int type, int w, int h);
 
 /* Whether to write a WebP file because an AVIF file would take too long. `type` is the first byte of the source, which has
- * so many bytes, and this size. The result fits into the bounds, where 0 is none. There can be `more` time, see took.h. */
-int must_hurry(int type, size_t length, Sides source, int bound_w, int bound_h, float more);
+ * so many bytes, and this size. The result fits into the bounds, where 0 is none. If `least` and `most` bytes differ, this is whether it could be. There can be `more` time, see took.h. */
+int must_hurry(int type, size_t least, size_t most, Sides source, int bound_w, int bound_h, float more);
 
 /* The same for an SVG file, from what drawing has counted, see svg.h */
 int drawing_must_hurry(uint64_t work, uint64_t rows, Sides result, float more);

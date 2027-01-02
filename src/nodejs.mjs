@@ -47,7 +47,7 @@ export function threads(count = Math.max(1, availableParallelism() - 1)) {
         next();
     }
     const work = list => (body, options) => new Promise((resolve, reject) => { list.push({ body, options, resolve, reject }); next(); });
-    const { make, find, improve: better } = later({ first: work(waiting), second: work(rest), most: MOST_LATER }), once = kept(inLine(make, count * MOST_READ));
+    const { make, find, improve: better } = later({ first: work(waiting), second: work(rest), most: MOST_LATER }), once = kept(inLine(make, { most: count * MOST_READ }));
     return async ({ key, body, size, options, improve }) => {
         active++;
         try {

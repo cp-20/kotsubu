@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { follow } from "../dist/engine/arriving.mjs";
-import { readInput } from "../dist/engine/input.mjs";
+import { counted, readInput, several } from "../dist/engine/input.mjs";
 import { modules } from "../dist/engine/modules.mjs";
-import { convert } from "kotsubu";
+import { MAX_INPUT_BYTES, convert, optimize } from "kotsubu";
 import sharp from "sharp";
 
-const file = Uint8Array.from({ length: 3 << 20 }, (_, i) => i * 7 % 251), opens = () => true;
+const file = Uint8Array.from({ length: 3 << 20 }, (_, i) => i * 7 % 251), opens = () => 32 << 20;
 /** A stream with pieces of this size, and what happened to it */
 function stream(size, { breaks = Infinity } = {}) {
     const seen = { given: 0, cancelled: undefined };
@@ -46,8 +46,24 @@ test("small files, other bytes and those that nobody can begin with come as befo
     assert(await readInput(small, { opens }) instanceof Uint8Array);
     assert.equal(await readInput(file, { opens }), file);
     let asked = 0;
-    const data = await readInput(stream(1 << 16)[0], { opens: () => { asked++; return false; } });
+    const data = await readInput(stream(1 << 16)[0], { opens: () => { asked++; } });
     assert.deepEqual([Buffer.from(data).equals(file), asked], [true, 1]);
+});
+
+test("everybody sees whether somebody else converts something, but not for ever", async t => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    let end;
+    const first = counted(() => new Promise(done => { end = done; }));
+    assert.equal(several(), false);
+    await assert.rejects(counted(async () => { assert.equal(several(), true); throw new Error("no"); }), { message: "no" });
+    assert.equal(several(), false);
+    // As if its request had ended
+    counted(() => new Promise(() => {}));
+    assert.equal(several(), true);
+    t.mock.timers.tick(11_000);
+    counted(() => assert.equal(several(), false));
+    end();
+    await first;
 });
 
 test("nobody else gets an instance that somebody waits with", async () => {
@@ -80,10 +96,11 @@ test("nobody else gets an instance that somebody waits with", async () => {
 test("only a few wait with an instance, and most of them only for large sources", async t => {
     t.mock.timers.enable({ apis: ["Date"] });
     let made = 0;
-    const pool = modules({ core: () => ({ id: ++made, HEAPU8: new Uint8Array(8), _exhausted: () => 0 }) }), ends = [], hold = size => pool.hold(["core"], ({ core }, moves) => new Promise(f => ends.push([f, moves, core.id])), size), now = () => new Promise(setImmediate), large = 9 << 20;
-    const first = hold(0);
+    const pool = modules({ core: () => ({ id: ++made, HEAPU8: new Uint8Array(8), _exhausted: () => 0 }) }), ends = [], hold = size => pool.hold(["core"], ({ core }, moves) => new Promise(f => ends.push([f, moves, core.id])), { size }), now = () => new Promise(setImmediate), large = 9 << 20;
+    const first = hold(2 << 20);
     await now();
     assert.equal(await hold(1 << 20), undefined, "a small one next to another one");
+    assert.equal(await pool.hold(["core"], () => assert.fail(), { size: 1 << 20, others: true }), undefined, "or if somebody else converts something");
     for (let i = 0; i < 3; i++) hold(large);
     await now();
     assert.deepEqual([ends.length, await hold(large)], [4, undefined], "only four");
@@ -100,6 +117,54 @@ test("only a few wait with an instance, and most of them only for large sources"
     for (let i = 0; i < 4; i++) hold(large);
     await now();
     assert.equal(ends.length, 4 + 3);
+});
+
+test("who can't do without an instance waits for a place, but not for one that has ended", async t => {
+    const pool = modules({ core: () => ({ HEAPU8: new Uint8Array(8), _exhausted: () => 0 }) }), ends = [], size = 40 << 20, hold = waits => pool.hold(["core"], () => new Promise(f => ends.push(f)), { size, waits }), wait = () => new Promise(f => setTimeout(f, 60));
+    const all = [1, 2, 3, 4, 5, 6].map(hold);
+    await wait();
+    assert.equal(ends.length, 4);
+    ends[0]();
+    await wait();
+    assert.equal(ends.length, 5);
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now + 11_000);
+    await wait();
+    assert.equal(ends.length, 6);
+    for (const end of ends) end();
+    await Promise.all(all);
+});
+
+test("only one that needs much memory waits with an instance, and it can come back larger than others", async () => {
+    let made = 0;
+    const pool = modules({ core: () => ({ id: ++made, HEAPU8: new Uint8Array(20 << 20), _exhausted: () => 0 }) }), now = () => pool.use(["core"], ({ core }) => core.id), ends = [];
+    assert.equal(await now(), 1);
+    const hold = alone => pool.hold(["core"], ({ core }) => new Promise(f => ends.push(() => f(core.id))), { size: 6 << 20, alone }), first = hold(true);
+    await new Promise(setImmediate);
+    assert.equal(await hold(true), undefined);
+    const other = hold(false);
+    await new Promise(setImmediate);
+    for (const end of ends) end();
+    assert.deepEqual([await first, await other, await now(), made], [1, 2, 1, 2]);
+});
+
+// A picture behind comments with many bytes
+const behind = (file, bytes) => Buffer.concat([file.subarray(0, 2), ...Array(Math.ceil(bytes / 65537)).fill(Buffer.concat([Buffer.from([255, 254, 255, 255]), Buffer.alloc(65533, 7)])), file.subarray(2)]);
+test("JPEG files can have more than 32 MiB, and others can't", async () => {
+    const width = 6000, height = 4500, pixels = Buffer.alloc(3 * width * height, Buffer.alloc(1_000_003).map((_, i) => i * i % 251)), raw = sharp(pixels, { raw: { width, height, channels: 3 } }), options = { width: 200, format: "avif" };
+    const [usual, progressive, small] = await Promise.all([raw.clone().jpeg({ quality: 99 }), raw.clone().jpeg({ quality: 99, progressive: true }), raw.clone().resize(300).jpeg()].map(one => one.toBuffer()));
+    assert(Math.min(usual.length, progressive.length) > MAX_INPUT_BYTES + (1 << 20), `${usual.length}`);
+    const inParts = file => new ReadableStream({ start(c) { for (let i = 0; i < file.length; i += 1 << 20) c.enqueue(new Uint8Array(file.subarray(i, i + (1 << 20)))); c.close(); } });
+    const made = await convert(usual, options), refused = { code: "LIMIT_EXCEEDED" };
+    assert.deepEqual([made.width, made.height, made.format], [200, 150, "avif"]);
+    for (const input of [inParts(usual), new Uint8Array(usual).buffer]) assert(Buffer.from(made.data).equals((await convert(input, options)).data));
+    for (const file of [progressive, Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(33 << 20)]), behind(small, 40 << 20), behind(small, 257 << 20)]) for (const input of [file, inParts(file)]) await assert.rejects(convert(input, options), refused);
+    // A small result becomes a WebP file, whatever the browser can show.
+    const [tiny, same] = await Promise.all([usual, inParts(usual)].map(input => convert(input, { width: 30, accept: ["avif", "webp"] })));
+    assert.equal(tiny.format, "webp");
+    assert(Buffer.from(tiny.data).equals(same.data));
+    // Everything else needs all bytes at once.
+    for (const input of [usual, inParts(usual)]) await assert.rejects(optimize(input), refused);
 });
 
 test("a large JPEG file is the same picture, whatever the pieces are, and also if it has to wait for all of its bytes", async () => {

@@ -1,15 +1,18 @@
 // The Durable Objects for pictures, as `heavy` and `cache` of serve()
 import { exports, waitUntil } from "cloudflare:workers";
-import { SURE_BYTES } from "../errors.mjs";
+import { MOST_COMING_BYTES, SURE_BYTES } from "../errors.mjs";
 import { convert, KotsubuError } from "../worker.mjs";
 import { inLine } from "./line.mjs";
+import { comes } from "./steps.mjs";
 
 /** If a class can really start. Without the migration, it's only a class that the main module exports. */
 const usable = objects => Boolean(objects?.idFromName) && objects.idFromName("a") instanceof Object;
 const spread = text => { let n = 0; for (let i = 0; i < text.length; i++) n = Math.imul(n, 31) + text.charCodeAt(i) >>> 0; return n; };
 let isolate, said;
 const unwanted = new Error("Another object has made this picture.");
-const here = inLine(convert);
+/** Who has the turn for a file that needs most of the memory of this thread, for all of its objects */
+export const large = {};
+const here = inLine(convert, { opens: comes, large });
 /** An object that has run before answers at once, and most others start within half a second. After so many ms, another one gets the same work. */
 export const LATE = 700;
 /** An object that has answered in the last so many ms still runs, so nobody has to watch its start. */
@@ -19,12 +22,11 @@ const BROKEN = 10_000;
 
 /**
  * `heavy` and `cache` for serve(). An object works on one picture at a time, so there are several for each data center. The same picture
- * always goes to the same one. Those above 8 MiB have one for themselves, which makes them one by one. Some objects need many seconds to start. Then the next one
- * gets the picture, too, and whoever starts first makes it.
+ * always goes to the same one. Some objects need many seconds to start. Then the next one
+ * gets the picture, too, and whoever starts first makes it, except for files above 8 MiB, which would come twice.
  */
 export function cloudflare({ objects, each = 4 } = {}) {
-    const heard = {}, failed = {};
-    return {
+    const heard = {}, failed = {}, platform = {
         async heavy({ key, body, size, options, request, improve, again }) {
             const all = objects ?? exports.Images;
             if (!usable(all)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
@@ -32,8 +34,8 @@ export function cloudflare({ objects, each = 4 } = {}) {
             const place = request ? request.cf?.colo : isolate ??= crypto.randomUUID();
             // Cloudflare promises no cache there, so maybe nobody would see a second file.
             const lasts = improve && !new URL(request.url).hostname.endsWith(".workers.dev");
-            const large = size > SURE_BYTES, next = from => { for (let i = from; i < from + each; i++) if (!(Date.now() - failed[`${place} ${i % each}`] < BROKEN)) return i % each; return from % each; };
-            const usual = next(spread(key)), two = again && !large && each > 1 && !(Date.now() - heard[`${place} ${usual}`] < AWAKE);
+            const next = from => { for (let i = from; i < from + each; i++) if (!(Date.now() - failed[`${place} ${i % each}`] < BROKEN)) return i % each; return from % each; };
+            const usual = next(spread(key)), two = again && !(size > SURE_BYTES) && each > 1 && !(Date.now() - heard[`${place} ${usual}`] < AWAKE);
             let chosen;
             async function ask(number, body) {
                 const name = `${place} ${number}`, object = all.getByName(name), started = () => (chosen ??= name) === name;
@@ -46,7 +48,7 @@ export function cloudflare({ objects, each = 4 } = {}) {
                 if (code) throw new KotsubuError(code, message);
                 return more ? { ...made, improve: () => object.improve(key) } : made;
             }
-            const first = ask(large ? "large" : usual, body);
+            const first = ask(usual, body);
             if (!two) return await first;
             let timer;
             const begun = first.catch(error => { if (chosen !== undefined) throw error; });
@@ -64,12 +66,13 @@ export function cloudflare({ objects, each = 4 } = {}) {
         cache: { match: key => caches.default.match(key), put: (key, response) => caches.default.put(key, response) },
         after: waitUntil,
     };
+    platform.heavy.most = MOST_COMING_BYTES;
+    return platform;
 }
 
 /** The same, but without an object, this Worker converts pictures itself. That is for everybody who only changes a line and expects that it works. */
 export function anywhere(options = {}) {
-    const all = cloudflare(options);
-    return {
+    const all = cloudflare(options), platform = {
         ...all,
         heavy(job) {
             if (usable(options.objects ?? exports.Images)) return all.heavy(job);
@@ -79,4 +82,6 @@ export function anywhere(options = {}) {
             return here(job.body, cpuMs === Infinity ? others : job.options, job.size);
         },
     };
+    platform.heavy.most = MOST_COMING_BYTES;
+    return platform;
 }

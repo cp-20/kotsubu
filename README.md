@@ -41,7 +41,7 @@ Name the class in `wrangler.json`:
 
 Then `/photo.jpg?w=800` is `https://example.com/photo.jpg` with a width of 800 pixels. A Worker on the free plan only has 10 ms of CPU time for
 a request, which is too little for many pictures. So Kotsubu converts them in a Durable Object, which has 30 s. With a domain of your own, the
-result stays in Cloudflare's cache. A file above 32 MiB, or one that can't be converted, comes back as it is.
+result stays in Cloudflare's cache. A file that can't be converted comes back as it is. JPEG photos can have 256 MiB, and all others 32 MiB.
 [All options, and files of R2](https://github.com/cp-20/kotsubu/blob/main/docs/serve.md) ·
 [What we measured on the free plan](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md#large-pictures-on-the-free-plan)
 
@@ -101,7 +101,7 @@ middle, so `y: 0.3` keeps a bit more of the upper part. [How to choose the place
 `kotsubu/lite` and `kotsubu` export the same functions. The full entry
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
-for SVG files. [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
+for SVG files. [JPEG photos that become smaller can have 256 MiB](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
 
 To install Kotsubu without a network later, download the compiled `.tgz` from
 [GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)

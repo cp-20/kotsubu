@@ -28,9 +28,12 @@ const photo = await sharp(noise, { raw: { width: W, height: H, channels: 3 } }).
 const film = await sharp(Buffer.concat(Array.from({ length: 6 }, (_, n) => Buffer.alloc(3 * 200 * 150, 0).map((_, i) => (i + 9000 * n) % 251))), { raw: { width: 200, height: 900, channels: 3, pageHeight: 150 } }).gif({ delay: 100 }).toBuffer();
 // The same photo with segments that nobody needs, 9 MB of them and fewer
 const padded = count => Buffer.concat([photo.subarray(0, 2), ...Array(count).fill(Buffer.concat([Buffer.from([0xff, 0xef, 0xff, 0xff]), Buffer.alloc(65533, 7)])), photo.subarray(2)]), heavy = padded(144);
+// One with more than 32 MiB, as some cameras make them
+const huge = await sharp(Buffer.alloc(3 * 6000 * 4500, Buffer.alloc(1_000_003).map((_, i) => i * i % 251)), { raw: { width: 6000, height: 4500, channels: 3 } }).jpeg({ quality: 99 }).toBuffer();
 const files = {
     "full.jpg": ["image/jpeg", padded(Math.round(((6.5 * 2 ** 20) - photo.length) / 65537))],
     "panorama.jpg": ["image/jpeg", flatJpeg(10000, 400, {})], "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
+    "huge.jpg": ["image/jpeg", huge], "huge.webp": ["image/webp", huge],
     "phone.heic": ["image/heic", heic], "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "small-large.jpg": ["image/jpeg", small], "photo-large.jpg": ["image/jpeg", photo], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
     "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, "BM")], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
@@ -243,6 +246,13 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         assert.deepEqual([flaky.headers.get("X-Kotsubu-Error"), (await metadata(await bytes(flaky))).width], [null, 60]);
         for (const [file, status] of [["page.html", 415], ["nothing.jpg", 404]]) assert.equal((await ask("usual", file)).status, status);
         assert.equal(await (await ask("usual", "small.jpg", { width: -3 })).text(), "INVALID_OPTIONS");
+    });
+    if (name === "workerd") await t.test("JPEG files can have more than 32 MiB, also several at the same time", async () => {
+        const all = await Promise.all([211, 212, 213, 214, 215, 216].map(width => ask("usual", "huge.jpg", { width })));
+        for (const [i, answer] of all.entries()) assert.deepEqual([answer.headers.get("X-Kotsubu-Error"), (await metadata(await bytes(answer))).width], [null, 211 + i]);
+        // By its name, nobody would expect one.
+        const same = await ask("usual", "huge.webp", { width: 211 });
+        assert.deepEqual([same.headers.get("X-Kotsubu-Error"), (await bytes(same)).length], ["LIMIT_EXCEEDED", huge.length]);
     });
     if (name === "workerd") await t.test("an object that ends in the middle gets a second chance", async () => {
         // Each width is another picture, and so the first call of another one
@@ -616,6 +626,23 @@ test("files above 8 MiB wait for each other, and nobody reads them before", asyn
     await pause();
     ends.last.done("last");
     assert.equal(await last, "last");
+});
+
+test("objects that share a thread also share the turn for large files, but not for ever", async t => {
+    const large = {}, ends = [], of = () => inLine(() => new Promise(done => ends.push(done)), { large }), body = () => new ReadableStream({ start(c) { c.enqueue(new Uint8Array(9 << 20)); c.close(); } }), wait = () => new Promise(done => setTimeout(done, 60));
+    const all = [of(), of(), of()].map(make => make(body(), {}, 9 << 20));
+    await wait();
+    assert.equal(ends.length, 1);
+    ends[0]();
+    await wait();
+    assert.equal(ends.length, 2);
+    // As if its object had ended
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now + 31_000);
+    await wait();
+    assert.equal(ends.length, 3);
+    for (const end of ends) end();
+    await Promise.all(all);
 });
 
 /** Bodies that know how many bytes of them are in memory: from when somebody reads them until their work has ended */
