@@ -19,7 +19,7 @@ Two of the photos of iPhones end too early. Most of the others that don't work a
 **A photo of 12 megapixels takes about 105 ms** for a WebP file with 360 pixels, in the median of 51 photos of iPhones on an EPYC 9V74. That is too long for a Worker
 on the free plan, but [a Durable Object](docs/serve.md#cloudflare-workers) has the time.
 
-- **The module for HEIC has 62 KB after gzip,** and not 291. So the full entry and `kotsubu/read/heic` are 229 KB smaller.
+- **The module for HEIC has 63 KB after gzip,** and not 291.
 - **No part of the package has the LGPL any more.** Only the library for HEIC had it. So `dist/relink/` is gone, too.
 - A photo of 12 megapixels needs 9 MiB of memory for a result with 360 pixels, and one of 48 megapixels 8 MiB.
 - Photos of cameras by Sony and Canon work, too: 10 bits, and colors for 2 × 1 pixels.
@@ -156,6 +156,11 @@ has the same as `Still` and `Frame`.
 - **AVIF animations keep wide colors that only their AV1 data names.** FFmpeg writes such files if somebody sets wide primaries such as Display P3, but not the
   transfer function and the matrix, too. The result then looked paler than the source. Still pictures were right, and so were files of libavif, which always names
   the colors in the file as well. Of 17 public animations, none changes.
+
+### Sizes
+
+**A Worker with everything has 962 KB after gzip instead of 1,153,** because of our own code for HEIC. With `kotsubu/avif`, it has 369 KB instead of 329, because of the larger search for small files. All others are
+3 to 5 KB larger.
 
 ## 0.16.0
 
