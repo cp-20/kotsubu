@@ -1,6 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { cloudflare, Images as Objects, Pictures as Entry } from "./dist/cloudflare.mjs";
-import { Disk } from "./dist/engine/disk.mjs";
+import { Disk } from "./dist/providers/cloudflare/disk.mjs";
 import { serve } from "./dist/serve.mjs";
 import photo from "./photo.mjs";
 

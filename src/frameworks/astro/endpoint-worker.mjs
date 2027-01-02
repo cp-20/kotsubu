@@ -3,8 +3,8 @@ import { imageConfig } from "astro:assets";
 import { baseService } from "astro/assets";
 import { isRemoteAllowed } from "astro/assets/utils";
 import { env } from "cloudflare:workers";
-import { anywhere } from "../engine/objects.mjs";
-import { serve } from "../serve.mjs";
+import { anywhere } from "../../providers/cloudflare/objects.mjs";
+import { serve } from "../../serve.mjs";
 import { options, patience, stays } from "./shared.mjs";
 
 export const prerender = false;

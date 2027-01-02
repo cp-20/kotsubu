@@ -1,6 +1,6 @@
 // The address /_next/image of Next.js, for everything that runs it on Cloudflare
 import { serve } from "../serve.mjs";
-import { anywhere } from "./objects.mjs";
+import { anywhere } from "../providers/cloudflare/objects.mjs";
 
 /** A file of a picture. A drawing isn't made of pixels, and everything else is an answer that says what is wrong. */
 export const picture = file => file.ok && file.body && /^image\/(?!svg)/.test(file.headers.get("Content-Type") ?? "");

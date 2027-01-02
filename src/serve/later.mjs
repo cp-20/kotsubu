@@ -1,5 +1,5 @@
 import { SURE_BYTES } from "../errors.mjs";
-import { nobodyChose } from "./options.mjs";
+import { nobodyChose } from "../engine/options.mjs";
 
 /**
  * The first visitor shouldn't wait for the smallest file. Only the search for a small AVIF file takes long, about ten times as long as the usual one for a

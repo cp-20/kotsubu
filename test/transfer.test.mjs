@@ -7,7 +7,7 @@ import { Worker } from "node:worker_threads";
 import { convert } from "kotsubu";
 import { arrival } from "../dist/engine/arriving.mjs";
 import { gone, owned, resized, roomy } from "../dist/engine/input.mjs";
-import { receiving } from "../dist/engine/pieces.mjs";
+import { receiving } from "../dist/providers/threads/pieces.mjs";
 
 const bytes = n => Uint8Array.from({ length: n }, (_, i) => i * 7 >> 2);
 

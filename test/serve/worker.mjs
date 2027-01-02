@@ -1,8 +1,8 @@
 import { env, exports } from "cloudflare:workers";
 import { convert } from "./dist/worker.mjs";
 import { cloudflare, Images } from "./dist/cloudflare.mjs";
-import { comes } from "./dist/engine/objects.mjs";
-import { large } from "./dist/engine/objects.mjs";
+import { comes } from "./dist/providers/cloudflare/objects.mjs";
+import { large } from "./dist/providers/cloudflare/objects.mjs";
 import { serve } from "./dist/serve.mjs";
 import { app } from "./app.mjs";
 

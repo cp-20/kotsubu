@@ -2,10 +2,10 @@
 import { accepted } from "./engine/accept.mjs";
 import { clean } from "./engine/clean.mjs";
 import { readInput } from "./engine/input.mjs";
-import { changed, grace, life, shared } from "./engine/lifetime.mjs";
+import { changed, grace, life, shared } from "./serve/lifetime.mjs";
 import { LIGHT_BYTES, light } from "./engine/light.mjs";
 import { patiently } from "./engine/options.mjs";
-import { shows, usual } from "./engine/patience.mjs";
+import { shows, usual } from "./serve/patience.mjs";
 import { version } from "./engine/version.mjs";
 import { KotsubuError, MAX_INPUT_BYTES, SURE_BYTES } from "./errors.mjs";
 

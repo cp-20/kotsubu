@@ -1,7 +1,7 @@
 // An integration for Astro
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { build, objects } from "./astro/shared.mjs";
+import { build, objects } from "./frameworks/astro/shared.mjs";
 import { wrong } from "./engine/options.mjs";
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -25,7 +25,7 @@ export default function kotsubu(options = {}) {
                         // An adapter comes first, and may have set two services. The configuration is merged, so both need to be replaced.
                         service: "runtime" in config.image.service ? { build: service, runtime: service } : service,
                         // The server of Node.js for development finds files that Vite has not built yet, so it stays.
-                        ...(cloudflare || adapter === "@astrojs/node" && command !== "dev") && { endpoint: { entrypoint: file(`./astro/endpoint-${cloudflare ? "worker" : "node"}.mjs`) } },
+                        ...(cloudflare || adapter === "@astrojs/node" && command !== "dev") && { endpoint: { entrypoint: file(`./frameworks/astro/endpoint-${cloudflare ? "worker" : "node"}.mjs`) } },
                     },
                     vite: {
                         plugins: [{
@@ -33,7 +33,7 @@ export default function kotsubu(options = {}) {
                             enforce: "pre",
                             // The service has to become a part of the website, because Vite writes something into the modules of Astro. With a whole path, it does. The rest of
                             // this package stays as it is in Node.js, where it looks for WebAssembly next to its files.
-                            resolveId: id => id === service.entrypoint ? file("./astro/service.mjs") : undefined,
+                            resolveId: id => id === service.entrypoint ? file("./frameworks/astro/service.mjs") : undefined,
                             // The server for development would pack these modules as JavaScript, and lose their WebAssembly.
                             configEnvironment: () => ({ optimizeDeps: { exclude: ["kotsubu"] } }),
                         }],

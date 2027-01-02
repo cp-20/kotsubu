@@ -1,5 +1,5 @@
 // Pictures of next/image with vinext, in a Worker
-import { picture, withImages as add } from "./engine/next.mjs";
+import { picture, withImages as add } from "./frameworks/next.mjs";
 
 export { Images, Pictures } from "./cloudflare.mjs";
 

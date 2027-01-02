@@ -1,5 +1,5 @@
 // Pictures of next/image with OpenNext, in a Worker
-import { withImages as add } from "./engine/next.mjs";
+import { withImages as add } from "./frameworks/next.mjs";
 
 export { Images, Pictures } from "./cloudflare.mjs";
 

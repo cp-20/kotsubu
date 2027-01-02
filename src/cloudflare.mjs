@@ -1,19 +1,19 @@
 // What serve.mjs needs on Cloudflare: a Durable Object has 30 s of CPU time for each request, also on the free plan, where a Worker has 10 ms.
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { binding } from "./engine/binding.mjs";
-import { kept } from "./engine/kept.mjs";
-import { held, later, smallest } from "./engine/later.mjs";
-import { inLine } from "./engine/line.mjs";
+import { binding } from "./frameworks/binding.mjs";
+import { kept } from "./serve/kept.mjs";
+import { held, later, smallest } from "./serve/later.mjs";
+import { inLine } from "./serve/line.mjs";
 import { clean } from "./engine/clean.mjs";
-import { anywhere, comes, large, LATE } from "./engine/objects.mjs";
-import { Disk } from "./engine/disk.mjs";
-import { behind } from "./engine/near.mjs";
-import { quiet } from "./engine/quiet.mjs";
-import { website as pictures } from "./engine/website.mjs";
+import { anywhere, comes, large, LATE } from "./providers/cloudflare/objects.mjs";
+import { Disk } from "./providers/cloudflare/disk.mjs";
+import { behind } from "./providers/cloudflare/near.mjs";
+import { quiet } from "./serve/quiet.mjs";
+import { website as pictures } from "./serve/website.mjs";
 import { digest, serve } from "./serve.mjs";
 import { convert, metadata } from "./worker.mjs";
 
-export { cloudflare } from "./engine/objects.mjs";
+export { cloudflare } from "./providers/cloudflare/objects.mjs";
 
 // The first request would also pay for compiling all that it calls. So the whole way runs once while the Worker starts, which costs no request anything.
 // Nothing may have content then: a body counts as input and output.

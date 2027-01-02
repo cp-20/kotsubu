@@ -1,7 +1,7 @@
 // Threads for conversions. This doesn't know which kind of threads they are: `start(on)` makes one. It has
 // send(message, moved), hold(busy) and end(), and calls on.message() and on.gone().
-import { KotsubuError } from "../errors.mjs";
-import { Source, readInput } from "./input.mjs";
+import { KotsubuError } from "../../errors.mjs";
+import { Source, readInput } from "../../engine/input.mjs";
 import { sending } from "./pieces.mjs";
 
 /** Each thread needs about 14 MB in Node.js. */

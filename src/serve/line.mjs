@@ -1,5 +1,5 @@
 import { SURE_BYTES } from "../errors.mjs";
-import { counted, gone, readInput } from "./input.mjs";
+import { counted, gone, readInput } from "../engine/input.mjs";
 
 // Even a small file gets a buffer of this size, see input.mjs.
 const LEAST = 512 << 10;

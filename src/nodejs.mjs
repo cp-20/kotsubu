@@ -3,19 +3,19 @@ import { availableParallelism } from "node:os";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
-import { kept } from "./engine/kept.mjs";
-import { later, smallest } from "./engine/later.mjs";
+import { kept } from "./serve/kept.mjs";
+import { later, smallest } from "./serve/later.mjs";
 import { Source } from "./engine/input.mjs";
-import { inLine } from "./engine/line.mjs";
+import { inLine } from "./serve/line.mjs";
 import { opening, stepsOf } from "./engine/steps.mjs";
-import { functions, team } from "./engine/team.mjs";
-import { website as pictures } from "./engine/website.mjs";
+import { functions, team } from "./providers/threads/team.mjs";
+import { website as pictures } from "./serve/website.mjs";
 import { MOST_COMING_BYTES } from "./errors.mjs";
 import { memory } from "./serve.mjs";
 import all from "./parts/node/all.mjs";
 
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
-export { folder } from "./engine/folder.mjs";
+export { folder } from "./providers/node/folder.mjs";
 export { accepted } from "./engine/accept.mjs";
 
 /** How many bytes of sources may wait for their second conversion */
@@ -29,7 +29,7 @@ const comes = opening(stepsOf(all));
 // The threads don't keep the process alive when nobody waits for them. They need none of the options of the process: each of them would load what --import names, and
 // with --input-type they wouldn't start at all.
 function start({ message, gone }) {
-    const worker = new Worker(new URL("./engine/thread.mjs", import.meta.url), { execArgv: [] });
+    const worker = new Worker(new URL("./providers/node/thread.mjs", import.meta.url), { execArgv: [] });
     worker.on("message", message).on("error", gone).on("exit", gone);
     return { send: (...all) => worker.postMessage(...all), hold: busy => busy ? worker.ref() : worker.unref(), end: () => worker.terminate() };
 }

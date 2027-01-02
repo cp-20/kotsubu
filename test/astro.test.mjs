@@ -1,7 +1,7 @@
 // What <Image> of Astro says, as options of convert(). scripts/test-sites.mjs tries websites with real versions of Astro.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { different, ending, options, position, stays } from "../dist/astro/shared.mjs";
+import { different, ending, options, position, stays } from "../dist/frameworks/astro/shared.mjs";
 
 test("positions of CSS and sharp", () => {
     for (const [text, x, y] of [

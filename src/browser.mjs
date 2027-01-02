@@ -1,6 +1,6 @@
 // For web pages. Everything happens in threads, so the page never stops.
 import { opening, stepsOf } from "./engine/steps.mjs";
-import { functions } from "./engine/team.mjs";
+import { functions } from "./providers/threads/team.mjs";
 import gif from "./parts/node/read-gif.mjs";
 import jpeg from "./parts/node/read-jpeg.mjs";
 
@@ -12,8 +12,8 @@ export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
 const core = new URL("./wasm/core.wasm", import.meta.url).href, end = "wasm/core.wasm";
 function open() {
     // A page can't start a thread from another address, such as that of a CDN. But a thread of its own can import it.
-    if (!core.endsWith("/" + end) || new URL(core).origin === location.origin) return new Worker(new URL("./engine/web-thread.mjs", import.meta.url), { type: "module" });
-    const file = URL.createObjectURL(new Blob([`import ${JSON.stringify(core.slice(0, -end.length) + "engine/web-thread.mjs")};`], { type: "text/javascript" })), options = { type: "module" };
+    if (!core.endsWith("/" + end) || new URL(core).origin === location.origin) return new Worker(new URL("./providers/browser/web-thread.mjs", import.meta.url), { type: "module" });
+    const file = URL.createObjectURL(new Blob([`import ${JSON.stringify(core.slice(0, -end.length) + "providers/browser/web-thread.mjs")};`], { type: "text/javascript" })), options = { type: "module" };
     return new Worker(file, options);
 }
 
@@ -27,7 +27,7 @@ function start({ message, gone }) {
     let worker, send;
     async function stay() {
         worker = undefined;
-        const { take } = await import("./engine/web.mjs");
+        const { take } = await import("./providers/browser/web.mjs");
         // Without a network, this fails, too, and the next thread may start.
         alone = true;
         begin(take(message));

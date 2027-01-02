@@ -1,5 +1,5 @@
 // The methods of the binding for Cloudflare Images, for code that was written for it. `make` gets a job as `heavy` of serve() does.
-import { patiently } from "./options.mjs";
+import { patiently } from "../engine/options.mjs";
 
 /** What the binding of Cloudflare throws: the same words in front, and a number of https://developers.cloudflare.com/images/reference/troubleshooting/ */
 export class ImagesError extends Error {

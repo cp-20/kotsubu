@@ -1,6 +1,6 @@
 // What the service for Astro needs in Node.js: threads, so that many pictures can be made at the same time
-import { patiently } from "../engine/options.mjs";
-import { threads } from "../nodejs.mjs";
+import { patiently } from "../../engine/options.mjs";
+import { threads } from "../../nodejs.mjs";
 import { build } from "./shared.mjs";
 
 let heavy;

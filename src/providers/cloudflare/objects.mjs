@@ -1,14 +1,14 @@
 // The Durable Objects for pictures, as `heavy` and `cache` of serve()
 import { exports, waitUntil } from "cloudflare:workers";
-import { MOST_COMING_BYTES, SURE_BYTES } from "../errors.mjs";
-import { convert, KotsubuError } from "../worker.mjs";
-import { clean } from "./clean.mjs";
-import { inLine } from "./line.mjs";
-import { long } from "./long.mjs";
-import all from "../parts/all.mjs";
+import { MOST_COMING_BYTES, SURE_BYTES } from "../../errors.mjs";
+import { convert, KotsubuError } from "../../worker.mjs";
+import { clean } from "../../engine/clean.mjs";
+import { inLine } from "../../serve/line.mjs";
+import { long } from "../../engine/long.mjs";
+import all from "../../parts/all.mjs";
 import { near } from "./near.mjs";
-import { nobodyChose } from "./options.mjs";
-import { opening, stepsOf } from "./steps.mjs";
+import { nobodyChose } from "../../engine/options.mjs";
+import { opening, stepsOf } from "../../engine/steps.mjs";
 
 /** If a class can really start. Without the migration, it's only a class that the main module exports. */
 const works = new WeakSet;

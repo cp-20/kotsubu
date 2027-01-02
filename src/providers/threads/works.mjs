@@ -1,6 +1,6 @@
 // What the threads of team.mjs do. `send` answers, and the function that this returns takes what comes.
-import { createPlaceholder } from "./placeholder.mjs";
-import { counted } from "./input.mjs";
+import { createPlaceholder } from "../../engine/placeholder.mjs";
+import { counted } from "../../engine/input.mjs";
 import { receiving } from "./pieces.mjs";
 
 /** `kotsubu` is what createAPI() gives. `opens` makes a Source, see opening() in steps.mjs. */

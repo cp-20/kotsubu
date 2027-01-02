@@ -108,18 +108,18 @@
       "node": "./dist/astro.mjs"
     },
     "./astro/convert": {
-      "workerd": "./dist/astro/convert-worker.mjs",
-      "node": "./dist/astro/convert-node.mjs"
+      "workerd": "./dist/frameworks/astro/convert-worker.mjs",
+      "node": "./dist/frameworks/astro/convert-node.mjs"
     },
     "./astro/worker": {
-      "workerd": "./dist/astro/worker.mjs"
+      "workerd": "./dist/frameworks/astro/worker.mjs"
     },
     "./vinext": {
       "types": "./dist/vinext.d.mts",
       "workerd": "./dist/vinext.mjs"
     },
     "./vinext/worker": {
-      "workerd": "./dist/vinext/worker.mjs"
+      "workerd": "./dist/frameworks/vinext/worker.mjs"
     },
     "./opennext": {
       "types": "./dist/opennext.d.mts",

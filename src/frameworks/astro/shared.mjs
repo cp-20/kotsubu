@@ -1,6 +1,6 @@
 // What the service and the endpoints for Astro have in common
 
-import { usual } from "../engine/patience.mjs";
+import { usual } from "../../serve/patience.mjs";
 
 /** If this process is building a website now. Then there is time for the smallest files. */
 export const build = globalThis[Symbol.for("kotsubu.astro.build")] ??= { now: false };

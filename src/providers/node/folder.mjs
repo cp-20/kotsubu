@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { KotsubuError } from "../errors.mjs";
+import { KotsubuError } from "../../errors.mjs";
 
 // Nothing else in this folder is ours, so nothing else is ever deleted. What is only half written has another name.
 const OURS = /^[0-9a-f]{40}\.kotsubu$/, HALF = /^[0-9a-f]{40}\.kotsubu\.[0-9a-f-]{36}$/, HOUR = 3_600_000;

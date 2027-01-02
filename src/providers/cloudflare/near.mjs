@@ -1,7 +1,7 @@
 // Results for all data centers of a region, as `cache` of serve(). The cache of a data center comes first. The entrypoint Pictures is behind it, with Workers Cache in
 // front of it, which also looks into a larger data center nearby. The Worker itself runs for each request, so whoever checks there who may see a picture still does.
 import { exports } from "cloudflare:workers";
-import { changed, life, shared } from "./lifetime.mjs";
+import { changed, life, shared } from "../../serve/lifetime.mjs";
 
 // What an answer needs to get there, when its time has begun, how many bytes it has, and its own Cache-Control. serve.mjs knows MADE and SOURCE, too.
 const FROM = "X-Kotsubu-From", MADE = "X-Kotsubu-Made", SOURCE = "X-Kotsubu-Source", SIZE = "X-Kotsubu-Size", SAYS = "X-Kotsubu-Says", now = () => Math.floor(Date.now() / 1000);

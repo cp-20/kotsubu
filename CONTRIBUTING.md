@@ -104,6 +104,11 @@ unset KEEP
   only available inside `use()` of [modules.mjs](src/engine/modules.mjs).
   It notices when Cloudflare stopped a request there, which runs no
   exception handler, and gives the next one a new instance.
+- [src/serve/](src/serve/) makes a `Response` from a `Request`: what caches may keep, and
+  which smaller file comes later. It doesn't know where it runs.
+- [src/providers/](src/providers/) knows that: Cloudflare, Node.js with Bun and Deno, and web pages.
+  [src/frameworks/](src/frameworks/) connects Kotsubu with Astro and Next.js. No layer
+  knows one that comes after it, and [a test](test/layers.test.mjs) says so.
 - [native/codecs.c](native/codecs.c) and [native/gif.c](native/gif.c) connect
   readers, resizers and encoders. [parts.mjs](native/parts.mjs) makes a module of
   them, and one for each format that uses the memory of the first one. It has a list of
