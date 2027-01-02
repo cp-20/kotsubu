@@ -5,12 +5,15 @@ import { Kotsubu } from "./dist/worker.mjs";
 import photo from "./photo.mjs";
 
 const log = [], now = Date.now.bind(Date);
-let days = 0, place = "AAA";
+let days = 0, place = "AAA", busy = false;
 export class Images extends Objects {
     #disk;
     #rows = 0;
     convert(...all) { log.push("make"); return super.convert(...all); }
     read(...all) { log.push("read"); return super.read(...all); }
+    write(...all) { log.push("write"); return super.write(...all); }
+    // As if visitors had come until there was no time left
+    better(...all) { return busy ? undefined : super.better(...all); }
     /** Calls of the storage one after another, with the rows that Cloudflare counts */
     async disk(steps) {
         const { sql } = this.ctx.storage, out = [], add = n => { this.#rows += n; };
@@ -55,6 +58,7 @@ export default {
         const { pathname, searchParams } = new URL(request.url);
         if (pathname === "/disk") return Response.json(await exports.Images.getByName("a disk").disk(await request.json()));
         if (pathname === "/log") return Response.json(log.splice(0));
+        if (pathname === "/busy") { busy = !busy; return new Response(); }
         if (pathname === "/lose") { lost++; return new Response(); }
         if (pathname === "/elsewhere") { place = "BBB"; return new Response(); }
         // Nobody nearby has anything any more.

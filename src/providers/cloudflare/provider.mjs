@@ -119,14 +119,14 @@ export function cloudflare(options = {}) {
 export function withObjects(all, { keep = false } = {}) {
     const run = objects(all), disk = files(all);
     if (typeof keep !== "boolean") throw new KotsubuError("INVALID_OPTIONS", "On Cloudflare, the option keep is true or false.");
-    /** Data centers nearby can have a file, too. Then this one also keeps it. */
-    async function near(key, request) {
+    /** Data centers nearby can have a file, too. Then this one also keeps it, unless it has it already, because each write costs two rows. */
+    async function near(key, request, own) {
         const file = await nearby(key);
-        if (file && keep && !file.headers.has(AGAIN)) waitUntil(disk.set(key, file.clone(), request).catch(() => {}));
+        if (file && own && !file.headers.has(AGAIN)) { const copy = file.clone(); waitUntil(own.then(found => found ? copy.body.cancel() : disk.set(key, copy, request)).catch(() => {})); }
         return file;
     }
     const both = {
-        get: (key, request) => either([...keep ? [disk.get(key, request)] : [], ...ready() ? [near(key, request)] : []]),
+        get(key, request) { const own = keep ? disk.get(key, request) : undefined; return either([...own ? [own] : [], ...ready() ? [near(key, request, own)] : []]); },
         // The disk only gets the last file, because each one costs two rows.
         async set(key, response, request) { const other = keep && !response.headers.has(AGAIN) && response.clone(); await Promise.allSettled([other && disk.set(key, other, request), ready() && share(key, response, request)]); },
         async delete(key, request) { if (keep) await disk.delete(key, request); },

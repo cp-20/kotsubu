@@ -105,7 +105,7 @@ test("on Cloudflare, an object has the picture when the cache has nothing", asyn
     await settled();
     const small = await ask("picture?w=300");
     assert(small.data.length < first.data.length);
-    await log();
+    assert.deepEqual(await log(), ["read", "make", "write"]);
     await ask("lose");
     const again = await ask("picture?w=300");
     assert(again.data.equals(small.data));
@@ -118,8 +118,15 @@ test("on Cloudflare, an object has the picture when the cache has nothing", asyn
     assert(near.data.equals(small.data));
     await new Promise(done => setTimeout(done, 300));
     await ask("lose");
+    // This one had nothing, so it keeps what came.
+    assert.deepEqual(await log(), ["read", "write"]);
     await ask("alone");
-    await log();
     assert((await ask("picture?w=300")).data.equals(small.data));
     assert.deepEqual(await log(), ["read"]);
+    // Each file costs two rows. So one that isn't the smallest doesn't stay there.
+    await ask("busy");
+    await ask("picture?w=310");
+    await settled();
+    assert.deepEqual(await log(), ["read", "make"]);
+    await ask("busy");
 });
