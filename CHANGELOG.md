@@ -20,7 +20,7 @@
   draw.io and Satori write such files. They are as sharp as the rest of the drawing, count towards the same limits, and stay in the SVG that `optimize` returns. This changes no other SVG file.
 - [Cards for social networks](docs/cards.md): how to make them with Satori, in a Worker and in Node.js.
 - **Text in HTML inside of an SVG file no longer vanishes without an error.** Mermaid wrote the labels of its diagrams like that up to version 12, and only a browser can draw them. Now `convert` fails with
-  `UNSUPPORTED_FORMAT` and says what helps, `optimize` returns the original, and `images.fetch()` sends it. Nothing changes for files that have another text for other programs, such as those of draw.io.
+  `UNSUPPORTED_FORMAT` and says what helps, `optimize` returns the original, and `images.fetch()` sends it. If the file also loads something from elsewhere, as some of Mermaid do, `optimize` fails, too. Nothing changes for files that have another text for other programs, such as those of draw.io.
 - **Variables of CSS in SVG files:** `fill="var(--fill, blue)"` was always black, and now has the color of the variable, or the one behind the comma.
 
 ## 0.21.0
