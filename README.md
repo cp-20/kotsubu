@@ -88,6 +88,10 @@ One line gives the files of `<Image>` and `<Picture>` in Astro to Kotsubu, while
 `next/image` needs two lines with vinext, and a small file with OpenNext. Other servers need a route of a few lines.
 [Next.js](https://github.com/cp-20/kotsubu/blob/main/docs/next.md)
 
+### Cards for social networks
+
+With [Satori](https://github.com/vercel/satori), a title and a layout become a PNG file of 1200 × 630 pixels: [the whole Worker, and the same in Node.js](https://github.com/cp-20/kotsubu/blob/main/docs/cards.md).
+
 ### In a web page
 
 ```js

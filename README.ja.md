@@ -82,6 +82,10 @@ Astroは、`integrations: [kotsubu()]` の1行で、`<Image>` と `<Picture>` �
 
 `next/image` は、vinextなら2行、OpenNextなら小さなファイル1つで使えます。ほかの環境では、数行のRouteを足します。[Next.jsでの使い方](docs/next.md) (英語)
 
+### SNS用のカード
+
+[Satori](https://github.com/vercel/satori)と組み合わせると、題とレイアウトから1200 × 630ピクセルのPNGを作れます。[Workerの全部のコードと、Node.jsの例](https://github.com/cp-20/kotsubu/blob/main/docs/cards.md)
+
 ### Webページの中で
 
 ```js

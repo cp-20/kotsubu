@@ -27,7 +27,7 @@ const jobs = {
 };
 for (const part of parts) jobs[fileJob(part)] = [part === "codecs" ? "emscripten" : "emscripten lean", "bash scripts/ci-files.sh " + part];
 jobs.module = ["emscripten lean", "bash scripts/ci-files.sh module"];
-for (const site of ["astro-oldest", "astro", "vinext", "opennext"]) jobs["site-" + site] = ["", "npm run test:sites -- " + site];
+for (const site of ["astro-oldest", "astro", "vinext", "opennext", "cards"]) jobs["site-" + site] = ["", "npm run test:sites -- " + site];
 const tests = Object.keys(jobs);
 jobs.compiled = ["emscripten lean", "bash scripts/test-native.sh proofs"];
 jobs.definitions = ["lean", "(cd native/proofs && lake build)"];

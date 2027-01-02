@@ -79,6 +79,11 @@ test("a theorem or function that a document names is in the file that it links t
     assert.deepEqual(wrong, []);
 });
 
+test("docs/cards.md shows the files that npm run test:sites -- cards runs", () => {
+    const page = readFileSync("docs/cards.md", "utf8");
+    for (const file of ["worker.js", "server.js", "wrangler.json"]) assert(page.includes(readFileSync("examples/cards/" + file, "utf8")), file);
+});
+
 test("names in documents exist in the code", () => {
     const sources = all.filter(file => /\.(?:m?[jt]s|astro|c|cpp|h|lean|sh|json|jsonc|txt|yml)$/.test(file) && file !== "test/documents.test.mjs");
     const words = new Set(sources.flatMap(file => read(file).match(/\w+/g) ?? [])), names = new Set(all.map(file => basename(file)));

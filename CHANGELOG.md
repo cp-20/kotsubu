@@ -17,6 +17,7 @@
 
 - **SVG files inside of SVG files are drawn.** Until now, a logo, an icon or an emoji that was embedded as `data:image/svg+xml` was missing in the result, without an error. Programs such as
   draw.io and Satori write such files. They are as sharp as the rest of the drawing, count towards the same limits, and stay in the SVG that `optimize` returns. All other SVG files give the same bytes as before.
+- [Cards for social networks](docs/cards.md): how to make them with Satori, in a Worker and in Node.js.
 
 ## 0.21.0
 
