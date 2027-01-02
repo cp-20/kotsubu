@@ -31,9 +31,9 @@ a file or sending a response.
 
 ### Input
 
-An `ImageInput` is a `Uint8Array`, Node.js `Buffer`, `ArrayBuffer` or
-unlocked `ReadableStream<Uint8Array>`. Specify the image content directly.
-There is no URL fetch or base64 decoding. Convert a `Blob` with `blob.stream()`.
+An `ImageInput` is a `Uint8Array`, Node.js `Buffer`, `ArrayBuffer`, `Blob`, such as
+a file of a form, or unlocked `ReadableStream<Uint8Array>`. Specify the image content directly.
+There is no URL fetch or base64 decoding.
 Views respect their byte offsets. Keep the input unchanged until the promise
 settles. Shared memory is unsupported.
 
@@ -364,6 +364,53 @@ workerd on an AMD EPYC 9V74). In `kotsubu/avif`, `warmUp()` does that anyway. `f
 A program that converts one picture and ends is faster without this call. In our
 measurement, a new process of Node.js took 55 ms for that, and 147 ms with `warmUp()`.
 
+
+## Threads
+
+`kotsubu/nodejs` and `kotsubu/browser` have `convert`, `optimize`, `metadata` and `warmUp`, too. They take the same options and give the same files, but
+all of the work happens in other threads:
+
+```js
+import { convert } from "kotsubu/nodejs";
+```
+
+- **Your own thread stays free.** In our measurement with photos of iPhones, it stood still for 5 ms at most, and with `kotsubu` for 280.
+- **Several threads decode one HEIC photo together.** Photos of phones consist of cells for that, mostly 48 of them.
+- Other pictures take as long as before, but several of them can be converted at the same time.
+
+This is how long a photo of an iPhone with 12 megapixels takes, as a WebP file with a width of 360 pixels: medians of 12 photos on an Intel Core i9-10980XE.
+
+| | One photo | CPU time | The first one in a new process |
+| --- | ---: | ---: | ---: |
+| `kotsubu` | 119 ms | 134 ms | 313 ms |
+| `kotsubu/nodejs` with 1 thread | 120 ms | 145 ms | 386 ms |
+| 2 threads | 66 ms | 141 ms | 273 ms |
+| 3 threads | 46 ms | 144 ms | 249 ms |
+| 4 threads | 39 ms | 146 ms | 212 ms |
+
+There are up to four threads, and one less than the computer has CPUs. They start when somebody needs them, and end after 10 seconds without work, or 30 in a browser. Each of them takes about
+14 MB in Node.js, and more while it works: our process had 82 MB with `kotsubu`, and 139 with four threads that wait for the next photo.
+If you have threads of your own, or many processes on one computer, `kotsubu` is the better choice. For a server, [`threads()`](serve.md#nodejs-bun-and-deno) has the same ones with a number that you choose.
+
+### In web pages
+
+`kotsubu/browser` makes a photo smaller before somebody uploads it, and the page stays usable:
+
+```js
+import { convert } from "kotsubu/browser";
+
+input.onchange = async () => {
+    const { data, contentType } = await convert(input.files[0], { width: 2000, format: "jpeg" });
+    await fetch("/upload", { method: "POST", body: data, headers: { "Content-Type": contentType } });
+};
+```
+
+- **Vite and webpack** find all files of Kotsubu on their own. A browser only loads the modules for the formats that it needs.
+- **Without a bundler**, import `https://cdn.jsdelivr.net/npm/kotsubu@VERSION/dist/browser.mjs`, or copy the folder `dist` of the package to your website.
+- **esbuild** doesn't copy files for threads. So copy `dist` to your website, for example as `/kotsubu`, import `/kotsubu/browser.mjs`, and call it with `--external:/kotsubu/*`.
+- It needs no special headers such as `Cross-Origin-Opener-Policy`. With a `Content-Security-Policy`, allow `'wasm-unsafe-eval'` in `script-src`. `worker-src` has to allow `'self'`, or `blob:` if Kotsubu comes from another
+  address. If a page can't have threads, it does the work itself, and stands still meanwhile.
+- The browser has to know WebAssembly with relaxed SIMD.
 
 ## Choose the formats
 
@@ -922,8 +969,7 @@ Wrangler resolves the `workerd` export and bundles [precompiled Wasm
 modules](https://developers.cloudflare.com/workers/runtime-apis/webassembly/).
 Node.js loads modules from the installed package on demand. The JS wrapper
 is asynchronous. Image processing inside an instance is synchronous and
-uses one thread. For a busy Node.js process, consider a bounded worker-thread
-pool and measure its total memory.
+uses one thread. In Node.js and in browsers, there are [entries that use more](#threads).
 
 Cloudflare can stop a request that exceeds its CPU limit in the middle of a
 conversion. If the isolate then serves other requests, their conversions get a

@@ -17,6 +17,31 @@ add them. [What is gone](docs/serve.md#what-originals-dont-tell)
 - **TIFF files, and HEIC files of Samsung phones, get the answer 415 if they can't be converted.** Until now, visitors got them as they were. Most browsers can't show them anyway.
 - **`serve({ strip: false })` sends everything as before.**
 
+### Photos of iPhones in a third of the time
+
+**With `import { convert } from "kotsubu/nodejs"`, a HEIC photo of an iPhone takes 39 ms and not 119,** and the thread that asks for it stays free. Up to four threads decode such a photo together.
+Results have the same bytes as before. [How long each number of threads takes, and how much memory](docs/api.md#threads)
+
+| Photos with 12 megapixels, as WebP files with 360 pixels | One photo | The first one in a new process | Other code waits for at most |
+| --- | ---: | ---: | ---: |
+| `kotsubu` | 119 ms | 313 ms | 280 ms |
+| `kotsubu/nodejs` | 39 ms | 212 ms | 5 ms |
+
+These are medians of 12 photos on an Intel Core i9-10980XE.
+
+- **`threads()` for `serve()` does that, too,** with the threads that have no work. A photo takes 53 to 56 ms and not 125 to 142 with four threads, and the process needs no more memory.
+- Cloudflare Workers have no threads, so nothing changes there.
+
+### Smaller photos before an upload
+
+**`kotsubu/browser` converts pictures in a web page, also HEIC photos of iPhones,** and the page stays usable meanwhile. It works with Vite and webpack, and without a bundler. [How to set it up](docs/api.md#in-web-pages)
+
+### Also new
+
+- **All functions take a `Blob`,** such as a file of a form. Before, this needed `blob.stream()`.
+- `threads()` also works if Node.js runs with `--input-type`, and its threads don't load what `--import` names any more.
+- HEIC files with cells whose width isn't a multiple of 16 could have some wrong pixels at the edges of these cells. Photos of phones have cells with 512 pixels, and were always right.
+
 ## 0.18.0
 
 ### Pictures in Astro and Next.js

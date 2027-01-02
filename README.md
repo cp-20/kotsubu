@@ -5,7 +5,7 @@
 **Turn large pictures into small files with your own Worker, also on the free plan of Cloudflare.** Each browser gets the smallest file
 that it can show, such as AVIF for photos, and animated GIFs stay animated. JPEG and HEIC photos can have 200 megapixels and 32 MiB, and
 [PNG, WebP, TIFF and AVIF files 50 megapixels](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). Kotsubu runs its codecs in
-WebAssembly, in Cloudflare Workers, Node.js, Bun and Deno. It needs no image service, and has no other npm packages.
+WebAssembly, in Cloudflare Workers, Node.js, Bun, Deno and web pages. It needs no image service, and has no other npm packages.
 
 ```sh
 npm install kotsubu
@@ -67,6 +67,17 @@ One line gives the files of `<Image>` and `<Picture>` in Astro to Kotsubu, while
 `next/image` needs two lines with vinext, and a small file with OpenNext. Other servers need a route of a few lines.
 [Next.js](https://github.com/cp-20/kotsubu/blob/main/docs/next.md)
 
+### In a web page
+
+```js
+import { convert } from "kotsubu/browser";
+
+const { data, contentType } = await convert(input.files[0], { width: 2000, format: "jpeg" });
+```
+
+This makes a photo smaller before somebody uploads it, also HEIC photos of iPhones. Threads do the work, so the page doesn't stop. It works with Vite and webpack, and without a bundler.
+[How to set it up](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#in-web-pages)
+
 ### Convert one file
 
 ```js
@@ -102,6 +113,10 @@ middle, so `y: 0.3` keeps a bit more of the upper part. [How to choose the place
 adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. All accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
 for SVG files. [JPEG photos that become smaller can have 256 MiB](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds). [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
+adds AVIF and HEIC, and [smaller entries](#choose-an-entry-point) have fewer formats. In Node.js, those of `kotsubu/nodejs` work in [threads](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#threads),
+and take about a third of the time for photos of iPhones. All accept a `Uint8Array`, `ArrayBuffer`,
+Node.js `Buffer`, `Blob` or a readable stream of byte chunks, up to **32 MiB**, or 1 MiB
+for SVG files. [Up to 8 MiB, there is always enough memory](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds).
 
 To install Kotsubu without a network later, download the compiled `.tgz` from
 [GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)

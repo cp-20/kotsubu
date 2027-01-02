@@ -8,5 +8,5 @@
     "exactOptionalPropertyTypes": true,
     "types": ["node"]
   },
-  "include": ["consumer.mts", "node.mts", "serve.mts"]
+  "include": ["browser.mts", "consumer.mts", "node.mts", "serve.mts"]
 }

@@ -1,0 +1,111 @@
+// kotsubu/browser in real browsers, without and with bundlers. They need some packages of others and a browser, so this isn't a part of `npm test`.
+// node scripts/test-browser.mjs [--newest] [chromium|firefox|webkit] [plain|cdn|csp|esbuild|webpack|vite|vite-dev]...
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, extname, join } from "node:path";
+import { convert } from "kotsubu";
+import { phone, png } from "../test/inputs.mjs";
+
+/** Nothing newer than this gets installed, also not what these packages need. --newest takes whatever there is now. */
+const day = "2027-01-02", packages = { playwright: "1.66.1", esbuild: "0.28.2", vite: "8.4.6", webpack: "5.114.5", "webpack-cli": "8.0.0" };
+const given = process.argv.slice(2), newest = given.includes("--newest"), which = given.find(name => /^(?:chromium|firefox|webkit)$/.test(name)) ?? "chromium", names = given.filter(name => name !== "--newest" && name !== which);
+const root = mkdtempSync(join(tmpdir(), "kotsubu-browser-")), run = (...command) => execFileSync("npx", command, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], timeout: 300_000 });
+const write = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+const ends = [];
+process.on("exit", () => { for (const end of ends) end(); rmSync(root, { recursive: true, force: true }); });
+
+const pack = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", root], { encoding: "utf8" }))[0].filename;
+write("package.json", JSON.stringify({ private: true, type: "module", dependencies: { ...newest ? Object.fromEntries(Object.keys(packages).map(name => [name, "latest"])) : packages, kotsubu: "file:" + pack } }));
+execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", ...newest ? [] : ["--before", day]], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+if (!process.env.CHANNEL) run("playwright", "install", ...which === "chromium" ? ["--only-shell"] : [], which);
+
+const photo = phone(), options = { width: 300 }, drawing = png(300, 200, true), sum = bytes => createHash("sha256").update(bytes).digest("hex");
+const right = { photo: sum((await convert(photo, options)).data), drawing: sum((await convert(drawing, { format: "avif" })).data), error: await convert(new Uint8Array(20)).catch(error => error.code) };
+const page = from => `import { convert, KotsubuError } from ${JSON.stringify(from)};
+const sum = async bytes => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(one => one.toString(16).padStart(2, "0")).join("");
+window.results = async () => {
+    const [photo, drawing] = await Promise.all(["photo.heic", "drawing.png"].map(async name => (await fetch("/" + name)).blob()));
+    let longest = 0, last = performance.now();
+    const clock = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 1);
+    const all = [await convert(photo, ${JSON.stringify(options)}), await convert(drawing, { format: "avif" })];
+    clearInterval(clock);
+    return { photo: await sum(all[0].data), drawing: await sum(all[1].data), error: await convert(new Uint8Array(20)).catch(error => error instanceof KotsubuError && error.code), longest };
+};`;
+const html = file => `<!doctype html><meta charset="utf-8"><title>Kotsubu</title><script type="module" src="${file}"></script>`;
+write("main.js", page("kotsubu/browser"));
+for (const folder of ["public", "plain", "cdn", "esbuild", "webpack"]) { write(folder + "/photo.heic", photo); write(folder + "/drawing.png", drawing); }
+
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".heic": "image/heic", ".png": "image/png" };
+/** The files of a folder, as a website */
+const site = (folder, headers) => new Promise(done => {
+    const server = createServer(({ url }, answer) => {
+        const path = new URL(url, "http://localhost").pathname.replace(/\/$/, "/index.html");
+        try {
+            const file = readFileSync(join(root, folder, path));
+            answer.writeHead(200, { "Content-Type": types[extname(path)] ?? "application/octet-stream", "Access-Control-Allow-Origin": "*", ...headers }).end(file);
+        } catch { answer.writeHead(404).end(); }
+    }).listen(0, "127.0.0.1", () => { ends.push(() => server.close()); done(`http://127.0.0.1:${server.address().port}`); });
+});
+/** Without a bundler: all files of the package are on the website. */
+function copied(folder, from = "/kotsubu/browser.mjs") {
+    cpSync(join(root, "node_modules/kotsubu/dist"), join(root, folder, "kotsubu"), { recursive: true });
+    write(folder + "/main.js", page(from));
+    write(folder + "/index.html", html("/main.js"));
+}
+const cases = {
+    plain() { copied("plain"); return site("plain"); },
+    async cdn() {
+        write("cdn/main.js", page(await site("node_modules/kotsubu/dist") + "/browser.mjs"));
+        write("cdn/index.html", html("/main.js"));
+        return site("cdn");
+    },
+    csp() { copied("plain"); return site("plain", { "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'" }); },
+    esbuild() {
+        copied("esbuild");
+        write("in.js", page("/kotsubu/browser.mjs"));
+        run("esbuild", "in.js", "--bundle", "--format=esm", "--external:/kotsubu/*", "--outfile=esbuild/main.js", "--allow-overwrite", "--log-level=warning");
+        return site("esbuild");
+    },
+    webpack() {
+        write("webpack/index.html", html("/main.js"));
+        run("webpack", "--mode=production", "--entry=./main.js", "--output-path=" + join(root, "webpack"), "--no-performance");
+        return site("webpack");
+    },
+    vite() {
+        write("index.html", html("/main.js"));
+        run("vite", "build", "--outDir", "vite", "--logLevel", "warn");
+        return site("vite");
+    },
+    "vite-dev": () => new Promise((done, failed) => {
+        write("index.html", html("/main.js"));
+        const own = spawn("npx", ["vite", "--host", "127.0.0.1"], { cwd: root, detached: true, env: { ...process.env, NO_COLOR: "1" } });
+        ends.push(() => { try { process.kill(-own.pid, "SIGKILL"); } catch {} });
+        let said = "";
+        own.stdout.on("data", data => { const [address] = (said += data).match(/http:\/\/127\.0\.0\.1:\d+/) ?? []; if (address) done(address); });
+        own.on("exit", () => failed(new Error(said)));
+    }),
+};
+
+const browser = await createRequire(join(root, "package.json"))("playwright")[which].launch({ channel: process.env.CHANNEL });
+ends.push(() => browser.close());
+console.log(`${which} ${browser.version()}`);
+for (const name of names.length ? names : Object.keys(cases)) {
+    assert(cases[name], `${name} is none of ${Object.keys(cases).join(", ")}.`);
+    const address = await cases[name](), tab = await browser.newPage(), said = [];
+    tab.on("pageerror", error => said.push(String(error))).on("console", message => said.push(message.text())).on("response", answer => answer.status() > 399 && said.push(`${answer.status()} ${answer.url()}`));
+    await tab.goto(address);
+    await tab.waitForFunction("window.results", null, { timeout: 30_000 });
+    const { longest, ...got } = await tab.evaluate(() => Promise.race([window.results(), new Promise((_, failed) => setTimeout(failed, 60_000, new Error("No result")))])).catch(error => { throw new Error(`${name}: ${error.message}\n${said.join("\n")}`); });
+    assert.deepEqual(got, right, `${name}\n${said.join("\n")}`);
+    // Where nothing forbids them, it's the threads that work. WebKit tells nobody about threads that come from a Blob.
+    const threads = tab.workers().length;
+    if (name === "csp") assert.equal(threads, 0); else if (which !== "webkit") assert(threads > 0, `${name}: no threads\n${said.join("\n")}`);
+    console.log(`${name} passed with ${threads} threads. The page stood still for ${longest.toFixed(0)} ms at most.`);
+    await tab.close();
+}
+process.exit();

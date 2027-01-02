@@ -261,7 +261,8 @@ createServer(listener(site)).listen(3000);
 ```
 
 Bun and Deno take the function itself: `Bun.serve({ fetch: site })` and `Deno.serve(site)`. `threads(4)` starts up to four threads. By default, it's one
-less than the computer has CPUs. Files above 8 MiB wait for each other here, too, and the others if they have more than 16 MiB for each thread together. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
+less than the computer has CPUs. Threads that have no work help others with their HEIC photos: with four threads, one photo of an iPhone with 12 megapixels took 53 to 56 ms in our measurement, and 125 to 142 if
+only one thread does it. No thread starts for that, so it needs no more memory. Files above 8 MiB wait for each other here, too, and the others if they have more than 16 MiB for each thread together. Bun 1.3.14 can't run our WebAssembly modules, because it doesn't know
 relaxed SIMD. 1.5.0 can.
 
 ## Somewhere else

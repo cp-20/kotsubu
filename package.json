@@ -94,6 +94,10 @@
       "types": "./dist/cloudflare.d.mts",
       "workerd": "./dist/cloudflare.mjs"
     },
+    "./browser": {
+      "types": "./dist/browser.d.mts",
+      "default": "./dist/browser.mjs"
+    },
     "./nodejs": {
       "types": "./dist/nodejs.d.mts",
       "node": "./dist/nodejs.mjs"
@@ -138,6 +142,7 @@
     "test:planted": "bash scripts/test-planted.sh",
     "test:formats": "bash native/test/readers/run.sh",
     "test:types": "tsc -p test/types && tsc -p test/types/worker.json",
+    "test:browser": "node scripts/test-browser.mjs",
     "test:pack": "bash scripts/one-cpu.sh node scripts/test-package.mjs",
     "check": "npm test && npm run test:types && npm run test:pack",
     "test:sites": "node scripts/test-sites.mjs",

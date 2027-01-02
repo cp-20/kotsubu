@@ -2,7 +2,7 @@
 
 [English](README.md) · [APIリファレンス](docs/api.md) · [ベンチマーク](https://cp-20.github.io/kotsubu/) · [ビルド手順](CONTRIBUTING.md)
 
-**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGとHEICの写真は2億画素・32 MiBまで、[PNG、WebP、TIFF、AVIFは5,000万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Denoで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
+**大きな画像を、自分のWorkerで小さいファイルにして配信できます。Cloudflareの無料プランでも動きます。** ブラウザごとに、表示できる中で一番小さいファイルを返します。写真ならAVIFなどです。アニメーションGIFは動きを保ちます。JPEGとHEICの写真は2億画素・32 MiBまで、[PNG、WebP、TIFF、AVIFは5,000万画素まで](docs/api.md#resource-bounds)です。コーデックはWebAssemblyで、Cloudflare Workers、Node.js、Bun、Deno、Webページで動きます。外部の画像変換サービスも、ほかのnpmパッケージも要りません。
 
 ```sh
 npm install kotsubu
@@ -57,6 +57,16 @@ createServer(listener(site)).listen(3000);
 Astroは、`integrations: [kotsubu()]` の1行で、`<Image>` と `<Picture>` の画像をKotsubuが作ります。ビルド時にも、リクエスト時にも使えます。[Astroでの使い方](docs/astro.md) (英語)
 
 `next/image` は、vinextなら2行、OpenNextなら小さなファイル1つで使えます。ほかの環境では、数行のRouteを足します。[Next.jsでの使い方](docs/next.md) (英語)
+
+### Webページの中で
+
+```js
+import { convert } from "kotsubu/browser";
+
+const { data, contentType } = await convert(input.files[0], { width: 2000, format: "jpeg" });
+```
+
+アップロードする前に、写真をブラウザの中で小さくできます。iPhoneのHEICの写真も読めます。変換は別のスレッドで行うので、ページは固まりません。Viteとwebpackで動き、バンドラーなしでも使えます。[使い方](docs/api.md#in-web-pages) (英語)
 
 ### ファイルを1つ変換する
 
