@@ -571,8 +571,8 @@ choose_less(Reader *r)
 	/* A side from which something is cut off can move. */
 	const int cut_x = f->w < all.w, cut_y = f->h < all.h;
 	const AvifPicture *const p = &r->colors.picture;
-	/* A row of averages is made for 8 of them at a time. */
-	const int sides = (cut_x ? 0 : f->x | f->w) | (cut_y ? 0 : f->y | f->h) | (p->across > 1 ? p->cell_w >> 3 | (p->cell_w & 7) : 0) | (p->cell_h < p->h ? p->cell_h : 0);
+	/* A row of averages is made for 8 of them at a time. More than the own ones could belong to the next cell. */
+	const int sides = (cut_x ? 0 : f->x | f->w) | (cut_y ? 0 : f->y | f->h) | (p->across > 1 ? p->cell_w >> 3 | !!(p->cell_w & 7) : 0) | (p->cell_h < p->h ? p->cell_h : 0);
 	int less = 0;
 	while (!r->translucent && !r->pile && less < 2 && !(sides & ((2 << less) - 1))) {
 		/* The resizer can take longer rows, but needs less memory for averages of them. */
