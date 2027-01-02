@@ -42,8 +42,9 @@ export default { fetch: request => images.fetch(request) };
 ```
 
 - **Only take the folder of your pictures as the route,** such as `example.com/wp-content/uploads/*` for WordPress. Each request there is one of the 100,000 that the free plan has in a day. Everything else doesn't come to the Worker.
-- **Set the route to "Fail open".** Then visitors get the pictures as they are after these 100,000, and not an error. [How Cloudflare counts](https://developers.cloudflare.com/workers/platform/limits/#daily-requests)
-- To stop, delete the route. Nothing of your website has changed.
+- **Set the route to "Fail open", and do it again after each upload:** Wrangler turns it off every time (version 4.177). With it, visitors get the pictures as they are after these 100,000, and not an error. [How Cloudflare counts](https://developers.cloudflare.com/workers/platform/limits/#daily-requests)
+- For about ten seconds after the first upload, some visitors still get the pictures as they are.
+- To stop, delete the route. Nothing of your website has changed, and when we tried it, the originals were back within a second.
 
 ## Static files of a Worker
 
@@ -91,7 +92,7 @@ Bun.serve({ fetch: request => images.fetch(request) });
 
 - **The first one in a data center waits for the conversion.** Each picture of the page above took about 0.2 s then, with six at once, and the page 0.9 to 2.3 s. It saves 10.5 MB, which take 1.7 s with 50 Mbit/s. So phones gain something at once, and somebody
   with a fast connection doesn't.
-- **Everybody else waits for 4 ms more per picture than without it,** before the smaller file comes: 12 to 13 ms instead of 8 to 9.
+- **Everybody else waits for 4 ms more per picture than without it,** before the smaller file comes: 12 to 13 ms instead of 8 to 9. With a route, it was about 10 ms more.
 - **If a picture takes too long, its original comes,** and the smaller one is ready for the next visitor. It waits about as long as the original takes at 10 Mbit/s: at least 1 s, and at most 8 s.
 - **The pictures look a little different,** because each one is compressed again. Screenshots and drawings can lose some of their colors. [`quality` and `effort`](api.md#options) are as for `convert`.
 - **No picture has more than 2048 pixels in one direction.** `width` and `height` change that.
@@ -112,12 +113,13 @@ Kotsubu asks your website for each request, without cookies, without a password,
 
 - **A picture behind a login is never converted, and never stays in the cache.** Whoever may see it gets it as it is. Your website gets two requests for it.
 - **A changed or deleted picture is changed or deleted at once,** if your website sends `ETag` or `Last-Modified`, as almost all do for files. Without both, a smaller file stays for the time in `Cache-Control`, or for two hours.
+  Behind a route, the cache of Cloudflare can still have the old original. Then the smaller file stays the old one for as long.
 - **If your website shows another picture to visitors with a cookie, it has to say `Vary: Cookie`.** Otherwise they get the one for everybody.
 - `Cache-Control`, and headers such as those for CORS, stay as your website sends them.
 
 ## What it costs
 
-On Cloudflare, the Worker needed 0.3 ms of CPU time for a picture that was in the cache, and 1.4 ms for a new one, on average. The most of 376 requests was 5 ms, and the free plan allows 10. New pictures are made in a Durable Object, which has 30 s. Each one needs up to two calls of it,
+On Cloudflare, the Worker needed 0.3 ms of CPU time for a picture that was in the cache, and 1.4 ms for a new one, on average. The most of 376 requests was 5 ms, and the free plan allows 10. With a route, it was 0.6 ms and 3.1 ms. Of 1,344 new pictures there, 3 needed more than 10 ms, and 11 at most. Cloudflare stopped none of them. New pictures are made in a Durable Object, which has 30 s. Each one needs up to two calls of it,
 and the free plan has 100,000 of these in a day, too.
 
 **`cloudflare({ keep: true })` [keeps the results](serve.md#keep-what-is-made) when the cache has forgotten them.** We tried that with the same page on the same day. The first visitor after that waited for 30 ms per picture in the median and not 84, and after 12 minutes without anybody, for 32 and not 88. The Worker needed 7 ms of CPU
