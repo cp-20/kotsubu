@@ -179,8 +179,10 @@ The configuration only needs the name of the class, and no binding for it:
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
 - **Large JPEG files become small ones while they come.** So they are never in memory as a whole, and can have 256 MiB. Objects that share a thread read four of them at the same time, and the next ones wait. Progressive files, and those with
   `colors: "fine"` or results above 4 megapixels, need all of their bytes first, as all other formats do. They can have 32 MiB.
-- **GIF files only become pictures when all of their bytes are there.** A large one can need several seconds of CPU time. In a trial where they began early, we asked Cloudflare for 20 such files at once,
-  and 17 of 120 visitors got the GIF file as it was, because pieces of the other files had waited too long for the object. Without that, it was none of 120.
+- **GIF files only become pictures when all of their bytes are there.** A large one can need several seconds of CPU time. In a trial where they began early, pieces of other files waited so long
+  that Cloudflare ended the object.
+- **Many large GIF files at once are the hardest for an object, and now and then, one stays as it is.** On 2027-01-02, we asked Cloudflare for 10 to 30 files with 2.8 to 7.3 MiB at once, several times. 1 of 350
+  visitors got the GIF file as it was, because requests had waited too long for the object. With version 0.18.0, it was 2 of 420. With 30 at once, half of the visitors waited for more than 10 s.
 - **Other files above 8 MiB come one after another** in all objects that share a thread. Such a file can need most of the 128 MB that Cloudflare gives. The
   others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB, and if it has more than it says, after that.
 - **An object reads at most 16 MiB of other sources at once,** because they all stay in memory until their picture is ready. The next ones wait, one after another, and nobody reads them before. A source

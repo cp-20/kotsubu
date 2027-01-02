@@ -65,8 +65,8 @@ This is how long it took until the result was there, in workerd on a server of o
 | | 5 s | 5.34 s | 5.10 s |
 
 - **If the source comes at once, nothing changes.** What is saved is the time for the conversion, as far as the source takes longer than that.
-- **`kotsubu/cloudflare` still waits for the last byte of a GIF file.** Such a file can keep an object busy for seconds. When we asked Cloudflare for 20 large ones at once, it ended objects that
-  had begun early, because others waited too long for them. Then visitors got the GIF file as it was.
+- **`kotsubu/cloudflare` still waits for the last byte of a GIF file.** Such a file can keep an object busy for seconds. In a trial where they began early, Cloudflare ended far more objects if many large
+  ones came at once. It can still happen, as before: 1 of 350 visitors got the GIF file as it was, and 2 of 420 with version 0.18.0.
 - **Sometimes the work begins again,** if a late frame shows that another format or way is right. If the last frame of a file is the first one with a transparent pixel, the result comes as late as before,
   and takes twice as much CPU time. None of the 28 recordings did that, but one had so many pixels that it changed its effort on the way, and took twice as much CPU time, too. If you pay for CPU
   time and nobody waits, give `convert` all bytes at once.
