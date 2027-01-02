@@ -15,8 +15,10 @@ const right = {
 
 test("everybody gets the same file as without the copies", () => {
     for (const [name, [forWorkers, forNode]] of Object.entries(right)) {
-        for (const conditions of [["workerd", "worker", "module", "browser", "import"], ["workerd"], ["deno", "import"], ["bun", "import"], ["browser", "module", "import"], ["import"], []]) assert.equal(resolve(exports[name], conditions), forWorkers, `${name} ${conditions}`);
+        for (const conditions of [["workerd", "worker", "module", "browser", "import"], ["workerd"], ["deno", "import"], ["bun", "import"], ["import"], []]) assert.equal(resolve(exports[name], conditions), forWorkers, `${name} ${conditions}`);
         for (const conditions of [["node", "import"], ["node", "import", "module-sync"], ["deno", "node", "import"], ["bun", "node", "import"]]) assert.equal(resolve(exports[name], conditions), forNode, `${name} ${conditions}`);
+        // Only the package itself has threads for web pages.
+        assert.equal(resolve(exports[name], ["browser", "module", "import"]), name === "." ? "./dist/browser.mjs" : forWorkers, name);
         assert.equal(resolve(exports[name], ["edge-light", "worker", "browser", "module", "import"]), forWorkers.replace("./dist/", "./dist/edge/"), name);
     }
     for (const [name, entry] of Object.entries(exports)) if (!right[name]) assert(typeof entry === "string" || !("edge-light" in entry), name);
