@@ -68,7 +68,8 @@ Now `/cards/hello.png` is a card. In the HTML of the page, it needs its whole ad
 <meta name="twitter:card" content="summary_large_image">
 ```
 
-- **Satori needs an object on the free plan.** In workerd on our server, the first card took 90 ms, and 210 ms with a font for Japanese. Later ones took about 10 ms. A Worker has 10 ms there.
+- **Satori needs an object on the free plan.** A Worker has 10 ms of CPU time there. On Cloudflare, Satori took 62 ms for the first card and 1 to 6 ms for each of the next 11. A font for Japanese is larger: 210 ms for the first card in workerd on our server, instead of 90 ms.
+  The Worker itself took 1 to 4 ms. It was 0.6 s until each of the first two cards was there, 0.1 to 0.5 s for the others, and 0.05 s for one from the cache.
 - **Each address is made once,** and then comes from the cache. So if a title changes, change the address, too: `/cards/hello.png?v=2`.
 - **Look up the title, and don't take it from the address.** Otherwise, everybody can put their own words on your cards.
 
