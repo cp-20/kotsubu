@@ -1,5 +1,6 @@
 // A server for pictures, as a function from a Request to a Response. Nothing here belongs to one platform.
 import { accepted } from "./engine/accept.mjs";
+import { clean } from "./engine/clean.mjs";
 import { readInput } from "./engine/input.mjs";
 import { LIGHT_BYTES, light } from "./engine/light.mjs";
 import { shows, usual } from "./engine/patience.mjs";
@@ -55,15 +56,17 @@ const next = (value, list) => { const all = [...list].sort((a, b) => a - b); ret
 
 /**
  * `convert` makes light pictures right here, and `heavy` all others somewhere else. One of them is enough. `cache` keeps the results. `after` gets what goes
- * on when the visitor has the answer, where a platform has to know that. Larger sources than `maxBytes` stay as they are.
+ * on when the visitor has the answer, where a platform has to know that. Larger sources than `maxBytes` stay as they are. With `strip: false`, they keep the camera's data.
  * A JPEG file can have as many bytes as `heavy.most` says. All others can have 32 MiB.
  * `onError` gets what went wrong when a visitor gets the picture as it is, which nobody would notice otherwise.
  */
-export function serve({ convert, heavy, cache, after, maxBytes, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
+export function serve({ convert, heavy, strip = true, cache, after, maxBytes, onError = (error, request) => console.error(`${request.url} stays as it is:`, error) } = {}) {
     if (!convert && !heavy) invalid("serve() needs convert, heavy, or both.");
     // Without `heavy`, many files can be in memory at once, and nobody knows the others.
     const sure = file => !heavy ? SURE_BYTES : /^image\/(?!jpe?g)/i.test(file.headers.get("Content-Type") ?? "") ? MAX_INPUT_BYTES : heavy.most ?? MAX_INPUT_BYTES;
     if (maxBytes !== undefined && !(maxBytes > 0)) invalid("maxBytes must be a number above 0.");
+    if (typeof strip !== "boolean" && typeof strip !== "function") invalid("strip must be true or false.");
+    const stripped = typeof strip === "function" ? strip : ({ body }) => strip ? clean(body) : body;
     if (cache && !(cache.match && cache.put)) invalid("The cache needs match() and put().");
 
     // With `await` for each one: before the compatibility date 2026-03-03, a Worker reports each failed promise that nobody waits for yet, even if somebody does right after that.
@@ -161,7 +164,13 @@ export function serve({ convert, heavy, cache, after, maxBytes, onError = (error
         }
         // A problem that can be gone in a minute is no reason for more than that.
         const during = problem => ({ "Cache-Control": lasting.has(problem) ? lifetime : "public, max-age=60", [failed]: problem });
-        const asIs = (body, type, problem) => new Response(body, { headers: { ...headers, ...harmless, "Content-Type": type, ...during(problem) } });
+        // Without the place where a photo was taken, as in a converted file. Where that isn't possible, nobody gets the file.
+        const asIs = async (file, type, problem) => {
+            const again = async () => { const file = await open(); return file.ok && file.body || undefined; };
+            if (head) file.body?.cancel().catch(() => {});
+            const rest = head || !file.body || await stripped({ body: file.body, size: Number(file.headers.get("Content-Length")) || 0, request, again });
+            return rest ? new Response(rest === true ? null : rest, { headers: { ...headers, ...harmless, "Content-Type": type, ...during(problem) } }) : new Response(null, { status: 415, headers: { "Cache-Control": "no-store" } });
+        };
         const note = async problem => cache.put(place, new Response(null, { headers: during(problem) }));
 
         // Only who knows that everybody may see the originals can say this. Another shape or one frame of an animation is another picture, so "auto" isn't for these.
@@ -189,7 +198,7 @@ export function serve({ convert, heavy, cache, after, maxBytes, onError = (error
                         await note(problem);
                     })().catch(() => {});
                     after?.(rest);
-                    return answer(asIs(first.body, type, slow.code));
+                    return answer(await asIs(first, type, slow.code));
                 }
                 other.then(file => file?.body?.cancel().catch(() => {}));
                 made = await work;
@@ -207,6 +216,6 @@ export function serve({ convert, heavy, cache, after, maxBytes, onError = (error
         const kind = original.headers.get("Content-Type") ?? "";
         if (cache && !before) await note(problem);
         if (!original.ok || !/^image\//.test(kind)) return refuse(original.ok ? 415 : original.status, original);
-        return answer(asIs(original.body, kind, problem));
+        return answer(await asIs(original, kind, problem));
     };
 }

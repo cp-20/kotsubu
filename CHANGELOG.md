@@ -9,6 +9,14 @@
 - **JPEG files can have 256 MiB, and not only 32,** with `convert` and `serve()`. That is so for files that aren't progressive, and for results with up to 4 megapixels.
 - **Files above 8 MiB don't wait for each other any more** with `kotsubu/cloudflare`, if they are such photos. Up to four come at the same time.
 
+### `serve()`
+
+**Pictures that can't be converted don't tell any more where they were taken.** Visitors get them with the same pixels, but without what the camera has written, and without a film or a second photo behind the first one, as phones
+add them. [What is gone](docs/serve.md#what-originals-dont-tell)
+
+- **TIFF files, and HEIC files of Samsung phones, get the answer 415 if they can't be converted.** Until now, visitors got them as they were. Most browsers can't show them anyway.
+- **`serve({ strip: false })` sends everything as before.**
+
 ## 0.18.0
 
 ### Pictures in Astro and Next.js

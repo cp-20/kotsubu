@@ -13,6 +13,7 @@ export function app({ ORIGIN, convert, heavy, cache, after }) {
     if (heavy) counted.most = heavy.most;
     const servers = {
         usual: serve({ heavy: counted, cache, after }), both: serve({ convert: here, heavy: counted, after }), here: serve({ convert: here }), limited: serve({ convert: here, maxBytes: 100_000 }), memory: serve({ convert: here, cache: memory() }),
+        whole: serve({ convert: here, maxBytes: 1, strip: false }),
         broken: serve({ heavy: () => (count.heavy++, Promise.reject(new Error("no"))) }),
         // Each first try fails, as it can if the other computer has just stopped.
         flaky: serve({ heavy: job => tries++ % 2 ? convert(job.body, job.options) : Promise.reject(new Error("no")) }),

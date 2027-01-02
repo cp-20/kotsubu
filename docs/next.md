@@ -25,7 +25,8 @@ We have tried this once on Cloudflare, on the free plan, on 2027-01-02 with vine
 | The first picture after that | 6, 8, 12 and 24 ms | 3, 5, 10 and 10 ms |
 | Four more new pictures, while the Worker runs | 3 to 5 ms | 1 to 4 ms |
 
-vinext and Next.js also run their own code and your middleware before each picture. Kotsubu can't change that part.
+vinext and Next.js also run their own code and your middleware before each picture. In another test with vinext, 16 first pictures took 17 ms on average. Without Kotsubu, vinext took 14 ms to find such a picture, and without vinext, Kotsubu took 4 ms. Nearly all
+of these pictures came to a copy of the Worker that had just started, and not to the one that had made the page.
 
 ## vinext
 

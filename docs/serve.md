@@ -83,7 +83,7 @@ With `threads(3)` in Node.js, the 30 take 0.28 s, and the smaller files were the
 Most new pictures take less than half a second on Cloudflare. But an object that has to start can take [several seconds](limits.md#large-pictures-on-the-free-plan). If you set `patience`, a visitor gets the original after so many milliseconds,
 with `X-Kotsubu-Error: TOO_SLOW`. The conversion goes on, and its result goes to the cache for everybody who comes later. Until then, others get the original at once. Browsers keep it for a minute at most.
 
-**Only set it if everybody may see the originals. They can tell where a photo was taken,** and everything else that the camera has written. A conversion leaves that out. So by default, visitors always wait.
+**Only set it if everybody may see the originals.** They have all pixels, so somebody can see more than in a small file. What the camera has written [isn't in them](#what-originals-dont-tell). By default, visitors always wait.
 
 `patience: "auto"` waits about as long as the original takes at 10 Mbit/s, but at least 1 s and at most 8 s: 1 s for 1 MB, and 3.2 s for 4 MB. Of 54 requests that we had timed on Cloudflare before, one took longer, with 11 s. So it doesn't make a usual day faster.
 It's for objects that don't answer.
@@ -93,13 +93,30 @@ It's for objects that don't answer.
 - This is only about `heavy`. With `convert` alone, nothing else can happen in the same thread meanwhile.
 - `onError` hears about it. In a Worker, `after` has to keep the conversion alive, as with `cloudflare()`. Cloudflare gives it 30 s after the answer.
 
+## What originals don't tell
+
+Some visitors get a picture without a conversion: if that fails, if the file is too large, and with `patience`. Since version 0.19.0, such a file has the same pixels as the source, but not what the camera or a program has written. **The
+place, the time, the device, names and comments are gone, and so are a film or a second photo behind the first one.** Phones add those to many photos, and they can have a place of their own. How to turn the picture and its colors (ICC) stay.
+
+| | What happens |
+| --- | --- |
+| JPEG, PNG, WebP | Only known parts stay. Whatever else is in the file is gone. |
+| AVIF, HEIC | The data of the camera becomes zeros, so the file has as many bytes as before. If the list of what is where comes after the picture, as in HEIC files of Samsung phones, the answer is 415. |
+| TIFF | The answer is 415. Its data can be anywhere, and only Safari shows such files. |
+| GIF, SVG, BMP, ICO | They stay as they are, also with comments. Cameras don't write them. |
+
+- **The file comes while it is read,** so nobody waits for the end, and no large file has to be in memory.
+- **On Cloudflare, an object does it,** so the Worker takes 1 to 2 ms more than with `strip: false`, also for a large photo. Without an object, it takes about 3 ms for each megabyte: 14 to 23 ms for 5 MB. Up to 256 KB, the Worker always does it.
+- A gain map for bright screens (HDR) is a second photo, too, so it's gone. Converted files don't have one, either.
+- **`strip: false` leaves everything in,** and also sends TIFF and all HEIC files again: `serve({ ...cloudflare(), strip: false })`. It has to come after `cloudflare()`.
+
 ## When a picture can't be converted
 
 The visitor gets it as it is, which is better than none, and the header `X-Kotsubu-Error` has [the code of the
 error](api.md#errors). That is so for damaged files, for files above 32 MiB, JPEG files above 256 MiB on Cloudflare, all files above 8 MiB without `heavy`, and if `heavy` fails twice. Of the 1,649 public pictures
 of our benchmark, 10 come back like this with 360 or 1000 pixels, and all others are converted.
 
-- **Such a file still has everything that the camera has written,** such as the place where a photo was taken. A conversion leaves that out.
+- **It doesn't tell where a photo was taken,** as in a converted file. [What else is gone](#what-originals-dont-tell)
 - Such a file could have scripts, above all as SVG. So it gets a `Content-Security-Policy` that runs none.
 - If the source isn't called a picture in its `Content-Type`, the answer is 415 without any content. If the source has another
   status than 200, the answer has the same one.

@@ -2,6 +2,7 @@
 import { exports, waitUntil } from "cloudflare:workers";
 import { MOST_COMING_BYTES, SURE_BYTES } from "../errors.mjs";
 import { convert, KotsubuError } from "../worker.mjs";
+import { clean } from "./clean.mjs";
 import { inLine } from "./line.mjs";
 import { comes } from "./steps.mjs";
 
@@ -15,6 +16,8 @@ export const large = {};
 const here = inLine(convert, { opens: comes, large });
 /** An object that has run before answers at once, and most others start within half a second. After so many ms, another one gets the same work. */
 export const LATE = 700;
+/** Originals with so many bytes take less than 1 ms of the Worker. */
+const SMALL = 256 << 10;
 /** An object that has answered in the last so many ms still runs, so nobody has to watch its start. */
 const AWAKE = 30_000;
 /** Right after an upload, Cloudflare can't start some objects at all. If somebody asks the same one again, it fails again. So others get the work for so many ms. */
@@ -62,6 +65,19 @@ export function cloudflare({ objects, each = 4 } = {}) {
                 throw unwanted;
             })();
             try { return await Promise.any([first, second]); } catch ({ errors }) { throw errors.find(error => error !== unwanted) ?? unwanted; }
+        },
+        // A Worker needs about 3 ms for each megabyte that it looks at. An object has the time for that. If it doesn't answer, the Worker does it all the same.
+        async strip({ body, size, request, again }) {
+            const all = objects ?? exports.Images;
+            if (!usable(all) || size && size <= SMALL) return await clean(body);
+            let timer;
+            const late = {}, stripped = all.getByName(`${request.cf?.colo} ${Math.floor(Math.random() * each)}`).fetch("https://kotsubu/", { method: "POST", body }).catch(() => late);
+            const first = await Promise.race([stripped, new Promise(done => { timer = setTimeout(done, 2 * LATE, late); })]);
+            clearTimeout(timer);
+            if (first !== late) return first.ok ? first.body : undefined;
+            stripped.then(answer => answer.body?.cancel()).catch(() => {});
+            const same = await again();
+            return same && await clean(same);
         },
         cache: { match: key => caches.default.match(key), put: (key, response) => caches.default.put(key, response) },
         after: waitUntil,

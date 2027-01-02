@@ -49,7 +49,7 @@ let spare;
 // fills a buffer of ours, however small the parts are that arrive. Only workerd's
 // has readAtLeast(). Other systems have such a reader, too, but some streams there
 // never answer it when they end, and their pieces are large anyway.
-function open(stream) {
+export function open(stream) {
     if (stream.locked) throw new KotsubuError("INVALID_INPUT", "The image stream is locked.");
     try {
         const reader = stream.getReader({ mode: "byob" });

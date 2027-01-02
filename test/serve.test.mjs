@@ -30,7 +30,10 @@ const film = await sharp(Buffer.concat(Array.from({ length: 6 }, (_, n) => Buffe
 const padded = count => Buffer.concat([photo.subarray(0, 2), ...Array(count).fill(Buffer.concat([Buffer.from([0xff, 0xef, 0xff, 0xff]), Buffer.alloc(65533, 7)])), photo.subarray(2)]), heavy = padded(144);
 // One with more than 32 MiB, as some cameras make them
 const huge = await sharp(Buffer.alloc(3 * 6000 * 4500, Buffer.alloc(1_000_003).map((_, i) => i * i % 251)), { raw: { width: 6000, height: 4500, channels: 3 } }).jpeg({ quality: 99 }).toBuffer();
+// With a place in front, and a second photo behind it
+const SECRET = "35.0116N-135.7681E", place = Buffer.concat([photo.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, 8 + SECRET.length]), Buffer.from("Exif\0\0" + SECRET), photo.subarray(2), photo, Buffer.from(SECRET)]);
 const files = {
+    "place.jpg": ["image/jpeg", place], "scan.tiff": ["image/tiff", Buffer.from("II*\0" + SECRET.repeat(9), "latin1")],
     "full.jpg": ["image/jpeg", padded(Math.round(((6.5 * 2 ** 20) - photo.length) / 65537))],
     "panorama.jpg": ["image/jpeg", flatJpeg(10000, 400, {})], "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
     "huge.jpg": ["image/jpeg", huge], "huge.webp": ["image/webp", huge],
@@ -65,7 +68,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: more => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken"].map(className => ({ className, useSQLite: true })), ...more });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
         return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
     },
@@ -215,7 +218,9 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
             alike(await bytes(answer), right);
         }
         const same = await ask("here", "heavy.jpg", { width: 210 });
-        assert.deepEqual([same.headers.get("X-Kotsubu-Error"), (await bytes(same)).length], ["LIMIT_EXCEEDED", heavy.length]);
+        assert.equal(same.headers.get("X-Kotsubu-Error"), "LIMIT_EXCEEDED");
+        // Without the 9 MB that nobody needs
+        alike(await bytes(same), photo);
     });
     await t.test("files above maxBytes stay as they are, also if nobody says their size", async () => {
         assert(small.length < 1e5 && photo.length > 1e5);
@@ -270,6 +275,19 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         const dead = await send("Dead/photo.jpg?w=490", { headers: { Accept: all } });
         assert.deepEqual([dead.status, dead.headers.get("X-Kotsubu-Error"), dead.headers.get("Cache-Control"), (await bytes(dead)).length], [200, "CODEC_ERROR", "public, max-age=60", photo.length]);
         assert.match((await (await send("said")).json()).join(), /^[^,]*no memory left[^,]*$/);
+    });
+    await t.test("originals don't tell where a photo was taken", async () => {
+        const check = async answer => { const data = await bytes(answer); assert.deepEqual([answer.status, answer.headers.get("Content-Type"), !!answer.headers.get("X-Kotsubu-Error"), data.includes(SECRET)], [200, "image/jpeg", true, false]); alike(data, photo); };
+        for (const server of ["broken", "limited"]) await check(await ask(server, "place.jpg", { width: 77 }));
+        assert.equal((await ask("broken", "scan.tiff")).status, 415);
+        // Who wants to keep it only has to say so.
+        const kept = await ask("whole", "place.jpg", { width: 77 });
+        alike(await bytes(kept), place);
+        assert.equal((await ask("whole", "scan.tiff")).status, 200);
+        if (name !== "workerd") return;
+        for (const kind of ["Dead", "Mute", "Simple"]) await check(await send(`${kind}/place.jpg?w=78`, { headers: { Accept: all } }));
+        assert.equal(await (await send("stripped")).json(), 1);
+        await (await send("said")).json();
     });
     if (name === "workerd") await t.test("nobody waits long for an object that is slow or stuck", async () => {
         const headers = { headers: { Accept: all } }, began = Date.now(), firsts = await Promise.all(["Slow", "Stuck"].map(name => send(`${name}/photo.jpg?w=470`, headers)));

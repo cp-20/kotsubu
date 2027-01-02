@@ -36,11 +36,25 @@ export interface Results {
     /** The header Cache-Control says how long the result may stay. A smaller file can come for the same key later. Without `after`, the answer waits for this. */
     put(key: string, response: Response): unknown;
 }
+/** A picture that a visitor gets without a conversion */
+export interface Original {
+    body: ReadableStream<Uint8Array>;
+    /** The bytes of it, or 0 if nobody knows */
+    size: number;
+    request: Request;
+    /** The same once more. Nothing if it's gone. */
+    again(): Promise<ReadableStream<Uint8Array> | undefined>;
+}
 export interface ServeOptions {
     /** convert() of kotsubu or of any smaller entry. Without `heavy`, it makes all pictures whose files have up to 8 MiB. */
     convert?(input: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>, options: any): Promise<Made>;
     /** Makes the pictures that would take too long here, or all of them without `convert`. An error should have the `code` of a KotsubuError. */
     heavy?(job: Job): Promise<Made>;
+    /**
+     * If a visitor gets a picture as it is, it doesn't have what the camera has written, such as the place. With `false`, everything stays in. `cloudflare()` has a function
+     * here, which lets an object do this work. Without a result, the answer is 415.
+     */
+    strip?: boolean | ((original: Original) => ReadableStream<Uint8Array> | undefined | Promise<ReadableStream<Uint8Array> | undefined>);
     cache?: Results;
     /** Sources with more bytes stay as they are, and onError doesn't hear about it. By default, and at most, that's 32 MiB with `heavy`, or else 8 MiB, and onError does. */
     maxBytes?: number;
@@ -62,7 +76,7 @@ export interface PictureOptions extends Omit<ConvertOptions, "format" | "dpr"> {
     /** Pixels of the screen for each one of the page: a number, or "auto" for ?dpr=… and the header Sec-CH-DPR, which become 1, 2 or 3. */
     dpr?: number | "auto";
     /**
-     * How many milliseconds a visitor waits for `heavy`. After that, this one gets the picture as it is, which can tell where a photo was taken, and the smaller one
+     * How many milliseconds a visitor waits for `heavy`. After that, this one gets the picture as it is, without what the camera has written, and the smaller one
      * goes to the cache when it's ready. By default, visitors always wait. "auto": as long as the original takes at 10 Mbit/s, but 1 to 8 s, and always for
      * `fit: "cover"` and `frame`, where the original is another picture.
      */

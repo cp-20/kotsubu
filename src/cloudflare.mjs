@@ -4,6 +4,7 @@ import { binding } from "./engine/binding.mjs";
 import { kept } from "./engine/kept.mjs";
 import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
+import { clean } from "./engine/clean.mjs";
 import { anywhere, large, LATE } from "./engine/objects.mjs";
 import { comes } from "./engine/steps.mjs";
 import { digest, serve } from "./serve.mjs";
@@ -63,6 +64,11 @@ export class Images extends DurableObject {
         if (before) body.cancel?.().catch(() => {});
         const made = before ? await tagged(before.made) : await this.#make(key, body, { key, options, improve }, size), one = before ?? this.#later.find(key);
         return one ? { ...made, held: true, improve: one.mine } : made;
+    }
+    /** The picture in this request without what the camera has written. As a method with a name, the log of Cloudflare would call it "canceled", also if everything has arrived. */
+    async fetch({ body }) {
+        const stripped = body && await clean(body);
+        return new Response(stripped, { status: stripped ? 200 : 415 });
     }
     async improve(key) {
         const made = await this.#later.improve(key);

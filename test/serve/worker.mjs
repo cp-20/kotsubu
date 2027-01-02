@@ -44,7 +44,11 @@ export class Quiet extends Uneven { async convert(key, ...all) { const first = !
 const broken = new Set;
 export class Broken extends Uneven { convert(key, ...all) { const id = this.ctx.id.toString(); if (broken.size < 3) broken.add(id); if (broken.has(id)) throw new Error("internal error"); return this.begins(0, key, ...all); } }
 export class Often extends Uneven { convert(...all) { return this.begins(0, ...all); } }
-export class Dead extends Images { convert() { this.ctx.abort("no memory left"); } }
+export class Dead extends Images { convert() { this.ctx.abort("no memory left"); } fetch() { this.ctx.abort("no memory left"); } }
+/** These can't convert anything, but one of them can still take the camera's data out. */
+let stripped = 0;
+export class Simple extends Images { convert() { throw new Error("no"); } fetch(request) { stripped++; return super.fetch(request); } }
+export class Mute extends Images { convert() { throw new Error("no"); } fetch() { return new Promise(() => {}); } }
 
 const usual = app({ ORIGIN: env.ORIGIN, convert, ...cloudflare() }), said = [], onError = error => said.push(String(error));
 // What workerd would write to the log of a Worker
@@ -57,10 +61,11 @@ const ending = name => name === "Often" ? often ??= make(name) : make(name);
 export default {
     fetch(request) {
         const [, name, file] = new URL(request.url).pathname.split("/"), width = Number(new URL(request.url).searchParams.get("w"));
+        if (name === "stripped") return Response.json(stripped);
         if (name === "events") return Response.json(events.splice(0));
         if (name === "held") return Response.json(held);
         if (name === "alone") return Response.json(alone.splice(0));
         if (name === "said") return Response.json(said.splice(0));
-        return ["Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken"].includes(name) ? ending(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width, ...["Slow", "Stuck"].includes(name) && { patience: "auto" } }) : usual(request);
+        return ["Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].includes(name) ? ending(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width, ...["Slow", "Stuck"].includes(name) && { patience: "auto" } }) : usual(request);
     },
 };
