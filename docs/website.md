@@ -86,7 +86,7 @@ passes on requests without a body. So only give it the addresses of your picture
 
 ## What stays as it is
 
-- Everything that isn't a JPEG, PNG, GIF, BMP, TIFF or HEIC file, by its name and by its `Content-Type`. So pages, scripts, SVG, WebP and AVIF files are never touched.
+- Everything that isn't a JPEG, PNG, GIF, BMP or TIFF file, by its name and by its `Content-Type`. So pages, scripts, SVG, WebP and AVIF files are never touched.
 - Everything for programs that don't say in `Accept` that they show AVIF or WebP, such as `curl`.
 - Pictures that wouldn't get smaller.
 - Requests for a part of a file (`Range`), and all others than `GET` and `HEAD`.

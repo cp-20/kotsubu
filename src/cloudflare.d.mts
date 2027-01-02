@@ -57,7 +57,7 @@ export interface WebsiteOptions extends ObjectOptions, Pick<ConvertOptions, "qua
 }
 /**
  * A whole website with smaller pictures at the same addresses: `export default website()`. `site` is a Worker with a website. Without it, that is what this Worker has as
- * static files (the binding ASSETS), or else the server behind its address. Everything that isn't a JPEG, PNG, GIF, BMP, TIFF or HEIC file stays as it is.
+ * static files (the binding ASSETS), or else the server behind its address. Everything that isn't a JPEG, PNG, GIF, BMP or TIFF file stays as it is.
  */
 export function website<Site extends { fetch?: unknown } = {}>(site?: Site, options?: WebsiteOptions): Site & { fetch(request: Request, env?: any, context?: any): Promise<Response> };
 /** A file of R2 as a Response: `source: async () => fromR2(await env.BUCKET.get(name))` */

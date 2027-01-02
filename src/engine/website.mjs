@@ -4,7 +4,7 @@ import { serve } from "../serve.mjs";
 import { life, shared } from "./lifetime.mjs";
 
 // AVIF and WebP files are small already, and would only lose something. Drawings have no pixels.
-const NAMES = /\.(?:jpe?g|jfif|png|gif|bmp|tiff?|hei[cf])$/i, KINDS = /^image\/(?:jpe?g|pjpeg|png|gif|bmp|x-ms-bmp|tiff|hei[cf])\s*(?:;|$)/i;
+const NAMES = /\.(?:jpe?g|jfif|png|gif|bmp|tiff?)$/i, KINDS = /^image\/(?:jpe?g|pjpeg|png|gif|bmp|x-ms-bmp|tiff)\s*(?:;|$)/i;
 /** What only one visitor has sent, or what is about ours and not about the original */
 const own = ["Cookie", "Authorization", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "If-Range", "Range"];
 /** What doesn't count for another file */

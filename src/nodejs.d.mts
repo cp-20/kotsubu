@@ -17,7 +17,7 @@ export function threads(count?: number): (job: Job) => Promise<Made>;
  */
 export function folder(path: string, options?: { bytes?: number }): Store;
 /**
- * A whole website with smaller pictures at the same addresses. `site` answers as the website does without them. Everything that isn't a JPEG, PNG, GIF, BMP, TIFF or HEIC
+ * A whole website with smaller pictures at the same addresses. `site` answers as the website does without them. Everything that isn't a JPEG, PNG, GIF, BMP or TIFF
  * file stays as it is. `width` and `height` are the most pixels that a picture may have, by default 2048.
  */
 export function website(site: (request: Request) => Response | Promise<Response>, options?: Pick<Here.ConvertOptions, "quality" | "effort" | "colors" | "width" | "height"> & Pick<ServeOptions, "heavy" | "cache" | "store" | "onError"> & { patience?: number | "auto" }): (request: Request) => Promise<Response>;

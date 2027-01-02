@@ -94,7 +94,7 @@ test("everything else stays as it is", async () => {
         assert.deepEqual([log.length, asked.length], [0, 1], JSON.stringify(headers));
     }
     const { ask, log, asked } = site(() => jpeg({}, "as it is"));
-    for (const path of ["", "a.webp", "a.avif", "a.svg", "a.html", "a.jpg/b", "jpg"]) same(await ask(path), "as it is");
+    for (const path of ["", "a.webp", "a.avif", "a.heic", "a.svg", "a.html", "a.jpg/b", "jpg"]) same(await ask(path), "as it is");
     same(await ask("a.jpg", { Range: "bytes=0-5" }), "as it is");
     assert.equal(asked.at(-1).headers.get("Range"), "bytes=0-5");
     same(await ask("a.jpg", {}, "POST"), "as it is");
