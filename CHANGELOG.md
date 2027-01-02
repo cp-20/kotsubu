@@ -60,6 +60,38 @@ These are times on an AMD EPYC 9V74.
 - **It needs less memory,** because the bytes of a cell go as soon as it is decoded. For a photo with 3.9 MB and a result with 360 pixels, the module had 64 pages of 64 KiB, and not 91. With 48 megapixels and 8.7 MB, it was 91, and not 170.
   That is also so if you give `convert` all bytes at once.
 
+### Animated GIF files are converted while they come
+
+**`convert` begins with a large animated GIF file as soon as its first frames are there.** Until now, it waited for the last byte. Now only the last frames are left to do then.
+This works for streams of files above 1 MiB that become WebP, AVIF or PNG files. The results are the same, byte for byte.
+
+This is how long it took until the result was there, in workerd on a server of ours. The files are public recordings, which another server sent in 1, 2 or 5 s:
+
+| | Comes in | Before | Now |
+| --- | ---: | ---: | ---: |
+| 7.7 MB, 250 frames, to WebP with 800 pixels | 1 s | 1.62 s | 1.12 s |
+| | 2 s | 2.62 s | 2.12 s |
+| | 5 s | 5.65 s | 5.15 s |
+| 5.8 MB, 92 frames, to AVIF with 360 pixels | 1 s | 1.69 s | 1.03 s |
+| | 2 s | 2.66 s | 2.04 s |
+| | 5 s | 5.65 s | 5.07 s |
+| 3.0 MB, 178 frames, to AVIF with 360 pixels | 1 s | 1.46 s | 1.02 s |
+| | 2 s | 2.45 s | 2.02 s |
+| | 5 s | 5.45 s | 5.02 s |
+| 5.8 MB, 92 frames, to WebP with 360 pixels | 1 s | 1.34 s | 1.09 s |
+| | 2 s | 2.35 s | 2.10 s |
+| | 5 s | 5.34 s | 5.10 s |
+
+- **If the source comes at once, nothing changes.** What is saved is the time for the conversion, as far as the source takes longer than that.
+- **`kotsubu/cloudflare` begins early with all of them.** With its options, 28 public recordings above 1 MiB were ready 4 ms after their last byte, and not 226, in the median, if they came in 2 s.
+  This is for a computed arrival, with the real time for the work, in Node.js on an EPYC 9V74. All together took 4 % more CPU time.
+- **Sometimes the work begins again,** if a late frame shows that another format or way is right. If the last frame of a file is the first one with a transparent pixel, the result comes as late as before,
+  and takes twice as much CPU time. None of the 28 recordings did that, but one had so many pixels that it changed its effort on the way, and took twice as much CPU time, too. If you pay for CPU
+  time and nobody waits, give `convert` all bytes at once.
+- **`convert` doesn't know how long a stream is.** So with `format: "auto"` and the usual `cpuMs`, it only begins early with files that have too many frames for AVIF. `format: "webp"` and `"avif"` always do.
+- The file is only once in memory, and not twice. That saves as many bytes as the file has.
+- Files below 1 MiB, files with one frame, `optimize`, `metadata` and `frame` work as before.
+
 ## 0.18.0
 
 ### Pictures in Astro and Next.js

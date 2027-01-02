@@ -106,6 +106,14 @@ moving_add(unsigned duration, int top, int bottom)
 	return moving.writer && avif_add(moving.writer, moving.pixels[number & 1], number ? moving.pixels[~number & 1] : NULL, top, bottom, duration) && avif_size(moving.writer) <= MOST_MOVIE;
 }
 
+/* How often the animation is shown, if only the end of the source could tell */
+EMSCRIPTEN_KEEPALIVE
+void
+moving_plays(unsigned plays)
+{
+	avif_set_plays(moving.writer, plays);
+}
+
 /* The file, or NULL if memory runs out */
 EMSCRIPTEN_KEEPALIVE
 const Output *

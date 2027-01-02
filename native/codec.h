@@ -140,6 +140,15 @@ PROMISE(needs(object(config, sizeof(Settings))) writes())
 	return config->exactness != LOSSLESS_NEVER && (config->quality >= FINE_QUALITY || config->colors == COLORS_FINE);
 }
 
+/* What the caller wants. Returns an HTTP status, or 0. */
+static inline int
+configuration(Settings *config, int both, int ways, int lossless)
+{
+	const int quality = QUALITY_IN(both);
+	*config = (Settings) { quality, lossless, EFFORT_IN(ways), COLORS_IN(ways), LOSSLESS_IN(ways), LOOK_IN(ways), DENSE_IN(both) };
+	return both < 0 || quality < 1 || quality > 100 || !WAYS_KNOWN(ways) ? 400 : 0;
+}
+
 /* In promises: how long the sides of a source can be. Those of an animation and of a BMP file aren't longer than those of a result. */
 #define SOURCE_SIDE(pixels) ((pixels) > MOST_PIXELS ? MOST_SOURCE : MOST_SAMPLES)
 /* And why a picture with these sides gets 413. docs/api.md has the same numbers. Unless the source is

@@ -9,10 +9,12 @@ static int counted_read(Gif *g, const uint8_t *data, size_t size, GifFrame *fram
 #include "../gif.c"
 #undef gif_read
 
-static long files, second_tries, avoided, seen_frames, smaller_frames, same_frames, some_rows;
+static long files, second_tries, avoided, seen_frames, smaller_frames, same_frames, some_rows, pieces;
 static const Frame *all_frames;
 static const char *file_name;
 static unsigned next_frame, tries;
+/* Then its frames aren't those of the list. */
+static int damaged_file;
 
 /* A frame that isn't complete doesn't count, so the frames of the file are those of the list. */
 static int
@@ -23,7 +25,7 @@ counted_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 	const unsigned k = next_frame++;
 	const int status = gif_read(g, data, size, frame);
 	seen_frames++;
-	if (status != GIF_OTHER)
+	if (status != GIF_OTHER || damaged_file)
 		return status;
 	const Frame *const now = &all_frames[k], *const last = now - 1;
 	int holes = 0;
@@ -49,6 +51,7 @@ int movie_step(const Movie *m) { (void) m; return 20; }
 int movie_losses(Movie *m, int *losses) { *losses = m->losses; return 0; }
 const uint32_t *movie_screen(Movie *m, const Image *img) { (void) m, (void) img; return NULL; }
 int movie_finish(Movie *m, unsigned loops, Output *out) { (void) m, (void) loops, (void) out; return 0; }
+void output_clear(Output *out) { (void) out; }
 int movie_frames(const Movie *m) { (void) m; return 1; }
 int new_frame(Image *img) { img->frame = calloc((size_t) img->width * img->height, 4); return img->frame ? 0 : 413; }
 int dimensions(Image *img, int w, int h) { img->source_w = w, img->source_h = h, img->part = (Rect) { 0, 0, w, h }, img->width = smaller(w, img->bound_w), img->height = smaller(h, img->bound_h); return 0; }
@@ -145,6 +148,56 @@ check_source(const File *f, int count)
 	free(data);
 }
 
+/* The same file in pieces of any size, for a writer here and for one in another module. Each piece gets a block of its own for the file so far, so nothing behind it
+ * may be read. In the end, the scan knows the same as with the whole file, and the frames are the same. */
+static void
+check_pieces(const File *f, int format)
+{
+	const int w = f->data[6] | f->data[7] << 8, h = f->data[8] | f->data[9] << 8, x = 1 + some(w), y = 1 + some(h);
+	GifArrival *const a = gif_arrives(x, y, 80, format);
+	GifSource *source = NULL;
+	uint32_t meta[16], words[3], whole[GIF_META], expected[3];
+	uint8_t *const all = malloc(f->size);
+	memcpy(all, f->data, f->size);
+	GifSource *const right = gif_open(all, f->size, x, y, whole);
+	const size_t size = right ? (size_t) 4 * whole[4] * whole[5] : 0;
+	unsigned done = 0;
+	for (size_t at = 0; at < f->size;) {
+		const size_t left = f->size - at, piece = 1 + some(some(2) ? 20 : 2000), n = piece < left ? piece : left;
+		uint8_t *const file = malloc(at + n);
+		memcpy(file, f->data, at + n);
+		free(a->img.src);
+		a->img.src = file;
+		a->room = at + n;
+		if (gif_room(a, n) != file + at)
+			fail("%s: the next bytes have another place", file_name);
+		source = gif_arrived(a, n, meta);
+		at += n;
+		for (; source && !meta[0] && done < meta[1]; done++) {
+			const uint8_t *const now = gif_next(source, done, words), *const same = right ? gif_next(right, done, expected) : NULL;
+			if (right && (!now != !same || words[0] != expected[0] || (now && (words[1] != expected[1] || words[2] != expected[2] || memcmp(now, same, size)))))
+				fail("%s: frame %u is different while the file arrives", file_name, done);
+			if (!now)
+				break;
+		}
+		pieces++;
+	}
+	Image img = { .src = all, .len = f->size, .bound_w = x, .bound_h = y };
+	GifScan s = { 0 };
+	const int status = scan_gif(&img, &s);
+	const GifScan *const t = &a->d.scan;
+	if (format == AVIF_OUT && ((int) meta[0] != status || t->pos != s.pos || t->count != s.count || t->transparent != s.transparent || t->own != s.own || t->plays != s.plays ||
+		t->restores != s.restores || t->trailer != s.trailer || t->sum.pixels != s.sum.pixels || t->sum.results != s.sum.results))
+		fail("%s: the scan of pieces knows something else, with status %u and not %d", file_name, meta[0], status);
+	if (format == WEBP_OUT && gif_finish(a) && (status || !s.trailer || s.count < 2 || a->d.index != s.count))
+		fail("%s: this isn't all of the file", file_name);
+	gif_turns(a, 80, WEBP_OUT + AVIF_OUT - format);
+	gif_arrived(a, 0, meta);
+	gif_arrival_free(a);
+	gif_close(right);
+	free(all);
+}
+
 /* A frame in which hardly anything changes: only transparent pixels, one pixel, or a line */
 static void
 put_change(File *f, int w, int h)
@@ -223,6 +276,8 @@ static void
 check_sources(const File *f, size_t header, int count)
 {
 	check_source(f, count);
+	check_pieces(f, WEBP_OUT);
+	check_pieces(f, AVIF_OUT);
 	File damaged = { .data = malloc(f->size), .size = f->size };
 	for (int k = 0; k < 3; k++) {
 		memcpy(damaged.data, f->data, f->size);
@@ -230,6 +285,9 @@ check_sources(const File *f, size_t header, int count)
 			damaged.data[header + some(f->size - header)] = some(256);
 		damaged.size = some(3) ? f->size : header + some(f->size - header);
 		check_source(&damaged, -1);
+		damaged_file = 1;
+		check_pieces(&damaged, some(2) ? WEBP_OUT : AVIF_OUT);
+		damaged_file = 0;
 	}
 	free(damaged.data);
 }
@@ -284,6 +342,7 @@ main(int argc, char **argv)
 	}
 	printf("gif-tries: %ld files with %ld frames, %ld began again because of holes, and %ld scans have avoided that\n", files, seen_frames, second_tries, avoided);
 	printf("gif-tries: %ld frames that got smaller for other modules, and %ld as large as before. %ld changed only some rows\n", smaller_frames, same_frames, some_rows);
+	printf("gif-tries: %ld pieces of files that arrive\n", pieces);
 	if (!second_tries || !avoided)
 		fail("the files have no such frames");
 	return finish();

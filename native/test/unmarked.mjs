@@ -56,6 +56,9 @@ export const FEW = new Map(Object.entries({
         "vp8l-any.c refine_factors: for (int step = 8; step >= least_step; step /= 2)", "vp8l-any.c refine_factors: for (int side = -step; side <= step; side += 2 * step)",
         "jpeg-rare.h decide: while (in->range < 1 << 15)",
     ],
+    "All of its calls for a file have as many passes together as scan_gif(), and each one goes on where the last one has ended": [
+        "gif.c scan_on: while (s->pos < img->len && !s->trailer)",
+    ],
     "What is left behind groups of four pixels": ["webp.c keep_last: for (; x < n; x++)"],
     "Up to 1,024 bytes, 16 at a time. Its mark is only for the proof": ["zlib-reader.c copy_behind: do while ((i += 16) < bytes)"],
     "Only the C tests call this": ["zlib-says.h zlib_says_steps: while (n--)"],

@@ -365,14 +365,6 @@ PROMISE(
 	}
 }
 
-static int
-configuration(Settings *config, int both, int ways, int lossless)
-{
-	const int quality = QUALITY_IN(both);
-	*config = (Settings) { quality, lossless, EFFORT_IN(ways), COLORS_IN(ways), LOSSLESS_IN(ways), LOOK_IN(ways), DENSE_IN(both) };
-	return both < 0 || quality < 1 || quality > 100 || !WAYS_KNOWN(ways) ? 400 : 0;
-}
-
 /* In frees(): everything that a picture can have */
 #define IMAGE_MEMORY(img) (img)->src, (img)->scratch, (img)->frame, (img)->planes, (img)->profile.bytes; FILTER_MEMORY((img)->filter)
 

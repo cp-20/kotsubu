@@ -30,18 +30,32 @@ function* pieces(v, i) {
 // Later ones can say which `rows` are different from the last frame. Then all of the pixels are in one part. `sums` are the pixels that all
 // frames count together, before and after they are resized. Without them, each one is a whole picture. The status is also 413 if there is a better format, see pick.mjs: for a transparent
 // animation with `p.instead`, or for so many pixels that `p.refuses()` them.
-function encodeMovie(v, av, p, { frames, loops, most, sums }, next) {
-    let image, size, last;
+function encodeMovie(v, av, p, movie, next) {
+    const writer = movieWriter(v, av, p, movie);
     try {
-        for (let i = 0; i < frames; i++) {
-            const { status, ms, sides, parts, colors = [], rows = [0, image?.height] } = next();
+        for (let i = 0; i < movie.frames; i++) {
+            const status = writer.add(next());
             if (status) return { status };
+        }
+        return writer.finish();
+    } finally {
+        av._moving_free();
+    }
+}
+
+/** What encodeMovie() does with each frame. Afterwards, somebody has to call av._moving_free(). */
+export function movieWriter(v, av, p, { frames, loops, most, sums }) {
+    let image, size, last, i = 0;
+    return {
+        // Returns 0 or a status.
+        add({ status, ms, sides, parts, colors = [], rows = [0, image?.height] }) {
+            if (status) return status;
             if (!i) {
                 const [width, height, originalWidth, originalHeight] = sides, pixels = width * height;
                 const counted = sums ?? [originalWidth * originalHeight * frames, pixels * frames], ways = movieWays(p.ways, ...counted);
-                if (p.refuses?.(pixels * frames, frames, ...counted) || pixels > most || (!sums && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, ways, frames, loops, colors.length, p.instead ? 1 : 0)) return { status: 413 };
+                if (p.refuses?.(pixels * frames, frames, ...counted) || pixels > most || (!sums && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, ways, frames, loops, colors.length, p.instead ? 1 : 0)) return 413;
                 av.HEAPU8.set(colors, av._moving_colors());
-                image = { width, height, originalWidth, originalHeight, frames };
+                image = { width, height, originalWidth, originalHeight, frames: 0 };
                 size = pixels * 4;
             }
             let to = av._moving_pixels();
@@ -55,22 +69,24 @@ function encodeMovie(v, av, p, { frames, loops, most, sums }, next) {
                 to = end;
             }
             else for (const [start, length] of parts) {
-                if (length > end - to) return { status: 422 };
+                if (length > end - to) return 422;
                 av.HEAPU8.set(v.HEAPU8.subarray(start, start + length), to);
                 to += length;
             }
-            if (to !== end) return { status: 422 };
+            if (to !== end) return 422;
             const added = av._moving_add(ms, ...rows);
-            if (!added) return { status: 413 };
+            if (!added) return 413;
             // With 2, the last frame got longer instead.
-            if (added > 1) image.frames--;
+            if (added === 1) image.frames++;
             last = rows;
-        }
-        const out = av._moving_finish();
-        return out ? { ...image, data: join(av, out >>> 2), kind: "avif", path: "general" } : { status: 413 };
-    } finally {
-        av._moving_free();
-    }
+            i++;
+            return 0;
+        },
+        finish() {
+            const out = av._moving_finish();
+            return out ? { ...image, data: join(av, out >>> 2), kind: "avif", path: "general" } : { status: 413 };
+        },
+    };
 }
 
 // The same for frames of another module, which have to get smaller first. `reader.next()` gives their pixels as `data`.

@@ -50,6 +50,21 @@ large files. It also stops at the limit, without waiting for the rest.
 A stream that went through a `TransformStream` can have small pieces, which take
 longer.
 
+#### Large files that come slowly
+
+**HEIC photos of phones from 256 KiB on are converted while they come.** Each of their cells becomes pixels as soon as it's there, so only a few ms of work are left after the last byte.
+
+**Animated GIF files above 1 MiB are converted while they come.** Each frame becomes a part of the result as soon as it is there. So after the last byte, only the last
+frames are left to do, and the result is there a few milliseconds later. For this, `convert` needs the stream itself, and not its bytes. The result is the same
+file, byte for byte.
+
+- Nobody waits less for the source. If a file with 250 frames comes in 2 s and takes 0.7 s to convert, the result is there after 2 s, and not after 2.7.
+- With `format: "auto"` and the usual `cpuMs`, all frames together decide between AVIF and WebP. A stream doesn't tell how long it is, so the work only begins early if its first frames are already
+  too many for an AVIF file. Otherwise, everything happens behind the last byte, as for other files. `format: "webp"` and `"avif"` always begin early, and so does `cpuMs: Infinity`.
+- A late frame can show that another way is right, mostly if it's the first one with transparent pixels. Then the work begins again. That takes about twice as much CPU
+  time, or up to four times in `kotsubu/cloudflare` with a `cpuMs` of your own.
+- `optimize` and `metadata`, and `convert` with `frame`, read the whole file first, and so do files with one frame.
+
 ### Options
 
 All options are optional. Most pages only need `width`, `height`, `accept` and sometimes `fit`. An unknown key or value causes
@@ -442,7 +457,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/custom`, always there, reads BMP files | 89 KB | |
 | `kotsubu/read/jpeg` | 54 KB | |
 | `kotsubu/read/png`, with animated PNG files | 25 KB | |
-| `kotsubu/read/gif` | 24 KB | |
+| `kotsubu/read/gif` | 25 KB | |
 | `kotsubu/read/webp` | 45 KB | |
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
 | `kotsubu/read/svg` | 114 KB | The readers for pictures inside of a drawing |
@@ -985,9 +1000,7 @@ that needs less of it. This takes longer, and WebP files can become larger. It
 mostly happens to large images that are hard to compress. If the memory isn't enough
 for that either, `convert` reports `LIMIT_EXCEEDED`.
 
-A conversion starts when all bytes of a stream are there. HEIC photos of phones
-begin earlier if they have at least 256 KiB: each of
-their cells becomes pixels as soon as it's there, so only a few ms of work are left after
-the last byte. The result is always complete when you get it, and has the same bytes.
-While a stream is slow, other requests can go on with another instance. For publicly reachable endpoints, set a request size policy, protect
+A conversion starts when all bytes of a stream are there, except for [large files that come slowly](#large-files-that-come-slowly), and the result is
+complete when you get it. While a stream is slow, other requests can use the
+same instance. A large file that is converted while it comes has its own one until then. For publicly reachable endpoints, set a request size policy, protect
 the origin, limit concurrency and cache repeated results.

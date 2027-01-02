@@ -962,6 +962,33 @@ PROMISE(
  * result, and what all frames count together before and after resizing, see frame-sum.h */
 enum { GIF_META = 8 };
 
+/* `restores`: one of the frames may restore an earlier canvas. If that isn't known yet, the memory for it comes later. */
+static GifSource *
+new_source(Image *img, int restores)
+{
+	GifSource *s = calloc(1, planned_constant(sizeof(*s), PLAN_SEQUENCE));
+	if (!s)
+		return NULL;
+	const int w = img->part.w, h = img->part.h, smaller = img->width != w || img->height != h;
+	(void) product(h, w);
+	*s = (GifSource) { .src = img->src, .len = img->len, .gif = canvas_for(img, smaller ? GIF_SHARED_RGBA : GIF_RGBA) };
+	int fits = s->gif != NULL;
+	if (fits && smaller) {
+		img->animated = 1;
+		s->shrink = shrink_new(w, h, img->width, img->height);
+		fits = s->shrink && !new_frame(img);
+		s->frame = img->frame;
+	}
+	/* All that a frame can need is there from the start. */
+	else if (fits)
+		fits = !gif_reserve(s->gif, restores);
+	if (!fits) {
+		gif_close(s);
+		return NULL;
+	}
+	return s;
+}
+
 EMSCRIPTEN_KEEPALIVE
 GifSource *
 gif_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
@@ -980,28 +1007,11 @@ PROMISE(
 	if ((meta[0] = open_gif(&img, &scan)))
 		return NULL;
 	meta[0] = 413;
-	GifSource *s = calloc(1, planned_constant(sizeof(*s), PLAN_SEQUENCE));
+	GifSource *const s = new_source(&img, scan.restores);
 	if (!s)
 		return NULL;
-	const int w = img.part.w, h = img.part.h, smaller = img.width != w || img.height != h;
-	(void) product(h, w);
-	*s = (GifSource) { .src = src, .len = len, .gif = canvas_for(&img, smaller ? GIF_SHARED_RGBA : GIF_RGBA) };
-	int fits = s->gif != NULL;
-	if (fits && smaller) {
-		img.animated = 1;
-		s->shrink = shrink_new(w, h, img.width, img.height);
-		fits = s->shrink && !new_frame(&img);
-		s->frame = img.frame;
-	}
-	/* All that a frame can need is there from the start. */
-	else if (fits)
-		fits = !gif_reserve(s->gif, scan.restores);
-	if (!fits) {
-		gif_close(s);
-		return NULL;
-	}
-	meta[0] = w;
-	meta[1] = h;
+	meta[0] = img.part.w;
+	meta[1] = img.part.h;
 	meta[2] = scan.count;
 	meta[3] = scan.plays;
 	meta[4] = img.width;
@@ -1087,4 +1097,177 @@ convert_gif(Image *img, const Settings *config, Output *out)
 		status = finish_gif(img, &d, out);
 	close_gif(img, &d);
 	return status;
+}
+
+/* ---- While the file arrives ---- */
+
+/* An animation that isn't complete yet. Each frame that is there becomes a part of the result at once. What convert_gif() knows from a look at the
+ * whole file is a guess here, and a frame that proves it wrong makes the work begin again. So the result has the same bytes. The Image has the
+ * file so far. src/engine/arriving-gif.mjs calls these functions. */
+typedef struct {
+	Image img;
+	Settings config;
+	GifProgress d;
+	GifSource *source;           /* for a writer in another module, which asks for each frame */
+	size_t room;                 /* of the file */
+	int status;                  /* Why only a look at the whole file can tell the result */
+	int begun;
+	/* For the caller, in this order */
+	Output out;
+	unsigned frames;
+} GifArrival;
+
+/* A GIF file with these options. Its bytes come later. */
+static Image
+image_of(int w, int h, int x, int y, int both, int ways)
+{
+	const int target = FORMAT_IN(ways);
+	return (Image) { .type = 'G', .bound_w = w, .bound_h = h, .place_x = x, .place_y = y, .frames = 1, .target = target,
+		.kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS, .lossless = target == WEBP_OUT && wants_lossless(QUALITY_IN(both), LOSSLESS_IN(ways)) };
+}
+
+EMSCRIPTEN_KEEPALIVE
+GifArrival *
+gif_arrives(int x, int y, int both, int ways)
+{
+	GifArrival *const a = calloc(1, sizeof(*a));
+	if (!a)
+		return NULL;
+	a->img = image_of(BOUND_IN(x), BOUND_IN(y), POINT_IN(x), POINT_IN(y), both, ways);
+	a->status = configuration(&a->config, both, ways, a->img.lossless);
+	return a;
+}
+
+/* Where the next bytes go, at least so many, or NULL */
+EMSCRIPTEN_KEEPALIVE
+uint8_t *
+gif_room(GifArrival *a, size_t more)
+{
+	Image *const img = &a->img;
+	if (a->room - img->len < more) {
+		const size_t room = img->len + more > a->room + a->room / 2 ? img->len + more : a->room + a->room / 2;
+		uint8_t *const file = realloc(img->src, room);
+		if (!file)
+			return NULL;
+		img->src = file;
+		a->room = room;
+	}
+	return img->src + img->len;
+}
+
+/* Read on where the scan ended. This gives what scan_gif() would for the file so far. */
+static int
+scan_on(Image *img, GifScan *s)
+{
+	if (!s->pos)
+		return img->len < 13 ? 0 : scan_gif(img, s);
+	while (s->pos < img->len && !s->trailer) {
+		if (s->block) {
+			if (!scan_data(img, s))
+				return 0;
+			continue;
+		}
+		const int ended = scan_header(img, s);
+		if (ended >= 0)
+			return ended;
+	}
+	return 0;
+}
+
+/* Add the frames that are there. Returns an HTTP status, or 0. */
+static int
+frames_arrived(GifArrival *a)
+{
+	Image *const img = &a->img;
+	GifProgress *const d = &a->d;
+	const GifScan *const s = &d->scan;
+	if (!a->begun) {
+		const int way = s->transparent ? AS_PIXELS : choose_way(img, &a->config);
+		/* These decide once they have seen that there is one more frame. */
+		if (s->count < (way == AS_FIRST && !s->trailer ? 5 : 2))
+			return 0;
+		img->animated = 1;
+		d->pixels = way != AS_PLANES;
+		d->asks = way == AS_FIRST ? frames_to_ask(s, &a->config) : 0;
+		a->begun = 1;
+	}
+	int status = s->transparent && !d->pixels ? GIF_OTHER : 0;
+	if (s->transparent)
+		d->asks = 0;
+	if (!status)
+		status = add_frames(img, d, &a->config);
+	if (status == GIF_OTHER && !d->pixels) {
+		close_gif(img, d);
+		status = add_frames(img, d, &a->config);
+	}
+	return status;
+}
+
+/* So many more bytes are there. Returns who reads the frames for a writer in another module. The words for the caller are the status, then how
+ * many frames are complete, what they count together before and after resizing, whether the file has ended, how often the animation plays, the
+ * sides of the canvas and those of the result. */
+EMSCRIPTEN_KEEPALIVE
+GifSource *
+gif_arrived(GifArrival *a, size_t size, uint32_t *meta)
+{
+	Image *const img = &a->img;
+	GifScan *const s = &a->d.scan;
+	img->len += size;
+	if (!a->status)
+		a->status = scan_on(img, s);
+	if (!a->status && s->count > 1) {
+		if (img->target != AVIF_OUT)
+			a->status = frames_arrived(a);
+		else if (a->source || (a->source = new_source(img, s->restores))) {
+			a->source->src = img->src;
+			a->source->len = img->len;
+		}
+		else
+			a->status = 413;
+	}
+	const uint32_t words[] = { a->status, s->count, s->sum.pixels, s->sum.results, s->trailer, s->plays, img->part.w, img->part.h, img->width, img->height };
+	memcpy(meta, words, sizeof(words));
+	return a->source;
+}
+
+/* All bytes are there. Returns the file, or NULL if only a look at the whole source can tell the result. */
+EMSCRIPTEN_KEEPALIVE
+const Output *
+gif_finish(GifArrival *a)
+{
+	if (a->status || !a->begun || !a->d.scan.trailer || a->d.index != a->d.scan.count)
+		return NULL;
+	if (finish_gif(&a->img, &a->d, &a->out))
+		return NULL;
+	a->frames = a->img.frames;
+	return &a->out;
+}
+
+/* Begin again with the same bytes, but other options */
+EMSCRIPTEN_KEEPALIVE
+void
+gif_turns(GifArrival *a, int both, int ways)
+{
+	const Image old = a->img;
+	gif_close(a->source);
+	a->source = NULL;
+	close_gif(&old, &a->d);
+	a->begun = 0;
+	a->img = image_of(old.bound_w, old.bound_h, old.place_x, old.place_y, both, ways);
+	a->img.src = old.src;
+	a->img.len = old.len;
+	a->status = configuration(&a->config, both, ways, a->img.lossless);
+	a->d = (GifProgress) { 0 };
+}
+
+EMSCRIPTEN_KEEPALIVE
+void
+gif_arrival_free(GifArrival *a)
+{
+	gif_close(a->source);
+	a->img.frame = NULL;
+	close_gif(&a->img, &a->d);
+	output_clear(&a->out);
+	free(a->img.src);
+	free(a);
 }

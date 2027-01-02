@@ -1,3 +1,4 @@
+import { gif } from "./arriving-gif.mjs";
 import { LARGE, LEAST } from "./arriving.mjs";
 import { MAX_INPUT_BYTES, MOST_COMING_BYTES } from "../errors.mjs";
 import { convertComing } from "./core.mjs";
@@ -17,6 +18,7 @@ import { coming } from "./share.mjs";
  * only has pixels, `make(core, p)` writes the file, and then `end()` lets go of them.
  */
 export const steps = {
+    gif,
     jpeg: {
         least: LARGE,
         most: MOST_COMING_BYTES,

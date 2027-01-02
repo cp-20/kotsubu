@@ -65,11 +65,13 @@ that one, [random files](../native/test/jpeg-repack.c), also damaged ones, go th
 libjpeg has to find the same pixels as in the source. Only a damaged file with several scans may change.
 
 **Changed since then, and not proven again:** `gif_open`, `gif_next` and `gif_close` in
-[gif.c](../native/gif.c), which read GIF files that become AVIF, `gif_new` and `read_header` in
+[gif.c](../native/gif.c), which read GIF files that become AVIF, and there also `new_source`, `gif_arrives`, `gif_room`, `scan_on`, `frames_arrived`, `gif_arrived`, `gif_finish`,
+`gif_turns` and `gif_arrival_free`, which are new and convert GIF files while they come. [One test](../native/test/gif-tries.c) gives them files in random pieces, also damaged ones, and
+[another one](../test/arriving-gif.test.mjs) compares whole results with those of the complete files. Also `gif_new` and `read_header` in
 [gif-reader.c](../native/gif-reader.c), which know the order of the colors, `profile_is_srgb` in
 [profile.c](../native/profile.c), and what passes on color profiles in [codec.c](../native/complete/codec.c):
 `free_output`, `encode_still`, `finish`, `read_pixels`, `all_frames`, `sequence_new`, `sequence_output`
-and `sequence_free`. `encode_webp` in [webp.c](../native/webp.c) and `configuration` in codec.c know `quality: "auto"`. `choose_way` and `write_gradient` in
+and `sequence_free`. `encode_webp` in [webp.c](../native/webp.c) and `configuration` in [codec.h](../native/codec.h) know `quality: "auto"`. `choose_way` and `write_gradient` in
 [vp8l-any.c](../native/vp8l-any.c) choose another way for some lossless WebP files, and `write_drawing`, `find_drawing_tokens` and `search_carefully` there search longer in large
 pictures if `time_for_file` or `time_for_drawing` in [format-choice.c](../native/format-choice.c) finds that there is time. `lossless_file` and `make_lossless` in webp.c know whether they did, and `try_lossless` there keeps the smaller one of two lossless files. `may_simplify`, `simpler_is_smaller` and `take_simpler` in [webp-choice.c](../native/webp-choice.c) decide when a file gets fewer colors, and `make_simpler`, `is_simpler` and `time_so_far` in webp.c are new for that. For that, `paint_band`, `paint_root` and
 `draw_root` count rows of SVG files. Lossless WebP files with predictions choose them for each quarter of a tile, and other

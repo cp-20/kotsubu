@@ -41,7 +41,7 @@ const prices = { gif: { webp: [1.1, 2, 0.06], avif: [0.5, 6.3, 0.9] }, other: { 
 // Milliseconds, for the usual limit
 const enoughTime = 5;
 // With so few pixels in all frames, a WebP file is smaller.
-const fewPixels = 30000;
+export const fewPixels = 30000;
 
 // Up to the usual limit, no animation with more frames becomes AVIF, or if its frames count together with more pixels, before or after they are
 // resized. Most of them would take seconds. With more time, these numbers grow by the same factor.

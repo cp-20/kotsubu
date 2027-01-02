@@ -42,7 +42,7 @@ const parts = {
     "write-png": "deflate deflate-blocks deflate-parts deflate-paths png-writer",
 };
 /** sequence.mjs calls these. All others that JavaScript needs are in the core. */
-const forJavaScript = { "read-gif": ["gif_open", "gif_next", "gif_close"] };
+const forJavaScript = { "read-gif": ["gif_open", "gif_next", "gif_close", "gif_arrives", "gif_room", "gif_arrived", "gif_finish", "gif_turns", "gif_arrival_free"] };
 // Most of the work for an SVG file is in the other files.
 const rare = new Set(["draw", "filter", "ink", "marker", "picture", "sheet", "style", "svg", "text"].map(name => "svg/" + name));
 

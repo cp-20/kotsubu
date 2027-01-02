@@ -525,6 +525,12 @@ avif_set_quality(AvifWriter *w, int quality)
 	av1_set_quality(w->av1[COLORS], quality);
 }
 
+void
+avif_set_plays(AvifWriter *w, unsigned plays)
+{
+	w->settings.plays = plays;
+}
+
 int
 avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, int top, int bottom, unsigned duration)
 {
