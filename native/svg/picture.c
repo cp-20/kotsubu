@@ -408,7 +408,10 @@ clean_drawing(Document *d, uint32_t number, uint8_t *file, Work *left)
 	COUNTS(i, inner.count, whole(inner.attributes), whole(inner.nodes))
 		if (is_drawing(text_of(&inner, url_of(&inner, i))))
 			drop_link(&inner, i);
-	int done = spend(left, (uint64_t) inner.expanded * PRICE_CHARACTER);
+	const int html = inner.html ? shows_html(&inner, left) : 0;
+	if (html)
+		d->nodes[number].html = d->html = 1;
+	int done = html >= 0 && spend(left, (uint64_t) inner.expanded * PRICE_CHARACTER);
 	char *const clean = done ? write_document(&inner, &n) : NULL;
 	done = clean && ((n == length && !memcmp(clean, file, n)) || replace_drawing(d, number, (const uint8_t *) clean, n));
 	free(clean);

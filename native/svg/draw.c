@@ -188,6 +188,17 @@ applies(Scene *s, const Node *n)
 	return 0;
 }
 
+uint32_t
+choose_child(Scene *s, const Node *n)
+{
+	const Document *d = s->document;
+	uint32_t i = n->child;
+	while (i && (node_at(d, i)->kind == E_WORDS || node_at(d, i)->kind == E_FOREIGN_OBJECT || !applies(s, node_at(d, i))))
+	LOOP(writes(i, s->work, s->status) keeps(1) lessens(NODES_LEFT(i)))
+		i = next_node(d, i);
+	return i;
+}
+
 /* ---- The walk ---- */
 
 void
@@ -992,10 +1003,7 @@ PROMISE(
 	} else if (n->kind == E_USE) {
 		draw_use(s, t, number, here);
 	} else if (n->kind == E_SWITCH) {
-		uint32_t i = n->child;
-		while (i && (node_at(d, i)->kind == E_WORDS || !applies(s, node_at(d, i))))
-		LOOP(writes(i, s->work, s->status) keeps(1) lessens(NODES_LEFT(i)))
-			i = next_node(d, i);
+		const uint32_t i = choose_child(s, n);
 		if (i)
 			draw_element(s, t, i, here);
 	} else if (n->kind == E_TEXT) {

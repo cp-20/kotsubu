@@ -93,6 +93,7 @@ typedef struct {
 	uint8_t space;              /* for names without a prefix */
 	uint8_t kind;
 	uint8_t words;              /* whether its texts are kept */
+	uint8_t unseen;             /* whether nobody sees its texts, in HTML */
 } Open;
 
 typedef struct {
@@ -102,6 +103,10 @@ typedef struct {
 	uint32_t work;              /* how much text entities have stood for */
 	uint32_t file;              /* how much of the text is the file itself */
 	int bindings, entities, raw;
+	/* The depth of the foreignObject around this place, or 0, whether it has
+	 * visible text, and its attributes */
+	int foreign, text;
+	uint32_t first, count;
 	Open open[MOST_OPEN];
 	struct {
 		Range prefix;
@@ -127,8 +132,8 @@ typedef struct {
 #define GROWS(d) ((d)->length >= before((d)->length) && (d)->length <= (d)->most_text)
 #define GROWING(d) ((d)->length >= entered((d)->length) && (d)->length <= (d)->most_text)
 /* What changes when a text is added, and when a part of the file is read */
-#define TEXT_STATE(d, s) (d)->length, whole((d)->text), (s)->status, (s)->work
-#define TREE_STATE(d) (d)->length, (d)->count, (d)->given, whole((d)->text), whole((d)->nodes), whole((d)->attributes)
+#define TEXT_STATE(d, s) (d)->length, (d)->harmful, whole((d)->text), (s)->status, (s)->work
+#define TREE_STATE(d) (d)->html, (d)->harmful, (d)->length, (d)->count, (d)->given, whole((d)->text), whole((d)->nodes), whole((d)->attributes)
 
 static int
 fail(State *s, int status)
@@ -575,13 +580,25 @@ PROMISE(needs(TREE(d)) writes())
 	return 0;
 }
 
+/* The same for animation rules, which are left out in any case */
+static int
+loads(const Document *d, uint32_t from, uint32_t end)
+PROMISE(needs(TREE(d) && from <= end && end <= d->length) writes())
+{
+	for (uint32_t i = from; i < end; i++)
+	COUNTS(i, end)
+		if (d->text[i] == '(' && BEFORE(d, from, i, "url"))
+			return 1;
+	return !harmless(d, from, end);
+}
+
 /* Leave out what isn't harmless from a style sheet, or from a value with the
  * same syntax. */
 static Range
 keep_harmless(Document *d, State *s, Range r)
 PROMISE(
 	needs(TREE(d) && STATE(d, s))
-	writes(d->length, whole(d->text), s->status)
+	writes(d->length, d->harmful, whole(d->text), s->status)
 	gives(GROWS(d))
 )
 {
@@ -601,7 +618,7 @@ PROMISE(
 	int same = 1;
 	for (uint32_t i = r.at; i < end;)
 	LOOP(
-		writes(i, same, d->length, whole(d->text), s->status)
+		writes(i, same, d->length, d->harmful, whole(d->text), s->status)
 		keeps(i >= r.at && i <= end && GROWING(d))
 		lessens(end - i)
 	)
@@ -611,6 +628,7 @@ PROMISE(
 			const uint32_t after = after_keyframes((Text) { d->text, i, end });
 			if (after > i) {
 				same = 0;
+				d->harmful |= loads(d, i, after);
 				i = after;
 				continue;
 			}
@@ -618,6 +636,7 @@ PROMISE(
 		const uint32_t part = end_of_part(d, i, end);
 		if (!harmless(d, i, part)) {
 			same = 0;
+			d->harmful = 1;
 			const char last = d->text[part - 1];
 			if (last == '{' || last == '}')
 				add_char(d, s, last);
@@ -627,7 +646,7 @@ PROMISE(
 		const uint32_t from = i;
 		for (; i < part; i++)
 		LOOP(
-			writes(i, same, d->length, whole(d->text), s->status)
+			writes(i, same, d->length, d->harmful, whole(d->text), s->status)
 			keeps(i >= from && i <= part && GROWING(d))
 			lessens(part - i)
 		)
@@ -644,6 +663,7 @@ PROMISE(
 				continue;
 			/* Instead of another file, it stands for nothing. */
 			same = 0;
+			d->harmful = 1;
 			add_char(d, s, '#');
 			add_char(d, s, ')');
 			while (i < end && d->text[i] != ')')
@@ -836,6 +856,32 @@ PROMISE(
 	return A_HREF;
 }
 
+/* Whether an attribute that is left out can't run or load anything. Nobody
+ * knows all of them, so this doesn't look at references in the value. */
+static int
+is_inert(const Document *d, Range name, Range value)
+PROMISE(needs(TREE(d)) writes())
+{
+	const uint32_t n = prefix_length(d, name);
+	const Text t = text_of(d, name), v = text_of(d, value);
+	if (n)
+		return !range_is(d, ((Range) { name.at, n }), "xml") && !range_is(d, ((Range) { name.at + n + 1, name.length - n - 1 }), "href");
+	for (size_t i = v.at; i < v.length; i++)
+	COUNTS(i, v.length)
+		if (v.data[i] == ':' || v.data[i] == '(' || v.data[i] == '&' || v.data[i] == '\\')
+			return 0;
+	return !(REST(&t) > 2 && same_letters(t.data + t.at, "on", 2));
+}
+
+/* Whether a link only leads to a page on the web */
+static int
+is_page(const Document *d, Range value, int kind)
+PROMISE(needs(TREE(d)) writes())
+{
+	Text t = text_of(d, value);
+	return kind == E_A && (SKIP_LETTERS(&t, "https://") || SKIP_LETTERS(&t, "http://"));
+}
+
 static void
 keep_attribute(Document *d, State *s, int kind, Range name, Range value)
 PROMISE(
@@ -844,16 +890,22 @@ PROMISE(
 	gives(GROWS(d) && d->given <= d->most_given)
 )
 {
-	const int known = known_attribute(d, s, name);
-	if (known < 0 || !name.length)
+	if (!name.length)
 		return;
+	const int known = known_attribute(d, s, name);
+	if (known < 0) {
+		d->harmful |= !is_inert(d, name, value);
+		return;
+	}
 	const int holds = attribute_holds(known);
 	value = decode(d, s, value, VALUE);
 	/* A selector like [class^="a"] sees the spaces around a class too. */
 	if (known != A_OTHER && known != A_CLASS)
 		value = trimmed(d, value);
-	if (holds & LINK && !is_inside(d, value, kind))
+	if (holds & LINK && !is_inside(d, value, kind)) {
+		d->harmful |= !is_page(d, value, kind);
 		return;
+	}
 	if (holds & STYLE)
 		value = trimmed(d, keep_harmless(d, s, value));
 	if (holds & TARGET) {
@@ -899,6 +951,75 @@ PROMISE(
 	return number;
 }
 
+/* Elements of HTML that only hold text, and those whose text nobody sees. */
+static const char plain[][8] = {
+	"a", "b", "br", "center", "code", "div", "em", "font", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "label", "li", "ol", "p", "pre", "s",
+	"small", "span", "strong", "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
+}, unseen[][9] = { "head", "script", "style", "template", "title" };
+
+static int
+is_plain(const Document *d, Range name)
+PROMISE(needs(TREE(d)) writes())
+{
+	for (size_t i = 0; i < sizeof(plain) / sizeof(plain[0]); i++)
+	COUNTS(i, sizeof(plain) / sizeof(plain[0]))
+		if (has_keyword(d, name, plain[i], strlen(plain[i])))
+			return 1;
+	return 0;
+}
+
+static int
+is_unseen(const Document *d, Range name)
+PROMISE(needs(TREE(d)) writes())
+{
+	for (size_t i = 0; i < sizeof(unseen) / sizeof(unseen[0]); i++)
+	COUNTS(i, sizeof(unseen) / sizeof(unseen[0]))
+		if (has_keyword(d, name, unseen[i], strlen(unseen[i])))
+			return 1;
+	return 0;
+}
+
+/* Take the attributes of an element. Returns how many there are. */
+static uint32_t
+keep_attributes(Document *d, State *s, int kind)
+PROMISE(
+	needs(TREE(d) && STATE(d, s))
+	writes(TEXT_STATE(d, s), d->given, whole(d->attributes))
+	gives(GROWS(d) && d->given <= d->most_given)
+)
+{
+	const uint32_t first = d->given;
+	for (int i = 0; i < s->raw; i++)
+	LOOP(
+		writes(i, TEXT_STATE(d, s), d->given, whole(d->attributes))
+		keeps(i >= 0 && i <= s->raw && GROWING(d) && d->given <= d->most_given)
+		lessens(s->raw - i)
+	)
+		keep_attribute(d, s, kind, s->given[i].name, s->given[i].value);
+	return d->given - first;
+}
+
+/* Look at an element that is left out. `name` is the one without a prefix. */
+static void
+leave_out(Document *d, State *s, Open *o, Range name, int foreign)
+PROMISE(
+	needs(TREE(d) && STATE(d, s) && object(o, sizeof(Open)))
+	writes(TEXT_STATE(d, s), d->given, whole(d->attributes), o->unseen)
+	gives(GROWS(d) && d->given <= d->most_given)
+)
+{
+	if (!foreign) {
+		/* Other programs save their own things like that. */
+		d->harmful |= o->space != SOMETHING || name.at == o->name.at;
+		return;
+	}
+	const uint32_t given = d->given;
+	d->harmful |= o->kind > E_WORDS ? o->kind == E_STYLE : !is_plain(d, name);
+	o->unseen |= is_unseen(d, name);
+	keep_attributes(d, s, keyword_is(d, name, "a") ? E_A : o->kind);
+	d->given = given;
+}
+
 static int
 open_element(Document *d, State *s)
 PROMISE(
@@ -916,8 +1037,8 @@ PROMISE(
 		return 0;
 	const uint32_t n = prefix_length(d, o.name);
 	const int space = n ? bound(d, s, (Range) { o.name.at, n }) : o.space;
-	const Text local = text_of(d, n ? (Range) { o.name.at + n + 1, o.name.length - n - 1 } : o.name);
-	o.kind = space == SVG ? element_named(local) : E_WORDS;
+	const Range local = n ? (Range) { o.name.at + n + 1, o.name.length - n - 1 } : o.name;
+	o.kind = space == SVG ? element_named(text_of(d, local)) : E_WORDS;
 	if (!depth) {
 		if (o.kind != E_SVG || s->seen)
 			return fail(s, DAMAGED);
@@ -925,16 +1046,27 @@ PROMISE(
 	}
 	const int parent = s->open[depth].kind;
 	const int only_words = parent == E_STYLE || parent == E_TITLE || parent == E_DESC;
-	if (o.kind > E_WORDS && !only_words && (s->open[depth].node || !depth)) {
-		const uint32_t first = d->given;
-		for (int i = 0; i < s->raw; i++)
-		LOOP(
-			writes(i, TEXT_STATE(d, s), d->given, whole(d->attributes))
-			keeps(i >= 0 && i <= s->raw && GROWING(d) && d->given <= d->most_given)
-			lessens(s->raw - i)
-		)
-			keep_attribute(d, s, o.kind, s->given[i].name, s->given[i].value);
-		o.node = add_node(d, s, o.kind, first, d->given - first);
+	const int kept = o.kind > E_WORDS && !only_words && (s->open[depth].node || !depth);
+	if (kept && o.kind == E_FOREIGN_OBJECT) {
+		/* It becomes a node when it ends, if it has visible text. */
+		const uint32_t first = d->given, count = keep_attributes(d, s, o.kind);
+		if (empty || s->open[depth].words) {
+			d->given = first;
+		} else {
+			s->foreign = depth + 1;
+			s->text = 0;
+			s->first = first;
+			s->count = count;
+		}
+	} else if (!kept) {
+		const int space_outside = o.space;
+		o.unseen = s->open[depth].unseen;
+		o.space = space;
+		leave_out(d, s, &o, local, s->foreign);
+		o.space = space_outside;
+	} else {
+		const uint32_t first = d->given, count = keep_attributes(d, s, o.kind);
+		o.node = add_node(d, s, o.kind, first, count);
 		o.words = o.kind == E_STYLE || o.kind == E_TITLE || o.kind == E_DESC || o.kind == E_TEXT ||
 			(s->open[depth].words && (o.kind == E_TSPAN || o.kind == E_TEXT_PATH || o.kind == E_A));
 	}
@@ -988,7 +1120,7 @@ static int
 close_element(Document *d, State *s)
 PROMISE(
 	needs(TREE(d) && STATE(d, s))
-	writes(TREE_STATE(d), s->at, s->status, s->work, s->depth, s->bindings)
+	writes(TREE_STATE(d), s->at, s->status, s->work, s->depth, s->bindings, s->foreign, bytes(s->open, sizeof(s->open)))
 	gives(GROWS(d) && COUNTED(d) && READ(d, s) && s->at >= before(s->at))
 )
 {
@@ -999,20 +1131,42 @@ PROMISE(
 	const int depth = s->depth--;
 	if (s->open[depth].kind == E_STYLE && s->open[depth].node)
 		close_style(d, s, s->open[depth].node);
+	if (depth == s->foreign) {
+		const uint32_t node = s->text ? add_node(d, s, E_FOREIGN_OBJECT, s->first, s->count) : 0;
+		if (node)
+			d->nodes[node].html = d->html = 1;
+		else
+			d->given = s->first;
+		s->foreign = 0;
+	}
 	if (s->bindings > s->open[depth].outside)
 		s->bindings = s->open[depth].outside;
 	return !s->status;
+}
+
+/* Whether somebody could read a text: not only spaces, also not those that
+ * keep words together */
+static int
+is_readable(const Document *d, Range r)
+PROMISE(needs(TREE(d)) writes())
+{
+	Text t = text_of(d, r);
+	while (skip_spaces(&t), t.length - t.at >= 2 && !memcmp(t.data + t.at, "\xc2\xa0", 2))
+	LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
+		t.at += 2;
+	return t.at < t.length;
 }
 
 static void
 add_text(Document *d, State *s, Range r, int how)
 PROMISE(
 	needs(TREE(d) && STATE(d, s))
-	writes(TREE_STATE(d), s->status, s->work, bytes(s->open, sizeof(s->open)))
+	writes(TREE_STATE(d), s->status, s->work, s->text, bytes(s->open, sizeof(s->open)))
 	gives(GROWS(d) && COUNTED(d))
 )
 {
 	r = decode(d, s, r, how);
+	s->text |= s->foreign && !s->open[s->depth].unseen && is_readable(d, r);
 	if (!s->depth && trimmed(d, r).length)
 		fail(s, DAMAGED);
 	/* Even a space on its own can separate words on either side of a comment. */
@@ -1095,7 +1249,7 @@ static int
 read_text(Document *d, State *s)
 PROMISE(
 	needs(TREE(d) && STATE(d, s) && s->at < s->end)
-	writes(TREE_STATE(d), s->at, s->status, s->work, bytes(s->open, sizeof(s->open)))
+	writes(TREE_STATE(d), s->at, s->status, s->work, s->text, bytes(s->open, sizeof(s->open)))
 	gives(GROWS(d) && COUNTED(d) && s->at > before(s->at) && s->at <= s->end && returned >= -1 && returned < s->entities)
 )
 {
@@ -1134,6 +1288,8 @@ PROMISE(
 	if (take(d, s, '/')) {
 		close_element(d, s);
 	} else if (take(d, s, '?')) {
+		/* All but the first line can be instructions to load something. */
+		d->harmful |= !TAKE(d, s, "xml ");
 		TAKE_UNTIL(d, s, "?>");
 	} else if (!take(d, s, '!')) {
 		open_element(d, s);
@@ -1566,10 +1722,10 @@ write_node(Output *o, const Document *d, uint32_t i)
 PROMISE(needs(OUTPUT(o) && TREE(d)) writes(WRITTEN(o)))
 {
 	const Node *n = node_at(d, i);
-	if (n->kind == E_WORDS) {
+	if (n->kind == E_WORDS)
 		write_escaped(o, text_of(d, (Range) { n->first, n->count }), 0);
+	if (n->kind == E_WORDS || n->kind == E_FOREIGN_OBJECT)
 		return 0;
-	}
 	WRITE(o, "<");
 	write_name(o, n->kind);
 	if (i == 1)

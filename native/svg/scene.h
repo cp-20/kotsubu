@@ -175,6 +175,8 @@ PROMISE(needs(SOURCE(s)) writes(s->blends) gives(WORD_FOUND(s->blends)));
 void move_place(Place *p)
 PROMISE(needs(object(p, sizeof(Place)) && object(p->style, sizeof(Style))) writes(p->matrix));
 /* Whether everything is available that an element requires */
+uint32_t choose_child(Scene *s, const Node *n)
+PROMISE(needs(GIVEN(s, n)) writes(s->work, s->status));
 int applies(Scene *s, const Node *n)
 PROMISE(needs(SOURCE(s) && NODE(s->document, n)) writes(s->work, s->status));
 /* The style of an element inside of one with the style `parent` */

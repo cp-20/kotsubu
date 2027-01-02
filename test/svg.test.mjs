@@ -221,6 +221,48 @@ test("letters without a shape in the built-in font keep the vector", async () =>
     ]) await assert.rejects(convert(file(visible)), code("UNSUPPORTED_FORMAT"), visible);
 });
 
+const html = (text, more = 'width="80" height="32"', attributes = "") => `<foreignObject ${more}><div xmlns="http://www.w3.org/1999/xhtml"${attributes}>${text}</div></foreignObject>`;
+test("visible text in HTML is never lost without an error", async () => {
+    const box = '<rect width="9" height="5"/>', lost = { code: "UNSUPPORTED_FORMAT", message: /HTML text.*htmlLabels: false/ };
+    const inner = content => `<image width="80" height="32" href="data:image/svg+xml,${encodeURIComponent(text({ data: file(content) }))}"/>`;
+    for (const visible of [
+        html("A"), html('<p>A<br/><b class="a" style="color:#111">B</b></p>'), `<g><a href="https://example.com/">${html("A")}</a></g>`, html("A", ""), html("A", 'width="100%" height="5"'), html("A", 'width="0" height="0" style="overflow:visible"'),
+        html("A", 'width="9" height="9" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"'), '<foreignObject width="9" height="9">A</foreignObject>', `<switch>${html("A")}</switch>`, `<switch><g>${html("A")}</g><text y="9">A</text></switch>`,
+        `<style>.a { color: red } @keyframes b { to { opacity: 0 } }</style>${html("A")}`, inner(html("A")), html('<svg xmlns="http://www.w3.org/2000/svg"><text>A</text></svg>'), html('<a href="https://example.com/" title="B">A</a>'), `<!-- a --><n:a xmlns:n="http://example.com/n" n:b="c:d"/>${html("A")}`,
+    ]) {
+        const input = file(box + visible);
+        await assert.rejects(convert(input), lost, visible);
+        for (const options of [{}, { format: "svg" }, { format: "webp", width: 40 }]) {
+            const result = await optimize(input, options);
+            assert.deepEqual([result.action, result.data], ["original", input], visible);
+        }
+        await assert.rejects(optimize(input, { accept: ["webp"] }), lost, visible);
+        assert.equal((await metadata(input)).width, 80);
+    }
+    // Nobody gets a file back that could run something.
+    for (const harm of [
+        '<script>noop()</script>', '<g onclick="noop()"/>', '<g ONCLICK="noop()"/>', '<image href="https://example.invalid/noop"/>', '<a href="javascript:noop()"><rect/></a>', '<style>@import "noop.css";</style>', '<style>rect { fill: url(noop) }</style>',
+        "<style>@keyframes a { to { fill: url(noop) } }</style>", '<rect style="fill:url(//noop)"/>', '<animate onbegin="noop()"/>', '<set attributeName="href" to="javascript:noop()"/>', "<?noop?>", '<g cursor="url(noop)"/>', '<g xml:base="http://example.invalid/"/>',
+        html("A", 'width="9" height="9"', ' onclick="noop()"'), html("A", 'width="9" height="9"', ' style="background:url(noop)"'), ...["script", "style", "img", "iframe", "form", "object"].map(name => html(`<${name}>A</${name}>`)), html('<a href="javascript:noop()">A</a>'), html('<a href="java&#115;cript:noop()">A</a>'),
+    ]) await assert.rejects(optimize(file(box + harm + html("A"))), lost, harm);
+});
+
+test("text in HTML that nobody sees, or that has another text in its place, is left out as before", async () => {
+    const box = '<rect width="9" height="5"/>', right = await convert(file(box));
+    for (const hidden of [
+        html(""), html(" \n"), html("&#160;"), html("<p><br/></p>"), "<foreignObject/>", html("<title>A</title>"), html("A", 'width="0" height="9"'), html("A", 'width="9" height="9" display="none"'), html("A", 'width="9" height="9" visibility="hidden"'), html("A", 'width="9" height="9" opacity="0"'),
+        `<g style="display:none">${html("A")}</g>`, `<style>.a { opacity: 0 }</style><g class="a">${html("A")}</g>`, `<defs>${html("A")}</defs>`, `<symbol id="a">${html("A")}</symbol><use href="#a"/>`, html("A", 'width="9" height="9" requiredExtensions="http://example.com/a"'), `<title>${html("A")}</title>`,
+    ]) {
+        const input = file(box + hidden);
+        assert.deepEqual((await convert(input)).data, right.data, hidden);
+        assert.equal((await optimize(input, { format: "svg" })).action, "svg", hidden);
+        assert.doesNotMatch(text(await optimize(input, { format: "svg" })), /foreignObject/, hidden);
+    }
+    const words = '<text y="16">A B</text>', labelled = file(`<switch>${html("A longer B", 'width="80" height="32" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"')}${words}</switch>`);
+    assert.deepEqual((await convert(labelled)).data, (await convert(file(words))).data);
+    assert.deepEqual((await optimize(labelled, { format: "svg" })).data, file(`<switch>${words}</switch>`));
+});
+
 test("a badge keeps the width and opacity of its label when the words have their own styles", async () => {
     const badge = (place, opacity, adjust, words) => file('<rect width="80" height="32" rx="4" fill="#326"/>' +
         `<g ${place} text-anchor="middle" font-size="110" fill="white"><text ${opacity} x="350" y="160" ` +

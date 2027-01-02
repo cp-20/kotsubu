@@ -37,6 +37,7 @@ typedef struct {
 	uint32_t parent, next, child;
 	uint32_t first, count;      /* its attributes, or its range in the text */
 	uint8_t kind;
+	uint8_t html;               /* whether it has text in HTML, which can't be drawn */
 } Node;
 
 typedef struct {
@@ -54,6 +55,8 @@ typedef struct {
 	uint32_t most_text, most_nodes, most_given; /* and how many fit */
 	uint32_t slots;             /* of the table, a power of two */
 	uint32_t expanded;          /* how long it is with all entities */
+	uint8_t html;               /* whether any node has text in HTML */
+	uint8_t harmful;            /* whether the file had something that could run, or load another file */
 } Document;
 
 /* What a proof has to know about a document while it is read: Its arrays stay

@@ -316,6 +316,11 @@ func (r *reader) join(at uint32) []byte {
 func (m *instance) read(at uint32, vector bool) (out result, err error) {
 	r := reader{memory: m.memory}
 	out.status = r.word(at)
+	if out.status == statusFormat && r.word(at+48)&2 != 0 {
+		out.status = statusHTML
+		// Only the source has the text, if it's harmless.
+		out.safe = r.word(at+48)&1 != 0
+	}
 	if out.status == statusSuccess {
 		out.width, out.height = int(r.word(at+4)), int(r.word(at+8))
 		out.originalWidth, out.originalHeight = int(r.word(at+12)), int(r.word(at+16))

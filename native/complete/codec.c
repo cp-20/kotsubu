@@ -1441,7 +1441,7 @@ PROMISE(
 	finish(&img, &out, status, quality == 100);
 	last.vector = g.vector;
 	last.length = g.length;
-	last.safe = g.safe;
+	last.safe = g.safe | g.html << 1;
 	g.vector = NULL;
 	close_drawing(&g);
 	return &last;

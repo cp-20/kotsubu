@@ -258,6 +258,77 @@ draw_drawing(Scene *s, Target *t, const Embedded *e, const Place *here, const Tr
 	close_inner(in);
 }
 
+/* ---- Text in HTML ---- */
+
+/* Whether an element with such text is hidden itself. Browsers show nothing without a size, unless the text may leave its box. A size can also be in a style. */
+static int
+hides_html(Scene *s, const Node *n, const Style *style)
+PROMISE(needs(GIVEN(s, n) && object(style, sizeof(Style))) writes())
+{
+	int wide, high;
+	const double w = size_of(s, n, style, A_WIDTH, 1, &wide), h = size_of(s, n, style, A_HEIGHT, 1, &high);
+	const Attribute *const needs = find_attribute(s->document, n, A_REQUIRED_EXTENSIONS);
+	return (!style->overflows && !(w > 0 && h > 0)) || (needs && !range_is(s->document, needs->value, "http://www.w3.org/1999/xhtml"));
+}
+
+/* Whether the text in this element is visible. That depends on everything around it. */
+static int
+is_shown(Scene *s, uint32_t number)
+PROMISE(needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet)) writes(s->work, s->status))
+{
+	const Document *const d = s->document;
+	const int foreign = node_at(d, number)->kind == E_FOREIGN_OBJECT;
+	uint32_t path[MOST_DEPTH];
+	int count = 0;
+	for (uint32_t i = number, inside = 0; i; inside = i, i = outer_node(d, i))
+	LOOP(writes(i, inside, count, whole(path), s->work, s->status) keeps(count >= 0 && count <= MOST_DEPTH) lessens(i))
+	{
+		const Node *const n = node_at(d, i);
+		if (count == MOST_DEPTH || !charge(s, PRICE_NODE))
+			return 1;
+		path[count++] = i;
+		if (!inside)
+			continue;
+		if (n->kind == E_SWITCH) {
+			/* Another text can take its place. */
+			const uint32_t chosen = choose_child(s, n);
+			if (chosen ? chosen != inside : node_at(d, inside)->kind != E_FOREIGN_OBJECT)
+				return 0;
+		} else if (foreign && n->kind != E_G && n->kind != E_A && n->kind != E_SVG) {
+			/* Browsers don't draw it through links. */
+			return 0;
+		}
+	}
+	Style outside = initial_style;
+	while (count > 0)
+	LOOP(writes(count, outside, s->work, s->status) keeps(count >= 0 && count <= MOST_DEPTH) lessens(count))
+	{
+		const uint32_t i = path[--count];
+		const Node *const n = node_at(d, i);
+		Style style;
+		style_inside(s, i, &outside, &style);
+		if (style.hidden || style.opacity == 0 || (i == number && !style.all.visible) || (i == number && foreign ? hides_html(s, n, &style) : !applies(s, n)))
+			return 0;
+		outside = style;
+	}
+	return 1;
+}
+
+int
+shows_html(const Document *d, Work *left)
+{
+	Sheet sheet = { 0 };
+	Scene s = { .document = d, .sheet = &sheet, .work = *left, .contexts = -1, .blends = -1 };
+	int shown = open_sheet(&sheet, d) ? 0 : -1;
+	for (uint32_t i = 1; i < d->count && !shown && !s.status; i++)
+	LOOP(writes(i, shown, s.work, s.status) keeps(i >= 1 && i <= d->count) lessens(d->count - i))
+		if (node_at(d, i)->html)
+			shown = is_shown(&s, i);
+	close_sheet(&sheet);
+	*left = s.work;
+	return s.status ? -1 : shown;
+}
+
 /* ---- The whole file ---- */
 
 static void
@@ -338,6 +409,13 @@ open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed)
 	Work work = MOST_WORK;
 	if (!status) {
 		status = clean_drawings(&d, &work);
+		/* The size alone is right in any case. */
+		const int html = !status && needed && d.html ? shows_html(&d, &work) : 0;
+		if (html) {
+			g->html = html > 0;
+			g->safe = g->html && !d.harmful;
+			status = html > 0 ? 415 : 413;
+		}
 		if (status)
 			close_document(&d);
 	}

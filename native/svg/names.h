@@ -1,6 +1,7 @@
 /* The elements and attributes that are kept when an SVG file is cleaned. All
  * others are left out: scripts, their events, animations, content of other
- * languages, and what no browser draws. Both lists are in alphabetical order. */
+ * languages, and what no browser draws. Both lists are in alphabetical order.
+ * A foreignObject is only there to know about its text, and never written. */
 #pragma once
 
 /* What a value can hold, besides plain words and numbers */
@@ -21,7 +22,7 @@ enum {
 	X(FE_GAUSSIAN_BLUR, "feGaussianBlur") X(FE_IMAGE, "feImage") X(FE_MERGE, "feMerge") X(FE_MERGE_NODE, "feMergeNode") \
 	X(FE_MORPHOLOGY, "feMorphology") X(FE_OFFSET, "feOffset") X(FE_POINT_LIGHT, "fePointLight") \
 	X(FE_SPECULAR_LIGHTING, "feSpecularLighting") X(FE_SPOT_LIGHT, "feSpotLight") X(FE_TILE, "feTile") \
-	X(FE_TURBULENCE, "feTurbulence") X(FILTER, "filter") X(G, "g") X(IMAGE, "image") X(LINE, "line") \
+	X(FE_TURBULENCE, "feTurbulence") X(FILTER, "filter") X(FOREIGN_OBJECT, "foreignObject") X(G, "g") X(IMAGE, "image") X(LINE, "line") \
 	X(LINEAR_GRADIENT, "linearGradient") X(MARKER, "marker") X(MASK, "mask") X(PATH, "path") \
 	X(PATTERN, "pattern") X(POLYGON, "polygon") X(POLYLINE, "polyline") X(RADIAL_GRADIENT, "radialGradient") X(RECT, "rect") \
 	X(STOP, "stop") X(STYLE, "style") X(SVG, "svg") X(SWITCH, "switch") X(SYMBOL, "symbol") X(TEXT, "text") \

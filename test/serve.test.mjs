@@ -54,6 +54,8 @@ const files = {
     "panorama.jpg": ["image/jpeg", flatJpeg(10000, 400, {})], "heavy.jpg": ["image/jpeg", heavy], "heavy-large.jpg": ["image/jpeg", heavy],
     "huge.jpg": ["image/jpeg", huge], "huge.webp": ["image/webp", huge],
     "phone.heic": ["image/heic", heic], "photo.jpg": ["image/jpeg", photo], "small.jpg": ["image/jpeg", small], "small-large.jpg": ["image/jpeg", small], "photo-large.jpg": ["image/jpeg", photo], "film.gif": ["image/gif", film], "broken.png": ["image/png", Buffer.from("\x89PNG\r\n\x1a\nno", "latin1")],
+    // A label of Mermaid, which only a browser can draw
+    "diagram.svg": ["image/svg+xml", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 32"><foreignObject width="80" height="32"><div xmlns="http://www.w3.org/1999/xhtml"><span class="nodeLabel">A</span></div></foreignObject></svg>')],
     "bad.svg": ["image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script>")], "page.html": ["text/html", Buffer.from("<script>alert(1)</script>")],
     "large.bmp": ["image/bmp", Buffer.alloc(9 << 20, "BM")], "huge.bmp": ["image/bmp", Buffer.alloc(9 << 20, 1)], "private.jpg": ["image/jpeg", small, { "Cache-Control": "private, max-age=60" }],
 };
@@ -275,7 +277,7 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         }
     });
     await t.test("what can't be converted comes as it is, and harmless", async () => {
-        for (const [file, code] of [["broken.png", "DECODE_FAILED"], ["large.bmp", "LIMIT_EXCEEDED"], ["bad.svg", "DECODE_FAILED"]]) for (const again of [false, true]) {
+        for (const [file, code] of [["broken.png", "DECODE_FAILED"], ["diagram.svg", "UNSUPPORTED_FORMAT"], ["large.bmp", "LIMIT_EXCEEDED"], ["bad.svg", "DECODE_FAILED"]]) for (const again of [false, true]) {
             const answer = await ask("usual", file, { width: 70 });
             assert.deepEqual([answer.status, answer.headers.get("X-Kotsubu-Error"), answer.headers.get("Content-Type")], [200, code, files[file][0]], `${file} ${again}`);
             assert.match(answer.headers.get("Content-Security-Policy"), /sandbox/);

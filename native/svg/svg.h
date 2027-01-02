@@ -11,7 +11,8 @@ typedef struct {
 	uint32_t *pixels;           /* BGRA with straight alpha */
 	char *vector;               /* the cleaned file */
 	size_t length;
-	int safe;                   /* It is the same as the file. */
+	int safe;                   /* It is the same as the file, or the file is harmless. */
+	int html;                   /* There is no picture and no cleaned file, because both would lose visible text in HTML. */
 	int original_width, original_height;
 	int status;                 /* why there are no pixels, or no size */
 	uint64_t work;              /* how much of MOST_WORK it took, */

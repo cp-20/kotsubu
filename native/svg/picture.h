@@ -40,6 +40,9 @@ PROMISE(
 	frees(d->text)
 	gives(DOCUMENT(d))
 );
+/* Whether somebody would see text in HTML that can't be drawn. Returns -1 if that takes too much work or memory. This is in svg.c. */
+int shows_html(const Document *d, Work *left)
+PROMISE(needs(DOCUMENT(d) && object(left, sizeof(Work))) writes(*left, heap));
 /* The size of an SVG file, see Embedded. This is in svg.c. Returns whether it can be drawn. */
 int drawing_size(const uint8_t *file, size_t length, double *wide, double *high, Work *left)
 PROMISE(

@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -93,6 +94,13 @@ func TestErrors(t *testing.T) {
 	picture := pngOf(noisy(20, 20))
 	frame := "\x21\xf9\x04\x00\x05\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00"
 	animation := []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00" + frame + frame + ";")
+	diagram := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 32"><foreignObject width="80" height="32"><div xmlns="http://www.w3.org/1999/xhtml">A</div></foreignObject></svg>`
+	if kept, err := Optimize(context.Background(), []byte(diagram), nil); err != nil || kept.Action != Original {
+		t.Errorf("text in HTML: %v, %v", kept, err)
+	}
+	if _, err := Optimize(context.Background(), []byte(strings.Replace(diagram, "<foreign", "<script/><foreign", 1)), nil); !errors.Is(err, ErrUnsupportedFormat) || !strings.Contains(err.Error(), "htmlLabels") {
+		t.Errorf("text in HTML and a script: %v", err)
+	}
 	heic := []byte("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00heicmif1")
 	for name, c := range map[string]struct {
 		file    []byte
@@ -104,6 +112,7 @@ func TestErrors(t *testing.T) {
 		"text":               {[]byte("hello, this is no picture"), nil, ErrUnsupportedFormat},
 		"half a picture":     {picture[:len(picture)/2], nil, ErrDecodeFailed},
 		"HEIC":               {heic, nil, ErrUnsupportedFormat},
+		"text in HTML":       {[]byte(diagram), nil, ErrUnsupportedFormat},
 		"negative width":     {picture, &Options{Width: -1}, ErrInvalidOptions},
 		"Accept for WebP":    {picture, &Options{Format: WebP, Accept: "image/webp"}, ErrInvalidOptions},
 		"auto":               {picture, &Options{Format: "auto"}, ErrInvalidOptions},
