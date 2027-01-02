@@ -25,6 +25,7 @@ test("the same results and errors as without threads", async () => {
         const some = operation === "metadata" ? (({ width, height, fit, position }) => ({ width, height, fit, position }))(options) : options;
         assert.deepEqual(await outcome(threaded, operation, input, some), await outcome(plain, operation, input, some), `${operation} ${JSON.stringify(some)}`);
     }
+    for (const input of [photo(), noise, half]) assert.deepEqual(await outcome(threaded, "placeholder", input, { width: 300 }), await outcome(plain, "placeholder", input, { width: 300 }));
     await threaded.warmUp({ format: "avif" });
     await assert.rejects(threaded.warmUp({ width: 5 }), { code: "INVALID_OPTIONS" });
     await assert.rejects(threaded.convert(noise, { width: 5, more: () => {} }), { code: "INVALID_OPTIONS" });
