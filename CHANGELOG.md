@@ -106,6 +106,7 @@ const { dataURL, width, height, color } = await placeholder(input, { width: 800 
 
 - **Our modules work in Safari, too.** It doesn't know relaxed SIMD, so `kotsubu/browser` puts other instructions in their place while it loads them. It also avoids what compilers of older versions get wrong.
   The files are the same. They take longer than with relaxed SIMD: WebP files up to 8 %, AVIF files of photos with 1000 pixels 6 to 10 %, and those of screenshots, charts and drawings 14 to 21 %.
+- In a version of Bun before 1.5, the error says now which one is needed. Before, it was only "The image codec failed."
 - **All functions take a `Blob`,** such as a file of a form. Before, this needed `blob.stream()`.
 - `threads()` also works if Node.js runs with `--input-type`, and its threads don't load what `--import` names any more.
 - HEIC files that mix cells with different settings could have a few wrong pixels where two cells meet. None of 330 public HEIC files has such a place.

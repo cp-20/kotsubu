@@ -32,3 +32,16 @@ test("the same files from all of them", async () => {
             assert.deepEqual(b, a, JSON.stringify(options));
         }
 });
+
+test("an old version of Bun gets to know what it needs", async () => {
+    const { compile } = WebAssembly;
+    WebAssembly.compile = async () => { throw new WebAssembly.CompileError("unknown instruction"); };
+    Object.defineProperty(process.versions, "bun", { value: "1.3.14", configurable: true });
+    try {
+        const { create } = await import("../dist/engine/node.mjs?again");
+        await assert.rejects(create(all).convert(png(50, 40)), { code: "CODEC_ERROR", message: "Kotsubu needs Bun 1.5 or newer." });
+    } finally {
+        WebAssembly.compile = compile;
+        delete process.versions.bun;
+    }
+});
