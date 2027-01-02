@@ -253,6 +253,10 @@ Safari 27 doesn't know these instructions at all. There, [other ones](../src/eng
 a module is loaded. [A test](../test/relaxed.test.mjs) makes files of most formats with such modules, and they have to be the same.
 In Safari 27.2, we have also made 120 files from 12 pictures again and again, 2880 files on Macs with processors of Apple and of Intel, and none was different.
 
+Compilers of older versions make mistakes in code that runs often. There, up to 71 of 120 files were different at first, and some had wrong pixels. Now these
+instructions avoid that, too. [A test](../scripts/test-webkit.mjs) makes 270 files in WebKit 26.0 and 26.4 for each change, on a Mac and on a computer with x86. We also made
+414 files from 69 pictures of our benchmark in 18.2, 26.0, 26.4 and 26.5, twice each, and none was different. Of Safari itself, we have only tried 27.2.
+
 Bun 1.3.14 doesn't know them either, but there we leave it at an error. Its compiler makes mistakes with other instructions: in our trial, 58 to 62
 of 140 files had other bytes, and some had wrong pixels. Bun 1.5.0 makes the same files as Node.js.
 

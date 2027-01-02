@@ -86,7 +86,7 @@ These are medians of 12 photos on an Intel Core i9-10980XE.
 
 ### Smaller photos before an upload
 
-**`kotsubu/browser` converts pictures in a web page, also HEIC photos of iPhones,** and the page stays usable meanwhile. It works with Vite and webpack, and without a bundler, in Chrome, Firefox and Safari 27. [How to set it up](docs/api.md#in-web-pages)
+**`kotsubu/browser` converts pictures in a web page, also HEIC photos of iPhones,** and the page stays usable meanwhile. It works with Vite and webpack, and without a bundler, in Chrome, Firefox and Safari. [How to set it up](docs/api.md#in-web-pages)
 
 ### Something to see before the picture is there
 
@@ -104,8 +104,8 @@ const { dataURL, width, height, color } = await placeholder(input, { width: 800 
 
 ### Also new
 
-- **Our modules work in Safari 27, too.** It doesn't know relaxed SIMD, so `kotsubu/browser` puts other instructions in their place while it loads them.
-  The files are the same. They take longer than with relaxed SIMD: WebP files up to 8 %, AVIF files of photos with 1000 pixels 5 to 8 %, and those of screenshots, charts and drawings 15 to 19 %.
+- **Our modules work in Safari, too.** It doesn't know relaxed SIMD, so `kotsubu/browser` puts other instructions in their place while it loads them. It also avoids what compilers of older versions get wrong.
+  The files are the same. They take longer than with relaxed SIMD: WebP files up to 8 %, AVIF files of photos with 1000 pixels 6 to 10 %, and those of screenshots, charts and drawings 14 to 21 %.
 - **All functions take a `Blob`,** such as a file of a form. Before, this needed `blob.stream()`.
 - `threads()` also works if Node.js runs with `--input-type`, and its threads don't load what `--import` names any more.
 - HEIC files that mix cells with different settings could have a few wrong pixels where two cells meet. None of 330 public HEIC files has such a place.
