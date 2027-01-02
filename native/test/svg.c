@@ -1605,7 +1605,7 @@ names(void)
 		const size_t k = i - sizeof(elements) / sizeof(elements[0]);
 		length = 0;
 		if (i < sizeof(elements) / sizeof(elements[0]))
-			add("<svg xmlns='http://www.w3.org/2000/svg'><g><%s/></g></svg>", elements[i]);
+			add("<svg xmlns='http://www.w3.org/2000/svg'><g><%s>%s</%s></g></svg>", elements[i], strcmp(elements[i], "foreignObject") ? "" : "a", elements[i]);
 		else
 			add("<svg xmlns='http://www.w3.org/2000/svg'><g><g %s='%s'/></g></svg>", attributes[k], strcmp(attributes[k], "href") ? "x" : "#x");
 		Document d;
@@ -2188,7 +2188,7 @@ damages(void)
 	static char before[sizeof(text)];
 	static const char *const pieces[] = { "url(#a)", "<", ">", "/>", "</g>", "'", "\"", "&", "&lt;", "&#99999999;", "-", "1e9", "1e-9", ".", "%", "/*", "*/", "{", "}", ";",
 		"<g>", "<use href='#a'/>", " id='a'", " transform='scale(-1 2)'", "<!--", "-->", "<![CDATA[", "]]>", "0", "99999", "\xc3\xa9", "\xff", "inherit", "none", "@media",
-		"<text>", "<tspan>", "<svg>", "</svg>", " filter='url(#a)'", " mask='url(#a)'", " opacity='.5'", " style='fill:red'", "em", "rotate(", "z", "a1 1 0 0 1 2 3" };
+		"<text>", "<tspan>", "<svg>", "</svg>", " filter='url(#a)'", " mask='url(#a)'", " opacity='.5'", " style='fill:red'", " style='--a:var(--b, red);fill:var(--a)'", "var(--a", "--a:1;", "<foreignObject>", "</foreignObject>", "a", "em", "rotate(", "z", "a1 1 0 0 1 2 3" };
 	const int all = sizeof(known) / sizeof(known[0]), pairs = sizeof(same) / sizeof(same[0]), others = sizeof(strange) / sizeof(strange[0]);
 	length = 0;
 	add("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>");
@@ -2210,7 +2210,7 @@ damages(void)
 	const int edge = 1 + some(64);
 	const Text from = copied();
 	Drawing g = draw_file(edge, edge, DRAW_PIXELS | DRAW_VECTOR);
-	if (!g.vector != (g.status == 422) || (g.status && g.status != 415 && g.status != 413 && g.status != 422))
+	if (!g.vector != (g.status == 422 || g.html) || (g.status && g.status != 415 && g.status != 413 && g.status != 422))
 		fail("damaged: %d %.*s", g.status, (int) length, text);
 	if (g.vector)
 		check_vector(&from, &g, edge);

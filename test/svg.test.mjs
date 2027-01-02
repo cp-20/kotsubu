@@ -263,6 +263,38 @@ test("text in HTML that nobody sees, or that has another text in its place, is l
     assert.deepEqual((await optimize(labelled, { format: "svg" })).data, file(`<switch>${words}</switch>`));
 });
 
+test("variables in styles stand for their values", async () => {
+    const draw = async content => (await convert(file(content), { format: "png", width: 160 })).data, box = (more, fill = "") => `<rect width="40" height="20" ${fill && `fill="${fill}"`} ${more}/>`;
+    const sheet = css => `<style>${css}</style>`;
+    for (const [content, right] of [
+        // What Figma writes: nobody sets the variable.
+        [box("", "var(--fill-0, black)"), box("", "#000")], [box("", "var(--fill-0, #f00)"), box("", "#f00")], [box('style="fill:var( --a , rgb(1, 200, 3) )"'), box("", "#01c803")],
+        [`<g style="--a:#f00">${box("", "var(--a, blue)")}</g>`, box("", "#f00")], [`<g style="--a:#f00"><g style="--a:#0f0">${box("", "var(--a)")}</g></g>`, box("", "#0f0")],
+        [sheet(":root { --a: #f00; --b: var(--a) } rect { fill: var(--b) }") + box(""), box("", "#f00")], [sheet("rect { fill: hsl(var(--a), 50%) } svg { --a: 120, 100% }") + box(""), box("", "hsl(120, 100%, 50%)")],
+        [sheet("g { --a: #f00 } .b { --a: #00f } g { --a: #0f0 }") + `<g class="b">${box("", "var(--a)")}</g>`, box("", "#00f")], [sheet("g { --a: #f00 !important }") + `<g style="--a: #00f">${box("", "var(--a)")}</g>`, box("", "#f00")],
+        // The value belongs to where it's set.
+        [sheet(".a { --a: #f00; --b: var(--a) } .b { --a: #00f }") + `<g class="a"><g class="b">${box("", "var(--b)")}</g></g>`, box("", "#f00")],
+        // Names have small and large letters, and can look like each other.
+        [`<g style="--A:#f00;--aa:#00f">${box("", "var(--a, #0f0)")}</g>`, box("", "#0f0")],
+        // Without a value, a property isn't set, and nothing else takes its place.
+        [`<g fill="#f00">${box('style="fill:#00f;fill:var(--a)"')}</g>`, box("", "#f00")], [`<g style="--a:#f00"><g style="--a:initial">${box("", "var(--a, #00f)")}</g></g>`, box("", "#00f")], [`<g style="--a:#f00"><g style="--a:inherit">${box("", "var(--a, #00f)")}</g></g>`, box("", "#f00")],
+        [`<g style="--a:5px">${box('opacity="var(--o, .5)" stroke="#00f" style="stroke-width:var(--a)"')}</g>`, box('opacity=".5" stroke="#00f" stroke-width="5"')], [box("", "var(--a, var(--b, var(--c, #f0f)))"), box("", "#f0f")], [box("", "var(--a,)"), box("")],
+        // In a circle, and so many of them that there is no end
+        [`<g style="--a:var(--b);--b:var(--a)">${box("", "var(--a, #0ff)")}</g>`, box("", "#0ff")],
+        // A symbol takes over what is around the use element.
+        ...['<symbol id="s">B</symbol>', '<g id="s" opacity="1">B</g>'].map(s => [`<defs style="--a:#f00">${s.replace("B", box("", "var(--a, #00f)"))}</defs><use href="#s" style="--a:#0f0"/><use href="#s" y="10"/>`, box("", "#0f0") + box('y="10"', "#00f")]),
+        [`<defs><g id="s">${box("", "var(--a)")}</g><g id="t"><use href="#s"/></g></defs><g style="--a:#f00"><use href="#t"/></g>`, box("", "#f00")],
+        [`<linearGradient id="a" style="--a:#f00"><stop stop-color="var(--a)"/></linearGradient><g style="--b:url(#a)">${box("", "var(--b)")}</g>`, box("", "#f00")],
+        [`<g style="--s:0 0 2px #f00">${box('style="filter:drop-shadow(var(--s))"')}</g>`, box('style="filter:drop-shadow(0 0 2px #f00)"')],
+    ]) assert.deepEqual(await draw(content), await draw(right), content);
+    // The cleaned file keeps them.
+    assert.match(text(await vector(file(`<g style="--a:#f00">${box("", "var(--a)")}</g><!-- -->`))), /style="--a:#f00".*fill="var\(--a\)"/);
+    assert.doesNotMatch(text(await vector(file(`<g style="--a:url(https://example.invalid/)">${box("", "var(--a)")}</g>`))), /example/);
+    // Each doubles the one before.
+    const many = Array.from({ length: 15 }, (_, i) => `--v${i + 1}:var(--v${i}) var(--v${i})`).join(";");
+    await assert.rejects(convert(file(`<g style="--v0:abcdefgh;${many}">${box("", "var(--v15)")}</g>`)), code("LIMIT_EXCEEDED"));
+});
+
 test("a badge keeps the width and opacity of its label when the words have their own styles", async () => {
     const badge = (place, opacity, adjust, words) => file('<rect width="80" height="32" rx="4" fill="#326"/>' +
         `<g ${place} text-anchor="middle" font-size="110" fill="white"><text ${opacity} x="350" y="160" ` +

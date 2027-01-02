@@ -657,6 +657,33 @@ export const properties = {
             if (image.vector) same(readPng(engine.convert(Buffer.from(image.vector), { ...options, drawn: true }).data).frames[0].pixels, a, image.width, "the cleaned file");
         },
     },
+    /** A drawing stays the same if its values come from variables: whole values or a part of them, from around the drawing or from a style sheet, and through other variables. */
+    variables: {
+        weight: 1,
+        make(random) {
+            const { between, often, some } = random, [w, h] = [0, 1].map(() => between(8, 72)), own = often(25);
+            return { w, h, frames: [], source: { kind: "svg", ...own && { own }, number: some(2 ** 32), parts: drawing(random, w, h, own) }, options: { format: "png" } };
+        },
+        holds(example, engine) {
+            const { source: { number, parts } } = example, { some, often } = ownChance(number, 0), set = [], draw = parts => engine.convert(svgOf({ ...example, source: { parts } }), { ...example.options, drawn: true }).data;
+            const names = /(?<=[\s;"])(fill|stroke|opacity|fill-opacity|stroke-opacity|stroke-width|stroke-dasharray|stroke-linecap|stroke-linejoin|stop-color|stop-opacity|flood-color|flood-opacity|filter|clip-path|mask|mix-blend-mode|transform|fill-rule|display|visibility)(="|:)([^";{}<>]+)/g;
+            let count = 0;
+            const variable = value => {
+                const name = `--${"aB"[some(2)]}${count++}`, kind = some(4), other = `--${name.slice(2)}x`;
+                // One that nobody sets, one that is set here, and one that stands for another one
+                if (!kind) return `var(${name}, ${value})`;
+                set.push(...kind === 1 ? [[other, value], [name, `var(${other})`]] : [[name, value]]);
+                return `var( ${name}${kind === 2 ? ", red" : ""})`;
+            };
+            const changed = parts.map(part => part.replace(/<image[^>]*>/g, m => m.replaceAll(" ", "\0")).replace(names, (all, name, sign, value) => {
+                if (often(40)) return all;
+                const inside = /^(rgba?|hsla?)\((.*)\)$/.exec(value);
+                return name + sign + (inside && often(50) ? `${inside[1]}(${variable(inside[2])})` : variable(value));
+            }).replaceAll("\0", " ")), css = set.map(([name, value]) => `${name}:${value}`).join(";");
+            const around = often(50) ? [`<g style="${css}">`] : [`<style>.v${some(9)},svg{${css}}</style><g>`];
+            same(readPng(draw([[...around, ...changed, "</g>"].join("")])).frames[0].pixels, readPng(draw([["<g>", ...parts, "</g>"].join("")])).frames[0].pixels, example.w, "the drawing with variables");
+        },
+    },
     /** Recordings in the size of a screen. From 2^19 pixels on, each lossy frame of a WebP file is written on its own. */
     recorded: {
         weight: 0.05,

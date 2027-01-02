@@ -840,8 +840,16 @@ GIF, WebP and other SVG files that are embedded as data URLs.
 - All text gets the same built-in font, Abel. If a visible text has a letter
   that this font doesn't have, `convert` fails with `UNSUPPORTED_FORMAT`, and
   `optimize` can only return a vector.
-- Nothing is loaded from other files. Scripts, animations of the drawing and
-  `foreignObject` are left out, also in an optimized SVG.
+- Nothing is loaded from other files. Scripts and animations of the drawing are
+  left out, also in an optimized SVG.
+- Text in HTML (`foreignObject`) can't be drawn. If it's visible and no other text is
+  in its place, `convert` fails with `UNSUPPORTED_FORMAT`. `optimize` then returns the
+  original, or fails in the same way if that has scripts or loads other files.
+  `images.fetch()` sends the original. Mermaid writes such text up to version 12.
+  With the option `htmlLabels: false`, it's plain text. In Mermaid 10, the option
+  belongs into `flowchart`.
+- Also not drawn: `@media` and `@supports`, `vector-effect`, sizes and places in a
+  style sheet, such as `width`, `calc()`, and new ways to write a color, such as `oklch()`.
 - An SVG file that is embedded, such as a logo, is drawn as sharp as the rest. In an
   optimized SVG, it is cleaned in the same way. Another SVG file inside of that one
   is left out.

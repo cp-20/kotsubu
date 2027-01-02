@@ -1503,11 +1503,12 @@ PROMISE(
 )
 {
 	/* A text can be decoded, put together with others, and cleaned. It never
-	 * gets longer, except that entities can repeat something. */
+	 * gets longer, except that entities can repeat something. Variables in
+	 * values take the rest. */
 	const uint32_t more = entities ? 1 << 16 : 0;
 	*d = (Document) {
 		.text = d->text, .length = length, .count = 1,
-		.most_text = 4 * length + 64 + more, .most_nodes = 2 * tags + 4 + more / 16, .most_given = values + 4 + more / 16,
+		.most_text = 4 * length + 4096 + more, .most_nodes = 2 * tags + 4 + more / 16, .most_given = values + 4 + more / 16,
 	};
 	char *longer = realloc(d->text, d->most_text);
 	if (longer)

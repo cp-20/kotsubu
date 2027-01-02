@@ -311,10 +311,8 @@ PROMISE(
 	return 1;
 }
 
-/* Whether this word of small letters is anywhere in the text of the document */
-static int
+int
 is_mentioned(const Document *d, const char *word, size_t n)
-PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(returned == 0 || returned == 1))
 {
 	const char *const text = d->text;
 	const size_t length = d->length;
@@ -1232,6 +1230,12 @@ draw_element(Scene *s, Target *t, uint32_t number, const Place *outside)
 		return;
 	Style style;
 	style_inside(s, number, outside->style, &style);
+	Scope scope;
+	if (kind == E_USE && s->sheet->variables) {
+		/* What is in there takes over the variables of this element. */
+		scope = (Scope) { number, find_link(s, n), style.all.scope };
+		style.all.scope = &scope;
+	}
 	if (!style.hidden && !style.flat && applies(s, n)) {
 		Place here = *outside;
 		here.style = &style;
