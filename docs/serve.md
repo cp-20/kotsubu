@@ -3,11 +3,11 @@
 [Quick start](../README.md) · [API](api.md) · [What fits into 10 ms](limits.md) · [Astro](astro.md) · [Next.js](next.md)
 
 `serve()` makes a function from a `Request` to a `Response`. It gets the source, makes it as small as this browser allows, and
-keeps the result in a cache. [When nobody waits, it looks for an even smaller file.](#smaller-files-when-nobody-waits) It only uses web standards, imports no codec, and has 5 KB after gzip. So it runs wherever these
+keeps the result in a cache. [When nobody waits, it looks for an even smaller file.](#smaller-files-when-nobody-waits) It only uses web standards, imports no codec, and has 10 KB after gzip. So it runs wherever these
 standards do: we test it in Cloudflare Workers, Node.js, Bun and Deno.
 
 ```js
-const images = serve({ convert, heavy, cache, maxBytes, after, onError });
+const images = serve({ convert, heavy, cache, store, maxBytes, after, onError });
 const response = await images(request, { source, width: 800 });
 ```
 
@@ -16,6 +16,7 @@ const response = await images(request, { source, width: 800 });
 | `heavy` | A function that makes a picture [somewhere else](#somewhere-else), where it has more time or stops nobody |
 | `convert` | `convert` of `kotsubu` or of a smaller entry. Without `heavy`, it makes all pictures right here, from files of up to 8 MiB. With both, it makes those that are probably light |
 | `cache` | [Where results stay](#the-cache). Without it, each request makes its picture again |
+| `store` | [Where results stay when their time is over](#keep-what-is-made), behind the cache. Without it, they are made again |
 | `maxBytes` | [Larger sources stay as they are](#no-large-files). Without it, that's so above 8 MiB, or above 32 MiB with `heavy`, and above 256 MiB for [most JPEG files](api.md#resource-bounds) |
 | `after` | Gets a promise for what goes on after the answer. A Worker of Cloudflare has to know that, and nobody else needs it |
 | `onError` | Gets the error and the request when a visitor gets a picture as it was. By default, that's `console.error` |
@@ -331,6 +332,51 @@ const heavy = async ({ key, body, size, options, request }) => {
   give the same answer to all others until then, and the cache only gets the better file.
 - If the function fails, it gets a second chance with a new `body`. An error with the `code` of a
   [`KotsubuError`](api.md#errors) that no second try can change, such as `DECODE_FAILED`, has none.
+
+## Keep what is made
+
+A cache forgets: after the time in `Cache-Control`, which is a day if nobody has said anything, and four hours in Next.js, and sooner if it has no room. Then somebody waits for the same conversion again. A `store` keeps the results. It's off unless you turn it on:
+
+| Where | What to write |
+| --- | --- |
+| Cloudflare | `serve(cloudflare({ store: true }))` |
+| Next.js on Cloudflare | `withImages(site, { store: true })` |
+| Node.js, Bun and Deno | `serve({ heavy: threads(), cache: memory(), store: folder("./pictures") })`, with `folder` from `kotsubu/nodejs` |
+| Astro | `kotsubu({ store: true })` on Cloudflare, and the path of a folder with Node.js |
+
+We tried it on Cloudflare on 2027-01-02, from five regions, with photos of 1.2 and 5.4 MB that became 640 pixels wide. This is how long the first visitor waited after the time of the files was over:
+
+| 30 visits each, 60 in the first line | Without a store | With it |
+| --- | ---: | ---: |
+| Two minutes after the last visitor, both photos | 148 ms, and 1 of 10 more than 331 ms | 35 ms, 71 ms |
+| After 12 minutes without anybody, the first picture of a page | 169 ms, 326 ms | 57 ms, 115 ms |
+| The next picture of this page | 188 ms, 405 ms | 31 ms, 49 ms |
+
+The object sleeps after a while, and the first picture waits until it's awake again. The Worker needs about 0.5 ms more of CPU time for such a visit: 2.0 and not 1.5 ms on average, and at most 6 and not 5. The free plan allows 10.
+
+- **When its time is over, the next visitor gets the old file at once.** After that, `serve()` asks the source if it's still the same, and keeps the file if so. That needs `ETag` or `Last-Modified` in the answer of the source. Without both, the picture is made again, but nobody waits for that, either. Next.js does the same on a server.
+- **So after you have changed a picture, one visitor can still see the old one,** and others for a minute after that. This is for each data center. Give a changed picture a new address if that matters.
+- **Nobody gets a file whose time has been over for more than a week** before the source has answered. `stale-while-revalidate=3600` in `Cache-Control` makes it an hour, and `must-revalidate` means never. Then a visitor waits for the source, but not for a conversion if it's the same.
+- **If the source says 401, 403, 404 or 410, the file goes,** and the next visitor doesn't get it. One may still have seen it. If the source doesn't answer, or says 500, everybody gets the old file, and somebody asks again a minute later.
+- **Only what everybody may see stays:** nothing with `private`, `no-store` or `no-cache` in `Cache-Control`, or if the source sends `Set-Cookie` or `Vary: Cookie`. If a visitor sends `Authorization`, `Cache-Control` has to say `public`. Your own code still runs first.
+- **Other settings or another version of Kotsubu never get an old file.** Each has its own name.
+
+### On Cloudflare
+
+The files are in the storage of a Durable Object, one for each data center. You don't need to set up anything else.
+
+- **It has limits, because the free plan does.** [All objects of an account may write 100,000 rows a day there, and have 5 GB](https://developers.cloudflare.com/durable-objects/platform/pricing/). After that many rows, no object of the account starts until the next day. So each of ours writes at most 2,000 rows a day,
+  and keeps at most 256 MiB. A new file needs two rows, and one that somebody still wants two more each day. With more than that, new files just don't stay, and everything else goes on. `store: { rows: 10_000, bytes: 2 ** 30 }` changes both.
+- With more than about 50 busy data centers, these limits together can still be more than the free plan has. Then set lower ones.
+- If there is no more room, the oldest files go, and after a month those that nobody has wanted. Files with more than 1.9 MB don't stay.
+
+### In a folder
+
+`folder(path, { bytes })` has at most 1 GiB, if you don't say anything else. Then those go that nobody has asked for the longest. Several processes can share a folder. It never touches other files in there. So after a restart, nothing has to be made again.
+
+### Somewhere else
+
+A store has `match(key, request)`, `put(key, response, request)` and `delete(key, request)`, and all of them give promises. It gives back what it has, and doesn't look at the time. It may forget anything. If it fails, or takes longer than 0.04 s, the picture is made as without it.
 
 ## The cache
 

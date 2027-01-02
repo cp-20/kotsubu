@@ -13,6 +13,7 @@ import { MOST_COMING_BYTES } from "./errors.mjs";
 import all from "./parts/node/all.mjs";
 
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
+export { folder } from "./engine/folder.mjs";
 export { accepted } from "./engine/accept.mjs";
 
 /** How many bytes of sources may wait for their second conversion */

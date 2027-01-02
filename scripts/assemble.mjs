@@ -26,10 +26,11 @@ for (const name of wasm) {
 }
 for (const name of notices) include(readFileSync("build/wasm/" + name), name);
 // What package.json names for the edge runtime of Next.js
-const { exports } = JSON.parse(readFileSync("package.json", "utf8")), named = Object.values(exports).flatMap(one => one["edge-light"] ?? []).map(path => {
+const { version, exports } = JSON.parse(readFileSync("package.json", "utf8")), named = Object.values(exports).flatMap(one => one["edge-light"] ?? []).map(path => {
     assert(path.startsWith("./dist/edge/"), path);
     return path.slice("./dist/edge/".length);
 });
+assert(entries.get("dist/engine/version.mjs").includes(`"${version}"`), `Write version ${version} of package.json into src/engine/version.mjs, too.`);
 const workers = named.flatMap(path => path.includes("*") ? [...entries.keys()].map(file => file.slice(5)).filter(file => matchesGlob(file, path)) : path);
 for (const [target, content] of edge(workers, file => entries.get("dist/" + file).toString())) include(Buffer.from(content), target);
 if (!check) {

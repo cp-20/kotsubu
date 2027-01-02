@@ -22,10 +22,16 @@ const slow = { idFromName: () => ({}), getByName: name => {
     const object = exports.Images.getByName(name);
     return { improve: key => object.improve(key), async convert(...all) { await new Promise(done => setTimeout(done, 1000)); return object.convert(...all); } };
 } };
+// Objects that never have time for the smallest file, until ten minutes later
+const now = Date.now.bind(Date), busy = { idFromName: () => ({}), getByName: name => {
+    const object = exports.Images.getByName(name);
+    return { renew: (...all) => object.renew(...all), async convert(...all) { const { data, contentType, tag } = await object.convert(...all); return { data, contentType, tag, unfinished: true }; } };
+} };
 const own = { test: () => "stays", async page(request, env) { return Response.json({ images: env.IMAGES ?? null, method: request.method, tag: request.headers.get("If-None-Match") }); } };
 const sites = {
     vinext: vinext.withImages({ ...own, fetch: (request, env) => new URL(request.url).pathname.endsWith("/_next/image") ? source("vinext", request, env.ASSETS).then(counted) : own.page(request, env) }),
     hurried: vinext.withImages({ fetch: (request, env) => source("vinext", request, env.ASSETS) }, { patience: 50, objects: slow }),
+    busy: vinext.withImages({ fetch: (request, env) => source("vinext", request, env.ASSETS) }, { objects: busy }),
     opennext: opennext.withImages({ ...own, async fetch(request, env) {
         if (!new URL(request.url).pathname.endsWith("/_next/image")) return own.page(request, env);
         const file = await source("opennext", request, env.ASSETS);
@@ -40,6 +46,7 @@ export default {
     fetch(request, own, context) {
         const env = { ...own, ASSETS: { fetch: asked => fetch(asked) } };
         const [, name] = new URL(request.url).pathname.split("/");
+        if (name === "later") { Date.now = () => now() + 601_000; return new Response(); }
         return name === "asked" ? Response.json(asked) : name === "seen" ? Response.json(seen) : name === "test" ? new Response(sites.vinext.test() + sites.opennext.test()) : sites[name].fetch(request, env, context);
     },
 };

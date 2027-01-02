@@ -6,6 +6,7 @@ import { later, smallest } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
 import { clean } from "./engine/clean.mjs";
 import { anywhere, comes, large, LATE } from "./engine/objects.mjs";
+import { Disk } from "./engine/disk.mjs";
 import { behind } from "./engine/near.mjs";
 import { quiet } from "./engine/quiet.mjs";
 import { digest, serve } from "./serve.mjs";
@@ -16,20 +17,33 @@ export { cloudflare } from "./engine/objects.mjs";
 // The first request would also pay for compiling all that it calls. So the whole way runs once while the Worker starts, which costs no request anything.
 // Nothing may have content then: a body counts as input and output.
 const nothing = { data: null, contentType: "image/webp", tag: "a" };
-await serve({ heavy: async () => ({ ...nothing, held: true, improve: async () => nothing }), cache: { match() {}, put() {} } })(
-    new Request("https://example.com/?w=1", { headers: { Accept: "image/webp", "If-None-Match": "a" } }),
-    { source: () => ({ ok: true, body: {}, headers: new Headers }), widths: [1], dpr: "auto" });
+const { setTimeout } = globalThis, old = { arrayBuffer: async () => null, headers: new Headers({ "X-Kotsubu-Source": "{}", "X-Kotsubu-Made": "1", "Cache-Control": "max-age=1, stale-while-revalidate=9999999999" }) };
+// There are no timers yet, and nobody needs one here.
+globalThis.setTimeout = () => {};
+// Once without a file, and once with one whose time is over
+for (const kept of [undefined, old]) {
+    const works = [];
+    await serve({ heavy: async () => ({ ...nothing, held: true, improve: async () => nothing }), cache: { match() {}, put() {} }, store: { async match() { return kept; }, async put() {}, async delete() {} }, after: work => { works.push(work); } })(
+        new Request("https://example.com/?w=1", { headers: { Accept: "image/webp", "If-None-Match": "a" } }),
+        { source: () => ({ ok: true, body: {}, headers: new Headers }), widths: [1], dpr: "auto" });
+    await Promise.all(works);
+}
+globalThis.setTimeout = setTimeout;
 
 // For all objects of this thread together. With a shorter rest, somebody who scrolls waits for second files between two pictures. With 2 s, there is still so much to do
 // when the next page comes that more visitors wait, and fewer pictures get a second file in time. A Worker ends 30 s after its answer, and has to put the first file into the cache before that if there is no second one.
 const { visit, spare } = quiet({ rest: 500, patience: 20_000 });
 // Sources that wait for their second file, for all objects of this thread together, as they share its 128 MB. Whoever finds no room doesn't wait for it.
 const MOST_LATER = 24 << 20, stock = new Set();
+/** A name as a number that JavaScript and SQLite both have */
+const place = async name => parseInt((await digest(new TextEncoder().encode(name))).slice(0, 13), 16);
 const tagged = async ({ data, contentType, unfinished }) => ({ data, contentType, tag: await digest(data), ...unfinished && { unfinished } });
 
 /** Export this class from the main module, and name it in the migrations of the Worker. */
 export class Images extends DurableObject {
     #results = new Map();
+    #files;
+    get #disk() { return this.#files ??= new Disk(this.ctx.storage.sql); }
     #later = later({ first: convert, most: MOST_LATER, stock, second: (...picture) => spare(() => convert(...picture)) });
     #convert = inLine(this.#later.make, { opens: comes, large });
     #alone = inLine((source, options) => convert(source, smallest(options)), { opens: comes, large });
@@ -65,6 +79,10 @@ export class Images extends DurableObject {
         setTimeout(() => this.#results.delete(id), 10_000);
     }
     kept(id) { return this.#results.get(id); }
+    /** Files that stay, for the option `store` of serve() */
+    async read(name) { return this.#disk.read(await place(name), name); }
+    async write(name, data, headers, limits) { return this.#disk.write(await place(name), name, data, headers, limits); }
+    async erase(name) { this.#disk.erase(await place(name)); }
     async improve(key) {
         const made = await this.#later.improve(key);
         return made && tagged(made);
@@ -98,7 +116,7 @@ export function imagesBinding({ request, ...options } = {}) {
 /** A file of R2 as a Response, for the option source */
 export function fromR2(object) {
     if (!object) return null;
-    const headers = new Headers({ "Content-Length": object.size });
+    const headers = new Headers({ "Content-Length": object.size, ...object.httpEtag && { ETag: object.httpEtag } });
     object.writeHttpMetadata(headers);
     return new Response(object.body, { headers });
 }

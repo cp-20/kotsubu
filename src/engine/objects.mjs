@@ -9,7 +9,12 @@ import { near } from "./near.mjs";
 import { opening, stepsOf } from "./steps.mjs";
 
 /** If a class can really start. Without the migration, it's only a class that the main module exports. */
-const usable = objects => Boolean(objects?.idFromName) && objects.idFromName("a") instanceof Object;
+const works = new WeakSet;
+const usable = objects => {
+    if (!objects?.idFromName) return false;
+    if (!works.has(objects) && objects.idFromName("a") instanceof Object) works.add(objects);
+    return works.has(objects);
+};
 const spread = text => { let n = 0; for (let i = 0; i < text.length; i++) n = Math.imul(n, 31) + text.charCodeAt(i) >>> 0; return n; };
 let isolate, said;
 const unwanted = new Error("Another object has made this picture.");
@@ -30,12 +35,25 @@ const AWAKE = 30_000;
 /** Right after an upload, Cloudflare can't start some objects at all. If somebody asks the same one again, it fails again. So others get the work for so many ms. */
 const BROKEN = 10_000;
 
+/** What one object may keep, and how many rows it may write in a day. Most files have less than 100 KB, and each needs two rows. */
+const USUAL = { bytes: 256 << 20, rows: 2000 };
+/** `store` for serve(): files that stay in an object of this data center */
+function files(all, more) {
+    const limits = { ...USUAL, ...more === true ? {} : more }, at = request => all().getByName(`${request.cf?.colo} files`);
+    for (const name of ["bytes", "rows"]) if (!(limits[name] > 0)) throw new KotsubuError("INVALID_OPTIONS", `${name} of the option store must be a number above 0.`);
+    return {
+        async match(key, request) { const one = usable(all()) && await at(request).read(key); return one ? new Response(one.data, { headers: one.headers }) : undefined; },
+        async put(key, response, request) { if (usable(all())) await at(request).write(key, new Uint8Array(await response.arrayBuffer()), Object.fromEntries(response.headers), limits); },
+        async delete(key, request) { if (usable(all())) await at(request).erase(key); },
+    };
+}
+
 /**
  * `heavy` and `cache` for serve(). An object works on one picture at a time, so there are several for each data center. The same picture
  * always goes to the same one. Some objects need many seconds to start. Then the next one
  * gets the picture, too, and whoever starts first makes it, except for files above 8 MiB, which would come twice.
  */
-export function cloudflare({ objects, each = 4 } = {}) {
+export function cloudflare({ objects, each = 4, store } = {}) {
     const heard = {}, failed = {};
     // This Worker stays in one data center.
     let colo;
@@ -97,6 +115,7 @@ export function cloudflare({ objects, each = 4 } = {}) {
             return same && await clean(same);
         },
         cache: near(() => colo),
+        ...store && { store: files(() => objects ?? exports.Images, store) },
         after: waitUntil,
     };
     platform.heavy.most = MOST_COMING_BYTES;

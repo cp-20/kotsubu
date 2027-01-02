@@ -36,8 +36,7 @@ export interface Made {
 }
 /** Where the results stay. A Cache of the standard API fits, and so does a small object of your own. */
 export interface Results {
-    /** If the answer takes a while, for example because it's somewhere else, `begin()` already makes the picture. It gives a promise, which ends when that is ready. */
-    match(key: string, begin?: any): Response | undefined | Promise<Response | undefined>;
+    match(key: string): Response | undefined | Promise<Response | undefined>;
     /** The header Cache-Control says how long the result may stay. A smaller file can come for the same key later. Some responses are only notes, without a body. Without `after`, the answer waits for this. */
     put(key: string, response: Response): unknown;
     /**
@@ -45,6 +44,19 @@ export interface Results {
      * the time in milliseconds from which somebody looks for it.
      */
     share?(key: string, response: Response): unknown;
+    /** A result from somewhere else, if match() has nothing. If that takes more than 0.04 s, the picture is also made, and whoever is first has won. */
+    nearby?(key: string): Promise<Response | undefined>;
+    /** For a picture that is gone. Without this, it stays as long as its header says. */
+    delete?(key: string): unknown;
+}
+/**
+ * Files that stay when their time is over, and when the cache has lost them. Then nobody has to make the same picture again. Each has a header Cache-Control, but the
+ * store doesn't have to look at it: it gives back what it has. It may forget files at any time. `request` is that of the visitor, for a place nearby.
+ */
+export interface Store {
+    match(key: string, request: Request): Promise<Response | undefined>;
+    put(key: string, response: Response, request: Request): Promise<unknown>;
+    delete(key: string, request: Request): Promise<unknown>;
 }
 /** A picture that a visitor gets without a conversion */
 export interface Original {
@@ -66,6 +78,8 @@ export interface ServeOptions {
      */
     strip?: boolean | ((original: Original) => ReadableStream<Uint8Array> | undefined | Promise<ReadableStream<Uint8Array> | undefined>);
     cache?: Results;
+    /** Behind the cache: files that stay. Without this, somebody has to make a picture again when its time is over. */
+    store?: Store;
     /** Sources with more bytes stay as they are, and onError doesn't hear about it. By default, and at most, that's 32 MiB with `heavy`, 256 MiB for most JPEG files with cloudflare() and threads(), and else 8 MiB, and onError does. */
     maxBytes?: number;
     /** Gets the work that goes on after the answer, such as waitUntil() of a Worker. It never fails. Where a process just goes on, nobody needs this. */

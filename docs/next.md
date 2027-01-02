@@ -87,10 +87,10 @@ If you have migrations already, add one with a new tag. The binding `IMAGES` isn
 - **Animations get smaller, too.** Next.js sends them as they are. A GIF becomes an animated AVIF or WebP file.
 - **The quality follows from the picture.** Next.js writes 75 into every address if you don't set `quality`. So Kotsubu takes 75 as no answer, and uses what the picture needs. Other numbers count.
 - **AVIF files are larger than those of sharp with its usual quality, because they look better:** 31.4 instead of 23.2 KB, with 75.7 instead of 69.3 points of SSIMULACRA 2. [These are 40 photos with 640 pixels](astro.md#why).
-- **Results stay for four hours** if the file doesn't say anything else, as with `minimumCacheTTL` of Next.js. Files that you import stay for a year.
+- **Results stay for four hours** if the file doesn't say anything else, as with `minimumCacheTTL` of Next.js. With [`store: true`](serve.md#keep-what-is-made), nobody waits again after that. Files that you import stay for a year.
 - A picture that Kotsubu can't convert comes as it is. SVG files stay SVG files.
 
-`withImages(site, options)` takes `quality`, `effort`, `colors`, `cpuMs` and `format` of [`convert`](api.md#options), [`patience`](serve.md#if-nobody-should-wait-long), and `objects` and `each` of [`cloudflare()`](serve.md#cloudflare-workers). Without the Durable Object,
+`withImages(site, options)` takes `quality`, `effort`, `colors`, `cpuMs` and `format` of [`convert`](api.md#options), [`patience`](serve.md#if-nobody-should-wait-long), [`store`](serve.md#keep-what-is-made), and `objects` and `each` of [`cloudflare()`](serve.md#cloudflare-workers). Without the Durable Object,
 your Worker converts the pictures. It has 10 ms of CPU time on the free plan, and most pictures need more. The log says so once.
 
 **The Worker gets larger,** with OpenNext from 3.6 to 6.1 MB for a small website, or from 0.8 to 1.7 MB after gzip. Cloudflare allows 64 MiB before gzip.

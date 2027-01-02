@@ -9,7 +9,7 @@ import { options, patience, stays } from "./shared.mjs";
 
 export const prerender = false;
 
-const images = serve(anywhere());
+const images = serve(anywhere({ store: imageConfig.service?.config?.store }));
 // A drawing can have scripts, which would run with the rights of this website.
 const harmless = { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox", "X-Content-Type-Options": "nosniff" };
 const refuse = status => new Response(null, { status });

@@ -89,6 +89,15 @@ test("a visitor who doesn't wait gets the original, and the next one the smaller
     assert.fail("There is no smaller file after 10 s.");
 });
 
+test("with vinext, too, a smaller file comes ten minutes later", async () => {
+    const path = picture("busy", "photo.jpg", "&w=310&q=75"), first = await ask(path);
+    await sleep(200);
+    await ask("later");
+    assert.equal((await ask(path)).headers.get("ETag"), first.headers.get("ETag"));
+    for (let left = 100; left; left--) { const next = await ask(path); if (next.headers.get("ETag") !== first.headers.get("ETag")) { assert(next.data.length < first.data.length); return; } await sleep(100); }
+    assert.fail("There is no smaller file after 10 s.");
+});
+
 test("vinext still decides who may see a picture", async () => {
     const path = picture("vinext", "secret.jpg");
     assert.equal((await ask(path, { Accept: all, Cookie: "me=1" })).status, 200);

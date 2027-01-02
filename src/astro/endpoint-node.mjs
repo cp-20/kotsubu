@@ -2,14 +2,14 @@
 import { imageConfig } from "astro:assets";
 import { baseService } from "astro/assets";
 import { GET as astro } from "astro/assets/endpoint/node";
-import { threads } from "kotsubu/nodejs";
+import { folder, threads } from "kotsubu/nodejs";
 import { memory, serve } from "kotsubu/serve";
 import { options, patience, stays } from "./shared.mjs";
 import { untouched } from "./untouched.mjs";
 
 export const prerender = false;
 
-const images = serve({ heavy: threads(), cache: memory() });
+const { store } = imageConfig.service?.config ?? {}, images = serve({ heavy: threads(), cache: memory(), ...typeof store === "string" && { store: folder(store) } });
 
 export async function GET(context) {
     const { request, logger } = context, url = new URL(request.url), asked = baseService.parseURL(url, imageConfig);

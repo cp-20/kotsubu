@@ -9,7 +9,18 @@ at once. Export `Pictures` from `kotsubu/cloudflare`, and add one line to the co
 
 - Your own code still runs for every request, so it can still decide who may see a picture.
 - The first visitor of a region waits for about 0.04 s more.
-- With a cache of your own, `match()` of `serve()` gets a second argument, a function that begins to make the picture, and `share()` gets the last file for each key. You can leave out both.
+- A cache of your own can have `nearby()`, which looks somewhere else, and `share()`, which gets the last file for each key. You can leave out both.
+
+### Nobody makes the same picture again
+
+**With the new option `store`, results stay when their time in the cache is over.** Until now, somebody waited for the same conversion again after that, which is every four hours for Next.js, and every day if nobody has said anything else. Now the next visitor gets the old file at once, and then
+`serve()` asks the source if it's still the same. On Cloudflare, this visitor waited for 35 ms and not
+148 if somebody had been there two minutes before. After 12 minutes without anybody, it was 57 and not 169 ms for the first picture of a page, and 31 and not 188 for the next one.
+
+- **On Cloudflare,** `cloudflare({ store: true })` keeps them in the storage of a Durable Object, also on the free plan. `withImages()` for Next.js and `kotsubu/astro` have this option, too.
+- **In Node.js, Bun and Deno,** `folder("./pictures")` of `kotsubu/nodejs` keeps them in a folder, also after a restart.
+- It's off unless you turn it on. [How old a file can be, what never stays, and the limits](docs/serve.md#keep-what-is-made)
+- `fromR2()` now passes on the `ETag` of the file.
 
 ### Smaller files for busy pages, too
 

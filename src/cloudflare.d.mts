@@ -1,11 +1,15 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import type { Job, Made, Original, Results } from "./serve.mjs";
+import type { Job, Made, Original, Results, Store } from "./serve.mjs";
 
 /** Export this class from the main module of the Worker, and name it in "new_sqlite_classes" of its migrations. */
 export class Images extends DurableObject {
     convert(key: string, body: Job["body"], options: Job["options"], size?: number, improve?: boolean): Promise<Omit<Made, "improve"> & { improve?: boolean } | { code: string; message: string }>;
     /** A smaller file for the same key, or nothing. It only comes when no visitor waits for this object. */
     improve(key: string): Promise<Made | null | undefined>;
+    /** For the option `store` */
+    read(name: string): Promise<{ data: ArrayBuffer; headers: Record<string, string> } | undefined>;
+    write(name: string, data: Uint8Array, headers: Record<string, string>, limits: { bytes: number; rows: number }): Promise<boolean>;
+    erase(name: string): Promise<void>;
     renew(body: Job["body"], options: Job["options"], size?: number): Promise<Omit<Made, "improve"> | { code: string; message: string } | undefined>;
     /** The picture in the body of the request without what the camera has written, or 415 if that isn't possible */
     fetch(request: Request): Promise<Response>;
@@ -25,9 +29,14 @@ export interface ObjectOptions {
     objects?: DurableObjectNamespace<Images>;
     /** The number of objects for one data center, by default 4 */
     each?: number;
+    /**
+     * Keeps results in the storage of an object, one for each data center, so that nobody has to make the same picture again. `bytes` is what it may have, by default 256 MiB,
+     * and `rows` how many rows it may write in a day, by default 2000. Each new file needs two. With more, the others just don't stay.
+     */
+    store?: boolean | { bytes?: number; rows?: number };
 }
 /** For serve(): every picture becomes a new file in a Durable Object, which has 30 s of CPU time for it, and the results stay in the cache of the data center. */
-export function cloudflare(options?: ObjectOptions): { heavy(job: Job): Promise<Made>; strip(original: Original): Promise<ReadableStream<Uint8Array> | undefined>; cache: Results; after(work: Promise<unknown>): void };
+export function cloudflare(options?: ObjectOptions): { heavy(job: Job): Promise<Made>; strip(original: Original): Promise<ReadableStream<Uint8Array> | undefined>; cache: Results; store?: Store; after(work: Promise<unknown>): void };
 /**
  * An object with the methods of the binding for Cloudflare Images, for code that was written for it: `{ ...env, IMAGES: imagesBinding({ request }) }`. It makes pictures
  * in a Durable Object, or in this Worker if there is none. Whatever it can't do is an error with the same `code` as in Cloudflare's, such as draw(), text(), hosted, blur

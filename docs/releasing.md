@@ -1,6 +1,6 @@
 # Release checklist
 
-1. Update the version in `package.json` and `package-lock.json`, then write
+1. Update the version in `package.json`, `package-lock.json` and `src/engine/version.mjs`, then write
    the release notes in [CHANGELOG.md](../CHANGELOG.md).
 2. Rebuild from a clean source tree and run the [full checks](../CONTRIBUTING.md).
    The workflow that publishes runs all tests again. The proofs don't have to pass:

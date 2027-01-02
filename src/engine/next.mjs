@@ -10,8 +10,8 @@ export const picture = file => file.ok && file.body && /^image\/(?!svg)/.test(fi
  * It doesn't see the headers `hidden`. With `always`, it does that for every request, and not only for those without a file in the cache: somebody may have to be
  * allowed to see a picture.
  */
-export function withImages(site, { original, always, hidden = [] }, { objects, each, quality, ...options } = {}) {
-    const images = serve(anywhere({ objects, each }));
+export function withImages(site, { original, always, hidden = [] }, { objects, each, store, quality, ...options } = {}) {
+    const images = serve(anywhere({ objects, each, store }));
     return {
         ...site,
         async fetch(request, env, context) {
@@ -31,6 +31,8 @@ export function withImages(site, { original, always, hidden = [] }, { objects, e
             if (always) { before = await open(); if (other) return other; }
             const answer = await images(request, { ...options, source: open, ...w > 0 && { width: w }, quality: q && q !== 75 ? q : quality ?? "auto" });
             before?.body.cancel().catch(() => {});
+            // What goes on after the answer needs another one.
+            before = undefined;
             // Another try can fail while the first one still succeeds.
             return answer.ok || answer.status === 304 ? answer : other ?? answer;
         },
