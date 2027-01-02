@@ -153,7 +153,7 @@ once to six new Workers. Three had the code of version 0.16.0, which runs once w
 - **Most visitors waited for 0.6 to 1.1 s,** because each object needs about half a second to start for the first time. In 4 of the 41 answers, it took Cloudflare 4 to 9 s to start the object. The
   conversion itself was as fast as the others. Each data center has four objects, and each of them starts like this when the first picture for it comes.
 - **2 of the 41 answers had the picture as it was.** Cloudflare said "internal error" for both calls of each, and not why. This was
-  half a minute after the upload or sooner, like the 11 above. So the second try doesn't always help, and such an answer only stays for a minute. 7 more requests didn't even reach our Worker, and got
+  half a minute after the upload or sooner, like the 11 above. So the second try didn't always help, and such an answer only stays for a minute. [Version 0.18.0 asks another object then](#the-first-half-minute-of-a-new-worker). 7 more requests didn't even reach our Worker, and got
   the status 404 from Cloudflare.
 
 [The free plan
@@ -161,6 +161,23 @@ includes](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 100,000 requests to objects and 13,000 GB-s each day. An object always counts
 with 128 MB while it works, so that is about 28 hours. If a picture takes less than one second on average, the limit for
 requests comes first. When one of both is over, objects fail until the next day, and visitors get the pictures as they are.
+
+### The first half minute of a new Worker
+
+**Cloudflare can't start every object of a Worker that has just been created.** The call fails with "internal error" after about half a second, and the same object fails again if somebody asks at once. Up to
+version 0.17.0, `kotsubu/cloudflare` did just that. Now it asks another one. On 2027-01-02, we created new Workers, and sent eight visitors at once, 2 to 12 s after that:
+
+| New Workers, 640 pixels | The same object again | Another object, as in 0.18.0 |
+| --- | ---: | ---: |
+| Visitors who reached the Worker | 101 | 99 |
+| Their first object couldn't start | 19 | 14 |
+| They got the picture as it was | 17 | 0 |
+
+- **A Worker that exists already doesn't have this problem.** We uploaded three of them ten times each while they ran, and eight visitors came at once right after that, three times. All of them got their files, also if the same object was asked again.
+- **Visitors of a new Worker can also get the status 404 or 500 from Cloudflare,** before any of our code runs. Kotsubu can't change that.
+- **The next object also helps with a slow start.** Six times, an object hadn't started after 0.9 s, and the next one had, 0.3 s after it was asked. We don't know how long the first one would have needed. Starts of 4 to 9 s like those above
+  are rare: of about 2,250 that we saw on that day, the longest took 1.3 s, and the median 0.25 s.
+- **An object that has slept starts sooner,** in 0.01 to 0.08 s, after 15 s as well as after 15 minutes without any visitor. We tried that 22 times.
 
 ## Why the rest isn't faster
 

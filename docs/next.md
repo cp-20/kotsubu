@@ -17,9 +17,15 @@ For both, Kotsubu asks your website for the picture as it is. So that still chec
 converts it: the first visitor gets a file soon, a smaller one [takes its place when nobody waits](serve.md#smaller-files-when-nobody-waits), and the results stay in the cache of Cloudflare.
 We have tried this once on Cloudflare, on the free plan, on 2027-01-02 with vinext 1.4.9, and with OpenNext 1.21.2 and Next.js 16.5.3. The first visitor got an AVIF file after 0.8 and 1.1 s, and the second one got it from the cache after 0.05 s.
 
-**Next.js itself can need more than the 10 ms of CPU time that a Worker has on the free plan.** The first page took 53 ms with vinext and 150 ms with OpenNext, without any picture. Cloudflare stopped neither,
-but doesn't promise that. The first picture took 13 and 18 ms, mostly because the source went through code piece by piece, which it doesn't any more. On our computer, a picture now takes about as long with OpenNext as with Astro, which had 3 ms on Cloudflare. We haven't measured
-it there again. With vinext, the first picture of a new Worker can still need more than 10 ms, because vinext runs its own code and your middleware before each picture. Kotsubu can't change that part, and it's much shorter for the next ones.
+**Next.js itself can need more than the 10 ms of CPU time that a Worker has on the free plan.** Cloudflare stopped none of our requests, but doesn't promise that. This is the CPU time of the Worker, without the object, on 2027-01-02:
+
+| Right after an upload, four times | vinext 1.4.9 | OpenNext 1.21.2 |
+| --- | ---: | ---: |
+| The page, without any picture | 55 to 111 ms | 97 to 319 ms |
+| The first picture after that | 6, 8, 12 and 24 ms | 3, 5, 10 and 10 ms |
+| Four more new pictures, while the Worker runs | 3 to 5 ms | 1 to 4 ms |
+
+vinext and Next.js also run their own code and your middleware before each picture. Kotsubu can't change that part.
 
 ## vinext
 

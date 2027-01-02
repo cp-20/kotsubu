@@ -14,6 +14,8 @@ const here = inLine(convert);
 export const LATE = 700;
 /** An object that has answered in the last so many ms still runs, so nobody has to watch its start. */
 const AWAKE = 30_000;
+/** Right after an upload, Cloudflare can't start some objects at all. If somebody asks the same one again, it fails again. So others get the work for so many ms. */
+const BROKEN = 10_000;
 
 /**
  * `heavy` and `cache` for serve(). An object works on one picture at a time, so there are several for each data center. The same picture
@@ -21,7 +23,7 @@ const AWAKE = 30_000;
  * gets the picture, too, and whoever starts first makes it.
  */
 export function cloudflare({ objects, each = 4 } = {}) {
-    const heard = {};
+    const heard = {}, failed = {};
     return {
         async heavy({ key, body, size, options, request, improve, again }) {
             const all = objects ?? exports.Images;
@@ -30,12 +32,13 @@ export function cloudflare({ objects, each = 4 } = {}) {
             const place = request ? request.cf?.colo : isolate ??= crypto.randomUUID();
             // Cloudflare promises no cache there, so maybe nobody would see a second file.
             const lasts = improve && !new URL(request.url).hostname.endsWith(".workers.dev");
-            const large = size > SURE_BYTES, usual = spread(key) % each, two = again && !large && each > 1 && !(Date.now() - heard[`${place} ${usual}`] < AWAKE);
+            const large = size > SURE_BYTES, next = from => { for (let i = from; i < from + each; i++) if (!(Date.now() - failed[`${place} ${i % each}`] < BROKEN)) return i % each; return from % each; };
+            const usual = next(spread(key)), two = again && !large && each > 1 && !(Date.now() - heard[`${place} ${usual}`] < AWAKE);
             let chosen;
             async function ask(number, body) {
                 const name = `${place} ${number}`, object = all.getByName(name), started = () => (chosen ??= name) === name;
                 heard[name] = undefined;
-                const result = await object.convert(key, body, options, size, lasts, ...two ? [started, Date.now()] : []);
+                const result = await object.convert(key, body, options, size, lasts, ...two ? [started, Date.now()] : []).catch(error => { if (two && chosen !== name) failed[name] = Date.now(); throw error; });
                 heard[name] = Date.now();
                 // It came too late, and has done nothing. A short answer can be here before the call that says that the object runs.
                 if (!result || two && !started()) throw unwanted;
@@ -46,12 +49,13 @@ export function cloudflare({ objects, each = 4 } = {}) {
             const first = ask(large ? "large" : usual, body);
             if (!two) return await first;
             let timer;
-            const soon = await Promise.race([first, new Promise(done => { timer = setTimeout(done, LATE); })]);
+            const begun = first.catch(error => { if (chosen !== undefined) throw error; });
+            const soon = await Promise.race([begun, new Promise(done => { timer = setTimeout(done, LATE); })]);
             clearTimeout(timer);
             if (soon || chosen !== undefined) return soon ?? await first;
             const second = (async () => {
                 const body = await again();
-                if (body && chosen === undefined) return await ask((usual + 1) % each, body);
+                if (body && chosen === undefined) return await ask(next(usual + 1), body);
                 body?.cancel?.().catch(() => {});
                 throw unwanted;
             })();

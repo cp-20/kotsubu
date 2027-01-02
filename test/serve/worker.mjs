@@ -40,6 +40,9 @@ class Uneven extends Images {
 export class Late extends Uneven { convert(...all) { return this.begins(3000, ...all); } }
 export class Never extends Uneven { convert(...all) { return this.begins(60_000, ...all); } }
 export class Quiet extends Uneven { async convert(key, ...all) { const first = !seen.has(key), made = await this.begins(0, key, ...all); if (first) await pause(1500); return made; } }
+/** The first three that get a picture can't start, also if somebody asks again, like some right after an upload. */
+const broken = new Set;
+export class Broken extends Uneven { convert(key, ...all) { const id = this.ctx.id.toString(); if (broken.size < 3) broken.add(id); if (broken.has(id)) throw new Error("internal error"); return this.begins(0, key, ...all); } }
 export class Often extends Uneven { convert(...all) { return this.begins(0, ...all); } }
 export class Dead extends Images { convert() { this.ctx.abort("no memory left"); } }
 
@@ -58,6 +61,6 @@ export default {
         if (name === "held") return Response.json(held);
         if (name === "alone") return Response.json(alone.splice(0));
         if (name === "said") return Response.json(said.splice(0));
-        return ["Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often"].includes(name) ? ending(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width, ...["Slow", "Stuck"].includes(name) && { patience: "auto" } }) : usual(request);
+        return ["Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken"].includes(name) ? ending(name)(request, { source: `${env.ORIGIN}${file}?for=${name}`, width, ...["Slow", "Stuck"].includes(name) && { patience: "auto" } }) : usual(request);
     },
 };

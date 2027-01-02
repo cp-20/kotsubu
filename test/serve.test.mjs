@@ -62,7 +62,7 @@ const platforms = {
     Bun: has(bun, [1, 5]) && (() => program(bun)),
     Deno: has(deno, [2, 0]) && (() => program(deno, "run", "-A")),
     workerd: more => {
-        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often"].map(className => ({ className, useSQLite: true })), ...more });
+        const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
         return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
     },
@@ -297,6 +297,10 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         // One that has started has the picture, also if it takes long.
         const quiet = await look("Quiet/photo.jpg?w=473", 473);
         assert(quiet.ms > 1450, `${quiet.ms} ms`);
+        assert.deepEqual(await events(), [made]);
+        // Those that fail before they start get no second call, so the last of the four makes the picture.
+        const broken = await look("Broken/photo.jpg?w=474", 474);
+        assert(broken.ms < 700, `${broken.ms} ms`);
         assert.deepEqual(await events(), [made]);
         // Nobody watches an object that has answered just before.
         for (let width = 601; width < 613; width++) await look(`Often/photo.jpg?w=${width}`, width);
