@@ -178,7 +178,7 @@ The configuration only needs the name of the class, and no binding for it:
 - **With more time, some pictures become another kind of file.** Within 10 ms, 63 of these pictures with 360 pixels, and 202 with 1000, become WebP files, and most of them keep all or nearly all
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.
 - **Large JPEG files become small ones while they come.** So they are never in memory as a whole, and can have 256 MiB. Objects that share a thread read four of them at the same time, and the next ones wait. Progressive files, and those with
-  `colors: "fine"` or results above 4 megapixels, need all of their bytes first, as all other formats do. They can have 32 MiB.
+  `colors: "fine"` or results above 4 megapixels, need all of their bytes first. They can have 32 MiB, as all other formats.
 - **GIF files only become pictures when all of their bytes are there.** A large one can need several seconds of CPU time. In a trial where they began early, pieces of other files waited so long
   that Cloudflare ended the object.
 - **Many large GIF files at once are the hardest for an object, and now and then, one stays as it is.** On 2027-01-02, we asked Cloudflare for 10 to 30 files with 2.8 to 7.3 MiB at once, several times. 1 of 350
