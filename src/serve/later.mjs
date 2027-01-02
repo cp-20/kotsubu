@@ -20,7 +20,7 @@ export const held = stock => { let sum = 0; for (const { size, bytes, made } of 
 /**
  * `first` and `second` convert bytes, the second one when there is time. The sources stay here in between, up to `most` bytes altogether, so that nobody has to
  * get them again. Others just keep their first file. Those with the same `stock` share these bytes. None of them has to take its sources out again: one that has
- * ended can't.
+ * ended can't. `second` also gets what `improve` was.
  */
 export function later({ first, second, most, stock = new Set() }) {
     const all = new Map();
@@ -32,7 +32,7 @@ export function later({ first, second, most, stock = new Set() }) {
         /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. It's `unfinished` if there is only no room for that now. */
         async make(source, { key, options, improve }) {
             const open = nobodyChose(options), two = open && waits(source.head ?? source, options), settings = { ...options, ...open && { effort: two ? "balanced" : "small" } }, fits = size => size <= SURE_BYTES && held(stock) + size <= most;
-            const one = { options, since: Date.now() };
+            const one = { options, improve, since: Date.now() };
             clean();
             // A source that is still coming has to know before its first bytes go. Its place is taken from now on.
             const coming = !!source.head, size = coming ? source.size || SURE_BYTES : source.length, keeps = coming && two && improve && !all.has(key) && fits(size);
@@ -73,14 +73,18 @@ export function later({ first, second, most, stock = new Set() }) {
             const one = all.get(key);
             return one ? one.coming ??= (async () => {
                 try {
-                    const made = await second(one.bytes, smallest(one.options));
+                    // `second` may send them to somebody else. They count all the same until there is an answer.
+                    const { bytes } = one;
+                    one.size = bytes.length;
+                    one.bytes = undefined;
+                    const made = await second(bytes, smallest(one.options), one.improve);
                     if (!made) { one.ended = "no time"; return; }
                     if (made.data.length >= one.made.data.length) return null;
                     // Somebody can come before the cache has it.
                     return one.made = made;
                 } finally {
                     // Its place is free for the next one at once. Only the file stays until `clean`.
-                    one.bytes = undefined;
+                    one.size = undefined;
                     one.ended ??= "done";
                 }
             })() : Promise.resolve();

@@ -29,6 +29,8 @@ const AWAKE = 30_000;
 const BROKEN = 10_000;
 /** So many objects each data center has, and so many for animations. These need seconds, so no photo waits for them. */
 const USUAL = 4, ANIMATIONS = 16;
+/** Each object has another one next to it, which makes the second files. Nothing stops a conversion, and it can take more than a second, so no visitor may wait for one of these. */
+const quiet = name => `${name} later`;
 /** What one object may keep, and how many rows it may write in a day. Most files have less than 100 KB, and each needs two rows. */
 const LIMITS = { bytes: 256 << 20, rows: 2000 };
 
@@ -57,11 +59,13 @@ function objects(all) {
         async function ask(number, body) {
             const where = called(number), started = () => (chosen ??= where) === where;
             heard[where] = undefined;
-            const made = await object(where).convert(key, body, options, formats, size, lasts, ...two ? [started, Date.now()] : []).catch(error => { if (two && chosen !== where) failed[where] = Date.now(); throw error; });
+            const made = await object(where).convert(key, body, options, formats, size, lasts && quiet(where), ...two ? [started, Date.now()] : []).catch(error => { if (two && chosen !== where) failed[where] = Date.now(); throw error; });
             heard[where] = Date.now();
             // It came too late, and has done nothing. A short answer can be here before the call that says that the object runs.
             if (!made || two && !started()) throw unwanted;
-            return { ...result(made), where };
+            const { better, ...file } = result(made);
+            // An object can have ended meanwhile.
+            return { ...file, ...better && { async better() { try { return result(await better().catch(() => undefined)); } finally { better[Symbol.dispose]?.(); } } } };
         }
         const one = ask(usual, stream);
         if (!two) return await one;
@@ -79,9 +83,7 @@ function objects(all) {
     }
     const convert = twice({
         first,
-        // An object can have ended meanwhile.
-        better: async (key, where, { formats }) => result(await object(where).better(key, formats).catch(() => undefined)),
-        async alone({ key, options, formats, request, open }) { const { body, size } = await open(); return result(await object(`${place(request)} ${spread(key) % USUAL}`).alone(body, options, formats, size)); },
+        async alone({ key, options, formats, request, open }) { const { body, size } = await open(); return result(await object(quiet(`${place(request)} ${spread(key) % USUAL}`)).alone(body, options, formats, size)); },
     });
     /** A Worker needs about 3 ms for each megabyte that it looks at. An object has the time for that. If it doesn't answer, the Worker does it all the same. */
     async function strip({ open, request }) {

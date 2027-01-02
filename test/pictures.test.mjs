@@ -54,6 +54,29 @@ test("another data center gets the smaller file without a conversion", async () 
     await set({ mode: "on" });
 });
 
+test("no visitor waits for the second file of another picture", async () => {
+    // Here, all objects share one thread, so nobody would notice it by the time. On Cloudflare, each one works on its own, and a second file takes up to a second.
+    const places = async () => JSON.parse((await ask("places")).data), paths = Array.from({ length: 8 }, (_, i) => `open/photo.jpg?w=${350 + i}`);
+    await places();
+    await Promise.all(paths.map(settled));
+    const all = await places(), of = kind => new Set(all.filter(([what]) => what === kind).map(([, id]) => id)), visitors = of("visitor"), seconds = of("second");
+    assert.deepEqual([all.filter(([what]) => what === "second").length, visitors.size > 1, seconds.size > 1], [8, true, true]);
+    for (const one of seconds) assert(!visitors.has(one), "An object makes pictures for visitors and second files.");
+});
+
+test("if the object for second files ends, the first file stays for ten minutes", async () => {
+    await set({ mode: "dies" });
+    const path = "open/photo.jpg?w=362", first = await ask(path);
+    await pause(700);
+    assert.equal((await ask(path)).tag, first.tag);
+    await set({ mode: "on", aged: "yes" });
+    await ask(path);
+    let now;
+    for (let i = 0; i < 100 && (now = await ask(path)).tag === first.tag; i++) await pause(50);
+    await set({ aged: "no" });
+    assert(now.data.length < first.data.length);
+});
+
 test("the larger first file is never shared for long", async () => {
     // Visitors here get both files, one after the other. Others only get the last one.
     await set({ mode: "on" });

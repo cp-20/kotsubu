@@ -6,14 +6,18 @@ import { sending } from "./pieces.mjs";
 
 /** Each thread needs about 14 MB in Node.js. */
 const MOST = 4;
+/** If there is only one thread, a late job begins after so many ms without a visitor. Somebody who scrolls comes back sooner, and would wait for it. */
+const ALONE = 2000;
+/** Late jobs keep their sources in memory. After so many ms, there was no time for them. */
+const PATIENCE = 60_000;
 
 /**
  * Each of up to `count` threads works on one job at a time, and starts when somebody needs it. `late` jobs are those that nobody waits for: they take at most half of the
- * threads, and only those that no visitor needs, whose number is `visitors()`. They end after `rest` ms without any work.
+ * threads, and only those that no visitor needs, whose number is `visitors()`. They give nothing if there is no time for them. Threads end after `rest` ms without any work.
  */
 export function team(start, count, { visitors = () => 0, rest } = {}) {
     const all = [], waiting = [], late = [], most = Math.max(1, count >> 1);
-    let resting = 0, last = 0, timer;
+    let resting = 0, last = 0, left = -Infinity, timer, soon;
     function add() {
         // `job` is what it works on, and `sources` are its pictures that are still coming.
         const own = { job: undefined, sources: new Map() };
@@ -43,8 +47,17 @@ export function team(start, count, { visitors = () => 0, rest } = {}) {
             else one?.took();
         } else finish(own, job => code ? job.reject(new KotsubuError(code, message)) : job.resolve(result));
     }
+    /** If a late job can begin. With one thread, somebody asks again when it may be time for that. */
+    function calm() {
+        if (!late.length || resting >= most || visitors() + resting >= count) return false;
+        const wait = count > 1 ? 0 : left + ALONE - Date.now();
+        clearTimeout(soon);
+        if (wait > 0) (soon = setTimeout(next, wait)).unref?.();
+        return wait <= 0;
+    }
     function next() {
-        while (waiting.length || late.length && resting < most && visitors() + resting < count) {
+        while (late[0]?.since < Date.now() - PATIENCE) late.shift().resolve();
+        while (waiting.length || calm()) {
             const own = all.find(own => !own.job && !own.sources.size) ?? (all.length < count ? add() : all.find(own => !own.job));
             if (!own) break;
             const { work, moved, ...job } = (waiting.length ? waiting : late).shift();
@@ -59,11 +72,11 @@ export function team(start, count, { visitors = () => 0, rest } = {}) {
             timer.unref?.();
         }
     }
-    /** `work` is what the thread gets, and `moved` are the buffers in it that nobody else needs. `next` is for when there are fewer visitors. */
-    const run = (work, { moved = [], late: later = false } = {}) => new Promise((resolve, reject) => { (later ? late : waiting).push({ work, moved, late: later, resolve, reject }); next(); });
-    /** The same for a Source. It can take long to come, so its thread also works on other pictures meanwhile. */
+    /** `work` is what the thread gets, and `moved` are the buffers in it that nobody else needs. */
+    const run = (work, { moved = [], late: later = false } = {}) => new Promise((resolve, reject) => { (later ? late : waiting).push({ work, moved, late: later, since: Date.now(), resolve, reject }); next(); });
+    /** The same for a Source. It can take long to come, so its thread also works on other pictures meanwhile, but not behind a late job, which can take more than a second. */
     async function arriving(work, source) {
-        const head = new Uint8Array(await source.next()), load = own => own.sources.size + (own.job ? 1 : 0);
+        const head = new Uint8Array(await source.next()), load = own => own.job?.late ? Infinity : own.sources.size + (own.job ? 1 : 0);
         let own = all.reduce((a, b) => a && load(a) <= load(b) ? a : b, undefined);
         if (!own || load(own) && all.length < count) own = add();
         const id = ++last, { promise, resolve, reject } = Promise.withResolvers();
@@ -80,7 +93,7 @@ export function team(start, count, { visitors = () => 0, rest } = {}) {
         next();
         return promise;
     }
-    return Object.assign(run, { next, arriving });
+    return Object.assign(run, { arriving, /** There is one visitor less. */ next() { left = Date.now(); next(); } });
 }
 
 /** The functions of the package, which work in threads here. `cpus()` is how many the computer has. `opens` says which sources begin while they come, see readInput(). */

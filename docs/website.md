@@ -90,7 +90,7 @@ Bun.serve({ fetch: request => images.fetch(request) });
 
 ## What visitors notice
 
-- **The first one in a data center waits for the conversion.** Each picture of the page above took about 0.2 s then, with six at once, and the page 0.9 to 2.3 s. It saves 10.5 MB, which take 1.7 s with 50 Mbit/s. So phones gain something at once, and somebody
+- **The first one in a data center waits for the conversion.** We asked for the page above eight times from Tokyo, as a browser does, at a domain with a route. With all 42 pictures at once, each one took 0.38 s in the median, and the page 0.5 to 0.8 s. With six at once, it was 0.12 s, and the page 0.8 to 2.4 s. It saves 10.5 MB, which take 1.7 s with 50 Mbit/s. So phones gain something at once, and somebody
   with a fast connection doesn't.
 - **Everybody else waits for 4 ms more per picture than without it,** before the smaller file comes: 12 to 13 ms instead of 8 to 9. With a route, it was about 10 ms more.
 - **If a picture takes too long, its original comes,** and the smaller one is ready for the next visitor. It waits about as long as the original takes at 10 Mbit/s: at least 1 s, and at most 8 s.

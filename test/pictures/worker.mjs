@@ -2,12 +2,17 @@ import { env, exports } from "cloudflare:workers";
 import { cloudflare, Images as Objects, Pictures as Entry } from "./dist/cloudflare.mjs";
 import { Kotsubu } from "./dist/worker.mjs";
 
-const log = [], note = what => { log.push(what); }, pause = ms => new Promise(done => setTimeout(done, ms));
+const log = [], places = [], note = what => { log.push(what); }, pause = ms => new Promise(done => setTimeout(done, ms));
 export class Images extends Objects {
-    convert(...all) { note("convert"); return super.convert(...all); }
-    // As if visitors had come until there was no time left
-    better(...all) { return mode === "busy" ? undefined : super.better(...all); }
-    alone(...all) { note("alone"); return super.alone(...all); }
+    convert(...all) { note("convert"); places.push(["visitor", this.ctx.id.toString()]); return super.convert(...all); }
+    /** With bytes, it's the second file of a picture that another object has just made. */
+    alone(source, ...all) {
+        note(source.getReader ? "alone" : "second");
+        places.push(["second", this.ctx.id.toString()]);
+        if (mode === "dies") this.ctx.abort("no memory left");
+        // As if visitors had come until there was no time left
+        return mode === "busy" ? undefined : super.alone(source, ...all);
+    }
 }
 
 // Workers Cache as we have seen it on Cloudflare: what is called "no-store" stays nothing to keep, and the host and the headers don't count.
@@ -52,6 +57,7 @@ export default {
     async fetch(request) {
         const url = new URL(request.url), [, what, file] = url.pathname.split("/"), get = name => url.searchParams.get(name);
         if (what === "log") return Response.json(log.splice(0));
+        if (what === "places") return Response.json(places.splice(0));
         if (what === "set") { mode = get("mode") ?? mode; elsewhere = get("elsewhere") === "yes"; aged = get("aged") === "yes"; return new Response(); }
         // Somebody's own code, which runs before every picture
         if (what === "secret" && request.headers.get("Cookie") !== "friend=yes") return new Response(null, { status: 401 });

@@ -13,7 +13,7 @@ export class Images extends Objects {
     read(...all) { log.push("read"); return super.read(...all); }
     write(...all) { log.push("write"); return super.write(...all); }
     // As if visitors had come until there was no time left
-    better(...all) { return busy ? undefined : super.better(...all); }
+    alone(...all) { return busy ? undefined : super.alone(...all); }
     /** Calls of the storage one after another, with the rows that Cloudflare counts */
     async disk(steps) {
         const { sql } = this.ctx.storage, out = [], add = n => { this.#rows += n; };

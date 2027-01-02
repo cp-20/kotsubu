@@ -15,10 +15,11 @@ export class Dying extends Images {
     }
 }
 /** One that ends when nobody waits for it */
-export class Tired extends Images { better() { this.ctx.abort("no memory left"); } }
+const other = async (made, better) => { const all = await made; return all?.better ? { ...all, better } : all; };
+export class Tired extends Images { convert(...all) { return other(super.convert(...all), () => { this.ctx.abort("no memory left"); }); } }
 /** One that never makes second files, so that the sources stay */
 let held = 0;
-export class Idle extends Images { better() { held++; } }
+export class Idle extends Images { convert(...all) { return other(super.convert(...all), () => { held++; }); } }
 /** One that writes down when it hears of a picture, and when the picture comes */
 const soon = [];
 export class Early extends Images {
@@ -54,9 +55,8 @@ class Uneven extends Images {
         const told = Object.assign(async () => { const wanted = await started(); note(wanted ? "wanted" : "not wanted"); return wanted; }, { [Symbol.dispose]() { note("disposed"); started[Symbol.dispose](); } });
         const made = await super.convert(key, body, options, formats, size, lasts, started && told, asked);
         note(made ? "made" : "nothing");
-        return made;
+        return made && other(made, () => {});
     }
-    async better() {}
 }
 export class Late extends Uneven { convert(...all) { return this.begins(3000, ...all); } }
 export class Never extends Uneven { convert(...all) { return this.begins(60_000, ...all); } }

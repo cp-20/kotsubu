@@ -37,7 +37,7 @@ The configuration only needs the name of the class, and no binding for it. If yo
 
 ## How it works
 
-- **Each data center has four objects,** and the same picture always goes to the same one. So it's only converted once if many
+- **Each data center has four objects for its visitors,** and the same picture always goes to the same one. So it's only converted once if many
   visitors want it at the same time. Each of them has to start once, which takes about 0.25 s. Of 24 visitors who came one after another to objects that hadn't started yet, 4 waited for more than 0.2 s.
 - **An object starts while the source is on its way.** The Worker calls it before it asks for the source, unless it has answered this Worker in the last 30 s. On 2027-01-02, we asked for new photos in ten data centers, twice
   after 12 minutes without any visitor. With a source that answered after 0.15 s, the picture was there 78 ms after that in the median, and not 127. With one that answered after 0.02 s, it was 115 ms instead of 130. Of ten visitors, the slowest
@@ -48,8 +48,9 @@ The configuration only needs the name of the class, and no binding for it. If yo
   anything else.
 - **If an object can't start, or hasn't after 0.7 s, the next one gets the same picture,** and the first one that starts makes it. The source is opened again for that. This helps
   [in the first half minute of a new Worker](limits.md#the-first-half-minute-of-a-new-worker). Files above 8 MiB wait for their object, because they would come twice, and so does everybody whose object has started.
-- **An object has time, so files with `effort: "small"` [come later](serve.md#smaller-files-when-nobody-waits).** Each picture needs two calls of its object for that. The cache only gets one file, the
-  better one, because that takes about half of the time of the Worker. Until then, the object gives the first file to everybody. If the second one hasn't started after 20 s, the cache gets the first one [for ten minutes](serve.md#ten-minutes-later). On a slower
+- **An object has time, so files with `effort: "small"` [come later](serve.md#smaller-files-when-nobody-waits).** Each object has another one next to it for that, so no visitor waits for such a file. A picture needs one call of
+  both. The cache only gets one file, the
+  better one, because that takes about half of the time of the Worker. Until then, the first object gives its file to everybody. If the second one hasn't started after 20 s, the cache gets the first one [for ten minutes](serve.md#ten-minutes-later). On a slower
   computer, that happened to up to 6 of the 30 pictures above.
 - **With more time, some pictures become another kind of file.** Within 10 ms, 63 of these pictures with 360 pixels, and 202 with 1000, become WebP files, and most of them keep all or nearly all
   colors. They are drawings and parts of screens. An object makes AVIF files with losses from them, because these are at least a sixth smaller. If no pixel may change, set `lossless: true`.

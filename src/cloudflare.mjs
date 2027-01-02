@@ -13,7 +13,7 @@ const { setTimeout } = globalThis, old = { arrayBuffer: async () => null, header
 // There are no timers yet, and nobody needs one here.
 globalThis.setTimeout = () => {};
 // No object runs yet, either. This one takes the place of all of them.
-const object = { convert: async () => ({ ...nothing, rough: true }), better: async () => nothing, soon: async () => {} }, provider = withObjects(() => ({ idFromName: () => ({}), getByName: () => object })), Any = kotsubuOf([], () => ({}));
+const object = { convert: async () => ({ ...nothing, better: async () => nothing }), soon: async () => {} }, provider = withObjects(() => ({ idFromName: () => ({}), getByName: () => object })), Any = kotsubuOf([], () => ({}));
 // Once without a file, once with one whose time is over, and once with one in the cache
 for (const [kept, found] of [[], [old], [undefined, { headers: new Headers({ ETag: '"a"' }) }]]) {
     const works = [], images = new Any({ run: provider.run, cache: { async get() { return found; }, async set() {}, async delete() {} }, keep: { async get() { return kept; }, async set() {}, async delete() {} }, later: work => { works.push(work); }, site: original });

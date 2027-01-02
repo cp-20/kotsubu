@@ -105,10 +105,10 @@ These are medians of 90 pictures, and of three pages, with `cloudflare()` of ver
 30 files have 297 KB instead of 332. On Cloudflare, each of the four objects had a thread of its own on 2027-01-02. There, we asked for the same three pages, and all smaller files were there 12 s after the first visitor, or sooner.
 With three threads in Node.js, the 30 take 0.24 s, and the smaller files were there after 10 s, medians of the same three pages. Of 1,498 public still pictures, files with `"small"` are 10 % smaller on average with 360 pixels, and 11 % with 1000.
 
-- **Visitors come first.** With `cloudflare()`, the second search of a picture only starts when nobody has needed a new picture from the same thread for half a second, and with `node()` when a thread has
-  nothing else to do. Once it runs, it can't stop, so somebody may have to wait for it, for up to about 1.2 s on an EPYC 9V74. An object never makes two of them without looking for visitors in between.
-- **Somebody who looks at one new page after another hardly notices it.** On 2027-01-02, we asked Cloudflare for pages with 10 new photos each, about 2 or 5 s after each other. Of 320 pictures after the first page,
-  half came within 0.16 s, 31 took more than 0.5 s, and the slowest one 1.3 s. Each object had a thread of its own. Where all objects share one, as with `wrangler dev`, half of them came within 0.6 s with 2 s in between.
+- **Visitors don't wait for it.** Once such a search runs, it can't stop, and it can take more than a second. With `cloudflare()`, objects that no visitor needs do it, and with `node()` at most half of the threads, where no new picture comes then.
+- **Somebody who scrolls or looks at one new page after another doesn't notice it.** On 2027-01-02, we asked Cloudflare for 42 new pictures, eight times: always six, and then a second without any. 13 of the 336 took more than 0.5 s. With one object for both files, it was 53. With
+  ten at a time and 2 s in between, it was 3 and not 42. The smaller files came as often as before.
+- **If all of it has to happen in one thread,** somebody may have to wait, for up to about 1.2 s on an EPYC 9V74. So the search only begins when nobody has come for a while: half a second with `wrangler dev`, and two seconds with `node()` on a computer with one or two CPUs.
 - **All other files are small at once,** because that takes about 2 ms more at most on average: WebP, JPEG and PNG files, and all animations from GIF files. One `frame` of them is a still picture, so it can get a smaller AVIF file later.
 - **Set `effort` if you want only one file.** Then nothing comes later, and the visitor waits as long as it takes: with `"balanced"` for the usual one, and with `"small"` for the smaller one.
 - **The source isn't read again for this.** It stays in memory until then, up to 24 MiB for all objects that share one thread, and 64 MiB in Node.js. If there is no room, the first file stays

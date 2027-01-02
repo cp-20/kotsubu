@@ -62,7 +62,7 @@ became 73 KB on average and not 338, and 12 screenshots 11 KB and not 222, with 
 
 - It also works in Node.js, Bun and Deno.
 - **Pictures behind a login stay as they are,** and nobody else gets them. Your website still decides for each request who may see what.
-- The first visitor in a data center waits for about 0.2 s per picture, and everybody else for 4 ms more than before.
+- The first visitor in a data center waits for the new pictures, for 0.5 to 0.8 s on a page with 42 of them, and everybody else for 4 to 10 ms more than before.
 - **Each request for a picture counts for the free plan then,** which has 100,000 in a day. For static files of a Worker, these were free before.
 
 ### Pictures for visitors from many cities
@@ -98,6 +98,19 @@ find time at once, 11 and 9 of the 30 became smaller later, for 1.6 % and 2.5 %.
 Right after an upload of the Worker, it was 55 ms instead of 115. The source answered after 0.15 s. If it's there at once, less is saved. [More about it](docs/cloudflare.md#how-it-works)
 
 - Such a picture takes one more request to an object. Nothing changes for pictures that are in the cache, and for objects that have just answered.
+
+### Visitors who scroll
+
+**No new picture waits for the smaller file of another one any more.** [Such a file](docs/serve.md#smaller-files-when-nobody-waits) can take more than a second, and until now, an object made it whenever nobody had come for half a second. So somebody who scrolled often came right after that. We asked Cloudflare for 42 new
+pictures, always six and then a second without any, eight times with each version:
+
+| | Before | Now |
+| --- | ---: | ---: |
+| Pictures that took more than 0.5 s | 53 of 336 | 13 |
+| 9 of 10 pictures came within | 0.74 s | 0.30 s |
+
+- Other objects make the smaller files now, with the same class, so your configuration doesn't change. Each picture still needs two calls.
+- **`node()` on a computer with one or two CPUs** has one thread for both, so it waits for two quiet seconds. With three threads, nothing was slow before, either.
 
 ### Photos next to large GIF files
 

@@ -39,16 +39,15 @@ export function visitors(count = Math.max(1, availableParallelism() - 1)) {
         async first({ key, options, formats, open }) {
             active++;
             try {
-                const before = find(key);
-                if (before) return before;
-                const { body, size, once: brief } = await open(), made = await once(key, body, { key, options: { ...options, formats }, improve: !brief }, size);
-                return find(key) ?? made;
+                const better = async () => { if (knows(key)) return await improve(key); const { body, size } = await open(); return await alone(body, { ...options, formats }, size); };
+                let made = find(key);
+                if (!made) { const { body, size, once: brief } = await open(), file = await once(key, body, { key, options: { ...options, formats }, improve: !brief }, size); made = find(key) ?? file; }
+                return { ...made, ...made.rough && { better } };
             } finally {
                 active--;
                 work.next();
             }
         },
-        better: async (key, _, { options, formats, open }) => { if (knows(key)) return await improve(key); const { body, size } = await open(); return await alone(body, { ...options, formats }, size); },
         async alone({ options, formats, open }) { const { body, size } = await open(); return await alone(body, { ...options, formats }, size); },
     });
 }

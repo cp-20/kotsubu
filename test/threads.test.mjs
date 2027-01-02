@@ -107,6 +107,48 @@ test("nobody reads the whole source for a busy thread, and it's free again after
     assert(given < 20_000 && cancelled === 1, `${given} ${cancelled}`);
 });
 
+test("no visitor gets a thread that makes a second file while there are others", async () => {
+    const sent = [], start = () => { const number = sent.push([]) - 1; return { hold() {}, end() {}, send: work => { sent[number].push(work.source ? "picture" : work.name); } }; };
+    const run = team(start, 3), come = async () => run.arriving({}, await readInput(inParts(jpeg, 65_536), { size: jpeg.length, opens }));
+    run({ name: "second" }, { late: true });
+    for (let i = 0; i < 6; i++) { come(); await new Promise(setImmediate); }
+    await new Promise(done => setTimeout(done, 50));
+    assert.deepEqual(sent[0], ["second"]);
+    assert(sent[1].includes("picture") && sent[2].includes("picture"));
+    // Only one of three, and a whole picture also takes another one.
+    run({ name: "another second" }, { late: true });
+    run({ name: "whole" });
+    assert(!sent[0].includes("whole") && sent.flat().includes("whole") && !sent.flat().includes("another second"), sent.join(" | "));
+});
+
+test("the only thread makes a second file when nobody has come for two seconds, and nobody waits for that longer than a minute", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1e9 });
+    const sent = []; let here = 1, hear;
+    const run = team(({ message }) => { hear = message; return { hold() {}, end() {}, send: work => { sent.push(work.name); } }; }, 1, { visitors: () => here }), leave = () => { here--; run.next(); };
+    run({ name: "first" });
+    hear({ result: 1 });
+    const second = run({ name: "second" }, { late: true });
+    leave();
+    t.mock.timers.tick(1500);
+    // Somebody who scrolls
+    here++;
+    run({ name: "next" });
+    hear({ result: 1 });
+    leave();
+    t.mock.timers.tick(1900);
+    assert.deepEqual(sent, ["first", "next"]);
+    t.mock.timers.tick(200);
+    assert.deepEqual(sent, ["first", "next", "second"]);
+    hear({ result: 2 });
+    assert.equal(await second, 2);
+    here++;
+    const never = run({ name: "never" }, { late: true });
+    t.mock.timers.tick(61_000);
+    leave();
+    assert.equal(await never, undefined);
+    assert.equal(sent.length, 3);
+});
+
 // Threads that are functions of this process. Some of them end at any time, and then nobody hears from them again.
 test("threads that end", async () => {
     const input = photo, options = { width: 120 }, right = (await plain.convert(input, options)).data, large = (await plain.convert(jpeg, options)).data;

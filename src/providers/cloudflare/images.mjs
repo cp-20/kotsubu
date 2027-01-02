@@ -1,7 +1,8 @@
 // The Durable Object that makes pictures, and what connects data centers
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint, exports } from "cloudflare:workers";
 import { clean } from "../../engine/clean.mjs";
 import { opening, stepsOf } from "../../engine/steps.mjs";
+import { KotsubuError } from "../../errors.mjs";
 import { digest } from "../../serve/answer.mjs";
 import { offered } from "../../serve/formats.mjs";
 import { kept } from "../../serve/kept.mjs";
@@ -24,9 +25,16 @@ large.besides = () => held([...stock].filter(one => one.size === undefined));
 /** A name as a number that JavaScript and SQLite both have */
 const place = async name => parseInt((await digest(new TextEncoder().encode(name))).slice(0, 13), 16);
 /** What a visitor needs, and a name for the header ETag, which takes too long for a Worker */
-const tagged = async ({ data, contentType, unfinished, rough }) => ({ data, contentType, tag: await digest(data), ...unfinished && { unfinished }, ...rough && { rough } });
+const tagged = async ({ data, contentType, tag, unfinished, rough }) => ({ data, contentType, tag: tag ?? await digest(data), ...unfinished && { unfinished }, ...rough && { rough } });
 /** Errors lose their properties on the way, so the code is a part of the result. */
 const safely = async work => { try { return await work(); } catch (error) { return { code: error.code ?? "CODEC_ERROR", message: error.message }; } };
+
+/** The second file, from the object with the name `where`. Nothing if that one has no time, or can't start. */
+async function elsewhere(source, options, formats, where) {
+    const made = await exports.Images.getByName(where).alone(source, options, formats, source.length).catch(() => {});
+    if (made?.code) throw new KotsubuError(made.code, made.message);
+    return made;
+}
 
 /** What an object does with the same formats */
 function working(formats) {
@@ -36,7 +44,7 @@ function working(formats) {
      * waited so long for the thread that Cloudflare ended the object ("Requests queued for too long") for one in seven. It was also one in 120 if only the first one began early, and one in eight with 16 objects only for them.
      */
     const line = { opens: opening(stepsOf(parts.filter(part => part.reads !== "gif"))), large };
-    const two = later({ first: convert, most: MOST_LATER, stock, second: (...picture) => spare(() => convert(...picture)) }), first = inLine(two.make, line);
+    const two = later({ first: convert, most: MOST_LATER, stock, second: (source, options, where) => elsewhere(source, options, formats, where) }), first = inLine(two.make, line);
     return {
         functions, two,
         make: kept((...picture) => safely(() => visit(async () => await tagged(await first(...picture))))),
@@ -52,25 +60,24 @@ export class Images extends DurableObject {
     #files;
     get #disk() { return this.#files ??= new Disk(this.ctx.storage.sql); }
     #with(formats) { if (!this.#working.has(formats)) this.#working.set(formats, working(formats)); return this.#working.get(formats); }
-    /** A file for a visitor. Until there is a second one, this object has the answer for all. */
-    async convert(key, body, options, formats, size, improve, started, asked) {
+    /**
+     * A file for a visitor. Until there is a second one, this object has the answer for all. `later` is the name of the object that makes that one, if somebody wants it.
+     * Then the answer has a function `better`, which gives the smaller file: null if there is none, and nothing if there was no time for it. Cloudflare doesn't count a call of it as one more request.
+     */
+    async convert(key, body, options, formats, size, later, started, asked) {
         if (started) {
             // Whoever has asked wants to know that this object runs. After a while, another one may have the work, but until then, nobody has to wait for the answer.
             const wanted = started().catch(() => false).finally(() => started[Symbol.dispose]?.());
             if (Date.now() - asked > LATE / 2 && !await wanted) { body.cancel?.().catch(() => {}); return; }
         }
         return await safely(async () => {
-            const { two, make } = this.#with(formats), before = two.find(key);
-            if (before) { body.cancel?.().catch(() => {}); return await tagged(before); }
-            const made = await make(key, body, { key, options, improve }, size);
-            return made.data && two.find(key)?.rough ? { ...made, rough: true } : made;
+            const { two, make } = this.#with(formats), before = two.find(key), better = () => safely(async () => { const made = await two.improve(key); return made && await tagged(made); });
+            if (before) { body.cancel?.().catch(() => {}); const { rough, ...file } = await tagged(before); return { ...file, ...rough && { better } }; }
+            const made = await make(key, body, { key, options, improve: later }, size);
+            return made.data && two.find(key)?.rough ? { ...made, better } : made;
         });
     }
-    /** The smaller file for a picture that is rough: null if there is none, and nothing if there was no time for it */
-    async better(key, formats) {
-        return await safely(async () => { const made = await this.#with(formats).two.improve(key); return made && await tagged(made); });
-    }
-    /** The smallest file, for a cache that only has the first one. Nobody reads the source before there is time for it, and without time, there is nothing. */
+    /** The smallest file, as the second one or for a cache that only has the first one. Nobody reads the source before there is time for it, and without time, there is nothing. */
     async alone(body, options, formats, size) {
         let begun;
         try {
