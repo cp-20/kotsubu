@@ -114,7 +114,7 @@ picture, and no Worker or object that we have a log of took too long. These are 
   pictures took at most 1.2 s in four more tries each.
 - **11 requests got the picture as it was.** All of them were within half a minute after the same upload of the Worker, when some of Cloudflare's servers didn't
   know it yet. We have no message of these errors.
-- **The cache only works on a domain of your own.** On `workers.dev`, expect that each request makes its picture again, unless you use [Workers Cache](serve.md#workers-cache).
+- **Cloudflare only promises the cache for a domain of your own.** On `workers.dev`, pictures stayed there when we tried it on 2027-01-02, but don't count on it. [Workers Cache](serve.md#workers-cache) works on both.
 
 **A photo with 200 megapixels became an AVIF file in 2.5 s, also on the free plan.** On 2027-01-02, we sent 12 more requests to the [Worker of the README](../README.md#in-a-cloudflare-worker) with version
 0.16.0, one after another, from two minutes after the upload on. The sources were files that belong to the Worker, except for the last one:

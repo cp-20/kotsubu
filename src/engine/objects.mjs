@@ -21,7 +21,7 @@ export function cloudflare({ objects, each = 4 } = {}) {
             if (!usable(all)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
             // An object stays where somebody has asked for it first. Without a request, nobody knows where that is, so each isolate has its own ones.
             const place = request ? request.cf?.colo : isolate ??= crypto.randomUUID();
-            // Nothing stays in the cache there, so nobody would see a second file.
+            // Cloudflare promises no cache there, so maybe nobody would see a second file.
             const lasts = improve && !new URL(request.url).hostname.endsWith(".workers.dev");
             const object = all.getByName(`${place} ${size > SURE_BYTES ? "large" : spread(key) % each}`), { code, message, improve: more, ...made } = await object.convert(key, body, options, size, lasts);
             if (code) throw new KotsubuError(code, message);

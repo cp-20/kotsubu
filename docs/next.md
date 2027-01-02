@@ -15,7 +15,10 @@ error on the free plan. Kotsubu has no such limit, and keeps the results in your
 
 For both, Kotsubu asks your website for the picture as it is. So that still checks the address and the width, and only takes files of other websites if `next.config` allows it. Then [`kotsubu/serve`](serve.md)
 converts it: the first visitor gets a file soon, a smaller one [takes its place when nobody waits](serve.md#smaller-files-when-nobody-waits), and the results stay in the cache of Cloudflare.
-We have tried this in `workerd` on our computers with vinext 1.4.9, and with OpenNext 1.21.2 and Next.js 16.5.3, but **not on Cloudflare yet.**
+We have tried this once on Cloudflare, on the free plan, on 2027-01-02 with vinext 1.4.9, and with OpenNext 1.21.2 and Next.js 16.5.3. The first visitor got an AVIF file after 0.8 and 1.1 s, and the second one got it from the cache after 0.05 s.
+
+**Next.js itself can need more than the 10 ms of CPU time that a Worker has on the free plan.** The first page took 53 ms with vinext and 150 ms with OpenNext, without any picture, and the first picture 13 and 18 ms in the Worker. Cloudflare stopped none of
+these few requests, but doesn't promise that.
 
 ## vinext
 
@@ -66,7 +69,7 @@ export default withImages(site);
 }
 ```
 
-If you have migrations already, add one with a new tag. The binding `IMAGES` isn't needed.
+If you have migrations already, add one with a new tag. The binding `IMAGES` isn't needed. When you deploy, OpenNext 1.21.2 says that no class `Images` is exported. You can ignore that: a helper of OpenNext that runs on your computer looks for it, and the object works.
 
 **OpenNext never asks your middleware about pictures,** with or without Kotsubu. Everybody who knows the address gets them.
 

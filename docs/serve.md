@@ -142,7 +142,7 @@ The configuration only needs the name of the class, and no binding for it:
   others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB, and if it has more than it says, after that.
 - **An object reads at most 16 MiB of other sources at once,** because they all stay in memory until their picture is ready. The next ones wait, one after another, and nobody reads them before. A source
   without a `Content-Length` counts as 8 MiB. So send this header, above all for a page with many pictures. If nothing moves for 10 s, for example because a connection hangs, the next one comes anyway.
-- **The cache needs a domain of your own.** On `workers.dev`, expect that each request makes its picture again, unless you use [Workers Cache](#workers-cache).
+- **The cache needs a domain of your own.** Cloudflare doesn't promise it for `workers.dev`. The first files stayed there when we tried it on 2027-01-02, but second files don't come there. [Workers Cache](#workers-cache) works on both.
 - **The Worker stays small in time, not in bytes.** It starts in 2 to 3 ms, because it compiles no codec before a picture needs it. It only
   runs its own code once, so that the first visitor doesn't pay for that. It has all codecs, so it's about as
   large as one with `kotsubu`.
@@ -172,7 +172,7 @@ const { heavy } = cloudflare();
 const images = serve({ heavy });
 ```
 
-As Cloudflare describes it, it also works on `workers.dev`, all data centers share the results, and your Worker runs once in a data center if many visitors want the same new picture there. A picture from this
+It also works on `workers.dev`. As Cloudflare describes it, all data centers share the results, and your Worker runs once in a data center if many visitors want the same new picture there. A picture from this
 cache takes no CPU time, but still counts as a request. It needs Wrangler 4.69.0 or newer.
 
 - **Don't use both caches.** With `serve(cloudflare())` as it is, Workers Cache would keep the first file, and nobody would get [the smaller one](#smaller-files-when-nobody-waits). With only `heavy`, no second file is made.

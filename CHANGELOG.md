@@ -11,7 +11,7 @@ pages on demand, on Cloudflare and in Node.js. [How it works, and what differs f
 
 - There is no limit for the number of pictures, as Cloudflare Images has on the free plan.
 - Results stay in the cache, and later visitors get smaller files. With Cloudflare Images, vinext 1.4.9 and OpenNext 1.21.2 ask for every picture again, unless you add a cache yourself.
-- We have tried all of this in `workerd` on our computers, but not on Cloudflare yet.
+- We have tried all three once on Cloudflare, on the free plan.
 
 **`imagesBinding()` of `kotsubu/cloudflare` has the methods of the binding for Cloudflare Images,** for code that calls `env.IMAGES`. [What it can do](docs/serve.md#in-place-of-the-binding-for-cloudflare-images)
 
