@@ -295,7 +295,8 @@ node bench/quality.mjs    # results.json gets these numbers when versus-join.mjs
 [front.mjs](front.mjs) makes it from the same results, and [play.mjs](play.mjs) is its script. The wall has pictures of
 the benchmark without logos and without faces that somebody could recognize: `node bench/wall.mjs`
 writes it with Kotsubu, and `results/wall.json` has their names. The tiles appear in real time, as many in a second as
-the usual time of each package allows. "Try yours" runs the published package from jsDelivr, in the version of the results.
+the usual time of each package allows. The two photos of a lake wait as long as
+they did in workerd, on an EPYC 9V74: [waiting.mjs](waiting.mjs) measures that, with a server that sends the photo of an iPhone from "Try yours" evenly within a second. It also makes `lake.avif` and the placeholder. "Try yours" runs the published package from jsDelivr, in the version of the results.
 `flower.avif` is `flower.jpg` after `convert(input, { accept: "image/avif", cpuMs: Infinity })`. Both files of the
 pudding come from `web/045`: `pudding.avif` with `format: "avif"` and a width of 720, and `pudding-2x.avif` with 360 and `dpr: 2`.
 `iphone.avif` is a part of the HEIC photo that the page loads from jsDelivr when somebody asks for it:

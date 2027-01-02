@@ -36,6 +36,13 @@ nav { display: flex; gap: 24px; font-size: 15px; } nav a { text-decoration: none
 .slide::after { content: ""; position: absolute; inset: 0 auto 0 var(--at, 50%); width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 0 1px #0003; } .slide b { position: absolute; bottom: 16px; padding: 10px 14px; border-radius: 12px; background: #08080acc; color: #fff; font: 600 clamp(22px, 2.4vw, 34px)/1 Grain, sans-serif; letter-spacing: -.02em; } .slide b small { display: block; font: 500 13px/1.3 system-ui, sans-serif; letter-spacing: 0; color: #d6d6dc; } .slide b:nth-of-type(1) { left: 16px; } .slide b:nth-of-type(2) { right: 16px; color: var(--lime); }
 .slide b i { font-style: normal; } .slide b i { font-style: normal; } .slide input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; }
 
+/* Waiting: what is there at each moment. play.mjs sets --done. */
+.waits { padding: clamp(56px, 8vw, 120px) 0; } .waits .what { font-size: clamp(18px, 1.6vw, 22px); margin-top: 24px; } .sides { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(12px, 2.4vw, 40px); margin-top: clamp(24px, 3vw, 44px); cursor: pointer; }
+.shot { position: relative; aspect-ratio: 1; max-height: 560px; width: 100%; border-radius: clamp(14px, 1.8vw, 24px); overflow: hidden; background: #17171b; } .shot img, .shot i { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background-size: cover; background-position: center; } .shot img { opacity: 0; } .there .shot img { opacity: 1; }
+.shot small { position: absolute; left: clamp(8px, 1.2vw, 16px); bottom: clamp(8px, 1.2vw, 16px); padding: 6px 10px; border-radius: 8px; background: #08080acc; color: #fff; font-size: clamp(11px, 1vw, 14px); line-height: 1.3; } .shot code { font: 600 1em/1 ui-monospace, Menlo, monospace; color: var(--lime); }
+.bars { display: grid; gap: 5px; margin: clamp(12px, 1.4vw, 20px) 0; } .bars i { height: clamp(5px, .6vw, 8px); margin-left: calc(var(--from) * 100%); width: calc(var(--long) * 100%); } .bars i::before { content: ""; display: block; height: 100%; width: calc(var(--done, 1) * 100%); border-radius: 9px; background: #55555e; } .bars i + i::before { background: var(--dim); } .ours .bars i + i::before { background: var(--lime); }
+.side .n { font-size: clamp(40px, 6vw, 88px); color: var(--dim); } .ours .n { color: var(--lime); } .side p { margin-top: 8px; font-weight: 600; font-size: clamp(14px, 1.3vw, 18px); }
+
 /* On a sharp screen: as large as on a phone, so that its pixels are as small as they are there */
 .dense { background: #fff; color: var(--ink); padding: clamp(56px, 8vw, 120px) 0; } .dense .in { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 40px 96px; align-items: center; } .dense .slide { aspect-ratio: 9 / 16; width: 360px; max-width: 100%; max-height: none; } .dense p { font-size: clamp(18px, 1.6vw, 22px); margin-top: 24px; max-width: 30ch; } .dense code { font: 600 .9em ui-monospace, Menlo, monospace; }
 
@@ -63,8 +70,12 @@ footer { padding: 72px 0; } footer .in { display: flex; justify-content: space-b
 <main>
 <section class="same"><div class="in"><div><h2>1.2 MB in. 122 KB out.</h2><p>Drag to find the difference.</p><p class="by">Photo: <a href="https://www.flickr.com/photos/sheila_sund/15183868531">Sheila Sund</a>, CC BY 2.0</p></div>
 <div class="slide"><img src="flower.jpg" alt="An orange dahlia"><img src="flower.avif" alt=""><b><i>1.2 MB</i><small>Original JPEG</small></b><b><i>122 KB</i><small>Kotsubu</small></b><input type="range" aria-label="How much of each picture shows" min="0" max="100" value="50"></div></div></section>
+<section class="waits"><div class="in"><h2>Ready on arrival.</h2><p class="what">This iPhone photo arrives in a second.</p><div class="sides">
+<div class="side there" data-end="1263"><div class="shot"><img src="lake.avif" alt="A lake between mountains"><small>No placeholder</small></div><div class="bars" aria-hidden="true"><i style="--from:0.0000;--long:0.7918" data-from="0" data-to="1000"></i><i style="--from:0.7918;--long:0.2082" data-from="1000" data-to="1263"></i></div><div class="n">1.3 s</div><p>Converted afterwards</p></div>
+<div class="side ours there" data-end="1000"><div class="shot"><i style="background-image:url(data:image/webp;base64,UklGRqgAAABXRUJQVlA4TJwAAAAvCUACAIVDAJLEVpdaERZhEAZhEQ7hEIrwCFX6JgQBpOH9KUYYYYQQRtghAAdiK+kRgnAGO4O9QRFa9CCk/xMw+e7N+//N837yf/7ygyu33K2nHlxYvBkMZmsrCIrFwSwsLi0T760DLhCLoaFlyiw+efKDwWgMDS1D+MnP5+fCEGz6+aGpoSVJQuPGlzeaqmo0Gja+qKhRo6KqogE=)"></i><img src="lake.avif" alt=""><small><code>placeholder()</code> in HTML</small></div><div class="bars" aria-hidden="true"><i style="--from:0.0000;--long:0.7918" data-from="0" data-to="1000"></i><i style="--from:0.0000;--long:0.7918" data-from="0" data-to="1000"></i></div><div class="n">1.0 s</div><p>Converted meanwhile</p></div>
+</div></div></section>
 <section class="dense"><div class="in"><div class="slide"><img src="pudding.avif" alt="Caramel pudding on a wooden table" loading="lazy"><img src="pudding-2x.avif" alt="" loading="lazy"><b><i>89 KB</i><small>For any screen</small></b><b><i>30 KB</i><small>For a sharp one</small></b><input type="range" aria-label="How much of each picture shows" min="0" max="100" value="50"></div>
-<div><h2>Sharp screens need less.</h2><p>Say <code>dpr: 2</code>, and photos take about half the bytes.</p></div></div></section>
+<div><h2>Sharp screens need less.</h2><p>With <code>dpr: 2</code>, photos take about half the bytes.</p></div></div></section>
 <section class="try in" id="try"><h2>Try <span>yours.</span></h2>
 <div class="from"><label class="drop"><span><b>Drop a picture here</b><small>Nothing leaves your computer.</small></span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,image/svg+xml"></label>
 <div class="phone"><button type="button" data-from="https://cdn.jsdelivr.net/gh/NeverMendel/heif-convert@d46bd3f1a1a3706d940d47870da18a9ac55e6217/tests/image.heic"><img src="iphone.avif" alt="A lake between mountains" loading="lazy"><b>Or this one,<br>straight from an iPhone.</b></button><a href="https://github.com/NeverMendel/heif-convert">NeverMendel, MIT</a></div></div>
@@ -75,7 +86,7 @@ footer { padding: 72px 0; } footer .in { display: flex; justify-content: space-b
 <div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.355"></i></div><div class="n">⅛</div><p><b>of the code</b>294 KB, not 2.3 MB</p></div>
 <div><div class="pair" aria-hidden="true"><i style="--d:1.000"></i><i style="--d:0.907"></i></div><div class="n">−18%</div><p><b>file size</b>at the same look, or −26% with AVIF</p></div>
 </div><a class="all" href="numbers.html">All pictures and numbers</a></div></section>
-<section class="use"><div class="in"><div><h2>Even on the free plan.</h2><p>The smallest file for each browser, in Workers, Node.js, Bun and Deno. A photo with 200 megapixels took 2.5 seconds.</p><a class="all" href="https://github.com/cp-20/kotsubu/blob/main/docs/serve.md">How to serve pictures</a></div>
+<section class="use"><div class="in"><div><h2>Even on the free plan.</h2><p>The smallest file for each browser, in Workers, Node.js, Bun and Deno.</p><a class="all" href="https://github.com/cp-20/kotsubu/blob/main/docs/serve.md">How to serve pictures</a></div>
 <pre><code>import { cloudflare, Images } from &quot;kotsubu/cloudflare&quot;;
 import { serve } from &quot;kotsubu/serve&quot;;
 
@@ -89,7 +100,7 @@ export default {
   }),
 };</code></pre></div></section>
 </main>
-<footer><div class="in"><code>npm install kotsubu</code><nav><a href="compare.html">On a server</a><a href="numbers.html#list">Who made the pictures</a></nav></div></footer>
+<footer><div class="in"><code>npm install kotsubu</code><nav><a href="compare.html">On a server</a><a href="numbers.html#list">Picture authors</a></nav></div></footer>
 <script type="module">const find = (selector, root = document) => root.querySelector(selector), each = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 /* ---- One second ---- */
@@ -132,6 +143,32 @@ function start() {
 layout(); addEventListener("resize", layout); again.hidden = false; again.addEventListener("click", start);
 if (matchMedia("(prefers-reduced-motion: reduce)").matches) for (const { tiles } of lanes) for (const tile of tiles) tile.classList.add("on");
 else { const picture = new Image(); picture.onload = picture.onerror = () => setTimeout(start, 300); picture.src = "wall.avif"; }
+
+/* ---- Waiting ---- */
+const sides = find(".sides"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches, both = each(".side", sides).map(side => ({ side, end: Number(side.dataset.end), out: find(".n", side), bars: each(".bars i", side).map(bar => [bar, Number(bar.dataset.from), Number(bar.dataset.to)]) }));
+function waited(ms) {
+    for (const { side, end, out, bars } of both) {
+        side.classList.toggle("there", ms >= end);
+        out.textContent = `${(Math.min(ms, end) / 1000).toFixed(1)} s`;
+        for (const [bar, from, to] of bars) bar.style.setProperty("--done", Math.max(0, Math.min(1, (ms - from) / (to - from))));
+    }
+}
+let turn = 0;
+function wait() {
+    const me = ++turn, began = performance.now(), step = () => {
+        if (me !== turn) return;
+        const ms = performance.now() - began;
+        waited(ms);
+        if (both.some(({ end }) => ms < end)) requestAnimationFrame(step);
+    };
+    step();
+}
+// It begins when somebody sees the middle of it, and again with a click. Without motion, both pictures are there.
+if (!calm && globalThis.IntersectionObserver) {
+    waited(0);
+    new IntersectionObserver((all, observer) => { if (all.some(one => one.isIntersecting)) { observer.disconnect(); wait(); } }, { rootMargin: "-45% 0px -45% 0px" }).observe(sides);
+    sides.addEventListener("click", wait);
+}
 
 /* ---- Before and after ---- */
 for (const slide of each(".slide")) find("input", slide).addEventListener("input", e => slide.style.setProperty("--at", `${e.target.value}%`));

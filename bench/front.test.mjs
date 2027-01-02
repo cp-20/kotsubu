@@ -10,7 +10,7 @@ import { pictures } from "./pictures.mjs";
 const data = prepare(JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8"))), page = start(data), wall = JSON.parse(readFileSync(new URL("results/wall.json", import.meta.url), "utf8"));
 
 /** Open the page with a clock that only the test turns, and run its script. */
-async function open(look, { calm = false } = {}) {
+async function open(look, { calm = false, more = {} } = {}) {
     const window = new Window({ settings: { disableJavaScriptEvaluation: true }, width: 1200 });
     try {
         const { document } = window, frames = [], threads = [], all = selector => [...document.querySelectorAll(selector)], text = selector => document.querySelector(selector).textContent;
@@ -19,7 +19,7 @@ async function open(look, { calm = false } = {}) {
         class Worker { constructor() { this.got = []; threads.push(this); } postMessage(data) { this.got.push(data); } }
         runInNewContext(document.querySelector('script[type="module"]').textContent, {
             document, Worker, Blob, Uint8Array, performance: { now: () => now }, requestAnimationFrame: run => frames.push(run), setTimeout: run => run(), getComputedStyle: window.getComputedStyle.bind(window),
-            addEventListener: window.addEventListener.bind(window), matchMedia: () => ({ matches: calm }), URL: { createObjectURL: () => "blob:this", revokeObjectURL() {} }, Image: class { set src(_) { this.onload(); } },
+            addEventListener: window.addEventListener.bind(window), matchMedia: () => ({ matches: calm }), ...more, URL: { createObjectURL: () => "blob:this", revokeObjectURL() {} }, Image: class { set src(_) { this.onload(); } },
         });
         await look({ window, document, threads, all, text, at: time => { now = time; for (const run of frames.splice(0)) run(now); } });
     } finally {
@@ -30,7 +30,7 @@ async function open(look, { calm = false } = {}) {
 test("the front page has few words, and everything that it shows is there", () => {
     const shown = page.replace(/<(style|script|pre)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ");
     assert.doesNotMatch(shown, /undefined|NaN|\bnull\b|\[object|Infinity/);
-    assert(shown.trim().split(/\s+/).length < 200, "details belong to the page with the numbers");
+    assert(shown.trim().split(/\s+/).length <= 210, "details belong to the page with the numbers");
     for (const [, file] of page.matchAll(/(?:href|src)="((?!https:|#)[^"]+)"/g)) assert(existsSync(new URL(`../docs/${file}`, import.meta.url)), file);
     for (const [, file] of page.matchAll(/url\(((?!data:)[^)]+)\)/g)) assert(existsSync(new URL(`../docs/${file}`, import.meta.url)), file);
     // The README has the same code, and test:pack runs it there.
@@ -57,7 +57,23 @@ test("after a second, each package has as many pictures as it can make in one", 
     assert.match(text("h1"), /One second/);
 }));
 
-test("without motion, all pictures are there at once", () => open(({ all }) => assert.equal(all(".wall i:not(.on)").length, 0), { calm: true }));
+test("without motion, all pictures are there at once", () => open(({ all }) => assert.deepEqual([all(".wall i:not(.on)").length, all(".side.there").length], [0, 2]), { calm: true }));
+
+test("two photos arrive at the same time, and each is there when its conversion is done", async () => {
+    const w = JSON.parse(readFileSync(new URL("results/waiting.json", import.meta.url), "utf8")), seconds = ms => `${(ms / 1000).toFixed(1)} s`, ours = Math.max(w.arrives, w.meanwhile);
+    assert(w.afterwards > w.meanwhile && Math.abs(w.meanwhile / w.arrives - 1) < .1, "what the heading says");
+    let sees;
+    class IntersectionObserver { constructor(run) { sees = on => run([{ isIntersecting: on }], this); } observe() {} disconnect() {} }
+    await open(({ all, at, document }) => {
+        const now = () => all(".side").map(side => [side.classList.contains("there"), side.querySelector(".n").textContent]);
+        assert.deepEqual(now(), [[false, "0.0 s"], [false, "0.0 s"]]);
+        sees(false); at(9000); assert.deepEqual(now(), [[false, "0.0 s"], [false, "0.0 s"]]);
+        sees(true); at(9500); assert.deepEqual(now(), [[false, "0.5 s"], [false, "0.5 s"]]);
+        at(9000 + ours); assert.deepEqual(now(), [[false, seconds(ours)], [true, seconds(ours)]]);
+        at(20000); assert.deepEqual(now(), [[true, seconds(w.afterwards)], [true, seconds(ours)]]);
+        document.querySelector(".sides").click(); assert.deepEqual(now(), [[false, "0.0 s"], [false, "0.0 s"]]);
+    }, { more: { IntersectionObserver } });
+});
 
 test("a picture of a visitor goes to the thread, and the result onto the page", () => open(async ({ window, document, threads, all, text }) => {
     const input = document.querySelector(".drop input"), file = Object.assign(new Blob([new Uint8Array(200_000)]), { name: "holiday.photo.jpg" });
