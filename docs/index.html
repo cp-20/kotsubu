@@ -139,7 +139,7 @@ for (const slide of each(".slide")) find("input", slide).addEventListener("input
 /* ---- One's own picture ---- */
 /** The package as npm has it, in a thread of its own. It compiles the modules from the network, as a browser does best. */
 const thread = `
-const at = "https://cdn.jsdelivr.net/npm/kotsubu@0.16.0/dist/", get = name => WebAssembly.compileStreaming(fetch(at + "wasm/" + name + ".wasm"));
+const at = "https://cdn.jsdelivr.net/npm/kotsubu@0.17.0/dist/", get = name => WebAssembly.compileStreaming(fetch(at + "wasm/" + name + ".wasm"));
 const open = async () => {
     const [{ compose }, { instantiate }, { joined }, core, ...wasm] = await Promise.all([import(at + "engine/compose.mjs"), import(at + "engine/instance.mjs"), import(at + "engine/links.mjs"), ...["core", "read-jpeg", "read-png", "read-webp", "read-gif", "read-svg", "avif-read", "heic", "write-webp", "avif-write"].map(get)]);
     const kinds = [{ reads: "jpeg" }, { reads: "png" }, { reads: "webp" }, { reads: "gif" }, { reads: "svg" }, { reads: "avif", module: "avifRead" }, { reads: "heic", module: "heic" }, { writes: "webp" }, { writes: "avif", module: "avif" }];

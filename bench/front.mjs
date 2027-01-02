@@ -1,5 +1,6 @@
 // The front page of the website: what one second is enough for, a picture before and after, another one for a sharp screen, one's own picture, four numbers, and the code for a Worker.
 // Everything else is on the page of first.mjs. play.mjs is the script: without it, all pictures and numbers are there, too.
+import { readFileSync } from "node:fs";
 import { alike, automatic, bundles, summary } from "./first.mjs";
 import { change, html, whole } from "./parts.mjs";
 import { ms, size, timed, times } from "./stats.mjs";
@@ -8,6 +9,8 @@ import { ms, size, timed, times } from "./stats.mjs";
 const example = { id: "photos/097", from: "flower.jpg", to: "flower.avif", about: "An orange dahlia" };
 /** The same picture for a screen with two pixels in each CSS pixel, without the option `dpr` and with it */
 const dense = { from: "pudding.avif", to: "pudding-2x.avif", about: "Caramel pudding on a wooden table" };
+// One's own picture goes through the package of this commit, also when its numbers are still those of the version before. So this page has to wait for npm.
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 /** For visitors without a picture at hand: a photo as an iPhone saves it. It comes from the repository of its author, through the server that also has the package. docs/iphone.avif is a small part of it. */
 const phone = { url: "https://cdn.jsdelivr.net/gh/NeverMendel/heif-convert@d46bd3f1a1a3706d940d47870da18a9ac55e6217/tests/image.heic", page: "https://github.com/NeverMendel/heif-convert", by: "NeverMendel, MIT", about: "A lake between mountains" };
 /** All that a Worker needs. The words between stars get the color. */
@@ -70,7 +73,7 @@ ${tile([same.bytes, 1], change(same.bytes - 1).replace(/\.\d/, ""), "file size",
 <pre><code>${html(inWorker).replace(/\*(.+?)\*/g, "<mark>$1</mark>")}</code></pre></div></section>
 </main>
 <footer><div class="in"><code>npm install kotsubu</code><nav><a href="compare.html">On a server</a><a href="numbers.html#list">Who made the pictures</a></nav></div></footer>
-<script type="module">${script.replaceAll("VERSION", data.version)}</script>
+<script type="module">${script.replaceAll("VERSION", version)}</script>
 </body>
 </html>
 `;

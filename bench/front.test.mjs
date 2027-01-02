@@ -36,8 +36,8 @@ test("the front page has few words, and everything that it shows is there", () =
     // The README has the same code, and test:pack runs it there.
     const readme = readFileSync("README.md", "utf8"), lines = page.match(/<pre>([^]*?)<\/pre>/)[1].replace(/<[^>]+>/g, "").replaceAll("&quot;", '"').split("\n").filter(line => /^(import|export \{|const)/.test(line));
     assert.equal(lines.length, 4); for (const line of lines) assert(readme.includes(line), line);
-    // Only the package itself comes from another server, in the version whose numbers the page shows.
-    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), ["https://cdn.jsdelivr.net/", `https://cdn.jsdelivr.net/npm/kotsubu@${data.version}/`]);
+    // Only the package itself comes from another server. It's the one of this commit, because the page may offer what the version with the numbers can't do yet.
+    assert.deepEqual([...new Set(page.match(/https:\/\/[^/"`]+\/(?:npm\/[^/]+\/)?/g))].filter(url => !/^https:\/\/(github|www\.flickr|example)\.com\/$/.test(url)), ["https://cdn.jsdelivr.net/", `https://cdn.jsdelivr.net/npm/kotsubu@${JSON.parse(readFileSync("package.json", "utf8")).version}/`]);
     assert.match(page, /cdn\.jsdelivr\.net\/gh\/NeverMendel\/heif-convert@[0-9a-f]{40}\//, "the photo of the iPhone is always the same file");
     assert.match(readFileSync("docs/third-party.md", "utf8"), new RegExp(`\\[${wall.length} others\\]`));
     // The list of authors has every picture of the wall.
