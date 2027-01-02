@@ -490,7 +490,7 @@ With a provider, that's `new Kotsubu(cloudflare(), { formats: [jpeg, png, webp] 
 | `kotsubu/read/gif` | 25 KB | |
 | `kotsubu/read/webp` | 45 KB | |
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
-| `kotsubu/read/svg` | 115 KB | The readers for pictures inside of a drawing |
+| `kotsubu/read/svg` | 121 KB | The readers for pictures inside of a drawing |
 | `kotsubu/read/avif`, with animations | 156 KB | |
 | `kotsubu/write/webp` | 125 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 40 KB | `read/jpeg` for repacking |
@@ -846,10 +846,10 @@ GIF, WebP and other SVG files that are embedded as data URLs.
   in its place, `convert` fails with `UNSUPPORTED_FORMAT`. `optimize` then returns the
   original, or fails in the same way if that has scripts or loads other files.
   `images.fetch()` sends the original. Mermaid writes such text up to version 12.
-  With the option `htmlLabels: false`, it's plain text. In Mermaid 10, the option
-  belongs into `flowchart`.
+  With the option `htmlLabels: false`, it's plain text. In Mermaid 10, it is
+  `flowchart: { htmlLabels: false }`.
 - Also not drawn: `@media` and `@supports`, `vector-effect`, sizes and places in a
-  style sheet, such as `width`, `calc()`, and new ways to write a color, such as `oklch()`.
+  style sheet, such as `width`, `calc(1px + 1em)`, and new ways to write a color, such as `oklch(0.7 0.1 200)`.
 - An SVG file that is embedded, such as a logo, is drawn as sharp as the rest. In an
   optimized SVG, it is cleaned in the same way. Another SVG file inside of that one
   is left out.
