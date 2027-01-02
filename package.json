@@ -1,6 +1,6 @@
 {
   "name": "kotsubu",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Small pictures from large ones, in Cloudflare Workers, Node.js, Bun and Deno: AVIF, WebP, JPEG and PNG, resized with WebAssembly.",
   "license": "MIT",
   "type": "module",
