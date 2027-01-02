@@ -1,7 +1,7 @@
 // Pictures of next/image with vinext, in a Worker
 import { picture, withImages as add } from "./engine/next.mjs";
 
-export { Images } from "./cloudflare.mjs";
+export { Images, Pictures } from "./cloudflare.mjs";
 
 const text = new TextDecoder();
 

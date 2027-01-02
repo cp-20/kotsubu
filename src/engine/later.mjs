@@ -25,7 +25,7 @@ export function later({ first, second, most, stock = new Set() }) {
     // Counted each time, so that only what is really there counts.
     const used = () => { let sum = 0; for (const { size, bytes, made } of stock) sum += size ?? bytes?.length ?? made.data.length; return sum; };
     return {
-        /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. */
+        /** A file for the first visitor. With `improve`, somebody will ask for a better one right after that. It's `unfinished` if there is only no room for that now. */
         async make(source, { key, options, improve }) {
             const two = waits(source.head ?? source, options), settings = { ...options, effort: options.effort ?? (two ? "balanced" : "small") }, fits = size => size <= SURE_BYTES && used() + size <= most;
             const one = { options, since: Date.now() };
@@ -48,7 +48,7 @@ export function later({ first, second, most, stock = new Set() }) {
             one.since = Date.now();
             if (coming ? !keeps || source.used > SURE_BYTES || all.has(key) : !two || !improve || all.has(key) || !fits(size)) {
                 stock.delete(one);
-                return one.made;
+                return two && improve && !all.has(key) && (coming ? source.used : size) <= SURE_BYTES ? { ...one.made, unfinished: true } : one.made;
             }
             // A copy, because the other one can have much more memory than it needs, and can belong to somebody else.
             one.bytes = coming ? source.take() : source.slice();
@@ -65,14 +65,15 @@ export function later({ first, second, most, stock = new Set() }) {
             one.found = true;
             return { made: one.made, mine };
         },
-        /** The smaller file, or nothing */
+        /** The smaller file, or nothing if there is none. It's null if there was no time to look for it. */
         async improve(key) {
             const one = all.get(key);
-            if (!one || one.asked) return;
+            if (!one || one.asked) return null;
             one.asked = true;
             try {
                 const made = await second(one.bytes, { ...one.options, effort: "small", cpuMs: Math.min(one.options.cpuMs ?? MOST_MS, MOST_MS) });
-                if (!made || made.data.length >= one.made.data.length) return;
+                if (!made) return null;
+                if (made.data.length >= one.made.data.length) return;
                 // Somebody can come before the cache has it.
                 one.made = made;
                 return made;

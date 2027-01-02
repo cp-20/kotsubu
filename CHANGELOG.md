@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.21.0
+
+### Pictures for visitors from many cities
+
+**On Cloudflare, data centers near each other can share their pictures.** Until now, each of them made a picture again for its first visitor. If somebody nearby has it, this visitor of a photo of 5 MB now waits for 103 ms and not 347, and gets the smaller file
+at once. Export `Pictures` from `kotsubu/cloudflare`, and add one line to the configuration. [How it works, who needs it, and what it can cost](docs/serve.md#visitors-from-many-cities)
+
+- Your own code still runs for every request, so it can still decide who may see a picture.
+- The first visitor of a region waits for about 0.04 s more.
+- With a cache of your own, `match()` of `serve()` gets a second argument, a function that begins to make the picture, and `share()` gets the last file for each key. You can leave out both.
+
 ## 0.20.0
 
 **Kotsubu doesn't read HEIC files any more.** HEVC, the codec in them, has patents. Nothing else changes: all other files become the same results, byte for byte.

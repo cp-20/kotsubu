@@ -14,7 +14,7 @@
 error on the free plan. Kotsubu has no such limit, and keeps the results in your own cache. Without either of them, visitors get every picture in its full size.
 
 For both, Kotsubu asks your website for the picture as it is. So that still checks the address and the width, and only takes files of other websites if `next.config` allows it. Then [`kotsubu/serve`](serve.md)
-converts it: the first visitor gets a file soon, a smaller one [takes its place when nobody waits](serve.md#smaller-files-when-nobody-waits), and the results stay in the cache of Cloudflare.
+converts it: the first visitor gets a file soon, a smaller one [takes its place when nobody waits](serve.md#smaller-files-when-nobody-waits), and the results stay in the cache of Cloudflare. [With visitors from many cities](serve.md#visitors-from-many-cities), data centers can share them.
 We have tried this once on Cloudflare, on the free plan, on 2027-01-02 with vinext 1.4.9, and with OpenNext 1.21.2 and Next.js 16.5.3. The first visitor got an AVIF file after 0.8 and 1.1 s, and the second one got it from the cache after 0.05 s.
 
 **Next.js itself can need more than the 10 ms of CPU time that a Worker has on the free plan.** Cloudflare stopped none of our requests, but doesn't promise that. This is the CPU time of the Worker, without the object, on 2027-01-02:

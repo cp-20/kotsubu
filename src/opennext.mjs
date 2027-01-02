@@ -1,7 +1,7 @@
 // Pictures of next/image with OpenNext, in a Worker
 import { withImages as add } from "./engine/next.mjs";
 
-export { Images } from "./cloudflare.mjs";
+export { Images, Pictures } from "./cloudflare.mjs";
 
 /**
  * What OpenNext needs for its answer, without changing the picture. It asks for the type that it has found if the browser says nothing. The stream goes on as it

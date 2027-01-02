@@ -1,12 +1,22 @@
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { Job, Made, Original, Results } from "./serve.mjs";
 
 /** Export this class from the main module of the Worker, and name it in "new_sqlite_classes" of its migrations. */
 export class Images extends DurableObject {
     convert(key: string, body: Job["body"], options: Job["options"], size?: number, improve?: boolean): Promise<Omit<Made, "improve"> & { improve?: boolean } | { code: string; message: string }>;
     /** A smaller file for the same key, or nothing. It only comes when no visitor waits for this object. */
-    improve(key: string): Promise<Made | undefined>;
+    improve(key: string): Promise<Made | null | undefined>;
     /** The picture in the body of the request without what the camera has written, or 415 if that isn't possible */
+    fetch(request: Request): Promise<Response>;
+    /** Keeps a result for some seconds, until Workers Cache has asked for it. */
+    keep(id: string, data: Uint8Array, headers: Record<string, string>): void;
+    kept(id: string): { data: Uint8Array<ArrayBuffer>; headers: Record<string, string> } | undefined;
+}
+/**
+ * Data centers near each other share their results if the main module also exports this class, and if Workers Cache is on for it:
+ * `"exports": { "Pictures": { "type": "worker", "cache": { "enabled": true } } }`. Your own code still runs for each request.
+ */
+export class Pictures extends WorkerEntrypoint {
     fetch(request: Request): Promise<Response>;
 }
 export interface ObjectOptions {

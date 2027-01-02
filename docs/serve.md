@@ -187,7 +187,7 @@ The configuration only needs the name of the class, and no binding for it:
   others wait, and nobody reads them before. If a source doesn't say its `Content-Length`, it waits after the first 8 MiB, and if it has more than it says, after that.
 - **An object reads at most 16 MiB of other sources at once,** because they all stay in memory until their picture is ready. The next ones wait, one after another, and nobody reads them before. A source
   without a `Content-Length` counts as 8 MiB. So send this header, above all for a page with many pictures. If nothing moves for 10 s, for example because a connection hangs, the next one comes anyway.
-- **The cache needs a domain of your own.** Cloudflare doesn't promise it for `workers.dev`. The first files stayed there when we tried it on 2027-01-02, but second files don't come there. [Workers Cache](#workers-cache) works on both.
+- **The cache needs a domain of your own.** Cloudflare doesn't promise it for `workers.dev`. The first files stayed there when we tried it on 2027-01-02, but second files don't come there. [Shared results](#visitors-from-many-cities) work on both.
 - **The Worker stays small in time, not in bytes.** It starts in 2 to 3 ms, because it compiles no codec before a picture needs it. It only
   runs its own code once, so that the first visitor doesn't pay for that. It has all codecs, so it's about as
   large as one with `kotsubu`.
@@ -196,9 +196,43 @@ The configuration only needs the name of the class, and no binding for it:
   estimate. **We haven't measured this way on Cloudflare.** The source also has to say its `Content-Length`.
 - `cloudflare({ objects })` takes a binding, for a class with another name or in another Worker.
 
+### Visitors from many cities
+
+The cache of Cloudflare belongs to one data center, and there are hundreds of them. Each makes the same picture again for its first visitor. With `Pictures`, data centers near each other share their results. Export this class, too:
+
+```js
+export { Images, Pictures } from "kotsubu/cloudflare";
+```
+
+Then turn [Workers Cache](https://developers.cloudflare.com/workers/cache/) on for it, and only for it. This needs Wrangler 4.107.0 or newer:
+
+```json
+"exports": { "Pictures": { "type": "worker", "cache": { "enabled": true } } }
+```
+
+`serve(cloudflare())` finds it by itself. `kotsubu/vinext` and `kotsubu/opennext` have this class, too, and if a module of ours is your main module, as with Astro, it's exported already. In `cloudflare.config.ts`, the line is `Pictures: exports.worker({ cache: { enabled: true } })`.
+
+**This is for websites with visitors from many cities. If nearly all of yours are near the same data center, hardly anything changes.** We tried it on Cloudflare on 2027-01-02, from 25 data centers in five regions, just after an upload or some minutes later:
+
+| The first visitor in a data center waits | Without `Pictures` | With it |
+| --- | ---: | ---: |
+| Somebody nearby has the picture, 36 times | 117 ms, and 1 of 10 more than 295 ms | 54 ms, 112 ms |
+| The same with a photo of 5 MB, 17 times | 347 ms, 598 ms | 103 ms, 141 ms |
+| Nobody nearby has it, 21 times | 133 ms, 238 ms | 169 ms, 411 ms |
+
+- **Your own code runs first, for every request.** So if it decides who may see a picture, it still does. Nothing with `private`, `no-cache` or `no-store` in `Cache-Control` is shared.
+- **The first visitor of a region waits for about 0.04 s more.** That's how long this looks for somebody nearby before it also begins to make the picture. North America, Europe and Asia each made their own file.
+- **Others get [the smaller file](#smaller-files-when-nobody-waits) at once.** It's shared when it's ready, which takes at least half a second, and up to about 20 s while new pictures are made all the time. Who comes sooner makes the picture again.
+- **If there was no time or no room for a smaller file, the first one is shared, but only for ten minutes.** Such a file is about 11 % larger. After that, the next data center makes the picture again, and may find the time. Your `Cache-Control` still counts where it was made.
+- **Nobody gets half a picture.** Only whole files are shared. If one doesn't arrive as a whole, the picture is made again.
+- **It can cost more.** Every new picture of a data center needs one or two requests more, and one more of an object. And Cloudflare says that [with Workers Cache, requests for static files count, too](https://developers.cloudflare.com/workers/cache/#pricing), which are free
+  otherwise. We couldn't find out if that is also so if it's only on for `Pictures`. A page has many such files, and the free plan has 100,000 requests a day. So this is off unless you turn it on.
+- Each upload of your Worker begins with nothing to share. [`"cross_version_cache": true`](https://developers.cloudflare.com/workers/cache/configuration/#cross-version-caching) changes that.
+- On your own computer, there is no Workers Cache, and everything works as without it.
+
 ### Workers Cache
 
-[Workers Cache](https://developers.cloudflare.com/workers/cache/) answers before your Worker runs. `serve()` already sends all that it looks at: `Cache-Control`, `Vary` and `ETag`. So it only needs one line in the configuration:
+Workers Cache can also answer before your Worker runs. That saves its CPU time for each visitor, but not its requests, and nobody is asked who may see a picture. Without `cloudflare()`, or for a Worker that only makes public pictures, `serve()` already sends all that it looks at: `Cache-Control`, `Vary` and `ETag`. So it only needs one line in the configuration:
 
 ```json
 "cache": { "enabled": true }
@@ -217,7 +251,7 @@ const { heavy } = cloudflare();
 const images = serve({ heavy });
 ```
 
-It also works on `workers.dev`. As Cloudflare describes it, all data centers share the results, and your Worker runs once in a data center if many visitors want the same new picture there. A picture from this
+It also works on `workers.dev`. As Cloudflare describes it, all data centers share the results, but we only saw that within a region. Your Worker runs once in a data center if many visitors want the same new picture there. A picture from this
 cache takes no CPU time, but still counts as a request. It needs Wrangler 4.69.0 or newer.
 
 - **Don't use both caches.** With `serve(cloudflare())` as it is, Workers Cache would keep the first file, and nobody would get [the smaller one](#smaller-files-when-nobody-waits). With only `heavy`, no second file is made.

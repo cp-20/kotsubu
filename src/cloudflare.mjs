@@ -1,11 +1,12 @@
 // What serve.mjs needs on Cloudflare: a Durable Object has 30 s of CPU time for each request, also on the free plan, where a Worker has 10 ms.
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { binding } from "./engine/binding.mjs";
 import { kept } from "./engine/kept.mjs";
 import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
 import { clean } from "./engine/clean.mjs";
 import { anywhere, comes, large, LATE } from "./engine/objects.mjs";
+import { behind } from "./engine/near.mjs";
 import { quiet } from "./engine/quiet.mjs";
 import { digest, serve } from "./serve.mjs";
 import { convert, metadata } from "./worker.mjs";
@@ -24,10 +25,11 @@ await serve({ heavy: async () => ({ ...nothing, held: true, improve: async () =>
 const { visit, spare } = quiet({ rest: 500, patience: 20_000 });
 // Sources that wait for their second file, for all objects of this thread together, as they share its 128 MB. Whoever finds no room doesn't wait for it.
 const MOST_LATER = 24 << 20, stock = new Set();
-const tagged = async ({ data, contentType }) => ({ data, contentType, tag: await digest(data) });
+const tagged = async ({ data, contentType, unfinished }) => ({ data, contentType, tag: await digest(data), ...unfinished && { unfinished } });
 
 /** Export this class from the main module, and name it in the migrations of the Worker. */
 export class Images extends DurableObject {
+    #results = new Map();
     #later = later({ first: convert, most: MOST_LATER, stock, second: (...picture) => spare(() => convert(...picture)) });
     #convert = inLine(this.#later.make, { opens: comes, large });
     // Errors lose their properties on the way, so the code is a part of the result.
@@ -56,10 +58,21 @@ export class Images extends DurableObject {
         const stripped = body && await visit(() => clean(body));
         return new Response(stripped, { status: stripped ? 200 : 415 });
     }
+    /** A result, for a moment, until Workers Cache has it */
+    keep(id, data, headers) {
+        this.#results.set(id, { data, headers });
+        setTimeout(() => this.#results.delete(id), 10_000);
+    }
+    kept(id) { return this.#results.get(id); }
     async improve(key) {
         const made = await this.#later.improve(key);
         return made && tagged(made);
     }
+}
+
+/** Also export this class, and turn Workers Cache on for it. Then data centers near each other share their results. */
+export class Pictures extends WorkerEntrypoint {
+    fetch(request) { return behind(request); }
 }
 
 /**

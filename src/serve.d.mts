@@ -26,15 +26,20 @@ export interface Made {
     /** For the header ETag. Without it, this is a hash of the data. */
     tag?: string;
     /** A smaller file, or nothing. serve() calls this when the visitor has the first one and the cache too, and nobody waits for it. */
-    improve?(): Promise<Made | undefined>;
+    improve?(): Promise<Made | null | undefined>;
     /** All others get this file, too, until improve() has ended. Then the cache only gets one file, the better one. */
     held?: boolean;
+    /** There was no time or no room to look for a smaller file, so there may be one. */
+    unfinished?: boolean;
 }
 /** Where the results stay. A Cache of the standard API fits, and so does a small object of your own. */
 export interface Results {
-    match(key: string): Response | undefined | Promise<Response | undefined>;
+    /** If the answer takes a while, for example because it's somewhere else, `begin()` already makes the picture. It gives a promise, which ends when that is ready. */
+    match(key: string, begin?: any): Response | undefined | Promise<Response | undefined>;
     /** The header Cache-Control says how long the result may stay. A smaller file can come for the same key later. Without `after`, the answer waits for this. */
     put(key: string, response: Response): unknown;
+    /** The last file for this key, once, for caches somewhere else that can't get a better one later. If it's `unfinished`, it shouldn't stay there for long. */
+    share?(key: string, response: Response, unfinished: boolean): unknown;
 }
 /** A picture that a visitor gets without a conversion */
 export interface Original {

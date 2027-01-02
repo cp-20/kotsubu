@@ -589,7 +589,7 @@ test("sources stay for a second file, but only few", async () => {
     assert.deepEqual([await ask("a", 40), await ask("b", 60), await ask("c", 1)], [true, true, undefined], "there is room for 100 bytes");
     assert.deepEqual([find("a").mine, find("a").made.kind], [false, "first"], "only one has to ask for it");
     assert.equal((await improve("a")).data.length, 40);
-    assert.deepEqual([find("a").made.kind, await improve("a"), await improve("b"), find("b").made.kind, await improve("c")], ["second", undefined, undefined, "first", undefined], "only once, and only a smaller one");
+    assert.deepEqual([find("a").made.kind, await improve("a"), await improve("b"), find("b").made.kind, await improve("c")], ["second", null, undefined, "first", null], "only once, and only a smaller one");
     assert.deepEqual(calls.splice(0), ["first balanced Infinity", "first balanced Infinity", "first balanced Infinity", "second small 2000", "second small 2000"]);
     const other = later({ first: make("first"), second: make("second"), most: 9 << 20 });
     for (const [size, options, want, right, effort] of [[10, { accept: ["webp"] }, true, undefined, "small"], [10, { accept: ["avif", "webp"], effort: "balanced" }, true, undefined, "balanced"], [10, { accept: ["avif", "webp"] }, false, undefined, "balanced"], [new TextEncoder().encode("GIF89a"), { format: "avif" }, true, undefined, "small"], [new TextEncoder().encode("GIF89a"), { format: "avif", frame: 0 }, true, true, "balanced"], [(8 << 20) + 1, { format: "avif" }, true, undefined, "balanced"], [8 << 20, { accept: ["avif"] }, true, true, "balanced"]]) {
@@ -597,6 +597,10 @@ test("sources stay for a second file, but only few", async () => {
         await other.make(size.length ? size : new Uint8Array(size), { key, options, improve: want });
         assert.deepEqual([other.find(key)?.mine, calls.pop()], [right, `first ${effort} undefined`]);
     }
+    // Only without room or time, somebody else may still find a smaller one.
+    const full = later({ first: make("first"), second: async () => undefined, most: 10 }), put = async (key, size, options = { format: "avif" }, improve = true) => (await full.make(new Uint8Array(size), { key, options, improve })).unfinished;
+    assert.deepEqual([await put("a", 10), await put("b", 1), await put("c", 1, { format: "webp" }), await put("d", 1, { format: "avif" }, false), await put("e", (8 << 20) + 1), await full.improve("a")], [undefined, true, undefined, undefined, undefined, null]);
+    calls.splice(0);
     await ask("x", 1);
     await other.improve("e");
     assert.equal(calls.pop(), "second small 2000");

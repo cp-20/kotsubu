@@ -117,105 +117,115 @@ export function serve({ convert, heavy, strip = true, cache, after, maxBytes, on
             if (tag && known?.split(",").some(one => one.trim().replace(/^W\//, "") === tag)) { response.body?.cancel(); return new Response(null, { status: 304, headers: response.headers }); }
             return head ? new Response(null, response) : response;
         }
-        const found = await cache?.match(place);
-        const before = found?.headers.get(failed);
-        if (found && !before) return answer(found);
-
         // Errors of the network are no answers that somebody should keep.
         const open = async () => { const file = await (own ? source() : fetch(source)); return file ?? new Response(null, { status: 404 }); };
-        const refuse = (status, file) => { file.body?.cancel().catch(() => {}); return new Response(null, { status, headers: { "Cache-Control": "no-store" } }); };
-        const file = await open(), length = Number(file.headers.get("Content-Length")) || 0;
-        if (!file.ok || !file.body) return refuse(file.ok ? 404 : file.status, file);
-        const lifetime = cacheControl ?? file.headers.get("Cache-Control") ?? "public, max-age=86400", headers = { "Cache-Control": lifetime, "X-Content-Type-Options": "nosniff", ...vary.length && { Vary: vary.join(", ") }, ...vary.includes("Sec-CH-DPR") && { "Accept-CH": "Sec-CH-DPR" } };
-        // Nobody would see a second file that no cache takes.
-        const stays = !!cache && !/no-store|no-cache|private/.test(headers["Cache-Control"]);
-        const wish = maxBytes <= sure(file), most = wish ? maxBytes : sure(file);
-        let problem = before ?? "LIMIT_EXCEEDED", original = file, bytes;
-        if (patience !== undefined && patience !== "auto" && !(typeof patience === "number" && patience >= 0) && typeof patience !== "function") invalid('patience must be a number of milliseconds, or "auto".');
-        // Whoever has set the limit wants this, so it's no news.
-        if (!before && length > most && !wish) onError(new KotsubuError(problem, `The source has more than ${most >> 20} MiB.`), request);
-        // Somewhere else, a call can fail for reasons that are gone right after that. So it gets a second chance.
-        async function convertIt() {
-            for (let left = before || length > most ? 0 : heavy ? 2 : 1; left && original.ok && original.body; left--) try {
-                const own = original;
-                let file = { body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() };
-                // Nobody knows how long these are before they end: the header is about the compressed bytes.
-                if (wish && (!length || own.headers.has("Content-Encoding"))) {
-                    bytes = await upTo(Math.min(most, MAX_INPUT_BYTES), own.body);
-                    if (!bytes) { problem = "LIMIT_EXCEEDED"; original = await open(); return; }
-                    file = { body: bytes, size: bytes.length, arrayBuffer: () => bytes.buffer };
+        /** A new answer. `before` is the problem that the cache has noted. Nobody needs it any more if `gone`. */
+        let gone = false, early;
+        const create = async before => {
+            const refuse = (status, file) => { file.body?.cancel().catch(() => {}); return new Response(null, { status, headers: { "Cache-Control": "no-store" } }); };
+            const file = await open(), length = Number(file.headers.get("Content-Length")) || 0;
+            if (!file.ok || !file.body) return refuse(file.ok ? 404 : file.status, file);
+            const lifetime = cacheControl ?? file.headers.get("Cache-Control") ?? "public, max-age=86400", headers = { "Cache-Control": lifetime, "X-Content-Type-Options": "nosniff", ...vary.length && { Vary: vary.join(", ") }, ...vary.includes("Sec-CH-DPR") && { "Accept-CH": "Sec-CH-DPR" } };
+            // Nobody would see a second file that no cache takes.
+            const stays = !!cache && !/no-store|no-cache|private/.test(headers["Cache-Control"]);
+            const wish = maxBytes <= sure(file), most = wish ? maxBytes : sure(file);
+            let problem = before ?? "LIMIT_EXCEEDED", original = file, bytes;
+            if (patience !== undefined && patience !== "auto" && !(typeof patience === "number" && patience >= 0) && typeof patience !== "function") invalid('patience must be a number of milliseconds, or "auto".');
+            // Whoever has set the limit wants this, so it's no news.
+            if (!before && length > most && !wish) onError(new KotsubuError(problem, `The source has more than ${most >> 20} MiB.`), request);
+            // Somewhere else, a call can fail for reasons that are gone right after that. So it gets a second chance.
+            async function convertIt() {
+                for (let left = before || length > most ? 0 : heavy ? 2 : 1; left && original.ok && original.body; left--) try {
+                    const own = original;
+                    let file = { body: own.body, size: length, arrayBuffer: () => own.arrayBuffer() };
+                    // Nobody knows how long these are before they end: the header is about the compressed bytes.
+                    if (wish && (!length || own.headers.has("Content-Encoding"))) {
+                        bytes = await upTo(Math.min(most, MAX_INPUT_BYTES), own.body);
+                        if (!bytes) { problem = "LIMIT_EXCEEDED"; original = await open(); return; }
+                        file = { body: bytes, size: bytes.length, arrayBuffer: () => bytes.buffer };
+                    }
+                    return await make(file, settings, name, request, stays, open);
+                } catch (error) {
+                    problem = error?.code ?? "CODEC_ERROR";
+                    if (problem === "INVALID_OPTIONS") throw error;
+                    if (lasting.has(problem)) left = 1;
+                    if (left === 1 && !gone) onError(error, request);
+                    // Somebody has read the stream already.
+                    original = await open();
                 }
-                return await make(file, settings, name, request, stays, open);
-            } catch (error) {
-                problem = error?.code ?? "CODEC_ERROR";
-                if (problem === "INVALID_OPTIONS") throw error;
-                if (lasting.has(problem)) left = 1;
-                if (left === 1) onError(error, request);
-                // Somebody has read the stream already.
-                original = await open();
             }
-        }
-        const answerWith = async ({ data, contentType, tag }) => new Response(data, { headers: { ...headers, "Content-Type": contentType, ETag: `"${tag ?? await digest(data)}"` } });
-        /** All who come later get the smaller file. If anything fails, they get this one. */
-        async function keep(made, first) {
-            await first;
-            const better = await made.improve?.().catch(() => {});
-            if (better || made.held && made.improve) await cache.put(place, await answerWith(better ?? made));
-        }
-        // A problem that can be gone in a minute is no reason for more than that.
-        const during = problem => ({ "Cache-Control": lasting.has(problem) ? lifetime : "public, max-age=60", [failed]: problem });
-        // Without the place where a photo was taken, as in a converted file. Where that isn't possible, nobody gets the file.
-        const asIs = async (file, type, problem) => {
-            const again = async () => { const file = await open(); return file.ok && file.body || undefined; };
-            if (head) file.body?.cancel().catch(() => {});
-            const rest = head || !file.body || await stripped({ body: file.body, size: Number(file.headers.get("Content-Length")) || 0, request, again });
-            return rest ? new Response(rest === true ? null : rest, { headers: { ...headers, ...harmless, "Content-Type": type, ...during(problem) } }) : new Response(null, { status: 415, headers: { "Cache-Control": "no-store" } });
-        };
-        const note = async problem => cache.put(place, new Response(null, { headers: during(problem) }));
+            const answerWith = async ({ data, contentType, tag }) => new Response(data, { headers: { ...headers, "Content-Type": contentType, ETag: `"${tag ?? await digest(data)}"` } });
+            /** All who come later get the smaller file. If anything fails, they get this one. */
+            async function keep(made, first, last = made.improve || !made.held) {
+                await first;
+                const better = await made.improve?.().catch(() => {}), best = better ?? made;
+                if (better || made.held && made.improve) await cache.put(place, await answerWith(best));
+                // Whoever gets it from somewhere else would never hear of a better one. If somebody else waits for that, this isn't the last one.
+                if (last) await cache.share?.(place, await answerWith(best), !!best.unfinished);
+            }
+            // A problem that can be gone in a minute is no reason for more than that.
+            const during = problem => ({ "Cache-Control": lasting.has(problem) ? lifetime : "public, max-age=60", [failed]: problem });
+            // Without the place where a photo was taken, as in a converted file. Where that isn't possible, nobody gets the file.
+            const asIs = async (file, type, problem) => {
+                const again = async () => { const file = await open(); return file.ok && file.body || undefined; };
+                if (head) file.body?.cancel().catch(() => {});
+                const rest = head || !file.body || await stripped({ body: file.body, size: Number(file.headers.get("Content-Length")) || 0, request, again });
+                return rest ? new Response(rest === true ? null : rest, { headers: { ...headers, ...harmless, "Content-Type": type, ...during(problem) } }) : new Response(null, { status: 415, headers: { "Cache-Control": "no-store" } });
+            };
+            const note = async problem => cache.put(place, new Response(null, { headers: during(problem) }));
 
-        // Only who knows that everybody may see the originals can say this. Another shape or one frame of an animation is another picture, so "auto" isn't for these.
-        // Without a cache, each visitor would get the original again.
-        const plain = settings.fit !== "cover" && settings.frame === undefined, limit = typeof patience === "function" ? patience(length) : patience === "auto" ? plain ? usual(length) : Infinity : patience ?? Infinity, type = file.headers.get("Content-Type");
-        const work = convertIt();
-        let made;
-        if (heavy && stays && !before && length <= most && limit < 2 ** 31 && shows(type, settings, accepted)) {
-            let timer;
-            const late = {}, soon = new Promise(done => { timer = setTimeout(done, limit, late); });
-            made = await Promise.race([work, soon]);
-            clearTimeout(timer);
-            if (made === late) {
-                // The source can take long, too. Whoever is first has won.
-                const other = (async () => bytes?.length ? new Response(bytes, { headers: file.headers }) : await open())().catch(() => {}), first = await Promise.race([work.then(made => ({ made })), other]);
-                if (first?.ok && first.body && first.headers.get("Content-Type") === type) {
-                    const slow = new KotsubuError("TOO_SLOW", `The conversion has taken more than ${Math.round(limit)} ms. It goes on for the next visitors.`);
-                    onError(slow, request);
-                    // If this one never ends, the note does after a minute, and somebody tries it again.
-                    const noted = note(slow.code).catch(() => {}), rest = (async () => {
-                        const made = await work.catch(error => { onError(error, request); });
-                        await noted;
-                        if (made) return await keep({ ...made, held: false }, cache.put(place, await answerWith(made)));
-                        original.body?.cancel().catch(() => {});
-                        await note(problem);
-                    })().catch(() => {});
-                    after?.(rest);
-                    return answer(await asIs(first, type, slow.code));
+            // Only who knows that everybody may see the originals can say this. Another shape or one frame of an animation is another picture, so "auto" isn't for these.
+            // Without a cache, each visitor would get the original again.
+            const plain = settings.fit !== "cover" && settings.frame === undefined, limit = typeof patience === "function" ? patience(length) : patience === "auto" ? plain ? usual(length) : Infinity : patience ?? Infinity, type = file.headers.get("Content-Type");
+            const work = convertIt();
+            let made;
+            if (heavy && stays && !before && length <= most && limit < 2 ** 31 && shows(type, settings, accepted)) {
+                let timer;
+                const late = {}, soon = new Promise(done => { timer = setTimeout(done, limit, late); });
+                made = await Promise.race([work, soon]);
+                clearTimeout(timer);
+                if (made === late) {
+                    // The source can take long, too. Whoever is first has won.
+                    const other = (async () => bytes?.length ? new Response(bytes, { headers: file.headers }) : await open())().catch(() => {}), first = await Promise.race([work.then(made => ({ made })), other]);
+                    if (first?.ok && first.body && first.headers.get("Content-Type") === type) {
+                        const slow = new KotsubuError("TOO_SLOW", `The conversion has taken more than ${Math.round(limit)} ms. It goes on for the next visitors.`);
+                        onError(slow, request);
+                        // If this one never ends, the note does after a minute, and somebody tries it again.
+                        const noted = note(slow.code).catch(() => {}), rest = (async () => {
+                            const made = await work.catch(error => { onError(error, request); });
+                            await noted;
+                            if (made) return await keep({ ...made, held: false }, cache.put(place, await answerWith(made)), made.improve || !made.held);
+                            original.body?.cancel().catch(() => {});
+                            await note(problem);
+                        })().catch(() => {});
+                        after?.(rest);
+                        return answer(await asIs(first, type, slow.code));
+                    }
+                    other.then(file => file?.body?.cancel().catch(() => {}));
+                    made = await work;
                 }
-                other.then(file => file?.body?.cancel().catch(() => {}));
-                made = await work;
+            } else made = await work;
+            if (gone) { original.body?.cancel().catch(() => {}); return; }
+            if (made) {
+                const response = await answerWith(made);
+                if (cache) {
+                    const first = made.held ? undefined : (async () => cache.put(place, response.clone()))(), all = keep(made, first).catch(() => {});
+                    if (after) after(all); else await first;
+                }
+                return answer(response);
             }
-        } else made = await work;
-        if (made) {
-            const response = await answerWith(made);
-            if (cache) {
-                const first = made.held ? undefined : (async () => cache.put(place, response.clone()))(), all = keep(made, first).catch(() => {});
-                if (after) after(all); else await first;
-            }
-            return answer(response);
-        }
-        // The picture as it is, which is better than none
-        const kind = original.headers.get("Content-Type") ?? "";
-        if (cache && !before) await note(problem);
-        if (!original.ok || !/^image\//.test(kind)) return refuse(original.ok ? 415 : original.status, original);
-        return answer(await asIs(original, kind, problem));
+            // The picture as it is, which is better than none
+            const kind = original.headers.get("Content-Type") ?? "";
+            if (cache && !before) await note(problem);
+            if (!original.ok || !/^image\//.test(kind)) return refuse(original.ok ? 415 : original.status, original);
+            return answer(await asIs(original, kind, problem));
+        };
+        // A cache that has to look somewhere else can call this meanwhile. Whoever is first has won.
+        const begin = () => early ??= create();
+        const found = await cache?.match(place, begin), before = found?.headers.get(failed);
+        if (!found || before) return await (early ?? create(before));
+        gone = true;
+        early?.catch(() => {});
+        return answer(found);
     };
 }

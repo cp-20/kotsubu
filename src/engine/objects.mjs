@@ -5,6 +5,7 @@ import { convert, KotsubuError } from "../worker.mjs";
 import { clean } from "./clean.mjs";
 import { inLine } from "./line.mjs";
 import all from "../parts/all.mjs";
+import { near } from "./near.mjs";
 import { opening, stepsOf } from "./steps.mjs";
 
 /** If a class can really start. Without the migration, it's only a class that the main module exports. */
@@ -35,14 +36,17 @@ const BROKEN = 10_000;
  * gets the picture, too, and whoever starts first makes it, except for files above 8 MiB, which would come twice.
  */
 export function cloudflare({ objects, each = 4 } = {}) {
-    const heard = {}, failed = {}, platform = {
+    const heard = {}, failed = {};
+    // This Worker stays in one data center.
+    let colo;
+    const platform = {
         async heavy({ key, body, size, options, request, improve, again }) {
             const all = objects ?? exports.Images;
             if (!usable(all)) throw new KotsubuError("INVALID_OPTIONS", 'Export the class Images from the main module of the Worker, and name it in "migrations" of its configuration.');
             // An object stays where somebody has asked for it first. Without a request, nobody knows where that is, so each isolate has its own ones.
-            const place = request ? request.cf?.colo : isolate ??= crypto.randomUUID();
-            // Cloudflare promises no cache there, so maybe nobody would see a second file.
-            const lasts = improve && !new URL(request.url).hostname.endsWith(".workers.dev");
+            const place = request ? colo = request.cf?.colo : isolate ??= crypto.randomUUID();
+            // Cloudflare promises no cache of a data center there, so maybe nobody would see a second file.
+            const lasts = improve && (near.ready() || !new URL(request.url).hostname.endsWith(".workers.dev"));
             const next = from => { for (let i = from; i < from + each; i++) if (!(Date.now() - failed[`${place} ${i % each}`] < BROKEN)) return i % each; return from % each; };
             const usual = next(spread(key)), two = again && !(size > SURE_BYTES) && each > 1 && !(Date.now() - heard[`${place} ${usual}`] < AWAKE);
             let chosen;
@@ -55,7 +59,9 @@ export function cloudflare({ objects, each = 4 } = {}) {
                 if (!result || two && !started()) throw unwanted;
                 const { code, message, improve: more, ...made } = result;
                 if (code) throw new KotsubuError(code, message);
-                return more ? { ...made, improve: () => object.improve(key) } : made;
+                if (!more) return made;
+                // Also if the object has ended meanwhile
+                return { ...made, improve: async () => { const better = await object.improve(key).catch(() => null); return better === null ? { ...made, unfinished: true } : better; } };
             }
             const first = ask(usual, body);
             if (!two) return await first;
@@ -85,7 +91,7 @@ export function cloudflare({ objects, each = 4 } = {}) {
             const same = await again();
             return same && await clean(same);
         },
-        cache: { match: key => caches.default.match(key), put: (key, response) => caches.default.put(key, response) },
+        cache: near(() => colo),
         after: waitUntil,
     };
     platform.heavy.most = MOST_COMING_BYTES;

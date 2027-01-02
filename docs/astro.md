@@ -41,7 +41,7 @@ AVIF files are about 3 % smaller, and WebP files 14 %. That is for the 33 and 35
 ## Pages on demand
 
 Pages with `prerender = false` ask for their pictures at `/_image` when somebody opens them. `kotsubu/astro` answers there as [`kotsubu/serve`](serve.md) does: the first visitor
-gets a file soon, a smaller one [takes its place when nobody waits](serve.md#smaller-files-when-nobody-waits), and the results stay in a cache.
+gets a file soon, a smaller one [takes its place when nobody waits](serve.md#smaller-files-when-nobody-waits), and the results stay in a cache. [With visitors from many cities](serve.md#visitors-from-many-cities), data centers of Cloudflare can share them.
 
 **On Cloudflare, add a Durable Object.** Without one, your Worker converts the pictures. It has 10 ms of CPU time on the free plan, and most pictures need more, so visitors would get an error.
 Kotsubu warns about that when you build the website. An object has 30 s, also on the free plan. This is the whole `cloudflare.config.ts` if you have none yet:

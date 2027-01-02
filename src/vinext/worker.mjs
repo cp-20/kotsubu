@@ -3,5 +3,5 @@ import site from "vinext/server/fetch-handler";
 import { withImages } from "../vinext.mjs";
 
 export * from "vinext/server/fetch-handler";
-export { Images } from "../cloudflare.mjs";
+export { Images, Pictures } from "../cloudflare.mjs";
 export default withImages(site);
