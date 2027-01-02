@@ -138,7 +138,7 @@ for (const slide of each(".slide")) find("input", slide).addEventListener("input
 
 /* ---- One's own picture ---- */
 /** The package as npm has it, which works in threads of its own */
-const kotsubu = "https://cdn.jsdelivr.net/npm/kotsubu@0.20.0/dist/browser.mjs";
+const kotsubu = "https://cdn.jsdelivr.net/npm/kotsubu@0.21.0/dist/browser.mjs";
 const drop = find(".drop"), say = find("b", drop), result = find(".result"), size = n => n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)} KB` : `${(n / 1e6).toFixed(1)} MB`;
 let file, near, shown = [];
 // It starts to load when somebody gets close. If that fails, the picture tells.
