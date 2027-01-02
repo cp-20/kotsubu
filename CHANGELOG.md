@@ -34,13 +34,15 @@ These are medians of 12 photos on an Intel Core i9-10980XE.
 
 ### Smaller photos before an upload
 
-**`kotsubu/browser` converts pictures in a web page, also HEIC photos of iPhones,** and the page stays usable meanwhile. It works with Vite and webpack, and without a bundler. [How to set it up](docs/api.md#in-web-pages)
+**`kotsubu/browser` converts pictures in a web page, also HEIC photos of iPhones,** and the page stays usable meanwhile. It works with Vite and webpack, and without a bundler, in Chrome, Firefox and Safari 27. [How to set it up](docs/api.md#in-web-pages)
 
 ### Also new
 
+- **Our modules work in Safari 27, too.** It doesn't know relaxed SIMD, so `kotsubu/browser` puts other instructions in their place while it loads them.
+  The files are the same. They take longer than with relaxed SIMD: WebP files up to 8 %, AVIF files of photos with 1000 pixels 5 to 8 %, and those of screenshots, charts and drawings 15 to 19 %.
 - **All functions take a `Blob`,** such as a file of a form. Before, this needed `blob.stream()`.
 - `threads()` also works if Node.js runs with `--input-type`, and its threads don't load what `--import` names any more.
-- HEIC files with cells whose width isn't a multiple of 16 could have some wrong pixels at the edges of these cells. Photos of phones have cells with 512 pixels, and were always right.
+- HEIC files that mix cells with different settings could have a few wrong pixels where two cells meet. None of 330 public HEIC files has such a place.
 
 ## 0.18.0
 

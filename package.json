@@ -42,6 +42,7 @@
       "edge-light": "./dist/edge/worker.mjs",
       "workerd": "./dist/worker.mjs",
       "node": "./dist/node.mjs",
+      "browser": "./dist/browser.mjs",
       "default": "./dist/worker.mjs"
     },
     "./lite": {

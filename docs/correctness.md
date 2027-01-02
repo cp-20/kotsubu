@@ -247,6 +247,13 @@ operands. The code avoids these, and [a check](../native/test/relaxed.mjs) looks
 through the finished module for other such instructions. So we expect the same
 file on each computer. That isn't proven.
 
+Safari 27 doesn't know these instructions at all. There, [other ones](../src/engine/relaxed.mjs) take their place while
+a module is loaded. [A test](../test/relaxed.test.mjs) makes files of most formats with such modules, and they have to be the same.
+In Safari 27.2, we have also made 120 files from 12 pictures again and again, 2880 files on Macs with processors of Apple and of Intel, and none was different.
+
+Bun 1.3.14 doesn't know them either, but there we leave it at an error. Its compiler makes mistakes with other instructions: in our trial, 58 to 62
+of 140 files had other bytes, and some had wrong pixels. Bun 1.5.0 makes the same files as Node.js.
+
 ## Memory safety
 
 The model checker [CBMC](https://github.com/diffblue/cbmc) looks at the C code of

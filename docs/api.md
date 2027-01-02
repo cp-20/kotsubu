@@ -410,7 +410,10 @@ input.onchange = async () => {
 - **esbuild** doesn't copy files for threads. So copy `dist` to your website, for example as `/kotsubu`, import `/kotsubu/browser.mjs`, and call it with `--external:/kotsubu/*`.
 - It needs no special headers such as `Cross-Origin-Opener-Policy`. With a `Content-Security-Policy`, allow `'wasm-unsafe-eval'` in `script-src`. `worker-src` has to allow `'self'`, or `blob:` if Kotsubu comes from another
   address. If a page can't have threads, it does the work itself, and stands still meanwhile.
-- The browser has to know WebAssembly with relaxed SIMD.
+- It works in Chrome, Firefox and Safari 27. Safari doesn't know some instructions of our modules, so Kotsubu puts others in their place while it loads them. The files are the same. On our servers,
+  WebP files then took up to 8 % longer, AVIF files of photos 5 to 8 %, and those of screenshots, charts and drawings 15 to 19 %. Older versions of Safari can make files with wrong pixels, because their own compiler
+  makes mistakes.
+- With Vite and webpack, `import { convert } from "kotsubu"` gives the same functions in a web page.
 
 ## Choose the formats
 

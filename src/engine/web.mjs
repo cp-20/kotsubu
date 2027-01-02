@@ -1,6 +1,7 @@
 // What runs in a thread of a browser, or in the page if it can't have threads
 import all from "../parts/node/all.mjs";
 import { creating, loading } from "./codec.mjs";
+import { knows, withoutRelaxed } from "./relaxed.mjs";
 import { works } from "./works.mjs";
 
 // All names are written out, because bundlers look for exactly this.
@@ -16,6 +17,7 @@ const files = {
 const codec = loading(async name => {
     const answer = await fetch(files[name]);
     if (!answer.ok) throw new Error(`${answer.status} ${answer.url}`);
+    if (!knows()) return WebAssembly.compile(await withoutRelaxed(new Uint8Array(await answer.arrayBuffer())));
     // Only with this type, a browser compiles what has arrived while the rest is on its way.
     return answer.headers.get("content-type")?.startsWith("application/wasm") ? WebAssembly.compileStreaming(answer) : WebAssembly.compile(await answer.arrayBuffer());
 });
