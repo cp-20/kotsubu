@@ -1,5 +1,6 @@
 /* The same as avif-cell.c for HEIC files: a picture of them, or a cell of one. */
 #include "avif-cell.h"
+#include "avif-colors.h"
 #include "hevc/decoder.h"
 #include <stdlib.h>
 #include <string.h>
@@ -87,4 +88,60 @@ cell_close(Cell *c)
 	for (int i = 0; i < 3; i++)
 		free(c->memory[i]);
 	*c = (Cell) { 0 };
+}
+
+/* ---- Cells for other threads ---- */
+
+void
+average_rows(const Shown *s, int plane, int less, int end, uint8_t *to, int stride, int w)
+{
+	const int half_w = plane ? s->half_w : 0, half_h = plane ? s->half_h : 0;
+	const uint8_t *from = s->rows[plane];
+	for (int y = s->first; y < s->end && y < end; y += 1 << less, from += s->stride[plane] << (less - half_h), to += stride)
+		average_samples(from, s->stride[plane], s->bits, less - half_w, less - half_h, (int16_t *) to, w >> less);
+}
+
+uint32_t
+find_planes(WholeCell *c, int w, int h, int less)
+{
+	Shown *const s = &c->shown;
+	uint32_t at = sizeof(*c);
+	for (int i = 0; i < s->planes; i++) {
+		const int across = less ? less : i && s->half_w, down = less ? less : i && s->half_h;
+		s->rows[i] = (uint8_t *) c + at;
+		/* Averages are written for 8 samples at a time. */
+		s->stride[i] = less ? 2 * (((w >> less) + 7) & -8) : ((w + across) >> across) << (s->bits > 8);
+		at += s->stride[i] * ((h + down) >> down);
+	}
+	return at;
+}
+
+WholeCell *
+cell_whole(const uint8_t *data, uint32_t size, Choice choice, int w, int h, int rough, int less)
+{
+	Cell cell = { 0 };
+	WholeCell *c = NULL;
+	/* No sample needs more than 2 bytes. */
+	if ((int64_t) w * h <= MOST_CELL && !cell_open(&cell, data, size, choice, w, h, rough) && (c = malloc(sizeof(*c) + 6 * ((w >> less) + 8) * ((h >> less) + 1)))) {
+		c->shown = *cell.shown;
+		c->size = find_planes(c, w, h, less);
+	}
+	while (c && cell.shown->end < h) {
+		cell_next(&cell);
+		const Shown *const s = cell.shown;
+		for (int i = 0; i < s->planes; i++) {
+			const int down = less ? less : i && s->half_h, first = s->first >> down, stride = c->shown.stride[i];
+			uint8_t *const to = (uint8_t *) c->shown.rows[i] + first * stride;
+			if (less)
+				average_rows(s, i, less, h, to, stride, w);
+			for (int y = 0; !less && y < ((s->end + down) >> down) - first; y++)
+				memcpy(to + y * stride, s->rows[i] + y * s->stride[i], stride);
+		}
+	}
+	if (c) {
+		c->shown.first = 0;
+		c->shown.end = h;
+	}
+	cell_close(&cell);
+	return c;
 }

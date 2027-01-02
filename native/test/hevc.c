@@ -2,6 +2,7 @@
  * also damaged ones. hevc.bin has the streams, for many settings of the encoder and all kinds of samples. They show patterns. */
 #include <time.h>
 #include "check.h"
+#include "../avif-cell.h"
 #include "../avif-reader.h"
 #include "../hevc/decoder.h"
 #include "../hevc/parse.h"
@@ -593,13 +594,51 @@ make_file(const Kind *k)
 
 /* The pixels of a file, whose data ends where its memory does */
 static int
-read_file(AvifStill *still, const File *f, int bound)
+read_file(AvifStill *still, const File *f, int w, int h, int place)
 {
 	uint8_t *const data = memcpy(malloc(f->size ? f->size : 1), f->data, f->size);
-	*still = (AvifStill) { .bound_w = bound, .bound_h = bound, .kernel = KERNEL_LANCZOS };
+	*still = (AvifStill) { .bound_w = w, .bound_h = h, .kernel = KERNEL_LANCZOS, .place_x = place, .place_y = place };
 	const int status = read_avif(still, data, f->size);
 	free(data);
 	return status;
+}
+
+/* How many files others could decode */
+static int joined;
+
+/* The same picture, if every cell of it goes through a piece of memory, as between threads. Other files are fine, too. */
+static void
+check_joined(const File *f, int number, int status, const AvifStill *still, int w, int h, int place)
+{
+	uint8_t *const data = memcpy(malloc(f->size ? f->size : 1), f->data, f->size);
+	JoinedStill s = { .still = { .bound_w = w, .bound_h = h, .kernel = KERNEL_LANCZOS, .place_x = place, .place_y = place } };
+	int got = join_open(&s, data, f->size);
+	if (!got)
+		got = join_rows(&s, 0);
+	for (int row = s.row; got == 102; row++) {
+		if (row >= s.end)
+			fail("file %d: no row %d of cells", number, row);
+		for (int i = s.from; i < s.to && got == 102; i++) {
+			WholeCell *c = NULL, *copy = NULL;
+			const int bad = row < s.end ? join_cell(&s, row, i) : 422;
+			if (!bad)
+				c = cell_whole(s.data, s.size, (Choice) { s.sets, s.sets_size, NULL }, s.cell_w, s.cell_h, s.rough, s.less);
+			if (c)
+				copy = memcpy(malloc(c->size), c, c->size);
+			got = !c ? 422 : join_take(&s, i, copy, c->size) ? 422 : 102;
+			free(c);
+			free(copy);
+		}
+		if (got == 102)
+			got = join_rows(&s, 1);
+	}
+	const AvifStill *const a = &s.still;
+	joined += !got;
+	if (!got && (status || a->width != still->width || a->height != still->height || a->source_w != still->source_w || a->source_h != still->source_h ||
+		memcmp(a->pixels, still->pixels, (size_t) 4 * a->width * a->height) || memcmp(a->colors.numbers, still->colors.numbers, 2) || a->colors.size != still->colors.size))
+		fail("file %d: another picture from single cells, status %d", number, status);
+	join_close(&s);
+	free(data);
 }
 
 static Kind
@@ -642,7 +681,7 @@ check_grid(int round)
 	k.h *= k.down;
 	File all = make_file(&k);
 	AvifStill a, b;
-	const int first = read_file(&a, &one, 0), second = read_file(&b, &all, 0);
+	const int first = read_file(&a, &one, 0, 0, 0), second = read_file(&b, &all, 0, 0, 0);
 	if (first || second || a.width != w || a.height != h || b.width != k.w || b.height != k.h)
 		fail("grid %d of stream %d: %d and %d, %d x %d and %d x %d", round, round % count, first, second, a.width, a.height, b.width, b.height);
 	else
@@ -731,7 +770,9 @@ main(int argc, char **argv)
 		if (!good)
 			f.size = damage(f.data, f.size);
 		AvifStill still;
-		const int status = read_file(&still, &f, bound);
+		/* A part with the shape of the bounds, or all of it */
+		const int place = bound && some(2) ? 1 + some(65537) : 0, h = place ? 1 + some(360) : bound, status = read_file(&still, &f, bound, h, place);
+		check_joined(&f, i, status, &still, bound, h, place);
 		if (status && status != 409 && status != 413 && status != 415 && status != 422)
 			fail("file %d: status %d", i, status);
 		if (good) {
@@ -746,7 +787,7 @@ main(int argc, char **argv)
 		free(still.pixels);
 		free(f.data);
 	}
-	printf("%d streams. %d of %d damaged ones still have pictures, and %d of %d damaged files. %d of %d other files are read. The slowest one took %.0f ms.\n",
-		count, pictures, n, files, n - whole, read, whole, slowest);
+	printf("%d streams. %d of %d damaged ones still have pictures, and %d of %d damaged files. %d of %d other files are read. %d of all could come from several threads. The slowest one took %.0f ms.\n",
+		count, pictures, n, files, n - whole, read, whole, joined, slowest);
 	return finish();
 }

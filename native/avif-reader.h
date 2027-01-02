@@ -29,6 +29,32 @@ typedef struct {
 /* Returns 0, 409 for an animation or if its first frame needs others, 413, 415 for other files, or 422 for damaged ones. The caller has to free the pixels. */
 int read_avif(AvifStill *still, const uint8_t *data, uint32_t size);
 
+#ifdef HEIC
+/* A still picture whose cells other threads decode, see cell_whole() in avif-cell.h */
+typedef struct {
+	AvifStill still;
+	/* Somebody has to decode the cells from column `from` and row `row` on, before `to` and `end`, with this size, and in this way. */
+	int from, to, row, end, cell_w, cell_h, rough, less;
+	/* The data of a cell, and what describes it */
+	const uint8_t *data, *sets;
+	uint32_t size, sets_size;
+	uint8_t *copy;
+	struct Reader *reader;
+} JoinedStill;
+
+/* All of these return 0, or a status for which read_avif() should have a try: that one knows all files, and tells what is wrong. The file has to stay until
+ * join_close(), which is necessary in any case. */
+int join_open(JoinedStill *s, const uint8_t *data, uint32_t size);
+/* Finds the data of a cell. */
+int join_cell(JoinedStill *s, int row, int i);
+/* join_rows() makes the rows of the result that are possible, and returns 102 until all are done. Then the next row of cells has to come: join_take() for each of them,
+ * and join_rows() again, which gets whether they are `there`. */
+int join_rows(JoinedStill *s, int there);
+struct WholeCell;
+int join_take(JoinedStill *s, int i, struct WholeCell *c, uint32_t size);
+void join_close(JoinedStill *s);
+#endif
+
 /* An animation */
 typedef struct {
 	/* The number of repetitions is 0 for endless ones. */

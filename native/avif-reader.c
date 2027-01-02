@@ -26,6 +26,8 @@ enum {
 	/* What color_row() can write behind a row, in bytes */
 	PIXEL_SLACK = 32,
 #ifdef HEIC
+	/* A status: the next row of cells has to come first. */
+	WAITS = 102,
 	/* The pixels of several pictures on top of each other, which are in memory */
 	MOST_PILE = MOST_PIXELS,
 #endif
@@ -63,6 +65,8 @@ typedef struct {
 	int less;
 	/* The bytes of all cells so far. Many of them can have the same data. */
 	uint64_t taken;
+	/* Do other threads decode the cells? Then all of a row come at once. Are they there? */
+	int joined, there;
 #endif
 	PlaneRows windows[3];
 } Layer;
@@ -70,8 +74,11 @@ typedef struct {
 /* Only HEIC files have that. AVIF files could, but then their results would change. */
 #ifdef HEIC
 #define LESS(l) ((l)->less)
+/* The most rows that are new at once */
+#define NEW_ROWS(l) ((l)->joined ? (l)->picture.cell_h : MOST_NEW_ROWS)
 #else
 #define LESS(l) 0
+#define NEW_ROWS(l) MOST_NEW_ROWS
 #endif
 
 typedef struct Reader {
@@ -226,7 +233,13 @@ open_cell(Layer *l, const AvifFile *f, int i)
 static int
 open_cells(Layer *l, const AvifFile *f)
 {
-	for (int i = l->from; i < l->to; i++) {
+#ifdef HEIC
+	/* One of them tells what the samples of all are like. */
+	const int to = l->joined ? l->from + 1 : l->to;
+#else
+	const int to = l->to;
+#endif
+	for (int i = l->from; i < to; i++) {
 		const int status = open_cell(l, f, i);
 		if (status)
 			return status;
@@ -256,7 +269,7 @@ make_windows(Layer *l, int planes)
 		if (LESS(l)) {
 			/* None of them has to stay until the next ones come. */
 			w->stride = 2 * SLACK + 2 * (p->w >> LESS(l));
-			w->rows = (MOST_NEW_ROWS >> LESS(l)) + 1;
+			w->rows = (NEW_ROWS(l) >> LESS(l)) + 1;
 			w->memory = malloc((size_t) w->rows * w->stride);
 			if (!w->memory)
 				return 413;
@@ -264,7 +277,7 @@ make_windows(Layer *l, int planes)
 		}
 		w->stride = 2 * SLACK + l->bytes * (plane ? (p->w + s->half_w) >> s->half_w : p->w);
 		/* The row above can still be necessary for colors. Rows move up less often if there is room for some more. */
-		w->rows = ((4 + 2 * MOST_NEW_ROWS) >> (plane ? s->half_h : 0)) + 1;
+		w->rows = ((4 + MOST_NEW_ROWS + NEW_ROWS(l)) >> (plane ? s->half_h : 0)) + 1;
 		w->memory = malloc((size_t) w->rows * w->stride);
 		if (!w->memory)
 			return 413;
@@ -302,13 +315,14 @@ make_room(Layer *l, int first)
 	for (int plane = 0; plane < l->planes; plane++) {
 		PlaneRows *const w = l->windows + plane;
 		const int less = LESS(l) ? LESS(l) : plane ? l->about.half_h : 0, from = first >> less, end = w->first + w->rows;
-		if ((l->ready + MOST_NEW_ROWS + (1 << less) - 1) >> less <= end || from <= w->first)
+		if ((l->ready + NEW_ROWS(l) + (1 << less) - 1) >> less <= end || from <= w->first)
 			continue;
 		memmove(w->memory, w->memory + (from - w->first) * w->stride, (size_t) (end - from) * w->stride);
 		w->first = from;
 	}
 }
 
+#ifdef HEIC
 /* Put the averages of the new rows of a cell next to those of the others. */
 static void
 take_less(Layer *l, int i)
@@ -316,14 +330,23 @@ take_less(Layer *l, int i)
 	const AvifPicture *const p = &l->picture;
 	const Shown *const s = l->cells[i].shown;
 	const int less = LESS(l), top = l->row * p->cell_h, left = i * p->cell_w, w = p->cell_w < p->w - left ? p->cell_w : p->w - left;
-	for (int plane = 0; plane < l->planes; plane++) {
-		const int half_w = plane ? s->half_w : 0, half_h = plane ? s->half_h : 0;
-		const uint8_t *from = s->rows[plane];
-		for (int y = s->first; y < s->end && top + y < p->h; y += 1 << less, from += s->stride[plane] << (less - half_h))
-			average_samples(from, s->stride[plane], s->bits, less - half_w, less - half_h,
-				(int16_t *) window_row(l, plane, (top + y) >> less) + (left >> less), w >> less);
-	}
+	for (int plane = 0; plane < l->planes; plane++)
+		average_rows(s, plane, less, p->h - top, window_row(l, plane, (top + s->first) >> less) + 2 * (left >> less), l->windows[plane].stride, w);
 }
+
+/* The same for averages from another thread */
+static void
+take_averages(Layer *l, int i)
+{
+	const AvifPicture *const p = &l->picture;
+	const Shown *const s = l->cells[i].shown;
+	const int less = LESS(l), top = l->row * p->cell_h, left = i * p->cell_w, w = p->cell_w < p->w - left ? p->cell_w : p->w - left;
+	for (int plane = 0; plane < l->planes; plane++)
+		for (int y = 0; y < p->cell_h && top + y < p->h; y += 1 << less)
+			memcpy(window_row(l, plane, (top + y) >> less) + 2 * (left >> less), s->rows[plane] + (y >> less) * s->stride[plane], 2 * (w >> less));
+}
+
+#endif
 
 /* Copy the new rows of a cell next to those of the others. */
 static void
@@ -355,6 +378,19 @@ static int
 next_rows(Layer *l, const AvifFile *f, int first)
 {
 	const AvifPicture *const p = &l->picture;
+#ifdef HEIC
+	if (l->joined) {
+		if (!l->there) {
+			make_room(l, first);
+			return WAITS;
+		}
+		l->there = 0;
+		l->ready = ++l->row * p->cell_h;
+		if (l->ready > p->h)
+			l->ready = p->h;
+		return 0;
+	}
+#endif
 	if (l->ready == (l->row + 1) * p->cell_h) {
 		close_cells(l);
 		l->row++;
@@ -371,9 +407,11 @@ next_rows(Layer *l, const AvifFile *f, int first)
 			const int status = cell_next(l->cells + i);
 			if (status)
 				return status;
-			if (LESS(l))
+#ifdef HEIC
+			if (l->less)
 				take_less(l, i);
 			else
+#endif
 				take_rows(l, i);
 		}
 		if (top + s->end < ready)
@@ -879,6 +917,110 @@ read_avif(AvifStill *still, const uint8_t *data, uint32_t size)
 	}
 	return status;
 }
+
+#ifdef HEIC
+/* ---- Cells from other threads ---- */
+
+/* The rows of cells that the result needs end before this one. */
+static int
+last_row(const Reader *r)
+{
+	const AvifPicture *const p = &r->colors.picture;
+	/* Colors can be between two rows. */
+	const int end = rect_empty(r->whole) ? p->h : r->file.y + r->file.h + 1, rows = (end + p->cell_h - 1) / p->cell_h;
+	return rows < p->down ? rows : p->down;
+}
+
+int
+join_open(JoinedStill *s, const uint8_t *data, uint32_t size)
+{
+	Reader *const r = s->reader = calloc(1, sizeof(Reader));
+	if (!r)
+		return 413;
+	Layer *const l = &r->colors;
+	const AvifPicture *const p = &l->picture;
+	int status = open_file(r, data, size);
+	if (status)
+		return status;
+	if (avif_is_pile(p) || (int64_t) p->cell_w * p->cell_h > MOST_CELL)
+		return 415;
+	choose_size(r, &s->still);
+	l->joined = 1;
+	status = open_layers(r);
+	close_cells(l);
+	l->taken = 0;
+	if (!status && r->translucent)
+		status = 415;
+	if (!status)
+		status = find_meaning(r);
+	if (!status)
+		status = start_still(r, &s->still);
+	if (!status)
+		status = make_ring(r);
+	if (!status)
+		tell_meaning(&s->still.colors, &r->file, &l->about);
+	s->from = l->from;
+	s->to = l->to;
+	s->row = l->row;
+	s->end = last_row(r);
+	s->cell_w = p->cell_w;
+	s->cell_h = p->cell_h;
+	s->rough = l->rough;
+	s->less = l->less;
+	return status;
+}
+
+int
+join_cell(JoinedStill *s, int row, int i)
+{
+	Reader *const r = s->reader;
+	Layer *const l = &r->colors;
+	const AvifItem *const item = avif_cell(&r->file, &l->picture, row * l->picture.across + i);
+	free(s->copy);
+	s->copy = NULL;
+	const int status = item ? avif_data(&r->file, item, &s->data, &s->size, &s->copy) : 422;
+	if (status)
+		return status;
+	l->taken += s->size;
+	s->size = layers_size(item, s->size);
+	s->sets = item->config.data + item->config.at;
+	s->sets_size = item->config.end - item->config.at;
+	return l->taken > (1 << 20) + 4 * (uint64_t) r->file.size ? 413 : 0;
+}
+
+int
+join_take(JoinedStill *s, int i, WholeCell *c, uint32_t size)
+{
+	Layer *const l = &s->reader->colors;
+	if (size < sizeof(*c) || !same_kind(&l->about, &c->shown) || find_planes(c, l->picture.cell_w, l->picture.cell_h, l->less) > size)
+		return 422;
+	l->cells[i].shown = &c->shown;
+	if (l->less)
+		take_averages(l, i);
+	else
+		take_rows(l, i);
+	l->cells[i].shown = NULL;
+	return 0;
+}
+
+int
+join_rows(JoinedStill *s, int there)
+{
+	s->reader->colors.there = there;
+	return read_rows(s->reader, s->still.pixels);
+}
+
+void
+join_close(JoinedStill *s)
+{
+	if (s->reader)
+		close_reader(s->reader);
+	free(s->reader);
+	free(s->copy);
+	free(s->still.pixels);
+	*s = (JoinedStill) { 0 };
+}
+#endif
 
 #ifndef HEIC
 /* ---- Animations ---- */

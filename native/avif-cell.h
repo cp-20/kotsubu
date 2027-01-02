@@ -23,6 +23,21 @@ typedef struct {
 	/* Another open cell, which is probably of the same kind, or NULL */
 	const Cell *like;
 } Choice;
+
+/* Write averages of the new rows before `end`, one row after the other. 1 << less rows and columns become one sample with 14 bits, in all planes. */
+void average_rows(const Shown *s, int plane, int less, int end, uint8_t *to, int stride, int w);
+
+/* All of a cell in one piece, so that another thread can have it: this, and then the samples of its planes, or averages of them if `less` isn't 0 */
+typedef struct WholeCell {
+	uint32_t size;
+	Shown shown;
+} WholeCell;
+/* A cell has at most this many pixels then. */
+enum { MOST_CELL = 1 << 22 };
+/* Returns NULL if it can't be decoded, or if there isn't enough memory. */
+WholeCell *cell_whole(const uint8_t *data, uint32_t size, Choice choice, int w, int h, int rough, int less);
+/* Says where the planes are in this copy of it, and how long it has to be for a cell of this size. */
+uint32_t find_planes(WholeCell *c, int w, int h, int less);
 #else
 typedef struct {
 	/* One of these has the frame. The first one is only for the usual still pictures, and never has all of it in memory. */
