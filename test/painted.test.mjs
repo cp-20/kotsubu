@@ -8,7 +8,7 @@ import { gifOf, random, randomGif } from "./screens.mjs";
 
 watch();
 const { convert: convertGiven, warmUp } = await import("kotsubu"), { wide } = await import("../native/test/wide.mjs"), convert = wide(convertGiven);
-await warmUp({ format: "auto" });
+await warmUp({ format: "avif" });
 
 const W = 120, H = 88, some = random(1);
 const noise = Array.from({ length: W * H }, () => some(256)), clamp = v => Math.max(0, Math.min(255, Math.round(v)));

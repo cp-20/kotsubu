@@ -58,11 +58,11 @@ const wasteful = await noise(200, 150, 60), larger = await noise(540, 420, 60), 
 const packed = [wasteful, larger, await noise(340, 260, 60), ...[70_000, 70_001, 90_000, 90_001].map(size => filled(larger, size))].map(file => [`a JPEG file with ${file.length} bytes and simple codes`, file]);
 const efforts = ["balanced", "fast", "small"].map(effort => ({ effort })), exactly = { lossless: true };
 
-// What a header lets through, and what becomes of pictures of each kind
+// What a header lets through, and what becomes of pictures of each kind. A request without one has null, and "" in Go.
 const headers = [
-    undefined, "*/*", "image/webp", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", " Image/WebP ; Q = 0.1 , */*", "image/webp;q=0", "image/webp;q=0.00", "image/webp;q=0.01", "image/webp;q=0,image/webp", "image/webp;a=b;q=0",
+    null, "*/*", "image/webp", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", " Image/WebP ; Q = 0.1 , */*", "image/webp;q=0", "image/webp;q=0.00", "image/webp;q=0.01", "image/webp;q=0,image/webp", "image/webp;a=b;q=0",
     "image/jpeg;q=0", "image/png;q=0", "image/png;q=0,image/jpeg;q=0", "image/png;q=0,image/jpeg;q=0,image/webp", "image/jpeg;q=0,image/svg+xml;q=0", "image/webp,image/jpeg;q=0,image/svg+xml;q=0", "image/*;q=0,*/*;q=0", "image", ",;,",
-].map(accept => ({ format: "auto", ...accept !== undefined && { accept } }));
+].map(accept => ({ accept }));
 const movie = await sharp(Buffer.concat([1, 2, 3].map(i => Buffer.alloc(40 * 30 * 3, 70 * i))), { raw: { width: 40, height: 90, channels: 3, pageHeight: 30 } }).gif().toBuffer();
 const kinds = [["a photo", wasteful], ["a large photo", filled(wasteful, 70_001)], ["a small file", sized[3][1]], ["an animation", movie], ["a drawing", drawings[0][1]], ["a drawing that is shorter than its pixels", text(`<svg ${space} width="900" height="700"><circle cx="400" cy="300" r="290" ${red}/><path d="M0 0L900 650" stroke="#0000ff"/></svg>`)], ["a drawing with a script", text(`${open}><script>noop()</script>${again}</svg>`)], ["a file that is too large", large.at(-1)[1]]];
 
@@ -96,17 +96,17 @@ export const rules = [
     // How long it may take
     ...packed.flatMap(([name, file]) => [0.1, 5, 7.35, 9.96, 10, 12.4, 12.5, 50, Infinity].flatMap(cpuMs => [{ ...worst, cpuMs }, { ...exactly, cpuMs }, { ...worst, effort: "small", cpuMs }].map(options => [name, file, "optimize", options]))),
     ...stills.flatMap(([name, file]) => [0.1, 1, 3, 5, 7.5, 15, 20, 50, Infinity].flatMap(cpuMs => [{}, { effort: "small" }, { lossless: true }].map(more => [name, file, "convert", { accept: "image/avif,image/webp", cpuMs, ...more }]))),
-    ...stills.slice(0, 4).flatMap(([name, file]) => [[40, 2], [33, 1.5], [5000, 2], [3000, 2.5], [undefined, 3], [20, 0.5]].flatMap(([width, dpr]) => [{}, { quality: 60 }, { format: "avif" }, { format: "auto", accept: "image/avif,image/webp" }].map(more => [name, file, "convert", { ...more, width, dpr }]))),
+    ...stills.slice(0, 4).flatMap(([name, file]) => [[40, 2], [33, 1.5], [5000, 2], [3000, 2.5], [undefined, 3], [20, 0.5]].flatMap(([width, dpr]) => [{}, { quality: 60 }, { format: "avif" }, { accept: "image/avif,image/webp" }].map(more => [name, file, "convert", { ...more, width, dpr }]))),
     ...[1e-5, 1e12].map(cpuMs => ["unusual times", wasteful, "convert", { width: 40, cpuMs }]),
     // How much smaller a new file has to be
     ...Array.from({ length: 20 }, (_, i) => ["a JPEG file with a long comment", filled(wasteful, 20_000), "optimize", { format: "jpeg", quality: 5 * i + 5, effort: "small" }]),
     [packed[0][0], wasteful.subarray(0, 9000), "optimize", exactly], [packed[0][0], Buffer.concat([more, wasteful]), "optimize", exactly],
     ...kinds.flatMap(([name, file]) => headers.flatMap(header => [[name, file, "optimize", header], ...name.includes("too large") ? [] : [[name, file, "convert", { ...header, quality: 80, width: 30 }], [name, file, "optimize", { ...header, quality: "auto" }], [name, file, "optimize", { ...header, ...exactly }], [name, file, "convert", { ...header, quality: 100 }]]])),
-    ...["image/png;q=0", "*/*", "image/webp", "image/avif"].flatMap(accept => Array.from({ length: 100 }, (_, i) => ["each quality", wasteful, "convert", { format: "auto", accept, quality: i + 1, width: 40 }])),
+    ...["image/png;q=0", "*/*", "image/webp", "image/avif"].flatMap(accept => Array.from({ length: 100 }, (_, i) => ["each quality", wasteful, "convert", { accept, quality: i + 1, width: 40 }])),
     ...["webp", "png", "jpeg", "baseline-jpeg", "avif", "svg"].flatMap(format => ["convert", "optimize"].flatMap(operation => [["a photo", wasteful], ["a drawing", drawings[0][1]], ["an animation", movie]].map(([name, file]) => [name, file, operation, { format, quality: "auto" }]))),
-    // With only the header, the format is "auto".
-    ...headers.filter(o => o.accept !== undefined).flatMap(({ accept }) => [["a photo", wasteful], ["an animation", movie]].flatMap(([name, file]) => [[name, file, "convert", { accept }], [name, file, "optimize", { accept, width: 50 }]])),
-    ["options that don't fit", wasteful, "convert", { format: "webp", accept: "image/webp" }], ["options that don't fit", wasteful, "metadata", { accept: "image/webp" }], ["options that don't fit", wasteful, "metadata", { format: "auto" }], ["options that don't fit", wasteful, "metadata", { quality: "auto" }], ["options that don't fit", wasteful, "convert", { format: "simple" }],
+    // Only the header
+    ...headers.flatMap(({ accept }) => [["a photo", wasteful], ["an animation", movie]].flatMap(([name, file]) => [[name, file, "convert", { accept }], [name, file, "optimize", { accept, width: 50 }]])),
+    ["options that don't fit", wasteful, "convert", { format: "webp", accept: "image/webp" }], ["options that don't fit", wasteful, "metadata", { accept: "image/webp" }], ["options that don't fit", wasteful, "metadata", { format: "webp" }], ["options that don't fit", wasteful, "convert", { format: "auto" }], ["options that don't fit", wasteful, "optimize", { format: "auto", accept: "image/webp" }], ["options that don't fit", wasteful, "metadata", { quality: "auto" }], ["options that don't fit", wasteful, "convert", { format: "simple" }],
     ...[...heads, ...brands, ...jpegs, ...pngs].flatMap(([name, file]) => [[name, file, "metadata", {}], [name, file, "optimize", { format: "svg" }]]),
     ...drawings.flatMap(([name, file]) => [[name, file, "optimize", { format: "svg" }], [name, file, "optimize", { format: "png", quality: 90 }], [name, file, "convert", {}], [name, file, "convert", { quality: 100, width: 90 }], [name, file, "metadata", {}]]),
     ...sized.flatMap(([name, file]) => ["webp", "png", "jpeg"].flatMap(format => [[name, file, "optimize", { format }], [name, file, "optimize", { format, width: 3 }], ...[{}, { width: 1 }, { height: 1 }, { width: 41, height: 7 }, { width: 8192, height: 13 }].map(bounds => [name, file, "metadata", bounds])])),
@@ -114,7 +114,7 @@ export const rules = [
     ...["convert", "optimize"].flatMap(operation => ["webp", "png", "jpeg", "baseline-jpeg", "avif", "svg"].flatMap(format => ["auto", true, false].map(lossless => [`lossless ${lossless} as ${format}`, sized[3][1], operation, { format, lossless }]))),
     // Planes with both kinds of colors, pixels, transparent ones, a color profile, and pictures for which WebP is shorter than AVIF
     ...stills.flatMap(([name, file]) => [{ format: "avif" }, { format: "avif", quality: 100 }, { format: "avif", quality: 30, colors: "fine", effort: "small" }, { format: "avif", quality: 95, colors: "simple", effort: "fast" }, { format: "avif", quality: "auto", width: 111 },
-        ...[80, "auto"].flatMap(quality => [{}, { effort: "small" }, { height: 90 }].map(more => ({ format: "auto", accept: "image/avif,image/webp", quality, ...more })))].map(options => [name, file, "convert", options])),
+        ...[80, "auto"].flatMap(quality => [{}, { effort: "small" }, { height: 90 }].map(more => ({ accept: "image/avif,image/webp", quality, ...more })))].map(options => [name, file, "convert", options])),
     // A part of each kind, one with the shape of the whole, and one where the screen counts as less dense
     ...[...kinds, ...drawings.slice(0, 3), ...stills.slice(0, 3), ...moving.slice(0, 6)].flatMap(([name, file]) => [{ width: 30, height: 30 }, { width: 30, height: 20, position: { x: 0.2, y: 0.9 } }, { width: 8192, height: 16, dpr: 2 }, { width: 40, height: 30 }, { width: 7, height: 90, dpr: 1.5, position: { x: 1 } }].flatMap((options, i) =>
         ["convert", "optimize", "metadata"].map(operation => [name + ", a part", file, operation, { ...options, fit: "cover", ...operation !== "metadata" && i % 2 && { accept: "image/avif,image/webp" } }]))),

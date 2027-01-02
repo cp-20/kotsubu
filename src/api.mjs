@@ -25,7 +25,7 @@ export function options(input = {}, operation, usual) {
         if (operation === "metadata" ? !size : operation === "placeholder" ? !size && key !== "frame" : operation === "warmUp" ? key !== "format" : !known)
             invalid("Unknown option: " + String(key));
     }
-    const { width, height, dpr = 1, fit = "inside", position, frame, accept, format = accept === undefined ? usual : "auto", quality = "auto", lossless } = input;
+    const { width, height, dpr = 1, fit = "inside", position, frame, accept, format = usual, quality = "auto", lossless } = input;
     for (const n of [width, height]) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
@@ -52,18 +52,20 @@ export function options(input = {}, operation, usual) {
         invalid('Quality must be an integer from 1 to 100, or "auto".');
     if (frame !== undefined && !(Number.isSafeInteger(frame) && frame >= 0))
         invalid("The option frame must be an integer from 0.");
-    const automatic = format === "auto";
-    if (accept !== undefined && !automatic)
-        invalid('With the option accept, the format can only be "auto".');
+    if (format === "auto")
+        invalid('There is no format "auto". Use the option accept without a format: the Accept header of a request, or a list of formats.');
+    const automatic = accept !== undefined;
+    if (automatic && input.format !== undefined)
+        invalid("Use either format or accept: with accept, Kotsubu picks the format.");
     if (!automatic && !outputs.includes(format) && !(operation === "optimize" && format === "svg"))
         invalid("Unsupported output format.");
     const choice = asked(input), ways = chosen(choice);
     if (ways < 0) invalid("Unknown choices for the C functions.");
     if (!automatic && !fits(format, choice.lossless))
         invalid(`The option lossless makes no sense for ${format}. It's for WebP and PNG files.`);
-    // With format "auto", the quality is about a WebP file, see pick.mjs.
+    // With accept, the quality is about a WebP file, see pick.mjs.
     // Errors are harder to see on a dense screen, so a picture needs less quality there.
-    const all = { width: across, height: down, ...covers && { place: [x, y].map(n => Math.round(65536 * n)) }, ...auto && dense > 1 && { dense }, ...frame !== undefined && { frame }, format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
+    const all = { width: across, height: down, ...covers && { place: [x, y].map(n => Math.round(65536 * n)) }, ...auto && dense > 1 && { dense }, ...frame !== undefined && { frame }, format: automatic ? "auto" : format, quality: auto ? enough[automatic ? "webp" : format] ?? 90 : quality, ways: auto ? ways | look : ways };
     return automatic ? { ...all, lossless, formats: accepted(accept) } : all;
 }
 
@@ -131,7 +133,7 @@ export function createAPI(factories, { reads, writes, steps } = {}) {
     const start = (input, options, operation, draws) => input instanceof Source ? run(input, options, operation, draws) : counted(() => run(input, options, operation, draws)), convert = (input, options) => start(input, options, "convert");
     async function prepare(settings) {
         const { format } = options(settings, "warmUp", usual);
-        if (format !== "auto" && format !== usual && !writes.has(format)) throw missing("This output", "kotsubu/write/" + format.replace("baseline-", ""));
+        if (format !== usual && !writes.has(format)) throw missing("This output", "kotsubu/write/" + format.replace("baseline-", ""));
         await warmUp(convert, { reads, writes, usual, format });
     }
     behind.set(convert, start);

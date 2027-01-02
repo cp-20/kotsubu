@@ -145,7 +145,7 @@ export async function warmUp(convert, { reads, writes, usual, format: wanted }) 
     await make(await make(large, 90, "png"), 60, "png");
     await make(await make(large, 90, "webp", 100), 48);
     // Only on request, because this takes 6 ms more: photos as AVIF, with a module of its own. If AVIF is the usual format, all of the above did that.
-    if ((wanted === "avif" || wanted === "auto") && usual !== "avif") for (let i = 0; i < 3; i++) await make(large, 180, "avif");
+    if (wanted === "avif" && usual !== "avif") for (let i = 0; i < 3; i++) await make(large, 180, "avif");
     // Nearly every Worker reads the URL of its request. The first use of this class
     // takes 0.2 ms, which belongs to the start and not to that request.
     new URL("http://a/b").pathname;

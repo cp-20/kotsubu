@@ -160,9 +160,9 @@ test("warmUp can convert its pictures in both entries and does not change other 
     assert.deepEqual(await run(), before);
     const [during] = await Promise.all([run(), warmUp(), lite.warmUp()]);
     assert.deepEqual(during, before);
-    await Promise.all([warmUp({ format: "auto" }), warmUp({ format: "avif" }), warmUp({}), lite.warmUp({ format: "auto" }), lite.warmUp({ format: "png" })]);
+    await Promise.all([warmUp({ format: "avif" }), warmUp({}), lite.warmUp({ format: "png" })]);
     assert.deepEqual(await run(), before);
-    for (const options of [null, 3, "auto", { format: "bmp" }, { format: "svg" }, { width: 9 }, { quality: 80 }, { accept: ["avif"] }])
+    for (const options of [null, 3, "auto", { format: "bmp" }, { format: "svg" }, { format: "auto" }, { width: 9 }, { quality: 80 }, { accept: ["avif"] }])
         await throwsCode(() => warmUp(options), "INVALID_OPTIONS");
     await throwsCode(() => lite.warmUp({ format: "avif" }), "UNSUPPORTED_FORMAT");
 });

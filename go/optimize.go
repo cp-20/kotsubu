@@ -44,7 +44,7 @@ func (e *Engine) attempt(ctx context.Context, file []byte, kind Format, s settin
 // write makes an AVIF file of pixels, or a lossless WebP file if that is better. The second result tells whether the first one needed too much memory.
 func (e *Engine) write(ctx context.Context, raw result, s settings) (result, bool, error) {
 	quality := s.quality
-	if s.format == AutoFormat {
+	if s.format == either {
 		quality = s.qualityFor(AVIF)
 	}
 	out, refused, err := e.do(ctx, &e.avif, func(ctx context.Context, m *instance) (result, error) { return m.still(ctx, raw, quality, s) })
@@ -53,7 +53,7 @@ func (e *Engine) write(ctx context.Context, raw result, s settings) (result, boo
 	}
 	// A drawing keeps these, whatever becomes of its pixels.
 	out.vector, out.safe = raw.vector, raw.safe
-	if s.format != AutoFormat || raw.raw.most == 0 || len(out.data) <= int(raw.raw.most) {
+	if s.format != either || raw.raw.most == 0 || len(out.data) <= int(raw.raw.most) {
 		return out, refused, nil
 	}
 	webp, _, err := e.do(ctx, &e.raster, func(ctx context.Context, m *instance) (result, error) { return m.shorter(ctx, raw, s, len(out.data)) })
@@ -133,7 +133,7 @@ func fit(width, height, mostWidth, mostHeight int) (int, int) {
 	return max(1, int(w*y/h)), mostHeight
 }
 
-// converted converts a file. With AutoFormat, an animation can get another format than a still picture.
+// converted converts a file. With Accept, an animation can get another format than a still picture.
 func (e *Engine) converted(ctx context.Context, file []byte, kind Format, s settings, needed int) (result, error) {
 	out, err := e.attempt(ctx, file, kind, s, needed)
 	if err != nil || out.status != statusConversion || s.moving == nil && s.format != AVIF {

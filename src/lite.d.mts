@@ -2,7 +2,7 @@ import type * as Full from "./index.mjs";
 
 export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
 export type { FetchOptions, Job, KotsubuOptions, Original, Provider, Result, Results } from "./index.mjs";
-export type { Accept, AutoFormat, AutoOptions, ContentType, Dimensions, ErrorCode, ImageInput, Placeholder, PlaceholderOptions, ResizeOptions } from "./index.mjs";
+export type { Accept, AutoFormat, AcceptOptions, ContentType, Dimensions, ErrorCode, ImageInput, Placeholder, PlaceholderOptions, ResizeOptions } from "./index.mjs";
 export type ImageFormat = Exclude<Full.ImageFormat, "avif">;
 export type OutputFormat = Exclude<Full.OutputFormat, "avif">;
 export type ConvertOptions<F extends OutputFormat = OutputFormat> = Full.ConvertOptions<F>;
@@ -22,7 +22,7 @@ export type OptimizedImage = EncodedImage | OriginalImage | RepackedImage | Comp
 
 /** Encode as the smallest of the accepted formats. There is no AVIF here. */
 export function convert<const A extends Full.Accept = undefined>(
-    input: Full.ImageInput, options: Full.AutoOptions<A>
+    input: Full.ImageInput, options: Full.AcceptOptions<A>
 ): Promise<EncodedImage<Full.AcceptedFormat<A, OutputFormat>>>;
 /** Encode the requested format even when it increases the file size. */
 export function convert<F extends OutputFormat>(
@@ -33,7 +33,7 @@ export function convert(
 ): Promise<EncodedImage<"webp">>;
 export function convert(input: Full.ImageInput, options?: ConvertOptions): Promise<EncodedImage>;
 /** Keep the smallest acceptable file. An SVG that needs cleaning can grow. */
-export function optimize(input: Full.ImageInput, options?: OptimizeOptions | Full.AutoOptions): Promise<OptimizedImage>;
+export function optimize(input: Full.ImageInput, options?: OptimizeOptions | Full.AcceptOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This can require a full decode and encode. */
 export function metadata(input: Full.ImageInput, options?: Full.ResizeOptions): Promise<ImageMetadata>;
 /** What a page can show until the picture is there: a tiny blurred picture that fits into the HTML, and the average color. */

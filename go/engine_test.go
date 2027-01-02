@@ -106,6 +106,8 @@ func TestErrors(t *testing.T) {
 		"HEIC":               {heic, nil, ErrUnsupportedFormat},
 		"negative width":     {picture, &Options{Width: -1}, ErrInvalidOptions},
 		"Accept for WebP":    {picture, &Options{Format: WebP, Accept: "image/webp"}, ErrInvalidOptions},
+		"auto":               {picture, &Options{Format: "auto"}, ErrInvalidOptions},
+		"auto and Accept":    {picture, &Options{Format: "auto", Accept: "image/webp"}, ErrInvalidOptions},
 		"large height":       {picture, &Options{Height: 8193}, ErrInvalidOptions},
 		"quality":            {picture, &Options{Quality: 101}, ErrInvalidOptions},
 		"output":             {picture, &Options{Format: "gif"}, ErrInvalidOptions},
@@ -298,7 +300,7 @@ func TestAVIF(t *testing.T) {
 		all.Add(1)
 		go func() {
 			defer all.Done()
-			out, err := e.Convert(context.Background(), src, &Options{Width: 150, Format: AutoFormat, Accept: "image/avif", Quality: AutoQuality})
+			out, err := e.Convert(context.Background(), src, &Options{Width: 150, Accept: "image/avif", Quality: AutoQuality})
 			if err != nil {
 				t.Error(err)
 				return
@@ -343,7 +345,7 @@ func TestAVIFAnimations(t *testing.T) {
 					}
 					return
 				}
-				out, err := e.Convert(context.Background(), src, &Options{Width: 120, Format: AutoFormat, Accept: "image/avif,image/webp", Quality: AutoQuality})
+				out, err := e.Convert(context.Background(), src, &Options{Width: 120, Accept: "image/avif,image/webp", Quality: AutoQuality})
 				if err != nil {
 					t.Error(err)
 					return

@@ -1,4 +1,4 @@
-// format: "auto", which picks the smallest format that somebody can show
+// The option accept, with which Kotsubu picks the smallest format that somebody can show
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
@@ -61,19 +61,18 @@ test("a header names AVIF and WebP, and refuses the common formats", () => {
     assert.deepEqual(accepted(accepted(chrome)), accepted(chrome));
 });
 
-test("accept is only for auto, and both are checked", async () => {
+test("there is either a format or accept, and both are checked", async () => {
     const file = await picture("shape", 40, 30);
-    for (const options of [{ format: "webp", accept: chrome }, { format: "webp", accept: null }, { accept: ["jpg"] }, { format: "auto", accept: ["jpg"] }, { format: "auto", accept: 1 }, { format: "auto", quality: 0 }])
+    for (const options of [{ format: "webp", accept: chrome }, { format: "webp", accept: null }, { accept: ["jpg"] }, { accept: 1 }, { accept: null, quality: 0 }, { format: "auto" }, { format: "auto", accept: chrome }, { format: "auto", accept: null }])
         for (const call of [convert, optimize]) await assert.rejects(call(file, options), code("INVALID_OPTIONS"));
     await assert.rejects(full.metadata(file, { accept: chrome }), code("INVALID_OPTIONS"));
+    for (const more of [{}, { accept: chrome }]) await assert.rejects(convert(file, { format: "auto", ...more }), /Use the option accept without a format/);
+    await assert.rejects(convert(file, { format: "webp", accept: chrome }), /either format or accept/);
 });
 
-test("with accept, nobody has to ask for the format auto", async () => {
+test("a request without the header Accept gets what everybody gets who says nothing", async () => {
     for (const kind of ["photo", "drawing", "shape"]) {
         const file = await picture(kind, 300, 200);
-        for (const accept of [chrome, oldSafari, "*/*", ["avif"], ["jpeg", "png"]]) for (const call of [convert, optimize])
-            assert.deepEqual(await call(file, { accept }), await call(file, { format: "auto", quality: "auto", accept }), `${kind} for ${accept}`);
-        // A request without this header gets what everybody gets who says nothing.
         for (const accept of [undefined, null]) assert.deepEqual(await convert(file, { accept }), await convert(file), kind);
     }
     assert.deepEqual(await convert(movie(), { accept: null }), await convert(movie()));
@@ -86,7 +85,7 @@ test("each result has a format that was accepted, looks like its source, and is 
         const options = { quality: 40 + random(59), ...(i % 3 ? {} : { width: 1 + random(w) }), effort: ["balanced", "fast", "small"][random(3)] }, label = `${i} ${kind} ${w} × ${h} ${JSON.stringify(options)}`;
         const source = await convert(file, { ...options, format: "png" }), lossy = await convert(file, { ...options, format: "webp", lossless: false });
         for (const [accept, allowed] of [[chrome, ["avif", "webp"]], [oldSafari, ["webp"]], ["*/*", ["png", "jpeg"]], [["avif"], ["avif"]], [["jpeg"], ["jpeg"]]]) {
-            const result = await convert(file, { ...options, format: "auto", accept });
+            const result = await convert(file, { ...options, accept });
             assert(allowed.includes(result.format), `${label}: ${result.format} for ${accept}`);
             assert.equal(result.contentType, "image/" + result.format);
             assert.equal((await sharp(result.data).metadata()).format, result.format === "avif" ? "heif" : result.format, label);
@@ -102,7 +101,7 @@ test("each result has a format that was accepted, looks like its source, and is 
         // The same look takes AVIF more bytes for pure noise, which no real picture has.
         if (kind === "noise") continue;
         bytes.webp += (await convert(file, { ...options, format: "webp" })).data.length;
-        bytes.avif += (await convert(file, { ...options, format: "auto", accept: ["avif"] })).data.length;
+        bytes.avif += (await convert(file, { ...options, accept: ["avif"] })).data.length;
     }
     assert(formats.avif >= 10 && formats.webp >= 10, JSON.stringify(formats));
     assert(bytes.auto < 1.05 * Math.min(bytes.webp, bytes.avif), JSON.stringify(bytes));
@@ -152,11 +151,11 @@ test("exact pixels stay exact in the smallest format that can keep them", async 
     for (const kind of Object.keys(kinds)) {
         const file = await picture(kind, 90 + random(100), 90 + random(100));
         for (const options of [{ quality: 100 }, { lossless: true, quality: 50 }]) for (const [accept, format] of [[chrome, "webp"], ["*/*", "png"], [["avif", "jpeg"], "avif"]]) {
-            const result = await convert(file, { ...options, format: "auto", accept });
+            const result = await convert(file, { ...options, accept });
             assert.equal(result.format, format);
             assert((await apart(file, result.data)).same, `${kind} as ${format}`);
         }
-        await assert.rejects(convert(file, { format: "auto", accept: ["jpeg"], lossless: true }), code("INVALID_OPTIONS"));
+        await assert.rejects(convert(file, { accept: ["jpeg"], lossless: true }), code("INVALID_OPTIONS"));
     }
 });
 
@@ -172,14 +171,13 @@ async function film(width, height, frames, clear = () => false) {
 }
 
 test("an opaque animation becomes AVIF where that can be shown, and a transparent one WebP", async () => {
-    const auto = { format: "auto", quality: "auto" };
     async function becomes(file, format, options, label) {
-        const found = await convert(file, { ...auto, ...options }), { accept, ...rest } = options;
+        const found = await convert(file, options), { accept, ...rest } = options;
         assert.equal(found.format, format, label);
         assert.deepEqual(found, await convert(file, { quality: "auto", ...rest, format }), label);
     }
     const opaque = await film(320, 240, 12);
-    for (const [accept, format] of [[chrome, "avif"], [["avif", "png"], "avif"], [oldSafari, "webp"], [undefined, "webp"], ["*/*", "png"]])
+    for (const [accept, format] of [[chrome, "avif"], [["avif", "png"], "avif"], [oldSafari, "webp"], [null, "webp"], ["*/*", "png"]])
         await becomes(opaque, format, { accept }, String(accept));
     await becomes(opaque, "webp", { accept: chrome, quality: 100 }, "exact pixels");
     // Safari doesn't know which pixels of an AVIF animation are transparent. That can begin with any frame.
@@ -192,7 +190,7 @@ test("an opaque animation becomes AVIF where that can be shown, and a transparen
 });
 
 test("an animation stays WebP if AVIF would be larger, too slow or too large to write", async () => {
-    const format = async (file, options) => (await convert(file, { format: "auto", quality: "auto", accept: chrome, ...options })).format;
+    const format = async (file, options) => (await convert(file, { accept: chrome, ...options })).format;
     assert.equal(await format(await film(40, 40, 6)), "webp", "few pixels");
     // By our estimate, these 400,000 pixels take less than 5 ms as WebP on a fast server, and more as AVIF.
     const { data: soon } = await convert(await film(200, 200, 10), { quality: 60 });
@@ -211,7 +209,7 @@ test("an animation stays WebP if AVIF would be larger, too slow or too large to 
 });
 
 test("a long animation stays WebP, unless there is more time", async () => {
-    const format = async (file, cpuMs) => (await convert(file, { format: "auto", accept: chrome, cpuMs })).format;
+    const format = async (file, cpuMs) => (await convert(file, { accept: chrome, cpuMs })).format;
     // Both take too long in either format, so the smaller file wins. But 20 times 1024 × 1024 pixels are more than 2^24. Twice the time is
     // enough for twice as many.
     const few = await film(1024, 1024, 15), many = await film(1024, 1024, 20);
@@ -223,24 +221,24 @@ test("a long animation stays WebP, unless there is more time", async () => {
 
 test("a tiny animation becomes WebP, or else what is left", async () => {
     const file = movie();
-    for (const [accept, format] of [[chrome, "webp"], [undefined, "webp"], ["*/*", "png"], [["jpeg", "png"], "png"], [["avif", "jpeg"], "avif"]]) {
-        const result = await convert(file, { format: "auto", accept });
+    for (const [accept, format] of [[chrome, "webp"], [null, "webp"], ["*/*", "png"], [["jpeg", "png"], "png"], [["avif", "jpeg"], "avif"]]) {
+        const result = await convert(file, { accept });
         assert.deepEqual([result.format, result.frames], [format, 3], String(accept));
     }
-    await assert.rejects(convert(file, { format: "auto", accept: ["jpeg"] }), code("UNSUPPORTED_CONVERSION"));
+    await assert.rejects(convert(file, { accept: ["jpeg"] }), code("UNSUPPORTED_CONVERSION"));
 });
 
 test("optimize only returns an original that was accepted", async () => {
     const file = await picture("drawing", 60, 50), webp = Buffer.from((await convert(file, { quality: 100 })).data), limits = { quality: 100 };
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="700" height="700"><circle cx="350" cy="350" r="300" fill="#c84"/></svg>`;
-    assert.equal((await optimize(webp, { ...limits, format: "auto", accept: chrome })).action, "original");
-    assert.equal((await optimize(webp, { ...limits, format: "auto", accept: "*/*" })).format, "png");
-    assert.equal((await optimize(Buffer.from(svg), { format: "auto", accept: chrome })).format, "svg");
-    assert.notEqual((await optimize(Buffer.from(svg), { format: "auto", accept: ["avif", "webp"] })).format, "svg");
+    assert.equal((await optimize(webp, { ...limits, accept: chrome })).action, "original");
+    assert.equal((await optimize(webp, { ...limits, accept: "*/*" })).format, "png");
+    assert.equal((await optimize(Buffer.from(svg), { accept: chrome })).format, "svg");
+    assert.notEqual((await optimize(Buffer.from(svg), { accept: ["avif", "webp"] })).format, "svg");
     // Too large to convert, so there is only the original, if somebody can show it.
     const large = await sharp({ create: { width: 4000, height: 4000, channels: 3, background: "red" } }).webp({ lossless: true }).toBuffer();
-    assert.equal((await optimize(large, { format: "auto", accept: chrome })).action, "original");
-    await assert.rejects(optimize(large, { format: "auto", accept: "*/*" }), code("LIMIT_EXCEEDED"));
+    assert.equal((await optimize(large, { accept: chrome })).action, "original");
+    await assert.rejects(optimize(large, { accept: "*/*" }), code("LIMIT_EXCEEDED"));
 });
 
 test("only formats with a writer come out, and the usual one if none of them is accepted", async () => {
@@ -248,13 +246,13 @@ test("only formats with a writer come out, and the usual one if none of them is 
     for (const [parts, accept, format] of [
         [[writeWebp, writeJpeg], chrome, "webp"], [[writeWebp], "*/*", "webp"], [[writeAvif], "*/*", "avif"], [[writeAvif, writeJpeg], chrome, "avif"],
         [[writeJpeg, writePng], chrome, "jpeg"], [[writePng], chrome, "png"], [[writeAvif, writeJpeg], ["webp"], "avif"],
-    ]) assert.equal((await some(parts).convert(file, { format: "auto", accept })).format, format);
-    assert.equal((await lite.convert(file, { format: "auto", accept: chrome })).format, "webp");
-    await assert.rejects(some([]).convert(file, { format: "auto" }), code("UNSUPPORTED_FORMAT"));
+    ]) assert.equal((await some(parts).convert(file, { accept })).format, format);
+    assert.equal((await lite.convert(file, { accept: chrome })).format, "webp");
+    await assert.rejects(some([]).convert(file, { accept: null }), code("UNSUPPORTED_FORMAT"));
     // Transparent pictures are PNG files next to JPEG, and drawings the smaller one of both, also without the writer for WebP.
     for (const kind of ["shape", "drawing"]) {
         const file = await picture(kind, 200, 150), sizes = await Promise.all(["png", "jpeg"].map(async format => (await convert(file, { format, quality: 86 })).data.length));
-        const { format, data } = await some([writeJpeg, writePng]).convert(file, { format: "auto" });
+        const { format, data } = await some([writeJpeg, writePng]).convert(file, { accept: null });
         if (kind === "shape") assert.equal(format, "png");
         else assert.equal(data.length, Math.min(...sizes));
     }
@@ -262,7 +260,7 @@ test("only formats with a writer come out, and the usual one if none of them is 
 
 test("a picture that would take too long as AVIF becomes WebP, unless the effort is higher", async () => {
     // By our estimate, this result takes 3.5 ms as WebP on a fast server, and 5.4 as AVIF.
-    const source = await sharp(await picture("photo", 640, 480)).jpeg({ quality: 60 }).toBuffer(), call = effort => full.convert(source, { width: 460, quality: 80, format: "auto", accept: chrome, effort });
+    const source = await sharp(await picture("photo", 640, 480)).jpeg({ quality: 60 }).toBuffer(), call = effort => full.convert(source, { width: 460, quality: 80, accept: chrome, effort });
     for (const effort of [undefined, "fast"]) assert.equal((await call(effort)).format, "webp");
     for (const effort of ["balanced", "small"]) assert.equal((await call(effort)).format, "avif");
 });

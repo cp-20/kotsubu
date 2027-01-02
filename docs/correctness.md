@@ -84,7 +84,7 @@ In [webp-near.c](../native/webp-near.c), colors can move farther with `quality: 
 Alpha can move at edges, too: `merge_colors`, `finds_alphas`, `alphas_match` and `alpha_of_cell` are new for that, and `make_fewer` in webp.c, and `count_color`, `sums_of`, `square_of`, `above` and `cell_of` have changed.
 For lossy files, `simplify_alpha` does that, with `count_alphas`, `is_sloping`, `merge_alphas`, `move_alphas` and `restore_alphas`, which are new, and `encode_lossy` in webp.c and `may_simplify` in webp-choice.c have changed for it.
 `settle_quality` and `simplifies_from` are new there. The [test](../native/test/webp-near.c) knows both ways.
-For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
+For the option `accept`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `drawing_must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
 `avif_pays_until` and the functions around them.
 In [vp8/encoder.c](../native/vp8/encoder.c), macroblocks can have finer or coarser steps: `needs_flat`, `worth_of`, `kind_of`,

@@ -85,6 +85,9 @@ Each one is an error now that says what to do.
 | `maxBytes` | Nothing. To leave large files as they are, look at their size before you call `fetch`. |
 | `strip` | Nothing. Originals never say where they were taken. |
 | `cpuMs`, `colors` | `effort` |
+| `format: "auto"` with `accept` | Only `accept` |
+| `format: "auto"` without `accept` | Nothing, for a WebP file as before. In a `kotsubu/custom` that can't write WebP, `accept: null` gives the same file. For `convert`, so does `accept: ["webp", "jpeg", "png"]` |
+| `warmUp({ format: "auto" })` | `warmUp({ format: "avif" })` |
 | `objects`, `each` | Nothing. Kotsubu chooses them. |
 | `format` of `withImages()` | Nothing. Each browser gets the smallest format that it shows. |
 | `patience` of `withImages()` and of `kotsubu()` for Astro | Nothing. Visitors wait for the picture. |

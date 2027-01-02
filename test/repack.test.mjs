@@ -132,8 +132,8 @@ test("The color profile says the same, in fewer bytes", async () => {
     assert(profileIn(Buffer.from((await optimize(mac, { lossless: true })).data)).length < 400);
 });
 
-test('format: "auto" only gives a repacked file to those who accept JPEG', async () => {
-    const source = await jpeg({ quality: 30 }, 300, 200).toBuffer(), action = async options => (await optimize(source, { format: "auto", quality: 99, ...options })).action;
+test("with accept, only those who can show JPEG get a repacked file", async () => {
+    const source = await jpeg({ quality: 30 }, 300, 200).toBuffer(), action = async options => (await optimize(source, { quality: 99, ...options })).action;
     assert.equal(await action({ accept: ["avif", "webp", "jpeg"] }), "repacked");
     assert.equal(await action({ accept: ["webp"] }), "encoded");
     assert.equal(await action({ accept: ["webp"], lossless: true }), "encoded");

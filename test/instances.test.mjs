@@ -67,7 +67,7 @@ test("warmUp only makes an instance for AVIF if somebody wants such files, and t
     assert.deepEqual([made.core.length, made.avif.length], [1, 0]);
     // Each Worker keeps what its memory has grown to, also if all of its pictures need less.
     assert.equal(made.core[0].HEAPU8.length, sizes[0]);
-    for (const format of ["auto", "avif"]) await api.warmUp({ format });
+    for (let i = 0; i < 2; i++) await api.warmUp({ format: "avif" });
     await api.convert(small, { format: "avif" });
     assert.deepEqual([made.core.length, made.avif.length], [1, 1]);
     // As if both had to stay next to the largest instance that reads, see the sums below
@@ -120,7 +120,7 @@ test("all instances together never have more memory than these sums", async () =
         const own = await pool.use(["avif"], ({ avif }) => grow(avif, and));
         count("with AVIF", await waiting("core") + await waiting("avifRead") + own);
     };
-    // For format: "auto", the common module can go on with a WebP file, before the end of the conversion.
+    // With accept, the common module can go on with a WebP file, before the end of the conversion.
     const auto = (first, to) => async () => {
         await write(first, to)();
         await pool.use(["core"], ({ core }) => grow(core, 64));

@@ -32,9 +32,10 @@ async function thumbnail(request: Request) {
 const ready: Promise<void>[] = [warmUp(), lite.warmUp()];
 // @ts-expect-error The pictures are built in.
 await warmUp(new Uint8Array());
+// @ts-expect-error There is no format "auto".
 await warmUp({ format: "auto" });
 await warmUp({ format: "avif" });
-await lite.warmUp({ format: "auto" });
+await lite.warmUp({ format: "webp" });
 // @ts-expect-error The lite entry has no writer for AVIF.
 await lite.warmUp({ format: "avif" });
 // @ts-expect-error The pictures have their own sizes.
@@ -133,28 +134,29 @@ const someWidth: number = (await avifOnly.metadata(bytes, { width: 9 })).width;
 // @ts-expect-error Names aren't parts.
 new Kotsubu({ formats: ["jpeg"] });
 
-// The formats of `format: "auto"` follow from the list, or from the writers of the entry
+// The formats with `accept` follow from the list, or from the writers of the entry
 const header = new Request("https://example.org").headers.get("Accept");
-const automatic: "avif" | "webp" | "jpeg" | "png" = (await convert(bytes, { format: "auto", accept: header, width: 9 })).format;
+const automatic: "avif" | "webp" | "jpeg" | "png" = (await convert(bytes, { accept: header, width: 9 })).format;
 // @ts-expect-error It can also be another one than WebP.
-const onlyWebp: "webp" = (await convert(bytes, { format: "auto" })).format;
-const listed: "avif" | "webp" = (await convert(bytes, { format: "auto", accept: ["avif", "webp", "gif"] })).format;
-const unlisted: "webp" = (await convert(bytes, { format: "auto", accept: ["tiff"] })).format;
-const liteAutomatic: "webp" | "jpeg" | "png" = (await lite.convert(bytes, { format: "auto", accept: header })).format;
-const someAutomatic: "webp" | "jpeg" = (await some.convert(bytes, { format: "auto", accept: header })).format;
-const avifAutomatic: "avif" = (await avifOnly.convert(bytes, { format: "auto" })).format;
-await optimize(bytes, { format: "auto", accept: header, quality: 80, effort: "small" });
-await convert(bytes, { format: "auto", accept: header, quality: "auto" });
-// With `accept`, the format is "auto" also if nobody says so.
-const wanted: "avif" | "webp" | "jpeg" | "png" = (await convert(bytes, { accept: header, width: 9 })).format;
+const onlyWebp: "webp" = (await convert(bytes, { accept: null })).format;
+const listed: "avif" | "webp" = (await convert(bytes, { accept: ["avif", "webp", "gif"] })).format;
+const unlisted: "webp" = (await convert(bytes, { accept: ["tiff"] })).format;
+const liteAutomatic: "webp" | "jpeg" | "png" = (await lite.convert(bytes, { accept: header })).format;
+const someAutomatic: "webp" | "jpeg" = (await some.convert(bytes, { accept: header })).format;
+const avifAutomatic: "avif" = (await avifOnly.convert(bytes, { accept: null })).format;
+await optimize(bytes, { accept: header, quality: 80, effort: "small" });
+await convert(bytes, { accept: header, quality: "auto" });
 // @ts-expect-error It can also be another one than WebP.
 const alsoWebp: "webp" = (await convert(bytes, { accept: header })).format;
 const wantedOf: "avif" | "webp" = (await convert(bytes, { accept: ["avif", "webp"] })).format;
-const someWanted: "webp" | "jpeg" = (await some.convert(bytes, { accept: header })).format;
 const liteWanted: "webp" | "jpeg" | "png" = (await lite.convert(bytes, { accept: header, quality: 80 })).format;
 await optimize(bytes, { accept: header });
 const key: string = accepted(header).join();
-// @ts-expect-error `accept` is only for the format "auto".
+// @ts-expect-error There is either a format or `accept`.
 await convert(bytes, { format: "webp", accept: header });
+// @ts-expect-error There is no format "auto".
+await convert(bytes, { format: "auto" });
+// @ts-expect-error Also not next to `accept`
+await optimize(bytes, { format: "auto", accept: header });
 // @ts-expect-error A list has names of formats, not media types.
-await convert(bytes, { format: "auto", accept: ["image/webp"] });
+await convert(bytes, { accept: ["image/webp"] });

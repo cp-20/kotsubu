@@ -29,37 +29,34 @@ export interface ResizeOptions {
     position?: { x?: number; y?: number };
 }
 
-/** What the format of a result can be with "auto": lossy or exact files in WebP and AVIF, or in JPEG and PNG for all others */
+/** What the format of a result can be with `accept`: lossy or exact files in WebP and AVIF, or in JPEG and PNG for all others */
 export type AutoFormat = "avif" | "webp" | "jpeg" | "png";
-/** What somebody can show: the Accept header of a request, or a list of formats. Without one, WebP counts, but AVIF doesn't. */
+/** What somebody can show: the Accept header of a request, or a list of formats. null is a request without this header: WebP counts then, but AVIF doesn't. */
 export type Accept = string | null | undefined | readonly ImageFormat[];
 /** The formats that can come out for a list, or all for a header. `D` is the one for a list without any of the formats `O`. */
 export type AcceptedFormat<A, O extends OutputFormat = OutputFormat, D extends OutputFormat = "webp"> =
     A extends readonly (infer F)[] ? [Extract<F, O & AutoFormat>] extends [never] ? D : Extract<F, O & AutoFormat> : O & AutoFormat;
 
 /** Let Kotsubu pick the format that is probably the smallest at the same look. With `accept`, nobody has to write the format. */
-export type AutoOptions<A extends Accept = Accept> = Omit<ConvertOptions, "format"> & ({
-    format: "auto";
-    /** The Accept header of the request, or a list of formats. AVIF and WebP only count if a header names them, JPEG and PNG unless it refuses them. */
-    accept?: A;
-} | {
-    format?: "auto";
+export type AcceptOptions<A extends Accept = Accept> = Omit<ConvertOptions, "format"> & {
+    /** There is only one of both: a format, or `accept`. */
+    format?: undefined;
     /** The Accept header of the request, or a list of formats. AVIF and WebP only count if a header names them, JPEG and PNG unless it refuses them. */
     accept: A;
-});
+};
 
 export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends ResizeOptions {
-    /** Defaults to WebP, or to "auto" with the option accept. */
+    /** Defaults to WebP. With the option accept, there is no format. */
     format?: F;
     /**
      * Default "auto": enough for each picture, so that nearly all look good, and no more bytes than that takes. Or 1–100, where 90 keeps small details, too.
      * WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes. PNG ignores quality.
-     * With format "auto", the result looks about as good as a lossy WebP file with this number, whatever its format is.
+     * With `accept`, the result looks about as good as a lossy WebP file with this number, whatever its format is.
      */
     quality?: number | "auto";
     /**
      * Time against bytes, for about the same look. Default "fast": a conversion should take 10 ms on Cloudflare, as on the free plan. "balanced" has as much time as it needs, so more pictures become
-     * AVIF files with format "auto", more JPEG files are repacked, and some files get smaller. "small" also looks for the smallest file: 12 to 25 times as long for still AVIF
+     * AVIF files with `accept`, more JPEG files are repacked, and some files get smaller. "small" also looks for the smallest file: 12 to 25 times as long for still AVIF
      * files, often about twice as long for animations without losses, and 6 times for some small ones. This is a wish, and never an error: the time is only estimated, and the same options always give the same file.
      */
     effort?: "fast" | "balanced" | "small";
@@ -76,7 +73,7 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
 }
 /** What most requests will ask for. Without a format, AVIF files are slower at first. */
 export interface WarmUpOptions<F extends OutputFormat = OutputFormat> {
-    format?: F | "auto";
+    format?: F;
 }
 export interface OptimizeOptions extends Omit<ConvertOptions, "format"> {
     /** Use "svg" to consider only vector output for an SVG source. */
@@ -152,7 +149,7 @@ export const MAX_INPUT_BYTES: 33554432;
 export function accepted(accept?: Accept): ImageFormat[];
 
 /** Encode as the smallest of the accepted formats. Send `Vary: Accept` with a result that depends on the header. */
-export function convert<const A extends Accept = undefined>(input: ImageInput, options: AutoOptions<A>): Promise<EncodedImage<AcceptedFormat<A>>>;
+export function convert<const A extends Accept = undefined>(input: ImageInput, options: AcceptOptions<A>): Promise<EncodedImage<AcceptedFormat<A>>>;
 /** Encode the requested format even when it increases the file size. */
 export function convert<F extends OutputFormat>(
     input: ImageInput, options: ConvertOptions<F> & { format: F }
@@ -167,7 +164,7 @@ export function convert(input: ImageInput, options?: ConvertOptions): Promise<En
  * With fit "cover", it only comes back if it has the right shape already.
  * An SVG that needs cleaning can grow.
  */
-export function optimize(input: ImageInput, options?: OptimizeOptions | AutoOptions): Promise<OptimizedImage>;
+export function optimize(input: ImageInput, options?: OptimizeOptions | AcceptOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This reads the whole file. */
 export function metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
 /**
@@ -180,7 +177,7 @@ export function placeholder(input: ImageInput, options?: PlaceholderOptions): Pr
  * Call it once in the global scope of a Worker, where the time does not
  * count towards the CPU limit of a request: `await warmUp();`
  * It covers JPEG, PNG, WebP, GIF and SVG input with WebP output.
- * With the format "auto" or "avif", it also makes AVIF files.
+ * With the format "avif", it also makes AVIF files.
  */
 export function warmUp(options?: WarmUpOptions): Promise<void>;
 
@@ -214,12 +211,12 @@ export interface Kotsubu<O extends OutputFormat = OutputFormat> {
     /** Answers a request with a picture. */
     fetch(request: Request, options?: FetchOptions<O>): Promise<Response>;
     /** The function with this name, where the provider has time for it. It encodes as the smallest of the accepted formats that have a writer. */
-    convert<const A extends Accept = undefined>(input: ImageInput, options: AutoOptions<A>): Promise<EncodedImage<AcceptedFormat<A, O, DefaultFormat<O>>>>;
+    convert<const A extends Accept = undefined>(input: ImageInput, options: AcceptOptions<A>): Promise<EncodedImage<AcceptedFormat<A, O, DefaultFormat<O>>>>;
     /** Encode the requested format even when it increases the file size. */
     convert<F extends O>(input: ImageInput, options: ConvertOptions<F> & { format: F }): Promise<EncodedImage<F>>;
     convert(input: ImageInput, options?: ConvertOptions<DefaultFormat<O>>): Promise<EncodedImage<DefaultFormat<O>>>;
     /** Pick the smallest acceptable representation. */
-    optimize(input: ImageInput, options?: Omit<OptimizeOptions, "format"> & { format?: O | "svg" } | AutoOptions): Promise<OptimizedImage>;
+    optimize(input: ImageInput, options?: Omit<OptimizeOptions, "format"> & { format?: O | "svg" } | AcceptOptions): Promise<OptimizedImage>;
     /** Inspect source and fitted dimensions. This needs a writer, too: the one for WebP, for an animation. */
     metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
     /** What a page can show until the picture is there. This needs the writer for WebP. */

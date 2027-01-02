@@ -190,7 +190,7 @@ async function equal(p, lane) {
 
 const before = option("before"), old = step === "options" && before ? await kotsubu(before) : null;
 const settings = {
-    "webp/80": [{}, { effort: "small" }, { lossless: true }, { quality: "auto" }, { format: "auto", quality: "auto", accept: ["avif", "webp"] }], "webp/90": [{}, { effort: "small" }],
+    "webp/80": [{}, { effort: "small" }, { lossless: true }, { quality: "auto" }, { accept: ["avif", "webp"] }], "webp/90": [{}, { effort: "small" }],
     "jpeg/80": [{}, { effort: "small" }], "jpeg/90": [{}], "png/100": [{}, { effort: "small" }],
 };
 async function options(p) {
@@ -199,7 +199,7 @@ async function options(p) {
     for (const [key, all] of Object.entries(settings)) for (const [engine, more] of [...all.map(o => [one, o]), ...old ? [[old, {}]] : []]) {
         const [format, quality] = key.split("/");
         if (moves && format === "jpeg") continue;
-        list.push({ id: `${key}/${engine === old ? "before" : Object.values(more).map((v, i) => `${Object.keys(more)[i]}=${v}`)[0] ?? "default"}`, engine, options: { width: side, height: side, format, quality: Number(quality), ...more }, times: [] });
+        list.push({ id: `${key}/${engine === old ? "before" : more.accept ? "format=auto" : Object.values(more).map((v, i) => `${Object.keys(more)[i]}=${v}`)[0] ?? "default"}`, engine, options: { width: side, height: side, ...more.accept ? {} : { format, quality: Number(quality) }, ...more }, times: [] });
     }
     for (let n = 0; n < (moves ? 4 : 7); n++) for (const s of n % 2 ? [...list].reverse() : list) if (!s.error) await timed(async () => { s.size = await s.engine(from, at("o"), s.options); }).then(t => s.times.push(t), error => { s.error = error.code ?? error.message.slice(0, 80); });
     // Every fourth one, because it takes long: the same small picture for our writers and for libwebp, which is in sharp

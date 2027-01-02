@@ -1,9 +1,9 @@
-import type { Accept, AcceptedFormat, AutoOptions, ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, Kotsubu as Full, KotsubuOptions, OptimizedImage, OptimizeOptions, OutputFormat, Placeholder, PlaceholderOptions, Provider, ResizeOptions, WarmUpOptions } from "./index.mjs";
+import type { Accept, AcceptedFormat, AcceptOptions, ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, Kotsubu as Full, KotsubuOptions, OptimizedImage, OptimizeOptions, OutputFormat, Placeholder, PlaceholderOptions, Provider, ResizeOptions, WarmUpOptions } from "./index.mjs";
 import type { Reader, Writer } from "./parts/part.mjs";
 
 export type { Reader, Writer };
 export { accepted, KotsubuError, MAX_INPUT_BYTES } from "./index.mjs";
-export type { Accept, AcceptedFormat, AutoFormat, AutoOptions, ContentType, DefaultFormat, Dimensions, ErrorCode, FetchOptions, Job, KotsubuOptions, Original, Provider, Result, Results } from "./index.mjs";
+export type { Accept, AcceptedFormat, AutoFormat, AcceptOptions, ContentType, DefaultFormat, Dimensions, ErrorCode, FetchOptions, Job, KotsubuOptions, Original, Provider, Result, Results } from "./index.mjs";
 export type { ConvertOptions, EncodedImage, ImageFormat, ImageInput, ImageMetadata, OptimizedImage, OptimizeOptions, OutputFormat, Placeholder, PlaceholderOptions, ResizeOptions, WarmUpOptions };
 
 type Written<P> = P extends Writer<infer F> ? F : never;

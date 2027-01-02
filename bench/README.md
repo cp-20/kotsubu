@@ -160,7 +160,7 @@ little about other animations.
    package gets exactly this size with `fit: "fill"`, because its own
    `"contain"` often makes the picture one pixel smaller.
 3. An error only counts if a new process has it, too.
-   The same Workers also convert each picture with `format: "auto"` and `quality: "auto"`. For a still one, the other package writes an AVIF
+   The same Workers also convert each picture with `accept` for AVIF and WebP, and without a quality. For a still one, the other package writes an AVIF
    file at quality 55 in these turns, so that the page can say how many of its AVIF files are done within 10 ms.
 4. Every eighth picture also becomes 128, 360, 640 and 1000 pixels large, as
    WebP, JPEG and PNG.
@@ -233,7 +233,7 @@ others with `--part=I/N`.
   the median of three. For Kotsubu and sharp, it's without the memory of a Node.js that does nothing. FFmpeg
   has no Node.js, so its whole process counts, with one thread. This step can run on any CPU, but how much of
   the file of Node.js counts depends on how Linux has it in its cache. That moves Kotsubu and sharp together, by up to 6 MB.
-- **options:** each option next to the same call without it, also `quality: "auto"` and that together with `format: "auto"`, and next to the version before.
+- **options:** each option next to the same call without it, also `quality: "auto"` and that together with `accept`, and next to the version before.
 
 ### The pictures on the page
 

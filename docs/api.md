@@ -84,8 +84,8 @@ All options are optional. Most pages only need `width`, `height`, `accept` and s
 | `dpr` | Number from 1 to 4. How many pixels of the screen are in the width of one CSS pixel. `width` and `height` [are CSS pixels then](#dense-screens). | 1 |
 | `fit` | `"inside"` keeps all of the picture. `"cover"` [cuts off what is too much](#cut-to-a-shape), so that it has the shape of `width` and `height`, which both have to be there. | `"inside"` |
 | `position` | `{ x, y }` with numbers from 0 to 1, for `fit: "cover"`: [which part stays](#cut-to-a-shape) | `{ x: 0.5, y: 0.5 }`, the middle |
-| `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"`, or `"auto"` for [the smallest one](#the-smallest-format) | `"webp"`, or `"auto"` with `accept` |
-| `accept` | For the format `"auto"`: the `Accept` header of a request, or a list of formats. | WebP, JPEG and PNG |
+| `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"` or `"avif"`. Or leave it out, and use `accept` | `"webp"` |
+| `accept` | In place of `format`, for [the smallest one](#the-smallest-format): the `Accept` header of a request, or a list of formats | Nothing: `format` decides |
 | `quality` | Integer from 1 to 100, or `"auto"` for [what each picture needs](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless. | `"auto"` |
 | `effort` | `"fast"`, `"balanced"`, `"small"`. [Time against bytes](#how-long-a-conversion-should-take), for about the same look. | `"fast"` |
 | `lossless` | `true`, if a WebP file has to keep the exact pixels. PNG files always do. All other formats refuse it. | The smaller kind of WebP file |
@@ -120,7 +120,7 @@ keeps more of the picture. The worst of our random pictures, a smooth one, got 7
 [Formats](#formats) says what each option does in detail. All formats accept `effort`, also where it changes nothing.
 
 - `metadata` accepts only `width`, `height`, `dpr`, `fit` and `position`.
-- `accept` makes `"auto"` the usual format. With any other format, it's an error.
+- There is either `format` or `accept`. Both together are an error.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
   to vector representations.
 - The lite entry cannot read or write AVIF. Its TypeScript
@@ -144,7 +144,7 @@ return new Response(data, { headers: { "Content-Type": contentType, "Vary": "Acc
 | --- | --- |
 | The `Accept` header of a request | AVIF and WebP, each only if the header names it, and JPEG and PNG |
 | A list, such as `["avif", "webp"]` | These formats |
-| `undefined` or `null`, or nothing | The same as WebP, JPEG and PNG. So a request without a header gets a WebP file |
+| `null`, for a request without this header | WebP, JPEG and PNG, so nearly always a WebP file. It's the same file as without `accept` |
 
 With AVIF and WebP, photos usually become AVIF. Drawings, icons and screenshots with large flat areas become WebP
 without losses if that file is at most a fifth larger, because it looks better. Pictures with few pixels become WebP, too. With WebP but without AVIF, the result is always WebP. With JPEG and PNG
@@ -294,7 +294,7 @@ are left out. For public JPEG files, this saves about 20 % up to 110 KB, and 9 %
 | The same with `lossless: true`, but no `width` or `height` | If the source has up to 90,000 bytes. This takes up to 5 ms. |
 | `effort: "balanced"` | If the new encoding isn't smaller. With `lossless: true` and no `width` or `height`, always. |
 | `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. With `lossless: true` and no `width` or `height`, always. |
-| `format: "baseline-jpeg"`, or `format: "auto"` if JPEG [isn't accepted](#the-smallest-format) | Never. |
+| `format: "baseline-jpeg"`, or `accept` if JPEG [isn't accepted](#the-smallest-format) | Never. |
 
 Without a limit for the time, that is about 5 ms for each 100 KB, so more than 100 ms for most photos of a phone.
 
@@ -407,7 +407,7 @@ second. The pictures cover JPEG, PNG, WebP, GIF and SVG input with WebP output,
 and JPEG and PNG output. The code for other formats, such as TIFF and AVIF,
 still compiles on its first use.
 
-If you use `accept` or the format `"auto"` or `"avif"`, say so: `await warmUp({ format: "auto" });`. Then it also makes a few AVIF files. This adds
+If you use `accept` or `format: "avif"`, say so: `await warmUp({ format: "avif" });`. Then it also makes a few AVIF files. This adds
 about 6 ms to the start, and the first photo that becomes AVIF with 360 pixels takes 10 ms of CPU time instead of 13 (medians in
 workerd on an AMD EPYC 9V74). If AVIF is the only format that a `kotsubu/custom` writes, `warmUp()` does that anyway. `format` is the only option, and the other formats change nothing.
 
@@ -526,7 +526,7 @@ times, or forever.
 **Transparent AVIF animations look wrong on older iPhones and Macs.** There, Safari shows colors where nothing should be, also in files that libavif
 made. This is [a known fault below Safari](https://bugs.webkit.org/show_bug.cgi?id=275906), so the version of the system decides. It's still there in iOS 18.5 and 26.2, and in
 macOS 15.8.3 with Safari 27.2. In iOS 26.5 and macOS 26.7.3, it's gone. Still pictures and opaque animations are fine everywhere. If your visitors may
-have such a system, use WebP or [`format: "auto"`](#the-smallest-format) for transparent animations.
+have such a system, use WebP or [`accept`](#the-smallest-format) for transparent animations.
 
 **iOS 18.5 repeats an AVIF animation that should play once.** We saw this in the simulator, also with a file that FFmpeg made. In iOS 26.2,
 and in Safari 27.2 on macOS 15, it stops at the last frame.

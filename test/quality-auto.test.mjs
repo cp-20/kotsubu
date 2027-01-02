@@ -233,11 +233,11 @@ test("quality auto goes with the other options", async () => {
         await assert.rejects(convert(file, { quality }), error => error instanceof KotsubuError && error.code === "INVALID_OPTIONS");
 });
 
-test("with format auto, each format gets its own quality", async () => {
+test("with accept, each format gets its own quality", async () => {
     const formats = new Set();
     for (const [noise, flat] of [[0, true], [12, false], [60, false]]) for (const save of ["png", "jpeg"]) {
-        const file = await pixels(400, 300, noise, flat)[save]().toBuffer(), all = { quality: "auto", format: "auto" };
-        for (const accept of ["image/avif,image/webp,*/*", ["avif"], "image/webp,*/*", "*/*", ["jpeg"], ["png"], undefined]) {
+        const file = await pixels(400, 300, noise, flat)[save]().toBuffer(), all = { quality: "auto" };
+        for (const accept of ["image/avif,image/webp,*/*", ["avif"], "image/webp,*/*", "*/*", ["jpeg"], ["png"], null]) {
             const found = await convert(file, { ...all, accept }), label = `${noise} ${flat} ${save} ${accept}: ${found.format}`;
             formats.add(found.format);
             // Next to AVIF, only smaller files count, so a WebP file can come from somewhere else than usually.

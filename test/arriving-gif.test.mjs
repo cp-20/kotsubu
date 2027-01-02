@@ -54,10 +54,10 @@ const other = {
     "a frame outside": gif(w, h, last(26, () => ({ x: 100 }))),
     "too many frames": gif(64, 64, some(2001, i => ({ index: () => i & 255, ...i ? { width: 24, height: 20 } : {} }))),
 };
-const auto = { accept: "image/avif,image/webp", format: "auto" };
+const auto = { accept: "image/avif,image/webp" };
 const options = [{ format: "webp", width: 120 }, { ...auto, width: 120 }, { format: "webp" }, { ...auto }, { format: "avif", width: 100 }, { format: "png", width: 64 }, { format: "webp", lossless: true, width: 90 },
     { format: "webp", width: 90, height: 90, fit: "cover" }, { format: "webp", colors: "simple", width: 100 }, { ...auto, effort: "small", width: 100 }, { ...auto, cpuMs: Infinity, width: 30 }, { ...auto, effort: "small", cpuMs: Infinity, width: 60 }, { ...auto, cpuMs: 300, width: 100 },
-    { accept: "image/avif,image/png", format: "auto", width: 100 }, { format: "webp", quality: 95, width: 100 }, { format: "jpeg", width: 50 }];
+    { accept: "image/avif,image/png", width: 100 }, { format: "webp", quality: 95, width: 100 }, { format: "jpeg", width: 50 }];
 
 let seed = 5;
 const random = () => (seed = seed * 1103515245 + 12345 & 0x7fffffff) / 0x7fffffff;

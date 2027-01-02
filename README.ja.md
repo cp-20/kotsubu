@@ -179,7 +179,7 @@ export default {
 };
 ```
 
-`format: "auto"` か `"avif"` を使うなら、AVIFを書き出せるエントリーポイントで `warmUp({ format: "auto" })` と呼んでください。起動の時間が約6ms延びる代わりに、最初のAVIFが早くできます。
+`accept` か `format: "avif"` を使うなら、AVIFを書き出せるエントリーポイントで `warmUp({ format: "avif" })` と呼んでください。起動の時間が約6ms延びる代わりに、最初のAVIFが早くできます。
 
 [Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` はそのまま渡せます。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、無料プランの[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。そのときは[`new Kotsubu(cloudflare())`](#cloudflare-workersで)を使ってください。これにも `convert` があります。
 
@@ -190,8 +190,8 @@ export default {
 | インポート | 読み込み | 書き出し | Workerの大きさ (gzip後) |
 | --- | --- | --- | ---: |
 | `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 596 KB |
-| `kotsubu` | liteの対応形式とAVIF | liteの対応形式とAVIF | 904 KB |
-| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 312 KB (JPEGとPNGからWebPの場合) |
+| `kotsubu` | liteの対応形式とAVIF | liteの対応形式とAVIF | 905 KB |
+| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 313 KB (JPEGとPNGからWebPの場合) |
 
 変換した結果は、どれを使っても同じファイルになります。BMPはどれでも読み込めます。GIF、PNG、WebPはアニメーションにも対応しています。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 

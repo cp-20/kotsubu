@@ -59,7 +59,7 @@ const large = [["a GIF animation with large frames", await sharp({ create: { wid
     ["a GIF animation with many frames", plain(40, 40, 1100)],
     ["a PNG animation of the largest size", source("fullDeepMovie", 1448, 1448)]];
 
-const auto = { format: "auto", quality: "auto", accept: "image/avif,image/webp" };
+const auto = { quality: "auto", accept: "image/avif,image/webp" };
 const options = [
     { format: "avif" }, { format: "avif", quality: "auto", width: 77 }, { format: "avif", quality: 30, effort: "small", colors: "fine" }, { format: "avif", quality: 100, effort: "fast" }, { format: "avif", quality: 80, colors: "simple", height: 41 },
     auto, { ...auto, effort: "small" }, ...[1, 5, 20, 50, Infinity].map(cpuMs => ({ ...auto, cpuMs })), { ...auto, effort: "small", cpuMs: 10 }, { ...auto, quality: 80, width: 100 }, { ...auto, quality: 100 }, { ...auto, lossless: true }, { ...auto, accept: "image/avif" }, { ...auto, accept: "image/avif,image/png;q=0" }, { ...auto, accept: "image/avif,image/png;q=0,image/jpeg;q=0" },

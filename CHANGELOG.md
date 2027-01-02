@@ -25,7 +25,7 @@ export default {
 - **With `Cookie` or `Authorization` in a request, `source` runs each time.** So one address can have another picture for each visitor, and nobody gets that of somebody else.
 - **Eight options are gone, and Kotsubu decides:** `patience`, `cacheControl`, `key`, `maxBytes`, `strip`, `objects`, `each`, and `accept` of `serve()`. Each of them is an error that says what to write.
 - **A Worker with `kotsubu/cloudflare` only has the formats of its `Kotsubu`.** With `import { Kotsubu } from "kotsubu/lite"`, it has 300 KB less after gzip. Until now, it always had all of them.
-- `kotsubu/custom` has the same class with the option `formats`, in place of `createKotsubu()`. Such a Worker has 13 KB more.
+- `kotsubu/custom` has the same class with the option `formats`, in place of `createKotsubu()`. Such a Worker for JPEG and PNG to WebP has 313 KB after gzip, and had 298.
 - **`kotsubu/webp` and `kotsubu/avif` are gone.** Use `kotsubu/lite`, or [put the same formats together with `kotsubu/custom`](docs/moving.md#kotsubuwebp-and-kotsubuavif).
 - `kotsubu/nodejs` is called `kotsubu/node` now, and `imagesBinding()` is in `kotsubu/cloudflare-images`.
 - **Somebody else's queue, server or bucket can be a provider, too.** It needs one function. [How to write one](docs/provider.md)
@@ -45,11 +45,15 @@ whose text says what to write instead.
 | `effort: "fast"` | Nothing. The shorter filter is gone: its files were 3 to 12 % larger, and it saved little time. |
 | `colors` with any value | Nothing. For the color of each pixel in a JPEG file, `quality: 90` or more is enough. |
 | `lossless: "auto"` or `false` | Nothing. Without it, Kotsubu takes the smaller kind of file. |
+| `format: "auto"` with `accept` | Only `accept` |
+| `format: "auto"` without `accept` | Nothing, for the same WebP file. [A `kotsubu/custom` without WebP](docs/moving.md#options-that-are-gone) needs `accept: null`. |
+| `warmUp({ format: "auto" })` | `warmUp({ format: "avif" })` |
 
+- **There is either `format` or `accept`,** and `accept` alone says that Kotsubu picks the format. Both together are an error.
 - **`"balanced"` means something else now.** With `accept`, public animations with 1000 pixels take 46 % fewer bytes than without it, in 1.8 times the time, and still pictures 6 %. With a fixed `format`, it changes nearly nothing. [All numbers](docs/api.md#how-long-a-conversion-should-take)
 - `images.fetch()` and `kotsubu/astro` still take as much time as they need if you set no `effort`.
 - **The Go package has the same options:** `Effort` is `Fast` (the default), `Balanced` or `Small`, `Lossless` is a `bool`, and `Colors`, `CPUTime` and `Unlimited` are gone. Write `Effort: kotsubu.Balanced` in place of `CPUTime: kotsubu.Unlimited`, and
-  `Lossless: true` in place of `kotsubu.Exact`.
+  `Lossless: true` in place of `kotsubu.Exact`. `AutoFormat` is gone, too: `Accept` alone is enough.
 
 ### Smaller pictures for a whole website
 

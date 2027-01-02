@@ -216,6 +216,7 @@ test("what is wrong says what to do", async () => {
     for (const more of [[{ ASSETS: {} }, {}], [{}, {}], [new Server()], [null], ["a"]]) assert.match(await says(() => images.fetch(request, ...more)), /Write export default \{ fetch: request => images\.fetch\(request\) \}/);
     assert.match(await says(() => images.fetch(request, { source, patience: 5 })), /patience is gone in 0\.21/);
     assert.match(await says(() => images.fetch(request, { source, accept: "a" })), /reads from the request/);
+    assert.match(await says(() => images.fetch(request, { source, format: "auto" })), /Leave out the option format/);
     assert.match(await says(() => images.fetch(request, { source, widht: 5 })), /Did you mean width/);
     for (const widths of [[], 5, ["a"], [0]]) assert.match(await says(() => images.fetch(request, { source, widths })), /widths/);
     assert.match(await says(() => new Kotsubu(() => {})), /new Kotsubu\(cloudflare\(\)\)/);

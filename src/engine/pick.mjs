@@ -1,4 +1,4 @@
-// What `format: "auto"` means for a conversion
+// What the option `accept` means for a conversion
 import { enough, look, notSmall } from "./options.mjs";
 
 // A file with these qualities usually looks as good as a lossy WebP file with the ones in front: [WebP, AVIF, JPEG]. They are

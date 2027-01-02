@@ -51,7 +51,7 @@ const kotsubu = "https://cdn.jsdelivr.net/npm/kotsubu@VERSION/dist/browser.mjs";
 const drop = find(".drop"), say = find("b", drop), result = find(".result"), size = n => n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)} KB` : `${(n / 1e6).toFixed(1)} MB`;
 let file, near, shown = [];
 // It starts to load when somebody gets close. If that fails, the picture tells.
-const load = () => near ??= import(kotsubu).then(({ warmUp }) => warmUp({ format: "auto" })).catch(() => { near = undefined; });
+const load = () => near ??= import(kotsubu).then(({ warmUp }) => warmUp({ format: "avif" })).catch(() => { near = undefined; });
 for (const event of ["pointerenter", "focusin"]) drop.addEventListener(event, load, { once: true });
 function show({ data, contentType, width, height, took, error }) {
     drop.classList.remove("busy");

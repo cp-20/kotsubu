@@ -17,10 +17,6 @@ const (
 	// BaselineJPEG is only for Options. It makes a JPEG file that is not progressive, for old programs and devices.
 	// The result has the format JPEG.
 	BaselineJPEG Format = "baseline-jpeg"
-	// AutoFormat is only for Options. It picks the format that is probably the smallest for this picture at the same look: AVIF or WebP if
-	// Options.Accept allows them, and otherwise JPEG or PNG. Animations become AVIF files if they are opaque and that doesn't take
-	// too long, see Options.Effort, and otherwise WebP files, or without that PNG files.
-	AutoFormat Format = "auto"
 	// SVG as an output is only for Optimize, and only from another SVG file.
 	SVG  Format = "svg"
 	GIF  Format = "gif"
@@ -49,7 +45,7 @@ const (
 	// Fast is the default. It leaves out some work if a conversion would probably take more than 10 ms with it. These are milliseconds of the npm package on
 	// Cloudflare, which are about the same for this package on a server with an EPYC 9V74.
 	Fast Effort = "fast"
-	// Balanced has as much time as it needs. More pictures and animations become AVIF files with AutoFormat, Optimize repacks larger JPEG files, and some
+	// Balanced has as much time as it needs. More pictures and animations become AVIF files with Accept, Optimize repacks larger JPEG files, and some
 	// WebP files get smaller.
 	Balanced Effort = "balanced"
 	// Small also searches for the smallest file. Most still AVIF files take 12 to 25 times as long, and animations without losses often twice.
@@ -84,14 +80,17 @@ type Options struct {
 	// DPR is how many pixels of the screen are in the width of one CSS pixel, from 1 to 4. Width and Height are CSS pixels then, so 360 and a DPR of 2 give
 	// up to 720 pixels. With AutoQuality, the picture only has to look good at the size in which it is shown, which takes far fewer bytes. 0 means 1.
 	DPR float64
-	// Format of the result: WebP, PNG, JPEG, BaselineJPEG, AVIF or AutoFormat. Optimize also takes SVG. The default is AutoFormat with Accept,
-	// and WebP without it.
+	// Format of the result: WebP, PNG, JPEG, BaselineJPEG or AVIF. Optimize also takes SVG. The default is WebP. Use either Format or Accept.
 	Format Format
-	// Accept is for AutoFormat: the header Accept of a request, which says what the program at the other end can show. WebP only
-	// counts if it is in there. Without a header, it counts. The answer then depends on that header, so caches need "Vary: Accept".
+	// Accept is the header Accept of a request, which says what the program at the other end can show. Each picture gets the format that is probably the
+	// smallest for it at the same look: AVIF or WebP if they are in there, and otherwise JPEG or PNG. Animations become AVIF files if they are opaque and that
+	// doesn't take too long, see Effort, and otherwise WebP files, or without that PNG files. The answer then depends on that header, so caches need "Vary: Accept".
+	//
+	// "" is a request without this header, which takes any format: the result is a WebP file, and Optimize can return any original. With "image/webp", it only returns
+	// those that all browsers show.
 	Accept string
 	// Quality from 1 to 100, where 90 keeps small details, too. The default is AutoQuality, which finds a quality for each picture.
-	// WebP is lossless at 100, and below that if it takes about as few bytes. PNG ignores the quality. With AutoFormat, the result looks
+	// WebP is lossless at 100, and below that if it takes about as few bytes. PNG ignores the quality. With Accept, the result looks
 	// about as good as a lossy WebP file with this number.
 	Quality int
 	// Effort is Fast, Balanced or Small. The default is Fast. On a server, take Balanced.
@@ -137,7 +136,7 @@ type settings struct {
 	still bool
 	frame int
 	drawn bool
-	// Only with AutoFormat: what somebody can show, and what an animation gets
+	// Only with Accept: what somebody can show, and what an animation gets
 	shown  map[Format]bool
 	moving *settings
 	// Only for an AVIF file of an animation: what it gets if that isn't the better choice
@@ -298,16 +297,19 @@ func (o *Options) settings(op operation) (settings, error) {
 	if s.quality < 1 || s.quality > 100 {
 		return s, invalid("Quality must be from 1 to 100, 0 for the default, or AutoQuality.")
 	}
-	if o.Accept != "" && s.format == "" {
-		s.format = AutoFormat
+	if s.format == either {
+		return s, invalid("There is no format %q. Use Accept without a Format: the header Accept of a request.", s.format)
 	}
-	if o.Accept != "" && s.format != AutoFormat {
-		return s, invalid("With Accept, the format can only be AutoFormat.")
+	if o.Accept != "" {
+		if s.format != "" {
+			return s, invalid("Use either Format or Accept: with Accept, Kotsubu picks the format.")
+		}
+		s.format = either
 	}
 	switch s.format {
 	case "":
 		s.format = WebP
-	case WebP, PNG, JPEG, BaselineJPEG, AVIF, AutoFormat:
+	case WebP, PNG, JPEG, BaselineJPEG, AVIF, either:
 	case SVG:
 		if op != optimize {
 			return s, invalid("Only Optimize can produce SVG.")
@@ -335,7 +337,7 @@ func (o *Options) settings(op operation) (settings, error) {
 			s.quality = n
 		}
 	}
-	if s.format == AutoFormat {
+	if s.format == either {
 		s.shown = accepted(o.Accept)
 		s.pick(exact || o.Quality == 100)
 		if exact && s.format == JPEG {

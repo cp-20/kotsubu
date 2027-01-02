@@ -33,7 +33,7 @@ const others = process.argv.slice(3).filter(a => /^\w[\w.-]*=/.test(a)).map(a =>
 
 // As the README recommends it. The other package has nothing like warmUp().
 const kotsubu = from => `import { convert, warmUp } from ${JSON.stringify(from)};\nawait warmUp();\nexport const transform = (image, { height, format, ...options }) =>
-    format === "auto" ? convert(image, { ...options, height, format, accept: ["avif", "webp"] }) : convert(image, { ...options, height, format });`;
+    format === "auto" ? convert(image, { ...options, height, accept: ["avif", "webp"] }) : convert(image, { ...options, height, format });`;
 const codes = {
     k: kotsubu("kotsubu"),
     ...Object.fromEntries(others.map(([name, folder]) => [name, kotsubu(resolve(folder, "worker.mjs"))])),

@@ -19,7 +19,7 @@ import { quantile } from "./stats.mjs";
 export const still = ["photos", "large", "screens", "drawings", "phone", "web", "products", "faces", "scans", "phones", "comics", "pixels", "charts", "banners", "stickers", "webp"];
 export const qualities = { webp: [35, 50, 65, 80, 90, 95], jpeg: [40, 55, 70, 80, 88, 94] };
 export const side = 360;
-/** Those of the other package for AVIF, which are only compared with our format "auto" */
+/** Those of the other package for AVIF, which are only compared with ours with `accept` */
 const avifs = [35, 45, 55, 65, 75, 85, 95];
 
 /* ---- The metrics ---- */
@@ -111,7 +111,7 @@ async function measure(p, packages, tools, temp) {
         }
     }
     // Both chosen by us: the format and the quality
-    const auto = Buffer.from(await packages.kotsubu(flat, { format: "auto", quality: "auto", accept: ["avif", "webp"] })), kind = auto.toString("latin1", 0, 4) === "RIFF" ? "webp" : "avif";
+    const auto = Buffer.from(await packages.kotsubu(flat, { quality: "auto", accept: ["avif", "webp"] })), kind = auto.toString("latin1", 0, 4) === "RIFF" ? "webp" : "avif";
     row.auto = { kotsubu: [...await compared(auto, kind, "-auto"), kind], avif: [], webp: [], exact: (await packages.other(flat, { format: "webp", quality: 100 })).length };
     row.auto.usual = await compared(Buffer.from(await packages.kotsubu(flat, { format: "webp" })), "webp", "-usual");
     row.auto.webp.push(await compared(Buffer.from(await packages.other(flat, { format: "webp", quality: 99 })), "webp", "-best"));

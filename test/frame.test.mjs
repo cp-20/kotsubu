@@ -34,8 +34,8 @@ for (const part of [0, 1, 2, 3]) test(`each frame of random animations, part ${p
 });
 
 test("a frame is a still picture in any format", async () => {
-    for (const format of ["webp", "png", "jpeg", "baseline-jpeg", "avif", "auto"]) for (const frame of [0, 1]) {
-        const result = await convert(movie(), { format, frame, width: 20 });
+    for (const format of ["webp", "png", "jpeg", "baseline-jpeg", "avif", undefined]) for (const frame of [0, 1]) {
+        const result = await convert(movie(), { ...format ? { format } : { accept: null }, frame, width: 20 });
         assert.deepEqual([result.frames, (await metadata(result.data)).frames], [1, 1], format);
     }
     const source = await metadata(movie()), avif = (await convert(movie(), { format: "avif" })).data;

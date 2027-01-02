@@ -5,11 +5,14 @@ import (
 	"strings"
 )
 
-// simple is the smaller one of JPEG and PNG for a picture. The module decides that.
-const simple Format = "simple"
+// The module decides between two formats for each picture: either is AVIF or WebP, and simple is the smaller one of JPEG and PNG.
+const (
+	either Format = "auto"
+	simple Format = "simple"
+)
 
 // What a picture gets with AutoQuality: nearly all look good with that. It gets what it needs instead, unless it's too small for a guess.
-var enough = map[Format]int{WebP: 80, AutoFormat: 80, JPEG: 75, BaselineJPEG: 75, simple: 75, AVIF: 69}
+var enough = map[Format]int{WebP: 80, either: 80, JPEG: 75, BaselineJPEG: 75, simple: 75, AVIF: 69}
 
 // likeWebP has qualities of WebP, and those of AVIF and JPEG files that look as good. ../src/engine/pick.mjs says where they come from.
 var likeWebP = [][3]int{{1, 1, 1}, {45, 50, 50}, {60, 56, 59}, {70, 60, 64}, {75, 62, 67}, {80, 68, 76}, {85, 76, 82}, {90, 82, 86},
@@ -68,7 +71,7 @@ func (s *settings) qualityFor(format Format) int {
 	return 90
 }
 
-// pick replaces the format by the one for a still picture, and says what an animation gets. If AVIF and WebP can be shown, AutoFormat stays:
+// pick replaces the format by the one for a still picture, and says what an animation gets. If AVIF and WebP can be shown, either stays:
 // that depends on the picture, so the module decides.
 func (s *settings) pick(exactly bool) {
 	as := func(format Format) settings {
@@ -82,7 +85,7 @@ func (s *settings) pick(exactly bool) {
 	still, moving := WebP, WebP
 	switch {
 	case s.shown[WebP] && s.shown[AVIF] && !exactly:
-		still = AutoFormat
+		still = either
 	case !s.shown[WebP]:
 		switch {
 		case s.shown[AVIF] && (!exactly || !s.shown[PNG]):
@@ -109,5 +112,5 @@ func (s *settings) pick(exactly bool) {
 	}
 }
 
-// shows tells whether the result can have this format. Without AutoFormat, all of them are fine.
+// shows tells whether the result can have this format. Without Accept, all of them are fine.
 func (s *settings) shows(format Format) bool { return s.shown == nil || s.shown[format] }

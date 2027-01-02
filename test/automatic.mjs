@@ -1,4 +1,4 @@
-// Random requests with format "auto" or quality "auto", and what the common module gets for them. Its tests are below the API, so they would
+// Random requests with the option accept or quality "auto", and what the common module gets for them. Its tests are below the API, so they would
 // only see the options that a caller names.
 import { options } from "../src/api.mjs";
 import { choices } from "../src/engine/options.mjs";
@@ -6,14 +6,14 @@ import { pick } from "../src/engine/pick.mjs";
 import { own } from "../native/test/wide.mjs";
 
 const formats = ["avif", "webp", "jpeg", "png"], usual = "webp";
-const accepts = [undefined, null, "*/*", "image/webp,*/*", "image/avif,image/webp,image/apng,*/*;q=0.8", "image/avif;q=0, image/webp, image/png;q=0", ["avif", "webp"], ["jpeg", "png"]];
+const accepts = [null, "*/*", "image/webp,*/*", "image/avif,image/webp,image/apng,*/*;q=0.8", "image/avif;q=0, image/webp, image/png;q=0", ["avif", "webp"], ["jpeg", "png"]];
 
 /** { asked, still, moving }: a request, and the options for the common module, for a still picture and for an animation. `random` is a chance() of sources.mjs. */
 export function automatic({ some, one, often }) {
     for (;;) {
-        const asked = { format: often(80) ? "auto" : one(formats), quality: often(40) ? "auto" : one([1, 60, 80, 90, 99, 100]) };
+        const picks = often(80), format = picks ? undefined : one(formats), asked = { ...!picks && { format }, quality: often(40) ? "auto" : one([1, 60, 80, 90, 99, 100]) };
         for (const name in choices) if (often(40)) asked[name] = one(choices[name]);
-        if (asked.format === "auto") asked.accept = often(30) ? formats.filter(() => some(2)) : one(accepts);
+        if (picks) asked.accept = often(30) ? formats.filter(() => some(2)) : one(accepts);
         else if (asked.quality !== "auto") continue;
         // Some entries have no writer for AVIF.
         const writes = new Set(often(85) ? formats : formats.slice(1));

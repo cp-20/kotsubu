@@ -268,7 +268,7 @@ func (s *settings) target() uint32 {
 			return 4
 		}
 		return 5
-	case AutoFormat:
+	case either:
 		return 6
 	case simple:
 		return 7

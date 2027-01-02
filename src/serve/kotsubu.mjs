@@ -56,6 +56,7 @@ export function kotsubuOf(parts, make) {
             check(options, FETCH, others);
             const { origin, source, ...chosen } = options, picture = patiently(chosen), answer = this.#answer, { pathname } = new URL(request.url);
             if (origin !== undefined && source !== undefined) invalid("Use either origin or source.");
+            if (picture.format === "auto") invalid('There is no format "auto". Leave out the option format, and each browser gets the smallest file that it shows.');
             if (picture.widths && !(Array.isArray(picture.widths) && picture.widths.length && picture.widths.every(n => Number.isInteger(n) && n > 0))) invalid("The option widths must be an array of numbers.");
             if (origin === undefined && source === undefined) {
                 if (!this.#provider.site) invalid("Say where the originals are, with the option origin or source.");
