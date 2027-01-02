@@ -10,6 +10,13 @@ add them. [What is gone](docs/serve.md#what-originals-dont-tell)
 - **TIFF files, and HEIC files of Samsung phones, get the answer 415 if they can't be converted.** Until now, visitors got them as they were. Most browsers can't show them anyway.
 - **`serve({ strip: false })` sends everything as before.**
 
+**Visitors don't wait for several [second files](docs/serve.md#smaller-files-when-nobody-waits) any more.** `kotsubu/cloudflare` makes smaller AVIF files when nobody waits. Once it had begun, it made all that were left
+without a break, and who came meanwhile waited for all of them. Now it looks for visitors after each one, and only begins when nobody has come for half a second.
+
+- On Cloudflare, the slowest of 320 photos took 1.3 s instead of 3.0 s, on pages that followed each other. The median stayed at 0.16 s, because each object had a thread of its own there.
+- Where all objects share one thread, as with `wrangler dev`, the median was 0.6 s instead of 5.8 s, with 2 s between two pages.
+- On such a thread, with a new page every two seconds, 35 of 50 pictures got a second file, and not all 50, because it has to begin within 20 s. The others keep their first file.
+
 ### Large JPEG photos are converted while they come
 
 **Large JPEG files become small ones while they come.** Before, nothing began until the last byte was there, and the file had to fit into memory twice. Now they are never in memory as a whole.

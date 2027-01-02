@@ -11,6 +11,7 @@ import { convert, metadata } from "kotsubu";
 import sharp from "sharp";
 import { kept } from "../dist/engine/kept.mjs";
 import { later } from "../dist/engine/later.mjs";
+import { quiet } from "../dist/engine/quiet.mjs";
 import { light } from "../dist/engine/light.mjs";
 import { inLine } from "../dist/engine/line.mjs";
 import { usual } from "../dist/engine/patience.mjs";
@@ -610,6 +611,33 @@ test("a thread makes second files when nobody waits", async () => {
     const first = await job("a"), others = ["b", "c", "d"].map(key => job(key).then(() => order.push(key))), second = first.improve().then(() => order.push("second"));
     await Promise.all([...others, second]);
     assert.deepEqual(order, ["b", "c", "d", "second"]);
+});
+
+test("whoever comes while a second file is made waits for that one, and not for all", async () => {
+    const pause = ms => new Promise(done => setTimeout(done, ms)), compute = ms => { for (const end = performance.now() + ms; performance.now() < end;); };
+    const { visit, spare } = quiet({ rest: 120, patience: 5000, gone: 400 }), log = [], spares = (...names) => names.map(name => spare(() => { log.push(name); compute(160); }));
+    // Like four objects that share a thread. Somebody comes while the first file is made, so all others wait, also after that.
+    let done, came;
+    const all = [spare(() => { log.push("a"); setImmediate(() => { came = visit(async () => { log.push("visitor"); await pause(150); compute(150); done = performance.now(); }); }); compute(160); }), ...spares("b", "c", "d")];
+    await pause(0);
+    await Promise.all(all.slice(1, 2));
+    await came;
+    assert.deepEqual(log.slice(0, 2), ["a", "visitor"]);
+    assert(performance.now() - done >= 120, `The next one came ${performance.now() - done} ms after the visitor.`);
+    await Promise.all(all);
+    assert.equal(log.length, 5);
+    // An object that has ended never says so. The others go on after a while.
+    await Promise.race([new Promise(started => { spare(() => { started(); return new Promise(() => {}); }); }), pause(3000).then(() => assert.fail())]);
+    visit(() => new Promise(() => {}));
+    const start = performance.now();
+    await Promise.all(spares("e"));
+    assert(performance.now() - start >= 350);
+    assert.equal(log[5], "e");
+    // If visitors come all the time, the first file stays.
+    const busy = quiet({ rest: 100, patience: 200 });
+    for (let i = 0; i < 12; i++) setTimeout(() => busy.visit(() => {}), 30 * i);
+    assert.equal(await busy.spare(() => assert.fail()), undefined);
+    await assert.rejects(busy.visit(() => { throw new Error("broken"); }), /broken/);
 });
 
 test("files above 8 MiB wait for each other, and nobody reads them before", async () => {

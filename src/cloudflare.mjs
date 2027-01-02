@@ -6,6 +6,7 @@ import { later } from "./engine/later.mjs";
 import { inLine } from "./engine/line.mjs";
 import { clean } from "./engine/clean.mjs";
 import { anywhere, comes, large, LATE } from "./engine/objects.mjs";
+import { quiet } from "./engine/quiet.mjs";
 import { digest, serve } from "./serve.mjs";
 import { convert, metadata } from "./worker.mjs";
 
@@ -18,37 +19,23 @@ await serve({ heavy: async () => ({ ...nothing, held: true, improve: async () =>
     new Request("https://example.com/?w=1", { headers: { Accept: "image/webp", "If-None-Match": "a" } }),
     { source: () => ({ ok: true, body: {}, headers: new Headers }), widths: [1], dpr: "auto" });
 
-// Several objects can share one thread. None of them may wait for another one, which could end, but they can see when somebody last had work.
-let last = 0;
-// A Worker ends 30 s after its answer, and has to put the first file into the cache before that if there is no second one.
-const PATIENCE = 20_000;
+// For all objects of this thread together. With a shorter rest, somebody who scrolls waits for second files between two pictures. With 2 s, there is still so much to do
+// when the next page comes that more visitors wait, and fewer pictures get a second file in time. A Worker ends 30 s after its answer, and has to put the first file into the cache before that if there is no second one.
+const { visit, spare } = quiet({ rest: 500, patience: 20_000 });
 // Sources that wait for their second file, for all objects of this thread together, as they share its 128 MB. Whoever finds no room doesn't wait for it.
 const MOST_LATER = 24 << 20, stock = new Set();
-const pause = ms => new Promise(done => setTimeout(done, ms)), tagged = async ({ data, contentType }) => ({ data, contentType, tag: await digest(data) });
+const tagged = async ({ data, contentType }) => ({ data, contentType, tag: await digest(data) });
 
 /** Export this class from the main module, and name it in the migrations of the Worker. */
 export class Images extends DurableObject {
-    #active = 0;
-    #busy = false;
-    // The thread is free when nothing has come for a moment. Visitors also come before the next one of these.
-    #later = later({ first: convert, most: MOST_LATER, stock, second: async (...picture) => {
-        const until = Date.now() + PATIENCE;
-        do { await pause(50); if (Date.now() > until) return; } while (this.#active || this.#busy || Date.now() - last < 100);
-        this.#busy = true;
-        try { return await convert(...picture); } finally { this.#busy = false; }
-    } });
+    #later = later({ first: convert, most: MOST_LATER, stock, second: (...picture) => spare(() => convert(...picture)) });
     #convert = inLine(this.#later.make, { opens: comes, large });
     // Errors lose their properties on the way, so the code is a part of the result.
     #make = kept(async (...picture) => {
-        this.#active++;
-        last = Date.now();
         try {
-            return await tagged(await this.#convert(...picture));
+            return await visit(async () => await tagged(await this.#convert(...picture)));
         } catch (error) {
             return { code: error.code ?? "CODEC_ERROR", message: error.message };
-        } finally {
-            this.#active--;
-            last = Date.now();
         }
     });
     // Until there is a second file, this object has the answer for all. So only one Worker has to put something into the cache, and only once: that takes about half
@@ -66,7 +53,7 @@ export class Images extends DurableObject {
     }
     /** The picture in this request without what the camera has written. As a method with a name, the log of Cloudflare would call it "canceled", also if everything has arrived. */
     async fetch({ body }) {
-        const stripped = body && await clean(body);
+        const stripped = body && await visit(() => clean(body));
         return new Response(stripped, { status: stripped ? 200 : 415 });
     }
     async improve(key) {

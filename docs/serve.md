@@ -67,8 +67,10 @@ These are medians of 90 pictures, and of three pages, with `kotsubu/cloudflare` 
 but each needs about twice as long. 26 of the 30 pictures got a smaller file, and the others were WebP files already. With 360 pixels, the 30 files have 499 KB instead of 528.
 With `threads(3)` in Node.js, the 30 take 0.28 s, and the smaller files were there after 10 s. Of 1,498 public still pictures, files with `"small"` are 10 % smaller on average with 360 pixels, and 11 % with 1000.
 
-- **Visitors come first.** The second search of a picture only starts when a thread or an object has nothing else to do. Once it runs, it can't stop, so somebody may have to
-  wait for it, for up to about 1.2 s on an EPYC 9V74.
+- **Visitors come first.** With `kotsubu/cloudflare`, the second search of a picture only starts when nobody has needed a new picture from the same thread for half a second, and with `threads()` when a thread has
+  nothing else to do. Once it runs, it can't stop, so somebody may have to wait for it, for up to about 1.2 s on an EPYC 9V74. An object never makes two of them without looking for visitors in between.
+- **Somebody who looks at one new page after another hardly notices it.** On 2027-01-02, we asked Cloudflare for pages with 10 new photos each, about 2 or 5 s after each other. Of 320 pictures after the first page,
+  half came within 0.16 s, 31 took more than 0.5 s, and the slowest one 1.3 s. Each object had a thread of its own. Where all objects share one, as with `wrangler dev`, half of them came within 0.6 s with 2 s in between.
 - **All other files are small at once,** because that takes about 2 ms more at most on average: WebP, JPEG and PNG files, and all animations from GIF files. One `frame` of them is a still picture, so it can get a smaller AVIF file later.
 - **Set `effort` if you want only one file.** Then nothing comes later, and the visitor waits as long as it takes: with `"balanced"` for the usual one, and with `"small"` for the smaller one.
 - **The source isn't read again for this.** It stays in memory until then, up to 24 MiB for all objects that share one thread, and 64 MiB for `threads()`. If there is no room, if the source has more than 8 MiB, or if
