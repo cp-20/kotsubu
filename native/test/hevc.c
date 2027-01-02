@@ -1,5 +1,6 @@
 /* Checks our reader for HEIC files: streams from x265, which say what the sums of their samples are, and files with cells of these,
- * also damaged ones. hevc.bin has the streams, for many settings of the encoder and all kinds of samples. They show patterns. */
+ * also damaged ones. hevc.bin has the streams, for many settings of the encoder and all kinds of samples. They show patterns. The
+ * last two are the same picture without losses, with blocks of 16 and of 64 pixels. */
 #include <time.h>
 #include "check.h"
 #include "../avif-cell.h"
@@ -414,6 +415,8 @@ typedef struct {
 	/* 0: alone, 1: a grid, 2: a pile, 3: another name for the picture */
 	int kind, across, down, w, h;
 	int turned, mirrored, cut;
+	/* If it isn't NULL, every second column of a grid has this one. */
+	const Stream *other;
 } Kind;
 
 static void
@@ -443,6 +446,12 @@ size_box(File *f, int w, int h)
 	put_number(f, w, 4);
 	put_number(f, h, 4);
 	end(f);
+}
+
+static int
+cell_of_other(const Kind *k, int i)
+{
+	return k->other && k->kind == 1 && i <= k->across * k->down && (i - 1) % k->across % 2;
 }
 
 static File
@@ -519,6 +528,8 @@ make_file(const Kind *k)
 		add(&f, "urn:mpeg:hevc:2015:auxid:1", 27);
 		end(&f);
 	}
+	if (k->other)
+		describe(&f, k->other);
 	end(&f);
 	box(&f, "ipma", 0, 0);
 	put_number(&f, items, 4);
@@ -532,7 +543,7 @@ make_file(const Kind *k)
 		} else {
 			of[n++] = i == top ? 3 : 1;
 			if (i != top || !k->kind)
-				of[n++] = 2;
+				of[n++] = !cell_of_other(k, i) ? 2 : m ? 10 : 7;
 			if (i == top && k->cut)
 				of[n++] = 6;
 			if (i == top && k->turned)
@@ -551,14 +562,15 @@ make_file(const Kind *k)
 	put_number(&f, items, 2);
 	uint32_t places[MOST_CELLS + 2];
 	for (int i = 1; i <= items; i++) {
-		const int whole = i == top && k->kind, from = s->sets;
+		const int whole = i == top && k->kind;
+		const Stream *const a = m && i == items ? m : cell_of_other(k, i) ? k->other : s;
 		put_number(&f, i, 2);
 		put_number(&f, whole, 2);
 		put_number(&f, 0, 2);
 		put_number(&f, 1, 2);
 		places[i - 1] = f.size;
 		put_number(&f, 0, 4);
-		put_number(&f, whole ? k->kind == 1 ? 8 : k->kind == 2 ? 18 + 4 * cells : 0 : m && i == items ? m->size - m->sets : s->size - from, 4);
+		put_number(&f, whole ? k->kind == 1 ? 8 : k->kind == 2 ? 18 + 4 * cells : 0 : a->size - a->sets, 4);
 	}
 	end(&f);
 	box(&f, "idat", -1, 0);
@@ -581,10 +593,10 @@ make_file(const Kind *k)
 	end(&f);
 	box(&f, "mdat", -1, 0);
 	for (int i = 1; i <= items; i++) {
-		const Stream *const a = m && i == items ? m : s;
+		const Stream *const a = m && i == items ? m : cell_of_other(k, i) ? k->other : s;
 		if (i == top && k->kind)
 			continue;
-		if (i == 1 || a == m)
+		if (i == 1 || a == m || k->other)
 			add(&f, a->data + a->sets, a->size - a->sets);
 		put_four(f.data + places[i - 1], f.size - (a->size - a->sets));
 	}
@@ -639,6 +651,32 @@ check_joined(const File *f, int number, int status, const AvifStill *still, int 
 		fail("file %d: another picture from single cells, status %d", number, status);
 	join_close(&s);
 	free(data);
+}
+
+/* Cells whose largest blocks have other sizes are ready at other times. Nobody sees that in the picture. */
+static void
+check_mixed(void)
+{
+	const Stream *const two = streams + count - 2;
+	const HevcInfo *const i = &two->info;
+	const int w = i->w - i->hidden[0] - i->hidden[1], h = i->h - i->hidden[2] - i->hidden[3];
+	for (int bound = 0; bound <= 360; bound += 20) {
+		AvifStill a[4];
+		for (int n = 0; n < 4; n++) {
+			const Kind k = { .picture = two + (n & 1), .other = two + (n >> 1), .kind = 1, .across = 3, .down = 2, .w = 3 * w, .h = 2 * h };
+			File f = make_file(&k);
+			const int status = read_file(a + n, &f, bound, bound, 0);
+			if (status)
+				fail("mixed grid %d, at most %d: status %d", n, bound, status);
+			else if (a[0].width != a[n].width || a[0].height != a[n].height)
+				fail("mixed grid %d, at most %d: another size", n, bound);
+			else if (memcmp(a[0].pixels, a[n].pixels, (size_t) 4 * a[n].width * a[n].height))
+				fail("mixed grid %d, at most %d: another picture", n, bound);
+			free(f.data);
+		}
+		for (int n = 0; n < 4; n++)
+			free(a[n].pixels);
+	}
 }
 
 static Kind
@@ -753,6 +791,7 @@ main(int argc, char **argv)
 		check_bins();
 	for (int i = 0; i < count; i++)
 		check_grid(i);
+	check_mixed();
 	double slowest = 0;
 	int pictures = 0, files = 0, whole = 0, read = 0;
 	for (int i = 0; i < n; i++) {
