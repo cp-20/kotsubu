@@ -39,42 +39,49 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
+      "edge-light": "./dist/edge/worker.mjs",
       "workerd": "./dist/worker.mjs",
       "node": "./dist/node.mjs",
       "default": "./dist/worker.mjs"
     },
     "./lite": {
       "types": "./dist/lite.d.mts",
+      "edge-light": "./dist/edge/lite-worker.mjs",
       "workerd": "./dist/lite-worker.mjs",
       "node": "./dist/lite-node.mjs",
       "default": "./dist/lite-worker.mjs"
     },
     "./webp": {
       "types": "./dist/webp.d.mts",
+      "edge-light": "./dist/edge/webp-worker.mjs",
       "workerd": "./dist/webp-worker.mjs",
       "node": "./dist/webp-node.mjs",
       "default": "./dist/webp-worker.mjs"
     },
     "./avif": {
       "types": "./dist/avif.d.mts",
+      "edge-light": "./dist/edge/avif-worker.mjs",
       "workerd": "./dist/avif-worker.mjs",
       "node": "./dist/avif-node.mjs",
       "default": "./dist/avif-worker.mjs"
     },
     "./custom": {
       "types": "./dist/custom.d.mts",
+      "edge-light": "./dist/edge/custom-worker.mjs",
       "workerd": "./dist/custom-worker.mjs",
       "node": "./dist/custom-node.mjs",
       "default": "./dist/custom-worker.mjs"
     },
     "./read/*": {
       "types": "./dist/parts/read-*.d.mts",
+      "edge-light": "./dist/edge/parts/read-*.mjs",
       "workerd": "./dist/parts/read-*.mjs",
       "node": "./dist/parts/node/read-*.mjs",
       "default": "./dist/parts/read-*.mjs"
     },
     "./write/*": {
       "types": "./dist/parts/write-*.d.mts",
+      "edge-light": "./dist/edge/parts/write-*.mjs",
       "workerd": "./dist/parts/write-*.mjs",
       "node": "./dist/parts/node/write-*.mjs",
       "default": "./dist/parts/write-*.mjs"
