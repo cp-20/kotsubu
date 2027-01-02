@@ -1022,6 +1022,18 @@ loses_nothing(const uint8_t *file, size_t len)
 /* The quality for AUTO_OUT is that of a WebP file. This much less, an AVIF file looks the same, see like() in pick.mjs. */
 #define LIKE_AVIF 10
 
+/* The picture with these numbers, before there is anything of it. type: the first byte of the file */
+static inline Image
+picture_for(int type, int x, int y, int both, int ways, int hurries, int careful)
+{
+	const int quality = QUALITY_IN(both), chooses = FORMAT_IN(ways) >= AUTO_OUT && !hurries;
+	const int target = hurries ? WEBP_OUT : FORMAT_IN(ways) == AUTO_OUT ? AVIF_OUT : FORMAT_IN(ways) == SIMPLE_OUT ? JPEG_OUT : FORMAT_IN(ways);
+	return (Image) { .type = type,
+		.bound_w = BOUND_IN(x), .bound_h = BOUND_IN(y), .place_x = POINT_IN(x), .place_y = POINT_IN(y), .frames = 1, .target = target, .careful = careful, .chooses = chooses,
+		.kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS,
+		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target == AVIF_OUT ? WANTS_FINE_AVIF(chooses ? quality - LIKE_AVIF : quality, COLORS_IN(ways)) : target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
+}
+
 /* Convert a file, or pixels with these sides. The data comes from malloc()
  * and is freed. If this fails because memory ran out, a careful attempt in
  * another instance succeeds. ways: the format of the result, and the options, see options.h */
@@ -1039,11 +1051,11 @@ PROMISE(
 	const int quality = QUALITY_IN(both);
 	/* These pictures have no other way than the one for WebP files, from the first row on. */
 	const int hurries = FORMAT_IN(ways) == AUTO_OUT && prefers_webp(data, rw ? 0 : len, x, y, ways);
-	const int chooses = FORMAT_IN(ways) >= AUTO_OUT && !hurries, target = hurries ? WEBP_OUT : FORMAT_IN(ways) == AUTO_OUT ? AVIF_OUT : FORMAT_IN(ways) == SIMPLE_OUT ? JPEG_OUT : FORMAT_IN(ways);
-	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
-		.bound_w = BOUND_IN(x), .bound_h = BOUND_IN(y), .place_x = POINT_IN(x), .place_y = POINT_IN(y), .frames = 1, .target = target, .careful = careful, .chooses = chooses, .general = !!rw,
-		.kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS,
-		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target == AVIF_OUT ? WANTS_FINE_AVIF(chooses ? quality - LIKE_AVIF : quality, COLORS_IN(ways)) : target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
+	Image img = picture_for(rw || !len ? 0 : data[0], x, y, both, ways, hurries, careful);
+	img.src = data;
+	img.len = len;
+	img.general = !!rw;
+	const int target = img.target;
 	Settings config;
 	Output out = { 0 };
 	int status = configuration(&config, both, ways, img.lossless);
@@ -1062,6 +1074,173 @@ PROMISE(
 		status = encode_still(&img, &config, &out);
 	finish(&img, &out, status, quality == 100);
 	return &last;
+}
+
+/* ---- Sources that are still coming ----
+ *
+ * A large JPEG file becomes a picture while it comes. Nobody else uses the module meanwhile. JavaScript asks for room, puts the next bytes there and lets this go on,
+ * until there is a result. Bytes that nobody needs any more make room for others. The result is the same as that of proxy_convert() for the whole file. */
+
+/* So many bytes of a file are here at first. native/test/coming.mjs also makes a module with much less, so that bytes go at every step. */
+#ifndef COMING_LEAST
+#define COMING_LEAST (192 << 10)
+#endif
+enum {
+	/* Not more than so many: its headers have to fit in, and later what jpeg-reader.c needs at once. */
+	COMING_MOST = 8 << 20,
+	/* With more pixels, memory can run out, and another attempt begins with the first byte. */
+	COMING_PIXELS = 1 << 22,
+};
+static struct {
+	enum { NOTHING_COMES, BEGINS, READS, WAITS } stage;
+	Image img;
+	Settings config;
+	JpegReader *reader;
+	size_t room;
+	int x, y, ways, exact;
+} coming;
+
+/* Free everything, also in the middle of a file. */
+EMSCRIPTEN_KEEPALIVE
+void
+coming_end(void)
+{
+	jpeg_reader_free(coming.reader);
+	coming.reader = NULL;
+	free_source(&coming.img);
+	free_frame(&coming.img);
+	profile_free(&coming.img.profile);
+	coming.stage = NOTHING_COMES;
+}
+
+/* Begin, with the same numbers as for proxy_convert(). told: how many bytes there are, or 0. least: so many are sure. Returns whether this is possible. */
+EMSCRIPTEN_KEEPALIVE
+int
+coming_start(size_t told, size_t least, int x, int y, int both, int ways)
+{
+	coming_end();
+	coming.img = picture_for(0xff, x, y, both, ways, 0, 0);
+	coming.img.more = 1;
+	coming.img.told = told;
+	coming.img.least = least;
+	coming.x = x;
+	coming.y = y;
+	coming.ways = ways;
+	coming.exact = QUALITY_IN(both) == 100;
+	if (configuration(&coming.config, both, ways, coming.img.lossless) || !BOUNDS_KNOWN(x, y) || coming.img.target > AVIF_OUT || coming.config.colors == COLORS_FINE)
+		return 0;
+	coming.img.may_share = coming.config.colors == COLORS_AUTO;
+	coming.reader = jpeg_reader_new();
+	coming.img.src = malloc(coming.room = COMING_LEAST);
+	coming.stage = BEGINS;
+	return coming.reader && coming.img.src;
+}
+
+/* A place for n more bytes, or NULL if there is none */
+EMSCRIPTEN_KEEPALIVE
+uint8_t *
+coming_room(size_t n)
+{
+	Image *const img = &coming.img;
+	if (coming.stage == NOTHING_COMES || n > COMING_MOST)
+		return NULL;
+	if (coming.room - img->len < n && coming.reader && coming.stage != BEGINS) {
+		const size_t passed = jpeg_reader_passed(coming.reader, img);
+		if (passed)
+			jpeg_reader_move(coming.reader, img, passed);
+	}
+	if (coming.room - img->len < n) {
+		const size_t room = img->len + n + COMING_LEAST / 2;
+		uint8_t *const more = room > COMING_MOST ? NULL : realloc(img->src, room);
+		if (!more)
+			return NULL;
+		img->src = more;
+		coming.room = room;
+	}
+	return img->src + img->len;
+}
+
+/* Without the target, a file whose AVIF file would take too long becomes a WebP file, see prefers_webp(). That depends on how many bytes the file has. If nobody has
+ * said it, it has to be the same for any number. Returns whether it's known. */
+static int
+coming_format(void)
+{
+	Image *const img = &coming.img;
+	if (FORMAT_IN(coming.ways) != AUTO_OUT)
+		return 1;
+	const int hurries = prefers_webp(img->src, img->told ? img->told : img->least, coming.x, coming.y, coming.ways);
+	return !hurries && (img->told || !prefers_webp(img->src, MOST_INPUT, coming.x, coming.y, coming.ways));
+}
+
+/* Go on with n more bytes at that place. Returns 0 as long as more are needed, 1 if there is a result, and 2 if only all bytes together will do, also because something
+ * is wrong. Then coming_bytes() has those that were here. */
+EMSCRIPTEN_KEEPALIVE
+int
+coming_step(size_t n, int ended)
+{
+	Image *const img = &coming.img;
+	if (coming.stage == NOTHING_COMES || n > coming.room - img->len)
+		return 2;
+	img->len += n;
+	img->more = !ended;
+	if (img->least < img->gone + img->len)
+		img->least = img->gone + img->len;
+	int status = 0;
+	if (coming.stage == BEGINS) {
+		/* As long as the sides aren't here, nobody knows. */
+		const Sides s = first_look(img->src, img->len);
+		if (!s.w)
+			return ended ? 2 : 0;
+		if (!coming_format())
+			return 2;
+		coming.stage = READS;
+	}
+	if (coming.stage == READS) {
+		status = jpeg_reader_read(coming.reader, img);
+		/* Until the first byte goes, there is another way for everything that is rare. */
+		if (!img->gone && (status == JPEG_MORE ? ended || (img->width && (uint32_t) img->width * (uint32_t) img->height > COMING_PIXELS) : status))
+			return 2;
+		if (status == JPEG_MORE && !ended)
+			return 0;
+		coming.stage = WAITS;
+	}
+	if (coming.reader && !status && jpeg_reader_unsure(coming.reader, img))
+		return ended ? 2 : 0;
+	jpeg_reader_free(coming.reader);
+	coming.reader = NULL;
+	/* How much time is left for the rest depends on the size of the file. So wait for its end if nobody has said it. */
+	img->gone += img->len;
+	img->len = 0;
+	if (!status && !ended && !img->told)
+		return 0;
+	Output out = { 0 };
+	img->took = time_for_file(img->type, ended ? img->gone : img->told, (Sides) { img->source_w, img->source_h }, (Sides) { img->width, img->height });
+	img->took.more = more_time(coming.ways);
+	if (!status)
+		status = encode_still(img, &coming.config, &out);
+	finish(img, &out, status == JPEG_MORE ? 422 : status, coming.exact);
+	coming.stage = NOTHING_COMES;
+	return 1;
+}
+
+/* The result, or the bytes that are here: where they are, and how many */
+EMSCRIPTEN_KEEPALIVE
+const Result *
+coming_result(void)
+{
+	return &last;
+}
+EMSCRIPTEN_KEEPALIVE
+const uint8_t *
+coming_bytes(void)
+{
+	return coming.img.src;
+}
+EMSCRIPTEN_KEEPALIVE
+size_t
+coming_length(void)
+{
+	return coming.img.len;
 }
 
 /* There is an AVIF file of these RGBA pixels with so many bytes. What their colors mean is behind them, see take_colors(). Write a WebP file if that is better, see

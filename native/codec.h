@@ -19,6 +19,10 @@
 typedef struct {
 	uint8_t *src;                /* the file, which belongs to the picture */
 	size_t len;
+	/* A source that is still coming, see arriving.h. `more`: what is here isn't all. `gone`: so many bytes in front of these aren't here any more.
+	 * `told`: how many there are in all, or 0 if nobody has said it. But there are at least so many. */
+	int more;
+	size_t gone, told, least;
 	int type;                    /* its first byte, or 0 for pixels */
 	int lossless;
 	int animated;

@@ -2849,8 +2849,9 @@ PROMISE(
 	gives(s->pos <= img->len)
 )
 {
-	if (at_marker(s, img))
-		return 422;
+	const int status = at_marker(s, img);
+	if (status)
+		return status == JPEG_MORE && img->more ? JPEG_MORE : 422;
 	s->pos--;
 	return 0;
 }
@@ -3009,10 +3010,20 @@ last_row(const JpegReader *r, const Scan *s)
 	lanes.values: whole(lane_slots)
 #define LANES_WITH(s, img, a, always) always(LANES_STATE(a, img)) always(SCAN_PLACE(s)) PARTS_FIT(s, always)
 
+/* Whether they should have more bytes of a source that is still coming. They would take a few at a time, too, but that is slow. */
+#ifndef LANES_WAIT
+#define LANES_WAIT (DATA_ROOM + DATA_ROOM / 4)
+#endif
+INLINE int
+lanes_wait(const Image *img)
+{
+	return img->more && img->len - lanes.pos < LANES_WAIT;
+}
+
 /* Take over all rows that they find. Each one becomes a part of the result at
  * once.
  * Proof: cases FOR_PLANES; parts 2 */
-static void
+static int
 lanes_follow(JpegReader *r, Scan *s, Image *img, LanePlace *a)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len) && object(a, sizeof(*a)))
@@ -3023,19 +3034,27 @@ PROMISE(
 	LANES_WITH(s, img, a, gives) gives(RESULT_STATE(r, img))
 )
 {
-	while (s->y < last_row(r, s) && lane_row(r, s, img, a))
+	while (s->y < last_row(r, s))
 	LOOP(
 		writes(LANES_CHANGE(r, s, img, a))
 		LANES_WITH(s, img, a, keeps) keeps(RESULT_STATE(r, img))
 		lessens(s->down - s->y)
 	)
+	{
+		/* They can stop anywhere, and go on later. */
+		if (a->span >= lanes.spans && lanes_wait(img))
+			return JPEG_MORE;
+		if (!lane_row(r, s, img, a))
+			return lanes_wait(img) ? JPEG_MORE : 0;
 		finish_until(r, img, s->y);
+	}
+	return 0;
 }
 
 /* Read many rows at several places at once, see jpeg-lanes.h. The usual way goes
  * on where this stops: near the end of the input, and where a lane finds no code.
  * Proof: cases FOR_PLANES */
-static void
+static int
 lane_rows(JpegReader *r, Scan *s, Image *img)
 PROMISE(
 	FOR_SCAN(r, s, img)
@@ -3047,11 +3066,17 @@ PROMISE(
 	gives(RESULT_STATE(r, img))
 )
 {
-	LanePlace a;
-	if (!lanes_begin(r, s, img, &a))
-		return;
-	lanes_follow(r, s, img, &a);
+	LanePlace a = { r->lane_place.span, r->lane_place.bit, r->lane_place.behind };
+	if (!r->in_lanes && !lanes_begin(r, s, img, &a))
+		return 0;
+	r->in_lanes = lanes_follow(r, s, img, &a) == JPEG_MORE;
+	r->lane_place.span = a.span;
+	r->lane_place.bit = a.bit;
+	r->lane_place.behind = a.behind;
+	if (r->in_lanes)
+		return JPEG_MORE;
 	lanes_end(s, img, r->first_data, a.bit, s->interval && !a.behind);
+	return 0;
 }
 
 /* Read the rest of the only scan of a file in the usual way. Each row becomes a
@@ -3077,7 +3102,7 @@ PROMISE(
 	{
 		const int status = read_scan_row(r, s, img);
 		if (status)
-			return 422;
+			return status == JPEG_MORE && img->more ? JPEG_MORE : 422;
 		finish_until(r, img, s->y);
 	}
 	return s->y < s->down ? PICTURE_ENDS : scan_ends(s, img);
@@ -3098,8 +3123,9 @@ PROMISE(
 	if (!scan_goes_on(r, s, img, s->down))
 		return 422;
 	/* The scan has just begun, and always has a row. */
-	if (s->lanes && !s->coding && s->y < s->down)
-		lane_rows(r, s, img);
+	if ((!r->begun || r->in_lanes) && s->lanes && !s->coding && s->y < s->down && lane_rows(r, s, img))
+		return JPEG_MORE;
+	r->begun = 1;
 	if (numbers.shared != s->tables && !s->coding)
 		build_tables(s, r->progressive);
 	return picture_rows(r, s, img);
@@ -3644,11 +3670,11 @@ PROMISE(
 	if (left < 2)
 		return FILE_ENDS;
 	const int marker = p[1], behind = r->behind_scan;
-	r->behind_scan = 0;
 	if (marker == 0xd9)
 		return PICTURE_ENDS;
 	/* This one has no contents, and no meaning. */
 	if (marker == 0x01) {
+		r->behind_scan = 0;
 		r->pos += 2;
 		return 0;
 	}
@@ -3659,6 +3685,7 @@ PROMISE(
 		return 422;
 	if (left - 4 < (size_t) n)
 		return FILE_ENDS;
+	r->behind_scan = 0;
 	if (marker == 0xda)
 		return SCAN_STARTS;
 	const size_t at = r->pos + 4;
@@ -3861,6 +3888,17 @@ PROMISE(
 	memcpy(s->arithmetic.low, r->low, sizeof(r->low));
 	/* A lossless picture has whole rows between restart markers (H.1.1). */
 	return r->lossless && (s->across < 1 || s->interval % s->across) ? 422 : 0;
+}
+
+/* How many bytes of the file follow this place. For a source that is still coming, this is what somebody has said, or a number that is usual for a photo. */
+static size_t
+bytes_left(const JpegReader *r, const Image *img, size_t at)
+{
+	const size_t here = img->len - at;
+	if (!img->more)
+		return here;
+	const size_t behind = img->gone + at, all = img->told > behind ? img->told - behind : (size_t) r->w * (size_t) r->h / 4;
+	return all > here ? all : here;
 }
 
 /* Lanes need large tables. They are no help if the blocks are so short that it's
@@ -4452,7 +4490,10 @@ PROMISE(
 	const int usual = r->lossless ? 1 : jpeg_scale(r->cut_w, r->cut_h, img->width, img->height);
 	if (large && (r->lossless || usual > 4))
 		return 413;
-	r->page = !r->lossless && !r->deep && !img->careful && more_may_help(r->cut_w, r->cut_h, usual, img->width, img->height) && is_page(r, img->len - r->pos);
+	const int may_help = !r->lossless && !r->deep && !img->careful && more_may_help(r->cut_w, r->cut_h, usual, img->width, img->height);
+	/* The size of the file says it. If nobody knows that, it's most likely a photo. */
+	r->page_from = may_help && img->more && !img->told ? r->pos : 0;
+	r->page = may_help && !r->page_from && is_page(r, img->told && img->more ? img->told - r->pos : img->len - r->pos);
 	const int size = usual << r->page;
 	/* More colors than the file has would only take bytes. */
 	img->shares = img->may_share && img->whole_colors && !img->resized && shares_colors(r);
@@ -4571,6 +4612,9 @@ PROMISE(
 	if (status)
 		return status;
 	r->buffered = r->progressive || p[0] < r->components;
+	/* Others look at the end of the file first. */
+	if (img->more && (r->buffered || r->arithmetic || r->lossless || r->deep || !r->h || (img->told ? img->told : img->least) < r->pos))
+		return JPEG_NEEDS_ALL;
 	Planned scan[MOST_SCANS];
 	if (r->buffered)
 		r->most_kept = look_ahead(r, scan, img->src, r->pos, img->len);
@@ -4584,7 +4628,8 @@ PROMISE(
 	if (r->progressive && r->most_kept <= MOST_SCANS)
 		plan_scans(r, scan, r->most_kept);
 	pass_header(r, n);
-	if (worth_lanes(r, r->scan, img->len - r->pos) && lanes_help(r->scan, img, img->len - r->pos))
+	const size_t left = bytes_left(r, img, r->pos);
+	if (worth_lanes(r, r->scan, left) && lanes_help(r->scan, img, left))
 		allocate_lanes(r);
 	return reads_bands(r) ? start_kept(r) : 0;
 }
@@ -4660,6 +4705,8 @@ PROMISE(
 		lessens(!status, img->len - r->pos)
 	)
 		status = read_segment(r, img);
+	if (status == FILE_ENDS && img->more)
+		return JPEG_MORE;
 	if (status != SCAN_STARTS)
 		return status > 0 ? status : 422;
 	if ((status = first_scan(r, img)))
@@ -4787,7 +4834,8 @@ PROMISE(
 	gives(RESULT_STATE(r, img))
 )
 {
-	int status = read_scan_data(r, img);
+	int status = r->scanned ? 0 : read_scan_data(r, img);
+	r->scanned |= !status;
 	while (!status)
 	LOOP(
 		writes(status, JPEG_TABLES, PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
@@ -4795,7 +4843,7 @@ PROMISE(
 		lessens(!status, img->len - r->pos)
 	)
 		status = read_next(r, img);
-	return status;
+	return status == FILE_ENDS && img->more ? JPEG_MORE : status;
 }
 
 /* All scans have been read. Finish the rows that are still in memory.
@@ -4834,13 +4882,21 @@ PROMISE(
 }
 
 /* Whether a file only seems to be damaged, because its first scan has another
- * height than the frame says. */
+ * height than the frame says. That is 415, and 422 otherwise. */
 static int
-has_other_height(const JpegReader *r, const Image *img)
-PROMISE(needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len)) writes())
+other_height_status(JpegReader *r, const Image *img)
+PROMISE(needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len)) writes(r->failed, r->first_data))
 {
-	const size_t at = r->first_data;
-	return at <= img->len && tells_height(r, img, skip_scan(img->src, at, img->len));
+	/* Behind the scan, read_contents() has looked at this already, and the marker can be gone. */
+	if (img->gone && r->scanned)
+		return 422;
+	const size_t at = r->first_data <= img->len ? skip_scan(img->src, r->first_data, img->len) : img->len;
+	if (img->more && img->len - at < 6) {
+		r->failed = 1;
+		r->first_data = at;
+		return JPEG_MORE;
+	}
+	return tells_height(r, img, at) ? 415 : 422;
 }
 
 #include "jpeg-samples.h"
@@ -4881,11 +4937,50 @@ PROMISE(
 int
 jpeg_reader_read(JpegReader *r, Image *img)
 {
-	int status = read_headers(r, img);
+	int status = r->started ? 0 : read_headers(r, img);
 	if (status)
 		return status;
-	status = read_scans(r, img);
-	return status == 422 && has_other_height(r, img) ? 415 : status;
+	r->started = 1;
+	status = r->failed ? 422 : read_scans(r, img);
+	return status == 422 ? other_height_status(r, img) : status;
+}
+
+int
+jpeg_reader_unsure(const JpegReader *r, const Image *img)
+{
+	return r->page_from && is_page(r, img->least - r->page_from);
+}
+
+size_t
+jpeg_reader_passed(const JpegReader *r, const Image *img)
+{
+	if (!r->started || jpeg_reader_unsure(r, img))
+		return 0;
+	/* lanes_end() goes back to what the lanes haven't used. A zero can be behind each byte of it. */
+	const size_t unused = lanes.filled > lanes.start >> 3 ? 2 * (lanes.filled - (lanes.start >> 3)) : 0;
+	size_t from = r->failed ? r->first_data : r->scanned ? r->pos : r->scan->pos;
+	if (r->in_lanes)
+		from = lanes.pos > unused ? lanes.pos - unused : 0;
+	/* Some look at the byte in front of a place, too. */
+	from = from > 64 ? from - 64 : 0;
+	return from < img->len ? from : img->len;
+}
+
+void
+jpeg_reader_move(JpegReader *r, Image *img, size_t n)
+{
+#define MOVED(at) (at) = (at) > n ? (at) - n : 0
+	MOVED(r->pos);
+	MOVED(r->first_data);
+	MOVED(r->scan->pos);
+	if (r->in_lanes) {
+		MOVED(lanes.first);
+		MOVED(lanes.pos);
+	}
+#undef MOVED
+	img->len -= n;
+	img->gone += n;
+	memmove(img->src, img->src + n, img->len);
 }
 
 JpegReader *

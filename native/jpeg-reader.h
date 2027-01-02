@@ -11,6 +11,8 @@
 
 /* Instead of a status: the data of a scan ends too early. The callers of at_marker() and read_scan_row() turn it into 422. */
 enum { JPEG_MORE = 100 };
+/* Only for a source that is still coming: nobody can begin before all of it is here. */
+enum { JPEG_NEEDS_ALL = 101 };
 
 /* In promises: what a reader changes in the picture when the first scan begins */
 #define PICTURE_BEGINS(img) (img)->transpose, (img)->source_w, (img)->source_h, (img)->resized, (img)->mixed, (img)->whole_colors, (img)->shares, FIELDS(img, width, pad_y), (img)->profile, RESULT_START(img)
@@ -164,6 +166,10 @@ typedef struct JpegReader {
 	int behind_scan;               /* the last segment was one */
 	size_t first_data;             /* of the first scan */
 	int skipping;                  /* the current scan */
+	/* How far a source is that is still coming: behind the headers, in the scan, in the lanes, behind the only scan, and behind something wrong */
+	int started, begun, in_lanes, scanned, failed;
+	size_t page_from;              /* it was read as a photo, but is a page if the file ends soon behind this place. Otherwise 0 */
+	struct { int span; uint32_t bit; int behind; } lane_place;  /* LanePlace */
 	int keeping;                   /* so many are kept */
 	int base;                      /* the first row of MCUs in memory */
 
@@ -362,6 +368,13 @@ PROMISE(
 	gives(PROFILE_THEN(img->profile))
 	gives(COLOR_GRID(img))
 );
+
+/* For a source that is still coming, jpeg_reader_read() returns JPEG_MORE where it needs more bytes, and then goes on there when somebody calls it again. So many of
+ * those that are here aren't needed any more, and can go with the other function. */
+/* Whether the picture is wrong if the file ends here, because it needs another way then. This can change as more bytes come, but only to 0. */
+int jpeg_reader_unsure(const JpegReader *r, const Image *img);
+size_t jpeg_reader_passed(const JpegReader *r, const Image *img);
+void jpeg_reader_move(JpegReader *r, Image *img, size_t n);
 
 #ifdef KNOWS_JPEG_READER
 /* ---- Samples for TIFF files ----
