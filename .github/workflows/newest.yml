@@ -1,5 +1,6 @@
-# Websites with the newest Astro, vinext and OpenNext. Other projects write them, so this can fail without any change here. No pull request and no release waits for it.
-name: Newest frameworks
+# Websites with the newest Astro, vinext and OpenNext, and web pages in the newest browsers with the newest bundlers. Other projects write them, so this can fail without any change here. No pull
+# request and no release waits for it.
+name: Newest frameworks and browsers
 on:
   push:
     branches: [main]
@@ -32,3 +33,20 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: npm run test:sites -- --newest ${{ matrix.site }}
+
+  browsers:
+    name: "Newest browser: ${{ matrix.browser }}"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: sudo npx --yes playwright@latest install-deps ${{ matrix.browser }}
+      - run: npm run test:browser -- --newest ${{ matrix.browser }}
