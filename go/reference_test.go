@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -33,8 +34,8 @@ type reference struct {
 		Quality  any
 		Format   Format
 		Accept   string
-		Effort   Effort
-		Colors   Colors
+		Effort   string
+		Colors   string
 		Lossless any
 		CPUMs    float64
 		DPR      float64
@@ -67,7 +68,7 @@ type outcome struct {
 
 func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
 	o := Options{Width: r.Options.Width, Height: r.Options.Height, Format: r.Options.Format, Accept: r.Options.Accept,
-		Effort: r.Options.Effort, Colors: r.Options.Colors, DPR: r.Options.DPR, Fit: r.Options.Fit}
+		DPR: r.Options.DPR, Fit: r.Options.Fit}
 	if p := r.Options.Position; p != nil {
 		// In JavaScript, a number that isn't there is the middle.
 		o.Position = &Position{0.5, 0.5}
@@ -78,9 +79,6 @@ func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
 			o.Position.Y = *p.Y
 		}
 	}
-	if o.CPUTime = time.Duration(math.Round(r.Options.CPUMs * float64(time.Millisecond))); r.Options.CPUMs == noTimeLimit {
-		o.CPUTime = Unlimited
-	}
 	if r.Options.Frame != nil {
 		o.Still, o.Frame = true, *r.Options.Frame
 	}
@@ -90,11 +88,16 @@ func outcomeOf(e *Engine, file []byte, r *reference) (outcome, error) {
 	case float64:
 		o.Quality = int(v)
 	}
-	switch v := r.Options.Lossless.(type) {
-	case string:
-		o.Lossless = Lossless(v)
-	case bool:
-		o.Lossless = map[bool]Lossless{true: Exact, false: Lossy}[v]
+	// The module can do more than callers can ask for, see ../native/test/wide.mjs.
+	own := choices{effort: r.Options.Effort, colors: r.Options.Colors, time: time.Duration(math.Round(r.Options.CPUMs * float64(time.Millisecond)))}
+	if r.Options.CPUMs == noTimeLimit || r.Options.CPUMs == 0 && own.effort == "small" {
+		own.time = unlimited
+	}
+	if r.Options.Lossless != nil {
+		own.lossless = fmt.Sprint(r.Options.Lossless)
+	}
+	if own != (choices{}) {
+		o.own = &own
 	}
 	ctx := context.Background()
 	var image *Image

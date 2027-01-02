@@ -201,7 +201,7 @@ func Convert(ctx context.Context, src []byte, options *Options) (*Image, error) 
 }
 
 // Optimize returns the smallest acceptable file: the result of Convert, the original, or for drawings a shorter SVG file. A JPEG source
-// can also come back with the same pixels in fewer bytes: up to 70,000 bytes if the new file isn't smaller, or for all sizes with Small or if CPUTime is Unlimited.
+// can also come back with the same pixels in fewer bytes: up to 70,000 bytes if the new file isn't smaller, or for all sizes with the effort Balanced or Small.
 // The original and that one can be larger than the bounds. It also comes back if it is too large to convert.
 func Optimize(ctx context.Context, src []byte, options *Options) (*Image, error) {
 	e, err := common(ctx)

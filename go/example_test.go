@@ -65,7 +65,7 @@ func ExampleOptimize_repacked() {
 	if err := jpeg.Encode(&photo, picture, nil); err != nil {
 		log.Fatal(err)
 	}
-	out, err := kotsubu.Optimize(context.Background(), photo.Bytes(), &kotsubu.Options{Lossless: kotsubu.Exact})
+	out, err := kotsubu.Optimize(context.Background(), photo.Bytes(), &kotsubu.Options{Lossless: true})
 	if err != nil {
 		log.Fatal(err)
 	}

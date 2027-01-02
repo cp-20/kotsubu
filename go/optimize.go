@@ -162,7 +162,7 @@ const (
 
 // repacked returns the smaller one of best, which is the source or a new encoding, and the source with shorter codes.
 func (e *Engine) repacked(ctx context.Context, file []byte, best *Image, s settings, most int) (*Image, error) {
-	if efforts[s.ways>>4&3] == Fast || float64(len(file)) > float64(most)*s.room() {
+	if effortNames[s.ways>>4&3] == "fast" || float64(len(file)) > float64(most)*s.room() {
 		return best.finish()
 	}
 	// This makes a new file from the same source, so nothing is lost if it fails.
@@ -186,7 +186,7 @@ func (e *Engine) smallest(ctx context.Context, file []byte, kind Format, s setti
 	// A baseline file has to stay one.
 	packs := kind == JPEG && s.format != BaselineJPEG && s.shows(JPEG)
 	// The numbers of a JPEG file take fewer bytes than its pixels in any lossless file.
-	if packs && lossless[s.ways>>8&3] == Exact && s.width == 0 && s.height == 0 {
+	if packs && losslessNames[s.ways>>8&3] == "true" && s.width == 0 && s.height == 0 {
 		return e.repacked(ctx, file, original, s, repackAlone)
 	}
 	out, err := e.converted(ctx, file, kind, s, draw)
@@ -206,7 +206,7 @@ func (e *Engine) smallest(ctx context.Context, file []byte, kind Format, s setti
 		best = encoded(out)
 	}
 	// Repacking hardly ever saves more than a third. If a new encoding is much smaller, it wins.
-	if !packs || best != original && (efforts[s.ways>>4&3] != Small || 2*len(best.Data) < len(file)) {
+	if !packs || best != original && (effortNames[s.ways>>4&3] != "small" || 2*len(best.Data) < len(file)) {
 		return best.finish()
 	}
 	return e.repacked(ctx, file, best, s, repackAfter)

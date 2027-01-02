@@ -3,6 +3,7 @@ package kotsubu
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -18,7 +19,7 @@ const (
 	BaselineJPEG Format = "baseline-jpeg"
 	// AutoFormat is only for Options. It picks the format that is probably the smallest for this picture at the same look: AVIF or WebP if
 	// Options.Accept allows them, and otherwise JPEG or PNG. Animations become AVIF files if they are opaque and that doesn't take
-	// too long, see Options.CPUTime, and otherwise WebP files, or without that PNG files.
+	// too long, see Options.Effort, and otherwise WebP files, or without that PNG files.
 	AutoFormat Format = "auto"
 	// SVG as an output is only for Optimize, and only from another SVG file.
 	SVG  Format = "svg"
@@ -40,38 +41,19 @@ var contentTypes = map[Format]string{
 // file the quality that this picture needs: WebP from 50 to 88, AVIF from 45 to 80, and JPEG from 60 to 88. If a later frame of an animation needs more, the rest gets that. AVIF animations get at most 73.
 const AutoQuality = -1
 
-// Effort weighs time against bytes, for about the same look.
+// Effort weighs time against bytes, for about the same look. It never makes a conversion fail: how long one takes is only estimated, and the same options always give the
+// same file.
 type Effort string
 
 const (
-	// Balanced is the default.
-	Balanced Effort = "balanced"
-	// Fast also makes pictures smaller with a shorter filter, so pixels differ slightly.
+	// Fast is the default. It leaves out some work if a conversion would probably take more than 10 ms with it. These are milliseconds of the npm package on
+	// Cloudflare, which are about the same for this package on a server with an EPYC 9V74.
 	Fast Effort = "fast"
-	// Small takes longer, often about twice as long for animations without losses.
+	// Balanced has as much time as it needs. More pictures and animations become AVIF files with AutoFormat, Optimize repacks larger JPEG files, and some
+	// WebP files get smaller.
+	Balanced Effort = "balanced"
+	// Small also searches for the smallest file. Most still AVIF files take 12 to 25 times as long, and animations without losses often twice.
 	Small Effort = "small"
-)
-
-// Colors weighs thin colored lines and edges against time and bytes.
-type Colors string
-
-const (
-	// AutoColors is the default: it follows from the format and the quality.
-	AutoColors   Colors = "auto"
-	SimpleColors Colors = "simple"
-	FineColors   Colors = "fine"
-)
-
-// Lossless says whether a WebP file keeps exactly the same pixels. PNG files always do, so they take Exact, too.
-type Lossless string
-
-const (
-	// AutoLossless is the default: the smaller kind, and exact pixels at quality 100.
-	AutoLossless Lossless = "auto"
-	// Exact asks for exactly the same pixels.
-	Exact Lossless = "true"
-	// Lossy asks for losses. Frames of an animation can still be lossless if that makes them smaller.
-	Lossy Lossless = "false"
 )
 
 // Fit tells what Width and Height mean.
@@ -111,24 +93,31 @@ type Options struct {
 	// Quality from 1 to 100, where 90 keeps small details, too. The default is AutoQuality, which finds a quality for each picture.
 	// WebP is lossless at 100, and below that if it takes about as few bytes. PNG ignores the quality. With AutoFormat, the result looks
 	// about as good as a lossy WebP file with this number.
-	Quality  int
-	Effort   Effort
-	Colors   Colors
-	Lossless Lossless
-	// CPUTime is how long a conversion should take. The default is 10 ms, or Unlimited with the effort Small. These are milliseconds of the npm package on
-	// Cloudflare, which are about the same for this package on a server with an EPYC 9V74. With more time, more pictures become AVIF files with
-	// AutoFormat, Optimize repacks larger JPEG files, and some WebP files get smaller. This is a wish, which never makes a conversion fail: how long
-	// one takes is only estimated, and the same options always give the same file.
-	CPUTime time.Duration
+	Quality int
+	// Effort is Fast, Balanced or Small. The default is Fast. On a server, take Balanced.
+	Effort Effort
+	// Lossless asks for exactly the same pixels in a WebP file. PNG files always have them, and all other formats refuse it. Without it, a WebP file is of the smaller kind.
+	Lossless bool
 	// Still is for an animation: only its frame number Frame, as a still picture. The first one has the number 0. If there are fewer, it's the last one. The
 	// first one is the fastest, because all frames before the one that you want have to be read, too. Still pictures don't change. Optimize doesn't return
 	// an animation as it is then.
 	Still bool
 	Frame int
+
+	// Only tests have this. It takes the place of Effort and Lossless.
+	own *choices
 }
 
-// Unlimited is a value for Options.CPUTime.
-const Unlimited time.Duration = math.MaxInt64
+// choices are all that the module can do. Each one has one of the values below, or "" for the first of them. No time means the usual one.
+type choices struct {
+	effort, colors, lossless string
+	time                     time.Duration
+}
+
+const unlimited time.Duration = math.MaxInt64
+
+// What the values of Effort mean for the module
+var efforts = map[Effort]choices{"": {}, Fast: {}, Balanced: {time: unlimited}, Small: {effort: "small", time: unlimited}}
 
 const maxSide = 8192
 
@@ -140,7 +129,7 @@ type settings struct {
 	place *[2]int
 	// DPR if the quality follows from it, and otherwise 0
 	dense float64
-	// The values of Effort, Colors, Lossless and CPUTime in one number
+	// All choices in one number
 	ways uint32
 	// Take ways that need less memory, but more time.
 	careful bool
@@ -172,10 +161,7 @@ const (
 	noLimit   = 1<<20 - 1
 )
 
-func timeWays(limit time.Duration, effort Effort) uint32 {
-	if limit == 0 && effort == Small {
-		limit = Unlimited
-	}
+func timeWays(limit time.Duration) uint32 {
 	if limit == 0 || limit == 10*time.Millisecond {
 		return 0
 	}
@@ -214,23 +200,30 @@ func (s *settings) with(quality, width, height int) uint64 {
 	return uint64(quality + 128*int(math.Floor(100*s.dense*share+0.5)))
 }
 
-// The values of an option in the order of native/options.h, where the first one is the default
+// What the module can choose, in the order of native/options.h, where the first one is the default
 var (
-	efforts  = []Effort{Balanced, Fast, Small}
-	colors   = []Colors{AutoColors, SimpleColors, FineColors}
-	lossless = []Lossless{AutoLossless, Exact, Lossy}
+	effortNames   = []string{"balanced", "fast", "small"}
+	colorNames    = []string{"auto", "simple", "fine"}
+	losslessNames = []string{"auto", "true", "false"}
 )
 
-func position[T ~string](name string, values []T, value T) (uint32, error) {
-	if value == "" {
-		return 0, nil
-	}
-	for i, v := range values {
-		if v == value {
-			return uint32(i), nil
+// ways puts the choices into one number. It's false if there is no such value.
+func (c choices) ways() (uint32, bool) {
+	all := timeWays(c.time)
+	for i, v := range []struct {
+		names []string
+		value string
+	}{{effortNames, c.effort}, {colorNames, c.colors}, {losslessNames, c.lossless}} {
+		if v.value == "" {
+			continue
 		}
+		at := slices.Index(v.names, v.value)
+		if at < 0 {
+			return 0, false
+		}
+		all |= uint32(at) << (4 + 2*i)
 	}
-	return 0, invalid("Unknown value for %s: %q. Expected one of %q.", name, value, values)
+	return all, true
 }
 
 func invalid(message string, values ...any) error {
@@ -322,22 +315,20 @@ func (o *Options) settings(op operation) (settings, error) {
 	default:
 		return s, invalid("Unsupported output format: %q.", s.format)
 	}
-	effort, err := position("Effort", efforts, o.Effort)
-	if err != nil {
-		return s, err
+	choice, known := efforts[o.Effort]
+	if !known {
+		return s, invalid("Unknown value for Effort: %q. Expected one of %q.", o.Effort, []Effort{Fast, Balanced, Small})
 	}
-	color, err := position("Colors", colors, o.Colors)
-	if err != nil {
-		return s, err
+	if o.Lossless {
+		choice.lossless = "true"
 	}
-	exact, err := position("Lossless", lossless, o.Lossless)
-	if err != nil {
-		return s, err
+	if o.own != nil {
+		choice = *o.own
 	}
-	if o.CPUTime < 0 {
-		return s, invalid("CPUTime must be above 0, or 0 for the default.")
+	if s.ways, known = choice.ways(); !known {
+		return s, invalid("Unknown choices for the module.")
 	}
-	s.ways = effort<<4 | color<<6 | exact<<8 | timeWays(o.CPUTime, o.Effort)
+	exact := choice.lossless == "true"
 	if auto {
 		s.ways |= look
 		if n := enough[s.format]; n != 0 {
@@ -346,15 +337,15 @@ func (o *Options) settings(op operation) (settings, error) {
 	}
 	if s.format == AutoFormat {
 		s.shown = accepted(o.Accept)
-		s.pick(o.Lossless == Exact || o.Lossless != Lossy && o.Quality == 100)
-		if o.Lossless == Exact && s.format == JPEG {
+		s.pick(exact || o.Quality == 100)
+		if exact && s.format == JPEG {
 			return s, invalid("JPEG files can't have exact pixels, and Accept leaves no other format.")
 		}
 		return s, nil
 	}
-	// Exact pixels are a promise, so formats refuse what they can't keep or what makes no sense. Only WebP has all values.
-	if exact != 0 && s.format != WebP && !(s.format == PNG && o.Lossless == Exact) {
-		return s, invalid("Lossless: %q makes no sense for %s.", o.Lossless, s.format)
+	// Exact pixels are a promise, so formats refuse what they can't keep or what makes no sense.
+	if exact && s.format != WebP && s.format != PNG || choice.lossless == "false" && s.format != WebP {
+		return s, invalid("Lossless makes no sense for %s. It's for WebP and PNG files.", s.format)
 	}
 	return s, nil
 }

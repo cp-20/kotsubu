@@ -110,10 +110,9 @@ func TestErrors(t *testing.T) {
 		"quality":            {picture, &Options{Quality: 101}, ErrInvalidOptions},
 		"output":             {picture, &Options{Format: "gif"}, ErrInvalidOptions},
 		"output of Optimize": {picture, &Options{Format: SVG}, ErrInvalidOptions},
-		"negative time":      {picture, &Options{CPUTime: -1}, ErrInvalidOptions},
 		"effort":             {picture, &Options{Effort: "none"}, ErrInvalidOptions},
-		"lossless JPEG":      {picture, &Options{Format: JPEG, Lossless: Exact}, ErrInvalidOptions},
-		"lossless AVIF":      {picture, &Options{Format: AVIF, Lossless: Exact}, ErrInvalidOptions},
+		"lossless JPEG":      {picture, &Options{Format: JPEG, Lossless: true}, ErrInvalidOptions},
+		"lossless AVIF":      {picture, &Options{Format: AVIF, Lossless: true}, ErrInvalidOptions},
 		"JPEG animation":     {animation, &Options{Format: JPEG}, ErrUnsupportedConversion},
 		"large animation":    {film(1600, 1600, 2), &Options{Format: AVIF}, ErrLimitExceeded},
 	} {
@@ -440,7 +439,7 @@ func FuzzConvert(f *testing.F) {
 	f.Add(film(30, 20, 3), uint8(20), uint8(4), uint8(60))
 	f.Fuzz(func(t *testing.T, src []byte, width, kind, quality uint8) {
 		formats := []Format{WebP, PNG, JPEG, BaselineJPEG, AVIF}
-		o := &Options{Width: int(width), Quality: int(quality), Format: formats[kind%5], Effort: efforts[kind/5%3]}
+		o := &Options{Width: int(width), Quality: int(quality), Format: formats[kind%5], Effort: []Effort{Fast, Balanced, Small}[kind/5%3]}
 		ctx := context.Background()
 		_, first := Convert(ctx, src, o)
 		_, second := Optimize(ctx, src, o)
@@ -454,28 +453,27 @@ func FuzzConvert(f *testing.F) {
 	})
 }
 
-func TestCPUTime(t *testing.T) {
+func TestEffort(t *testing.T) {
 	for _, c := range []struct {
-		limit  time.Duration
-		effort Effort
-		want   float64
+		limit time.Duration
+		want  float64
 	}{
-		{0, Balanced, 1}, {0, Fast, 1}, {0, Small, math.Inf(1)}, {10 * time.Millisecond, Small, 1}, {10 * time.Millisecond, "", 1},
-		{1, "", 0.01}, {149 * time.Microsecond, "", 0.01}, {150 * time.Microsecond, "", 0.02}, {25 * time.Millisecond, "", 2.5}, {Unlimited, "", math.Inf(1)}, {Unlimited - 1, "", math.Inf(1)}, {time.Hour, "", math.Inf(1)},
+		{0, 1}, {10 * time.Millisecond, 1},
+		{1, 0.01}, {149 * time.Microsecond, 0.01}, {150 * time.Microsecond, 0.02}, {25 * time.Millisecond, 2.5}, {unlimited, math.Inf(1)}, {unlimited - 1, math.Inf(1)}, {time.Hour, math.Inf(1)},
 	} {
-		if s := (settings{ways: timeWays(c.limit, c.effort)}); s.room() != c.want {
-			t.Errorf("%v with %q: %v times the usual limit instead of %v", c.limit, c.effort, s.room(), c.want)
+		if s := (settings{ways: timeWays(c.limit)}); s.room() != c.want {
+			t.Errorf("%v: %v times the usual limit instead of %v", c.limit, s.room(), c.want)
 		}
 	}
 	// A new encoding of this file is larger, and its source has too many bytes for the usual time.
 	file := jpegOf(noisy(1000, 700))
-	for limit, action := range map[time.Duration]Action{0: Original, 10 * time.Millisecond: Original, Unlimited: Repacked} {
-		out, err := Optimize(context.Background(), file, &Options{Format: JPEG, Quality: 100, CPUTime: limit})
+	for effort, action := range map[Effort]Action{"": Original, Fast: Original, Balanced: Repacked, Small: Repacked} {
+		out, err := Optimize(context.Background(), file, &Options{Format: JPEG, Quality: 100, Effort: effort})
 		if err != nil || len(file) < repackAfter {
 			t.Fatal(err, len(file))
 		}
 		if out.Action != action {
-			t.Errorf("%v: %s instead of %s", limit, out.Action, action)
+			t.Errorf("%v: %s instead of %s", effort, out.Action, action)
 		}
 	}
 }

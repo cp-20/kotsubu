@@ -20,6 +20,8 @@ whose text says what to write instead.
 
 - **`"balanced"` means something else now.** With `accept`, public animations with 1000 pixels take 46 % fewer bytes than without it, in 1.8 times the time, and still pictures 6 %. With a fixed `format`, it changes nearly nothing. [All numbers](docs/api.md#how-long-a-conversion-should-take)
 - `serve()`, `website()` and `kotsubu/astro` still take as much time as they need if you set no `effort`. With `heavy` of your own, a job has `effort: "balanced"` then, and not `cpuMs: Infinity`. So its options also work as JSON.
+- **The Go package has the same options:** `Effort` is `Fast` (the default), `Balanced` or `Small`, `Lossless` is a `bool`, and `Colors`, `CPUTime` and `Unlimited` are gone. Write `Effort: kotsubu.Balanced` in place of `CPUTime: kotsubu.Unlimited`, and
+  `Lossless: true` in place of `kotsubu.Exact`.
 
 ### Smaller pictures for a whole website
 

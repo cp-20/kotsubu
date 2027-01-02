@@ -55,9 +55,9 @@ w.Header().Set("Vary", "Accept")
 
 - If the header names AVIF and WebP, photos usually become AVIF, and drawings and small pictures WebP. Opaque animations become AVIF,
   which makes recordings of screens half as large. Transparent ones become WebP, because Safari on older iPhones and Macs shows them wrong as AVIF.
-- **For the smallest files, add `CPUTime: kotsubu.Unlimited`.** Without it, a photo or an animation stays WebP if AVIF would probably take too long for a free
-  Cloudflare Worker, and `Optimize` leaves large JPEG files as they are. A server has no such limit, but both packages make the same files. A duration
-  such as `50 * time.Millisecond` is a limit of your own.
+- **On a server, add `Effort: kotsubu.Balanced`.** Without it, a photo or an animation stays WebP if AVIF would probably take too long for a free
+  Cloudflare Worker, and `Optimize` leaves large JPEG files as they are. A server has no such limit, but both packages make the same files.
+  For the smallest files, take `kotsubu.Small`, which needs up to 25 times as long for a photo.
 - With only one of them, the result has that format. Without a header, it is WebP.
 - With neither, it is JPEG for photos, PNG for transparent pictures and animations, and the smaller one for drawings.
 - A still WebP file gets a quality from 50 to 80, an AVIF file one from 55 to 69, and other files a fixed one.

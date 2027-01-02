@@ -35,7 +35,7 @@ func (n sums) times() float64 {
 
 // movieWays returns the options for an AVIF animation. With so many pixels, the effort Small is the usual one, see ../src/engine/pick.mjs.
 func movieWays(ways uint32, all sums) uint32 {
-	if (all.before > 1<<28 || all.after > 1<<26) && efforts[ways>>4&3] == Small {
+	if (all.before > 1<<28 || all.after > 1<<26) && effortNames[ways>>4&3] == "small" {
 		return ways &^ (3 << 4)
 	}
 	return ways
