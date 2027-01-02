@@ -2,13 +2,13 @@ import { memory, serve } from "./dist/serve.mjs";
 
 const origin = ORIGIN => name => new URL(name, ORIGIN).href;
 export function app({ ORIGIN, convert, heavy, cache, after }) {
-    const at = origin(ORIGIN), count = { heavy: 0, light: 0, order: [] };
+    const at = origin(ORIGIN), count = { heavy: 0, light: 0, late: 0, order: [] };
     let tries = 0;
     const counted = heavy && (async job => {
         count.heavy++;
         const made = await heavy(job), { improve } = made;
         count.order.push("first");
-        return improve ? { ...made, improve: async () => { const better = await improve(); count.order.push("second"); return better; } } : made;
+        return improve ? { ...made, improve: async () => { count.late++; try { return await improve(); } finally { count.late--; count.order.push("second"); } } } : made;
     }), here = convert && ((...all) => (count.light++, convert(...all)));
     if (heavy) counted.most = heavy.most;
     const servers = {

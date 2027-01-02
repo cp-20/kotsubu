@@ -71,7 +71,8 @@ const platforms = {
     workerd: more => {
         const app = worker(bundle(folder, "worker.mjs"), { bindings: { ORIGIN }, additionalUnboundDurableObjects: ["Images", "Dying", "Dead", "Idle", "Tired", "Slow", "Stuck", "Late", "Never", "Quiet", "Often", "Broken", "Simple", "Mute"].map(className => ({ className, useSQLite: true })), ...more });
         ends.push(() => app.dispose());
-        return (path, more) => app.dispatchFetch("http://localhost/" + path, more);
+        // Miniflare hands on the body of an answer that it then forgets, and the garbage collector ends such a body if nobody has read it yet. So this reads it at once.
+        return async (path, more) => { const answer = await app.dispatchFetch("http://localhost/" + path, more); return new Response(answer.body && await answer.arrayBuffer(), { status: answer.status, headers: [...answer.headers] }); };
     },
 };
 const all = "image/avif,image/webp,*/*", bytes = async response => Buffer.from(await response.arrayBuffer());
@@ -91,6 +92,15 @@ async function changed(look, tag) {
 for (const [name, start] of Object.entries(platforms)) test(`pictures from ${name}`, { skip: start || process.env.ALL_PLATFORMS ? false : "not on this computer" }, async t => {
     assert(start, `${name} isn't here, or it's too old.`);
     const send = await start(), ask = (server, file, options = {}, headers = { Accept: all }, method = "GET") => send(`${server}/${file}?${new URLSearchParams({ n: name, options: JSON.stringify(options) })}`, { method, headers });
+    /** What was made in which order, when nobody waits for second files any more. Those of the tests before can come seconds later. */
+    const settled = async () => {
+        for (let i = 0; i < 300; i++) {
+            const { late, order } = await (await send("log")).json();
+            if (!late) return order;
+            await new Promise(done => setTimeout(done, 100));
+        }
+        assert.fail("Second files are still missing after 30 s.");
+    };
     await t.test("each browser gets its format, with the bytes of convert()", async () => {
         for (const [accept, type] of [[all, "avif"], ["image/webp,*/*", "webp"], ["*/*", "jpeg"]]) {
             // Only the search for a small AVIF file takes long, so that one comes later.
@@ -196,7 +206,7 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         await bytes(answer);
     });
     await t.test("no second file if somebody has set the effort, or nobody needs it", async () => {
-        const order = async () => (await (await send("log")).json()).order.length, before = await order();
+        const order = async () => (await (await send("log")).json()).order.length, before = (await settled()).length;
         // Larger with effort "small"? Then it isn't the answer. WebP files and animations are small at once.
         const asked = [["photo.jpg", { width: 510, effort: "balanced" }], ["photo.jpg", { width: 510, effort: "small" }], ["photo.jpg", { width: 510, format: "webp" }], ["film.gif", { width: 110 }], ["private.jpg", { width: 110 }]];
         const tags = [];
@@ -206,7 +216,7 @@ for (const [name, start] of Object.entries(platforms)) test(`pictures from ${nam
         for (const [i, [file, options]] of asked.entries()) { const answer = await ask("usual", file, options); assert.equal(answer.headers.get("ETag"), tags[i]); await bytes(answer); }
     });
     await t.test("visitors come before second files", async () => {
-        const order = async () => (await (await send("log")).json()).order, before = (await order()).length, widths = Array.from({ length: 8 }, (_, i) => 601 + i);
+        const order = async () => (await (await send("log")).json()).order, before = (await settled()).length, widths = Array.from({ length: 8 }, (_, i) => 601 + i);
         await Promise.all(widths.map(async width => bytes(await ask("usual", "photo.jpg", { width }))));
         let now;
         for (let i = 0; i < 300 && (now = (await order()).slice(before)).length < 16; i++) await new Promise(done => setTimeout(done, 100));
